@@ -1,3 +1,6 @@
+import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
+import { GoalEvidencePanel } from "./GoalEvidencePanel";
+import { canSaveCompletedTaskAsSkill } from "../../../shared/completed-task-skill";
 import { TaskComputerPanel } from "../TaskComputerPanel";
 import {
   Archive as ArchiveIcon,
@@ -1162,6 +1165,7 @@ function MainContentComponent({
   const [slashTarget, setSlashTarget] = useState<{ start: number; end: number } | null>(null);
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [showTaskHeaderMenu, setShowTaskHeaderMenu] = useState(false);
+  const [saveSkillTaskId, setSaveSkillTaskId] = useState<string>();
   const [showBotAdvanced, setShowBotAdvanced] = useState(false);
   const [showBotHistory, setShowBotHistory] = useState(false);
   const [showBotProfile, setShowBotProfile] = useState(false);
@@ -3225,7 +3229,7 @@ function MainContentComponent({
 
   const loadMessageShortcuts = useCallback(async () => {
     const [skills, packs] = await Promise.all([
-      window.electronAPI.listTaskSkills(),
+      window.electronAPI.listTaskSkills(remoteSession ? undefined : workspace?.id),
       window.electronAPI.listPluginPacks().catch(() => []),
     ]);
     const enabledSkills = skills.filter((s) => s.enabled !== false);
@@ -3250,7 +3254,7 @@ function MainContentComponent({
         })
       : [];
     return { enabledSkills, aliases };
-  }, []);
+  }, [remoteSession, workspace?.id]);
 
   // Load custom skills and plugin-pack slash aliases (task skills only, excludes guidelines)
   useEffect(() => {
@@ -4951,6 +4955,10 @@ function MainContentComponent({
     const onboardingSlashCommand = parseOnboardingSlashCommand(trimmedInput);
     const appSlashCommand = parseLeadingMessageAppShortcut(trimmedInput);
     const goalSlashCommand = parseLeadingGoalSlashCommand(trimmedInput);
+    if (goalSlashCommand.error) {
+      setAttachmentError(goalSlashCommand.error);
+      return;
+    }
 
     if (
       isChatActionShortcut(displayedInteractionMode, trimmedInput) &&
@@ -5336,7 +5344,11 @@ function MainContentComponent({
           Date.now(),
           goalBaseAgentConfig,
         );
-        const prompt = buildPersistentGoalPrompt(objective, hasAttachments ? message : undefined);
+        const prompt = buildPersistentGoalPrompt(
+          objective,
+          hasAttachments ? message : undefined,
+          goalSlashCommand.checks,
+        );
         const title = buildTaskTitle(`/goal ${objective}`);
         const created = await onCreateTask(
           title,
@@ -9281,6 +9293,24 @@ function MainContentComponent({
                         <div className="main-header-task-menu-divider" role="separator" />
                       </>
                     )}
+                    {!remoteSession &&
+                      !workspace?.isTemp &&
+                      workspace?.id === task.workspaceId &&
+                      canSaveCompletedTaskAsSkill(task) &&
+                      hasHostMethod("draftCompletedTaskSkill") && (
+                        <button
+                          type="button"
+                          className="main-header-task-menu-item"
+                          role="menuitem"
+                          onClick={() => {
+                            closeTaskHeaderMenu();
+                            setSaveSkillTaskId(task.id);
+                          }}
+                        >
+                          <ListTree size={17} aria-hidden="true" />
+                          <span>Save as skill</span>
+                        </button>
+                      )}
                     <button
                       type="button"
                       className="main-header-task-menu-item"
@@ -9824,6 +9854,7 @@ function MainContentComponent({
             >
               {conversationFlow}
             </Suspense>
+            {task?.agentConfig?.goalMode && <GoalEvidencePanel goal={task.agentConfig.goalMode} />}
             {/* A bot's earlier conversations scroll in above instead. */}
             {!isBotConversation && (
               <TaskSessionLineageFooter task={task} onSelectTask={onSelectTask} />
@@ -9837,6 +9868,14 @@ function MainContentComponent({
         <div className="task-header-action-error" role="alert">
           {headerActionError}
         </div>
+      )}
+      {saveSkillTaskId && saveSkillTaskId === task?.id && (
+        <SaveTaskAsSkillDialog
+          key={saveSkillTaskId}
+          taskId={saveSkillTaskId}
+          onClose={() => setSaveSkillTaskId(undefined)}
+          onSaved={() => window.dispatchEvent(new Event(MESSAGE_SHORTCUTS_UPDATED_EVENT))}
+        />
       )}
       {showBotProfile && task?.assignedAgentRoleId && !remoteSession && (
         <BotProfileDialog

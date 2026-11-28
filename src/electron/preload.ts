@@ -1,3 +1,7 @@
+import type {
+  ApproveCompletedTaskSkill,
+  CompletedTaskSkillDraft,
+} from "../shared/completed-task-skill";
 import type { ComputerViewState } from "../shared/computer-view";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
@@ -3633,7 +3637,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Custom Skills APIs
   listCustomSkills: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST),
-  listTaskSkills: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS),
+  listTaskSkills: (workspaceId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, workspaceId),
+  draftCompletedTaskSkill: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT, taskId),
+  approveCompletedTaskSkill: (request: ApproveCompletedTaskSkill) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE, request),
   createCustomSkill: (skill: Any) => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_CREATE, skill),
   updateCustomSkill: (id: string, updates: Any) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_UPDATE, id, updates),
@@ -7470,7 +7479,11 @@ export interface ElectronAPI {
   ) => () => void;
   // Custom Skills APIs
   listCustomSkills: () => Promise<CustomSkill[]>;
-  listTaskSkills: () => Promise<CustomSkill[]>;
+  listTaskSkills: (workspaceId?: string) => Promise<CustomSkill[]>;
+  draftCompletedTaskSkill: (taskId: string) => Promise<CompletedTaskSkillDraft>;
+  approveCompletedTaskSkill: (
+    request: ApproveCompletedTaskSkill,
+  ) => Promise<CompletedTaskSkillDraft>;
   createCustomSkill: (skill: Omit<CustomSkill, "filePath">) => Promise<CustomSkill>;
   updateCustomSkill: (id: string, updates: Partial<CustomSkill>) => Promise<CustomSkill>;
   deleteCustomSkill: (id: string) => Promise<boolean>;

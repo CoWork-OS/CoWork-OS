@@ -33,8 +33,9 @@ The built-in app command catalog is:
 | `/clear`                | Clears the current task/chat view without deleting history and without switching the current workspace.                                                                                                                                                                                                                               |
 | `/plan <task>`          | Creates a new task in Plan execution mode using `<task>` as the prompt.                                                                                                                                                                                                                                                               |
 | `/cost <task>`          | Creates a read-only estimate request for token usage, model cost, runtime, and risk without executing the requested task.                                                                                                                                                                                                             |
-| `/goal <objective>`     | Starts a fresh persistent-goal task. The task stores the objective in its agent configuration, enables deep-work continuations, and keeps working until the goal is complete, blocked, paused, or cleared.                                                                                                                            |
-| `/goal`                 | Reports the selected task's persistent-goal status.                                                                                                                                                                                                                                                                                   |
+| `/goal <objective>` | Starts a persistent goal with optional completion checks below the objective. |
+| `/goal` or `/goal status` | Shows the selected goal and the latest evidence for its checks. |
+| `/goal checks` | Replaces the selected goal’s checks with the declarations on the following lines. |
 | `/goal pause`           | Pauses the selected task's persistent goal.                                                                                                                                                                                                                                                                                           |
 | `/goal resume`          | Resumes the selected task's persistent goal and continues work from the current task state.                                                                                                                                                                                                                                           |
 | `/goal clear`           | Clears the selected task's persistent goal metadata.                                                                                                                                                                                                                                                                                  |
@@ -47,6 +48,31 @@ The built-in app command catalog is:
 `/clear` is intentionally view-only. It deselects the current task and clears visible events, but it does not delete task history or move the user into a new temporary workspace.
 
 `/side` requires a selected task because the side conversation is scoped to that parent session. It accepts text questions only. The visible Side Chat panel shows only side-chat messages; inherited parent transcript and live parent-status context remain hidden prompt context. Status-style questions such as `how is it going?` receive a fresh parent-status snapshot before the side response is generated.
+
+## Persistent goal completion
+
+Put each check on its own line. The objective can use the existing continuation and turn limits.
+
+```text
+/goal Deliver the validated report
+Check command: npm test
+Check artifact: reports/final.json
+Check readback: <application capability>
+```
+
+Use up to six distinct checks. Replace the readback placeholder with the exact capability ID used by the application execution service, or omit that check.
+
+- A command check requires a successful foreground run of that exact command in the workspace root using normal command permissions. Subsequent workspace mutations invalidate command receipts.
+- An artifact check requires a nonempty regular file at the given workspace-relative path. JSON files must parse. The check reports a SHA-256 digest.
+- A readback check requires a verified application operation for the same task, workspace and capability. The check reports its operation ID.
+
+The task displays pending, passed and unmet checks. A goal with unmet or missing checks stays paused. CoWork can make one bounded follow-up for unmet checks before pausing. Set `--max-continuations=0` to skip that follow-up. Use `/goal checks` with new declarations and `/goal resume` to continue an existing goal.
+
+## Save as skill
+
+Open **Task actions → Save as skill** on a successful desktop task in a regular workspace. Review the draft’s steps, access requirements, verification and recovery instructions. **Approve and save** makes the reviewed instructions available as an explicit slash shortcut in that workspace.
+
+After a later task uses the skill, open **Save as skill** again to review a revision. **Version history** shows previous approved instructions. Approving a restore creates a new active version and retains the prior approvals.
 
 ## Workflow Shortcuts
 

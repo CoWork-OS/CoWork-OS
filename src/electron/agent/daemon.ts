@@ -1,3 +1,4 @@
+import { requireSuccessfulGoalTaskOutcome, withGoalOutcomeSummary } from "./goal-evidence";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { buildApprovalReplyMessage } from "../../shared/approval-reply-message";
 import { describeToolApprovalRequest } from "./tool-approval-description";
@@ -15510,6 +15511,7 @@ export class AgentDaemon extends EventEmitter {
     metadata?: Partial<
       Pick<
         Task,
+        | "agentConfig"
         | "completedAt"
         | "resultSummary"
         | "terminalStatus"
@@ -15551,12 +15553,14 @@ export class AgentDaemon extends EventEmitter {
       existingTask?.createdAt,
     );
     const terminalStatus = metadata?.terminalStatus ?? "failed";
+    const goalConfig = requireSuccessfulGoalTaskOutcome(metadata?.agentConfig, "failed");
     const updates: Partial<Task> = {
       status: "failed",
       error: errorMessage,
       completedAt,
       lastRunDurationMs,
       terminalStatus,
+      ...(goalConfig ? { agentConfig: goalConfig } : {}),
       ...(typeof metadata?.resultSummary === "string" && metadata.resultSummary.trim().length > 0
         ? { resultSummary: metadata.resultSummary.trim() }
         : {}),
@@ -17333,6 +17337,7 @@ export class AgentDaemon extends EventEmitter {
       this.failTask(taskId, message, {
         terminalStatus: terminalFailureStatus,
         failureClass: terminalFailureClass,
+        agentConfig: metadata?.agentConfig,
         ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
       });
       return;
@@ -17596,6 +17601,14 @@ export class AgentDaemon extends EventEmitter {
       telemetry_source: "runtime_v2",
     };
     const isCompletedOutcome = resolvedOutcome.status === "completed";
+    const finalGoalConfig = requireSuccessfulGoalTaskOutcome(
+      metadata?.agentConfig,
+      isCompletedOutcome ? terminalStatus : "failed",
+    );
+    const finalSummary =
+      finalGoalConfig !== metadata?.agentConfig && trimmedSummary
+        ? withGoalOutcomeSummary(trimmedSummary, finalGoalConfig?.goalMode)
+        : trimmedSummary;
 
     const completedAt = Date.now();
     const lastRunDurationMs = this.calculateLatestRunDurationMs(
@@ -17619,7 +17632,7 @@ export class AgentDaemon extends EventEmitter {
       ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
       budgetUsage: metadata?.budgetUsage,
       riskLevel: risk.level,
-      ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
+      ...(finalSummary ? { resultSummary: finalSummary } : {}),
       ...(typeof metadata?.semanticSummary === "string" &&
       metadata.semanticSummary.trim().length > 0
         ? { semanticSummary: metadata.semanticSummary.trim() }
@@ -17631,7 +17644,7 @@ export class AgentDaemon extends EventEmitter {
       effectiveVerificationReport.trim().length > 0
         ? { verificationReport: effectiveVerificationReport.trim() }
         : {}),
-      ...(metadata?.agentConfig ? { agentConfig: metadata.agentConfig } : {}),
+      ...(finalGoalConfig ? { agentConfig: finalGoalConfig } : {}),
     };
     this.taskRepo.update(taskId, updates);
     this.clearRetryState(taskId);

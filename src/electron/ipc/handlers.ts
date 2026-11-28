@@ -81,8 +81,17 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 
-import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-paths";
+import {
+  assertWorkspaceFilesystemAccess,
+  evaluateWorkspaceFilesystemAccess,
+} from "../security/access-profile-paths";
 import { createBackgroundKitPathGuard } from "../security/background-write-guard";
+import {
+  approveCompletedTaskSkillSchema,
+  COMPLETED_TASK_SKILL_EVENTS,
+  CompletedTaskSkillService,
+} from "../agent/skills/CompletedTaskSkillService";
+import { loadPolicies } from "../admin/policies";
 import { withEffectiveAccessProfile } from "../security/effective-workspace";
 import { withSettingsResponseStyleMirror } from "../memory/memory-read-side";
 import * as path from "path";
@@ -401,7 +410,11 @@ import { listIntegrationMentionOptions } from "../integrations/integration-menti
 import { ProfileManager } from "../profiles/ProfileManager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { resolveAccessProfileDefinitionWithStatus } from "../../shared/access-profiles";
-import { applyDefaultAccessProfile } from "../security/access-profile-resolver";
+import {
+  applyAccessProfileToWorkspace,
+  applyDefaultAccessProfile,
+  resolveEffectiveAccessProfile,
+} from "../security/access-profile-resolver";
 import { TaskProposalService } from "../task-proposals/TaskProposalService";
 import { removeWorkspacePermissionManifestRule } from "../security/workspace-permission-manifest";
 import {
@@ -6991,9 +7004,76 @@ export async function setupIpcHandlers(
     return customSkillLoader.listSkills();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async () => {
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async (_, workspaceId?: string) => {
     await ensureCustomSkillLoaderInitialized();
+    if (typeof workspaceId === "string" && workspaceId.length <= 150) {
+      const workspace = await workspaceRepo.findById(workspaceId);
+      if (workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id)) {
+        try {
+          assertWorkspaceFilesystemAccess(
+            withEffectiveAccessProfile(workspace),
+            "skills",
+            "read",
+            "workspace skills",
+          );
+          return customSkillLoader.forWorkspace(workspace.path).listTaskSkills();
+        } catch {
+          // Keep shared shortcuts available when workspace skill access is restricted.
+        }
+      }
+    }
     return customSkillLoader.listTaskSkills();
+  });
+
+  const completedTaskSkills = new CompletedTaskSkillService(customSkillLoader);
+  const loadCompletedTaskSkillContext = async (
+    event: Electron.IpcMainInvokeEvent,
+    taskId: string,
+  ) => {
+    if (
+      BrowserWindow.fromWebContents(event.sender) !== computerUseMainWindow() ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("Skill reviews require the main desktop window.");
+    }
+    const task = await taskRepo.findById(taskId);
+    if (!task) throw new Error("Task was not found.");
+    const workspace = await workspaceRepo.findById(task.workspaceId);
+    if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
+      throw new Error("Open a completed task from a persistent workspace.");
+    }
+    const effectiveWorkspace = applyAccessProfileToWorkspace(
+      workspace,
+      resolveEffectiveAccessProfile({
+        task,
+        workspace,
+        settings: PermissionSettingsManager.loadSettings(),
+        adminPolicies: loadPolicies(),
+      }),
+    );
+    const events = await taskEventRepo.findByTaskIdAndTypes(
+      task.id,
+      COMPLETED_TASK_SKILL_EVENTS,
+      300,
+    );
+    await ensureCustomSkillLoaderInitialized();
+    return { task, workspace: effectiveWorkspace, events };
+  };
+
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT);
+    const context = await loadCompletedTaskSkillContext(
+      event,
+      validateInput(UUIDSchema, input, "task id"),
+    );
+    return completedTaskSkills.draft(context.workspace, context.task, context.events);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE);
+    const request = validateInput(approveCompletedTaskSkillSchema, input, "skill approval");
+    const context = await loadCompletedTaskSkillContext(event, request.taskId);
+    return completedTaskSkills.approve(context.workspace, context.task, context.events, request);
   });
 
   ipcMain.handle(

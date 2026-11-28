@@ -1,3 +1,4 @@
+import type { CompletedTaskSkillHistory } from "./completed-task-skill";
 import type {
   ExecutionEnvironmentSelection,
   ExecutionEnvironmentBinding,
@@ -2482,9 +2483,26 @@ export type EntropySweepPolicy = "off" | "balanced" | "strict";
 export type TaskRiskLevel = "low" | "medium" | "high";
 export type PersistentTaskGoalStatus = "active" | "paused" | "completed" | "cleared";
 
+export interface GoalCompletionCheck {
+  type: "command" | "artifact" | "readback";
+  target: string;
+}
+
+export interface GoalCheckResult {
+  check: GoalCompletionCheck;
+  passed: boolean;
+  detail: string;
+  checkedAt: number;
+  sha256?: string;
+  operationId?: string;
+}
+
 export interface PersistentTaskGoalConfig {
   objective: string;
   status: PersistentTaskGoalStatus;
+  checks?: GoalCompletionCheck[];
+  evidence?: GoalCheckResult[];
+  repairAttempts?: number;
   createdAt: number;
   updatedAt: number;
   completedAt?: number;
@@ -8570,6 +8588,8 @@ export const IPC_CHANNELS = {
   SKILL_GET: "skill:get",
 
   // Custom User Skills
+  COMPLETED_TASK_SKILL_DRAFT: "customSkill:completedTaskDraft",
+  COMPLETED_TASK_SKILL_APPROVE: "customSkill:approveCompletedTask",
   CUSTOM_SKILL_LIST: "customSkill:list",
   CUSTOM_SKILL_LIST_TASKS: "customSkill:listTasks", // List only task skills (for dropdown)
   CUSTOM_SKILL_CREATE: "customSkill:create",
@@ -11155,6 +11175,7 @@ export interface SkillInvocationPolicy {
 
 // Skill metadata for registry and extended features
 export interface SkillMetadata {
+  completedTaskHistory?: CompletedTaskSkillHistory;
   version?: string;
   author?: string;
   homepage?: string;

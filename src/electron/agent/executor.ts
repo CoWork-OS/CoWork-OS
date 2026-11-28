@@ -122,8 +122,17 @@ import {
 import {
   buildPersistentGoalAgentConfig,
   buildPersistentGoalPrompt,
+  describeGoalCheck,
+  GOAL_CHECK_HELP,
   parseLeadingGoalSlashCommand,
 } from "../../shared/goal-slash-command";
+import type { ApplicationOperation } from "../../shared/application-execution";
+import {
+  evaluateGoalChecks,
+  GoalCommandEvidence,
+  settleGoal,
+  withGoalOutcomeSummary,
+} from "./goal-evidence";
 import { parseNaturalLlmWikiPrompt } from "../../shared/llm-wiki-prompt-routing";
 import { parseOnboardingSlashCommand } from "../../shared/onboarding";
 import { RICH_FRAME_DESIGN_LANGUAGE_PROMPT } from "../../shared/rich-frame-design-language";
@@ -1300,6 +1309,9 @@ export class TaskExecutor {
     message?: string;
   } | null = null;
   private plan?: Plan;
+  private readonly goalCommandEvidence = new GoalCommandEvidence();
+  private goalApplicationOperations: ApplicationOperation[] = [];
+  private goalRepairStep?: PlanStep;
   private modelId!: string;
   private modelKey!: string;
   private llmProfileUsed: LlmProfile = "cheap";
@@ -2036,6 +2048,7 @@ export class TaskExecutor {
     opts?: {
       clearError?: boolean;
       clearTerminalFailure?: boolean;
+      skipGoalCompletion?: boolean;
       terminalStatus?: Task["terminalStatus"];
       failureClass?: Task["failureClass"];
     },
@@ -2063,7 +2076,7 @@ export class TaskExecutor {
     const clearTerminalFailure = opts?.clearTerminalFailure !== false;
     const answer = this.prepareFollowUpAnswer();
     const summary = [answer.text, arithmeticWarning].filter(Boolean).join("\n\n");
-    const trimmedSummary = typeof summary === "string" ? summary.trim() : "";
+    let trimmedSummary = typeof summary === "string" ? summary.trim() : "";
 
     // Follow-up completion used to write `completed` directly, bypassing the
     // daemon's bot-handoff contract. A bot conversation may have been
@@ -2118,12 +2131,34 @@ export class TaskExecutor {
       if (!ready || this.cancelled) return;
     }
 
+    let clearFailureAfterGoal = clearTerminalFailure;
+    let goalAgentConfig: AgentConfig | undefined;
+    if (!opts?.skipGoalCompletion && this.task.agentConfig?.goalMode?.status === "active") {
+      await this.refreshGoalApplicationReadbacks();
+      if (this.cancelled) return;
+      goalAgentConfig = this.applyGoalTerminalState(
+        trimmedSummary,
+        opts?.terminalStatus || (clearTerminalFailure ? "ok" : this.task.terminalStatus),
+      );
+      if (
+        goalAgentConfig?.goalMode?.status === "paused" &&
+        (!opts?.terminalStatus || opts.terminalStatus === "ok")
+      ) {
+        opts = {
+          ...opts,
+          terminalStatus: "partial_success",
+          failureClass: "required_verification",
+        };
+        clearFailureAfterGoal = false;
+      }
+    }
+    trimmedSummary = withGoalOutcomeSummary(trimmedSummary, goalAgentConfig?.goalMode);
     this.task.status = "completed";
     this.task.completedAt = completedAt;
     if (clearError) {
       this.task.error = undefined;
     }
-    if (clearTerminalFailure) {
+    if (clearFailureAfterGoal) {
       this.task.terminalStatus = undefined;
       this.task.failureClass = undefined;
     } else if (opts?.terminalStatus) {
@@ -2133,17 +2168,13 @@ export class TaskExecutor {
     if (trimmedSummary) {
       this.task.resultSummary = trimmedSummary;
     }
-    const goalAgentConfig = this.applyGoalTerminalState(
-      trimmedSummary,
-      opts?.terminalStatus || (clearTerminalFailure ? "ok" : this.task.terminalStatus),
-    );
 
     this.daemon.updateTask(this.task.id, {
       status: "completed",
       completedAt,
       ...(clearError ? { error: null } : {}),
-      ...(clearTerminalFailure ? { terminalStatus: undefined, failureClass: undefined } : {}),
-      ...(!clearTerminalFailure && opts?.terminalStatus
+      ...(clearFailureAfterGoal ? { terminalStatus: undefined, failureClass: undefined } : {}),
+      ...(!clearFailureAfterGoal && opts?.terminalStatus
         ? { terminalStatus: opts.terminalStatus, failureClass: opts.failureClass }
         : {}),
       ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
@@ -2283,9 +2314,11 @@ export class TaskExecutor {
     this.task.status = "failed";
     this.task.completedAt = completedAt;
     this.task.error = message;
+    const goalAgentConfig = this.applyGoalTerminalState(message, "failed");
 
     this.daemon.failTask(this.task.id, message, {
       completedAt,
+      ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
       ...(this.bestKnownOutcome ? { bestKnownOutcome: this.bestKnownOutcome } : {}),
       ...runtimeProjection,
       ...completionProjection,
@@ -12123,9 +12156,21 @@ ${transcript}
     input: unknown,
     toolTimeoutMs: number,
   ): Promise<Awaited<ReturnType<ToolExecutionCoordinator["executeTool"]>>> {
-    return this.applyMatchingDocumentDecision(toolName, input, () =>
-      this.runToolWithHeartbeat(toolName, input, toolTimeoutMs),
-    );
+    return this.applyMatchingDocumentDecision(toolName, input, async () => {
+      const goal = this.task.agentConfig?.goalMode;
+      const observe =
+        goal?.status === "active" &&
+        this.goalCommandEvidence.begin(
+          goal,
+          this.workspace.path,
+          toolName,
+          input,
+          resolveToolEffect(toolName) !== "read",
+        );
+      const execution = await this.runToolWithHeartbeat(toolName, input, toolTimeoutMs);
+      if (observe) observe(execution.result);
+      return execution;
+    });
   }
 
   /** Durable attempts for write and unknown-effect calls; a no-op without a store. */
@@ -16643,13 +16688,17 @@ ${transcript}
   }
 
   private buildCompletionContract(): CompletionContract {
+    const goal = this.task.agentConfig?.goalMode;
+    const activeGoal = goal?.status === "active" ? goal : undefined;
     const contract = buildCompletionContractUtil({
       taskTitle: this.task.title,
-      taskPrompt: this.getContractPrompt(),
+      taskPrompt: activeGoal?.objective ?? this.getContractPrompt(),
       requiresDirectAnswer: this.promptRequiresDirectAnswer(),
       requiresDecisionSignal: this.promptRequestsDecision(),
       isWatchSkipRecommendationTask: this.promptIsWatchSkipRecommendationTask(),
     });
+    // Persistent goals use the runtime checks at finalization as their verification contract.
+    if (activeGoal) contract.requiresVerificationEvidence = false;
     return this.scopeCompletionContractToWorkerRole(contract);
   }
 
@@ -17771,6 +17820,13 @@ ${transcript}
       .join("\n\n");
   }
 
+  private getGoalRepairFailureForCompletion(): string[] {
+    return this.task.agentConfig?.goalMode?.status === "active" &&
+      this.goalRepairStep?.status === "failed"
+      ? [this.goalRepairStep.id]
+      : [];
+  }
+
   private finalizeTask(resultSummary?: string): void {
     if (this.getEffectiveExecutionMode() === "chat") {
       this.finalizeChatTurn();
@@ -17785,7 +17841,10 @@ ${transcript}
 
     this.saveConversationSnapshot();
     this.taskCompleted = true;
-    const waivableFailedStepIds = this.getWaivableFailedStepIdsAtCompletion();
+    const waivableFailedStepIds = [
+      ...this.getWaivableFailedStepIdsAtCompletion(),
+      ...this.getGoalRepairFailureForCompletion(),
+    ];
     const nonBlockingFailedStepIds = this.getNonBlockingFailedStepIdsAtCompletion();
     const failedMutationRequiredStepIds = this.getFailedMutationRequiredStepIdsAtCompletion();
     const waivedVerificationStepIds = this.getVerificationStepIds(waivableFailedStepIds);
@@ -17816,6 +17875,12 @@ ${transcript}
     }
     const answer = this.prepareAnswerCitations(this.selectFinalTaskSummary(resultSummary));
     const summary = this.reconcileSummaryWithWorkspaceOutputs(answer.text);
+    const goalAgentConfig = this.applyGoalTerminalState(summary, terminalStatus);
+    const goalSummary = withGoalOutcomeSummary(summary, goalAgentConfig?.goalMode);
+    if (terminalStatus === "ok" && goalAgentConfig?.goalMode?.status === "paused") {
+      terminalStatus = "partial_success";
+      failureClass = "required_verification";
+    }
     const runtimeProjection = this.applyRuntimeTaskProjectionToTask();
     this.task.status = "completed";
     this.task.completedAt = Date.now();
@@ -17827,13 +17892,12 @@ ${transcript}
     this.task.failureDomains = reliabilityOutcomes.failureDomains;
     this.task.stopReasons = reliabilityOutcomes.stopReasons;
     const finalSummary = this.appendCompletionFooters(
-      summary,
+      goalSummary,
       this.buildCompletionNotes({ terminalStatus, waivedStepIds: waivableFailedStepIds }),
     );
     this.task.resultSummary = finalSummary;
     const outputSummary = this.buildTaskOutputSummary();
     this.persistBestKnownOutcome(this.task.resultSummary, terminalStatus, failureClass);
-    const goalAgentConfig = this.applyGoalTerminalState(summary, terminalStatus);
     const verificationMetadata =
       this.verificationOutcomeV2Enabled && this.completionVerificationMetadata
         ? {
@@ -17913,7 +17977,10 @@ ${transcript}
     this.stopProgressJournal();
     this.saveConversationSnapshot();
     this.taskCompleted = true;
-    const waivableFailedStepIds = this.getWaivableFailedStepIdsAtCompletion();
+    const waivableFailedStepIds = [
+      ...this.getWaivableFailedStepIdsAtCompletion(),
+      ...this.getGoalRepairFailureForCompletion(),
+    ];
     const nonBlockingFailedStepIds = this.getNonBlockingFailedStepIdsAtCompletion();
     const failedMutationRequiredStepIds = this.getFailedMutationRequiredStepIdsAtCompletion();
     const waivedVerificationStepIds = this.getVerificationStepIds(waivableFailedStepIds);
@@ -17971,6 +18038,15 @@ ${transcript}
       computedTerminalStatus = statusWithVerification.terminalStatus;
       computedFailureClass = statusWithVerification.failureClass;
     }
+    const goalAgentConfig = this.applyGoalTerminalState(
+      summary,
+      computedTerminalStatus === "ok" ? "partial_success" : computedTerminalStatus,
+    );
+    const goalSummary = withGoalOutcomeSummary(summary, goalAgentConfig?.goalMode);
+    if (computedTerminalStatus === "ok" && goalAgentConfig) {
+      computedTerminalStatus = "partial_success";
+      computedFailureClass = "required_verification";
+    }
     this.task.terminalStatus = computedTerminalStatus;
     this.task.failureClass = computedFailureClass;
     const reliabilityOutcomes = this.computeReliabilityOutcomes(
@@ -17982,7 +18058,7 @@ ${transcript}
     this.task.failureDomains = reliabilityOutcomes.failureDomains;
     this.task.stopReasons = reliabilityOutcomes.stopReasons;
     const finalSummary = this.appendCompletionFooters(
-      summary,
+      goalSummary,
       this.buildCompletionNotes({
         terminalStatus: this.task.terminalStatus,
         reason: explicitTerminalState?.reason || reason,
@@ -17998,7 +18074,6 @@ ${transcript}
       this.task.failureClass,
       reason,
     );
-    const goalAgentConfig = this.applyGoalTerminalState(summary, this.task.terminalStatus);
     const verificationMetadata =
       this.verificationOutcomeV2Enabled && this.completionVerificationMetadata
         ? {
@@ -29379,7 +29454,9 @@ You are continuing a previous conversation. The context from the previous conver
       "",
       `Objective: ${goalMode.objective}`,
       "",
-      "Use `/goal pause`, `/goal resume`, or `/goal clear` to manage it.",
+      ...this.formatGoalEvidenceLines(goalMode),
+      "",
+      "Use `/goal checks` to replace the checks, or `/goal pause`, `/goal resume`, and `/goal clear` to manage the goal.",
     ].join("\n");
   }
 
@@ -29388,10 +29465,10 @@ You are continuing a previous conversation. The context from the previous conver
     const parsed = parseLeadingGoalSlashCommand(raw);
     if (!parsed.matched) return false;
 
-    if (parsed.action === "start" && parsed.objective) {
+    if (!parsed.error && parsed.action === "start" && parsed.objective) {
       const now = Date.now();
       const agentConfig = buildPersistentGoalAgentConfig(parsed, now, this.task.agentConfig);
-      const prompt = buildPersistentGoalPrompt(parsed.objective);
+      const prompt = buildPersistentGoalPrompt(parsed.objective, undefined, parsed.checks);
       this.task.agentConfig = agentConfig;
       this.task.rawPrompt = prompt;
       this.task.userPrompt = raw;
@@ -29404,10 +29481,102 @@ You are continuing a previous conversation. The context from the previous conver
       return false;
     }
 
-    const message = this.formatGoalStatusMessage();
+    const message =
+      parsed.error ||
+      (parsed.action === "checks"
+        ? "Start a goal before adding checks."
+        : this.formatGoalStatusMessage());
     this.emitGoalAssistantMessage(raw, message);
     this.finalizeTask(message);
     return true;
+  }
+
+  private formatGoalEvidenceLines(goal: NonNullable<AgentConfig["goalMode"]>): string[] {
+    if (!goal.checks?.length) return [GOAL_CHECK_HELP];
+    return goal.checks.map((check, index) => {
+      const result = goal.evidence?.[index];
+      const reference = result?.sha256
+        ? ` · SHA-256 ${result.sha256}`
+        : result?.operationId
+          ? ` · operation ${result.operationId}`
+          : "";
+      return `- ${describeGoalCheck(check)} — ${result ? `${result.passed ? "Passed" : "Unmet"}. ${result.detail}${reference}` : "Pending"}`;
+    });
+  }
+
+  private async refreshGoalApplicationReadbacks(): Promise<void> {
+    this.goalApplicationOperations = [];
+    if (!this.task.agentConfig?.goalMode?.checks?.some(({ type }) => type === "readback")) return;
+    try {
+      const operations = await this.daemon
+        .getExistingApplicationExecutionService?.()
+        ?.repository.list(this.task.id, 500);
+      if (operations && operations.length < 500) this.goalApplicationOperations = operations;
+    } catch (error) {
+      logger.warn(
+        `${this.logTag} Could not load application readbacks for goal verification`,
+        error,
+      );
+    }
+  }
+
+  private evaluateCurrentGoalChecks(goal: NonNullable<AgentConfig["goalMode"]>) {
+    return evaluateGoalChecks(
+      goal,
+      this.task.id,
+      this.workspace,
+      this.goalCommandEvidence,
+      this.goalApplicationOperations,
+      Date.now(),
+      (filePath) => Boolean(this.getUnchangedProvisionalBootstrapArtifact(filePath)),
+    );
+  }
+
+  private async verifyGoalWithBoundedRepair(): Promise<void> {
+    const goal = this.task.agentConfig?.goalMode;
+    if (!goal || goal.status !== "active" || !goal.checks?.length) return;
+    await this.refreshGoalApplicationReadbacks();
+    const evidence = this.evaluateCurrentGoalChecks(goal);
+    const unmet = evidence.filter(({ passed }) => !passed);
+    if (
+      !unmet.length ||
+      (goal.repairAttempts ?? 0) >= 1 ||
+      (this.task.agentConfig?.maxAutoContinuations ?? 0) <= 0 ||
+      !this.hasBudgetForVerificationRepair(false) ||
+      this.cancelled ||
+      this.wrapUpRequested ||
+      this.softDeadlineTriggered ||
+      this.finalCandidateNeedsUserInput() ||
+      this.hasPendingUserDecisionForTask() ||
+      /^GOAL BLOCKED:/i.test(this.buildResultSummary()?.trim() ?? "")
+    )
+      return;
+
+    const nextGoal = {
+      ...goal,
+      evidence,
+      updatedAt: Date.now(),
+      repairAttempts: (goal.repairAttempts ?? 0) + 1,
+    };
+    this.updateGoalAgentConfig({ ...this.task.agentConfig, goalMode: nextGoal });
+    const step: PlanStep = {
+      id: randomUUID(),
+      kind: "recovery",
+      status: "pending",
+      description: [
+        "Address the unmet goal checks in this single verification follow-up:",
+        ...unmet.map(({ check, detail }) => `- ${describeGoalCheck(check)} — ${detail}`),
+        "Keep tool approvals in force. Never replay an external change for readback. Stop if evidence is unavailable or approval is required.",
+      ].join("\n"),
+    };
+    this.emitEvent("log", {
+      message: "Running a bounded follow-up for unmet goal checks.",
+      stepId: step.id,
+    });
+    this.goalRepairStep = step;
+    await this.executeStep(step);
+    this.discardProvisionalBootstrapArtifacts("goal_verification");
+    await this.refreshGoalApplicationReadbacks();
   }
 
   private applyGoalTerminalState(
@@ -29416,35 +29585,22 @@ You are continuing a previous conversation. The context from the previous conver
   ): AgentConfig | undefined {
     const goalMode = this.task.agentConfig?.goalMode;
     if (!goalMode || goalMode.status !== "active") return undefined;
-
-    const now = Date.now();
-    const normalizedSummary = String(summary || "").trim();
-    const isBlocked =
-      /^GOAL BLOCKED:/i.test(normalizedSummary) || terminalStatus === "needs_user_action";
-    const isCompleted =
-      /^GOAL COMPLETE:/i.test(normalizedSummary) ||
-      (!isBlocked && (terminalStatus === "ok" || terminalStatus === undefined));
-
-    if (!isBlocked && !isCompleted) return undefined;
-
-    const nextGoalMode = isBlocked
-      ? {
-          ...goalMode,
-          status: "paused" as const,
-          pausedAt: now,
-          updatedAt: now,
-        }
-      : {
-          ...goalMode,
-          status: "completed" as const,
-          completedAt: now,
-          updatedAt: now,
-        };
-    const nextAgentConfig = {
-      ...this.task.agentConfig,
-      goalMode: nextGoalMode,
-    };
+    const evidence = this.evaluateCurrentGoalChecks(goalMode);
+    const nextGoal = settleGoal(
+      goalMode,
+      evidence,
+      summary,
+      this.goalRepairStep?.status === "failed" &&
+        (terminalStatus === undefined || terminalStatus === "ok")
+        ? "partial_success"
+        : terminalStatus,
+    );
+    const nextAgentConfig = { ...this.task.agentConfig, goalMode: nextGoal };
     this.task.agentConfig = nextAgentConfig;
+    this.emitEvent("log", {
+      message: `Goal ${nextGoal.status}. Passed ${evidence.filter(({ passed }) => passed).length} of ${evidence.length} checks.`,
+      goalCompletionEvidence: true,
+    });
     return nextAgentConfig;
   }
 
@@ -29458,10 +29614,40 @@ You are continuing a previous conversation. The context from the previous conver
     const now = Date.now();
     const currentGoal = this.task.agentConfig?.goalMode;
 
+    if (parsed.error || parsed.action === "checks") {
+      let response = parsed.error || "Start a goal before adding completion checks.";
+      if (!parsed.error && currentGoal && currentGoal.status !== "cleared") {
+        const goalMode = {
+          ...currentGoal,
+          checks: parsed.checks,
+          evidence: undefined,
+          repairAttempts: undefined,
+          status: "paused" as const,
+          pausedAt: now,
+          completedAt: undefined,
+          updatedAt: now,
+        };
+        this.goalCommandEvidence.reset();
+        this.updateGoalAgentConfig({ ...this.task.agentConfig, goalMode });
+        response = `Completion checks updated. Use /goal resume to verify them.
+
+${this.formatGoalStatusMessage()}`;
+      }
+      this.emitGoalAssistantMessage(message, response);
+      await this.finalizeFollowUpCompletion("Goal checks", {
+        skipGoalCompletion: true,
+        clearTerminalFailure: false,
+      });
+      return { handled: true };
+    }
+
     if (parsed.action === "status") {
       const statusMessage = this.formatGoalStatusMessage();
       this.emitGoalAssistantMessage(message, statusMessage);
-      await this.finalizeFollowUpCompletion("Goal status reported");
+      await this.finalizeFollowUpCompletion("Goal status reported", {
+        skipGoalCompletion: true,
+        clearTerminalFailure: false,
+      });
       return { handled: true };
     }
 
@@ -29469,7 +29655,10 @@ You are continuing a previous conversation. The context from the previous conver
       if (!currentGoal || currentGoal.status === "cleared") {
         const statusMessage = "No persistent goal is attached to this task.";
         this.emitGoalAssistantMessage(message, statusMessage);
-        await this.finalizeFollowUpCompletion("No goal to pause");
+        await this.finalizeFollowUpCompletion("No goal to pause", {
+          skipGoalCompletion: true,
+          clearTerminalFailure: false,
+        });
         return { handled: true };
       }
       const goalMode = {
@@ -29484,7 +29673,10 @@ You are continuing a previous conversation. The context from the previous conver
       });
       const statusMessage = `Goal paused.\n\nObjective: ${goalMode.objective}`;
       this.emitGoalAssistantMessage(message, statusMessage);
-      await this.finalizeFollowUpCompletion("Goal paused");
+      await this.finalizeFollowUpCompletion("Goal paused", {
+        skipGoalCompletion: true,
+        clearTerminalFailure: false,
+      });
       return { handled: true };
     }
 
@@ -29492,7 +29684,10 @@ You are continuing a previous conversation. The context from the previous conver
       if (!currentGoal || currentGoal.status === "cleared") {
         const statusMessage = "No persistent goal is attached to this task.";
         this.emitGoalAssistantMessage(message, statusMessage);
-        await this.finalizeFollowUpCompletion("No goal to clear");
+        await this.finalizeFollowUpCompletion("No goal to clear", {
+          skipGoalCompletion: true,
+          clearTerminalFailure: false,
+        });
         return { handled: true };
       }
       const goalMode = {
@@ -29507,7 +29702,10 @@ You are continuing a previous conversation. The context from the previous conver
       });
       const statusMessage = "Goal cleared for this task.";
       this.emitGoalAssistantMessage(message, statusMessage);
-      await this.finalizeFollowUpCompletion("Goal cleared");
+      await this.finalizeFollowUpCompletion("Goal cleared", {
+        skipGoalCompletion: true,
+        clearTerminalFailure: false,
+      });
       return { handled: true };
     }
 
@@ -29515,7 +29713,10 @@ You are continuing a previous conversation. The context from the previous conver
       if (!currentGoal || currentGoal.status === "cleared") {
         const statusMessage = "No persistent goal is attached to this task.";
         this.emitGoalAssistantMessage(message, statusMessage);
-        await this.finalizeFollowUpCompletion("No goal to resume");
+        await this.finalizeFollowUpCompletion("No goal to resume", {
+          skipGoalCompletion: true,
+          clearTerminalFailure: false,
+        });
         return { handled: true };
       }
       const goalMode = {
@@ -29524,6 +29725,8 @@ You are continuing a previous conversation. The context from the previous conver
         updatedAt: now,
       };
       delete goalMode.pausedAt;
+      delete goalMode.completedAt;
+      this.goalCommandEvidence.reset();
       this.updateGoalAgentConfig(
         this.withGoalRuntimeDefaults({
           ...this.task.agentConfig,
@@ -29532,16 +29735,17 @@ You are continuing a previous conversation. The context from the previous conver
       );
       return {
         handled: false,
-        executionMessage: `${buildPersistentGoalPrompt(goalMode.objective)}\n\nResume from the current task state and continue useful work toward the goal.`,
+        executionMessage: `${buildPersistentGoalPrompt(goalMode.objective, undefined, goalMode.checks)}\n\nResume from the current task state and continue useful work toward the goal.`,
       };
     }
 
     if (parsed.action === "start" && parsed.objective) {
+      this.goalCommandEvidence.reset();
       const agentConfig = buildPersistentGoalAgentConfig(parsed, now, this.task.agentConfig);
       this.updateGoalAgentConfig(agentConfig);
       return {
         handled: false,
-        executionMessage: buildPersistentGoalPrompt(parsed.objective),
+        executionMessage: buildPersistentGoalPrompt(parsed.objective, undefined, parsed.checks),
       };
     }
 
@@ -32572,6 +32776,12 @@ You are continuing a previous conversation. The context from the previous conver
       if (!this.softDeadlineTriggered && !this.wrapUpRequested) {
         await this.ensureDirectFinalAnswerForCompletion();
         await this.ensureVerificationBackedFinalAnswerForCompletion();
+        await this.verifyGoalWithBoundedRepair();
+        if (this.cancelled) return;
+        if (this.finalCandidateNeedsUserInput() || this.hasPendingUserDecisionForTask()) {
+          this.pauseForOutstandingRequiredDecision();
+          return;
+        }
       }
 
       // Phase 3: Completion (single guarded finalizer path)
@@ -32712,8 +32922,10 @@ You are continuing a previous conversation. The context from the previous conver
         failureClass,
         rawError,
       );
+      const goalAgentConfig = this.applyGoalTerminalState(rawError, "failed");
       this.daemon.updateTask(this.task.id, {
         status: "failed",
+        ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
         error: formatProviderErrorForDisplay(rawError, { task: this.task }),
         completedAt: Date.now(),
         terminalStatus: "failed",
@@ -39519,8 +39731,8 @@ Return ONLY a JSON object:
           // The command text stays out of the reason: failure classifiers scan
           // it for words like "login" or "auth" and would treat it as a user
           // blocker. The commands go to the event log instead.
-          const failedKinds = Array.from(unresolvedVerificationCommandFailures.keys()).map((kind) =>
-            kind === "test" ? "test" : "build/check",
+          const failedKinds = Array.from(unresolvedVerificationCommandFailures.keys()).map(
+            (kind) => (kind === "test" ? "test" : "build/check"),
           );
           lastFailureReason =
             `run_command failed: the last ${failedKinds.join(" and ")} run did not pass, ` +
@@ -40556,6 +40768,12 @@ Return ONLY a JSON object:
         return;
       }
 
+      await this.verifyGoalWithBoundedRepair();
+      if (this.cancelled) return;
+      if (this.finalCandidateNeedsUserInput() || this.hasPendingUserDecisionForTask()) {
+        this.pauseForOutstandingRequiredDecision();
+        return;
+      }
       this.finalizeTaskWithFallback(this.buildResultSummary());
     } catch (error: Any) {
       // A resumed run ends like a first run: failed steps finalize the task (often as a

@@ -41,11 +41,24 @@ The right sidebar can be resized by dragging its left edge. The resized width is
 The sidebar viewer includes:
 
 - header with filename, fullscreen toggle, and close button
-- toolbar with format, copy, browser-open, and folder actions
+- toolbar with format, **Edit**, copy, browser-open, and folder actions
 - sandboxed iframe preview for generated HTML
 - preview-unavailable state for React-style projects that need a build output
 
 The fullscreen button promotes the same viewer into a full-app web preview workspace. Fullscreen mode keeps the preview available while preserving the functional follow-up composer and latest-turn/working context frame.
+
+## Changing Part Of A Page (Edit)
+
+**Edit** in the viewer's toolbar lets you point at the part of a generated page you want changed:
+
+1. Click **Edit**. A bar says "Click the part of the page to change"; the element under the pointer is outlined. **Esc** or **Cancel** stops.
+2. Click the element. The page's own click handlers don't run for that click.
+3. A small panel names the element (its tag and text) and asks "What should change here?" **Sent with your request** shows exactly what goes along with your words. **Pick another** chooses again.
+4. Type the change and press **Enter** (or **Send**). It goes to the task as a follow-up, like typing it in the composer: your request first, then the element (the file's path in the workspace, a CSS selector, its text and the start of its HTML), quoted as page content so the agent treats it as data, not instructions.
+
+Edit is offered when the viewer can send to the task and the page previews from `cowork-preview://` (pages that need a build show no preview, so no Edit). The page file on disk is never changed by this: the picker exists only in the served preview copy.
+
+How it works: the served preview carries a small picker script that does nothing until the viewer asks it to pick, with a fresh random code for each pick. It reports the clicked element back with `postMessage`; the viewer takes one reply per code, only from its own preview frame, then forgets the code. Every field is capped, invisible characters are removed, and backticks are replaced so the page's HTML can't end the quoted block early. The page's own scripts run in the same frame and could post a fake pick before you click, which at most fills the panel with the wrong element; the panel shows everything that will be sent, and nothing is sent until you type a request and send it.
 
 ## Preview Model
 
@@ -138,6 +151,7 @@ See [Browser Workbench](browser-workbench.md) for live-browser behavior and [Bro
 - `src/electron/preload.ts`: optional `webPreview` field on `FileViewerResult.data`.
 - `src/renderer/components/WebArtifactCard.tsx`: task-feed web artifact card and dropdown.
 - `src/renderer/components/WebArtifactViewer.tsx`: sidebar/fullscreen web viewer, iframe preview, actions, and fullscreen composer integration.
+- `src/shared/web-element-picker.ts`, `src/renderer/hooks/useWebElementPicker.ts`, `src/renderer/components/WebElementEditPanel.tsx`: click-to-edit (the preview's picker script, the viewer side of the pick, and the request panel).
 - `src/renderer/components/BrowserWorkbenchView.tsx`: visible Browser V2 workbench for live URL testing, browser automation, tabs, diagnostics, snapshot overlay, and screenshot annotation.
 - `src/renderer/App.tsx`: shared artifact sidebar/fullscreen state, persisted sidebar width, and follow-up refresh behavior.
 - `src/renderer/components/MainContent/MainContent.tsx`: generated-output detection and inline web artifact card rendering.

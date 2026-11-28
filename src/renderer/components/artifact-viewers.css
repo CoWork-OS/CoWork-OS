@@ -1670,3 +1670,159 @@
     width: calc(100% - 32px);
   }
 }
+
+/* Click-to-edit in the web page viewer: pick an element, describe the change. */
+.web-artifact-viewer-content {
+  position: relative;
+}
+
+.web-artifact-viewer-tool-btn.is-active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.web-element-pick-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg-primary));
+  color: var(--color-text-primary);
+  font-size: 12.5px;
+}
+
+.web-element-pick-hint button {
+  padding: 2px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Floats at the top so it never sits under the full-screen composer. */
+.web-element-edit-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100% - 24px));
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-primary);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 22%);
+  color: var(--color-text-primary);
+  font-size: 13px;
+}
+
+.web-element-edit-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.web-element-edit-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--color-bg-secondary);
+  font-size: 11.5px;
+}
+
+.web-element-edit-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.web-element-edit-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.web-element-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-input, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+.web-element-edit-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.web-element-edit-error {
+  color: var(--color-error, #ff453a);
+  font-size: 12px;
+}
+
+.web-element-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.web-element-edit-cancel,
+.web-element-edit-send {
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.web-element-edit-send {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.web-element-edit-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.web-element-edit-context summary {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.web-element-edit-context pre {
+  max-height: 140px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--color-bg-secondary);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

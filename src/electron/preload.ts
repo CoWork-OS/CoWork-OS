@@ -2,6 +2,10 @@ import type {
   ApproveCompletedTaskSkill,
   CompletedTaskSkillDraft,
 } from "../shared/completed-task-skill";
+import type {
+  CreateMissionBoardWorkflow,
+  MissionBoardWorkflowDetails,
+} from "../shared/mission-board-workflow";
 import type { ComputerViewState } from "../shared/computer-view";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
@@ -4777,6 +4781,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.CORE_LEARNINGS_LIST, request) as Promise<CoreLearningsEntry[]>,
 
   // Task Board APIs
+  createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, input),
+  getMissionBoardWorkflow: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, taskId),
+  cancelMissionBoardWorkflow: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, taskId),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -8711,6 +8721,9 @@ export interface ElectronAPI {
   setTaskEstimate: (taskId: string, estimatedMinutes: number | null) => Promise<Any>;
   addTaskLabel: (taskId: string, labelId: string) => Promise<Any>;
   removeTaskLabel: (taskId: string, labelId: string) => Promise<Any>;
+  createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) => Promise<Task>;
+  getMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
+  cancelMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;

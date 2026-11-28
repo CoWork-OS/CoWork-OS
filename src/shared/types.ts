@@ -1,4 +1,5 @@
 import type { CompletedTaskSkillHistory } from "./completed-task-skill";
+import type { MissionBoardWorkflowConfig } from "./mission-board-workflow";
 import type {
   ExecutionEnvironmentSelection,
   ExecutionEnvironmentBinding,
@@ -951,7 +952,7 @@ export interface OrchestrationGraphRun {
   id: string;
   rootTaskId: string;
   workspaceId: string;
-  kind: "delegation" | "team" | "acp";
+  kind: "delegation" | "team" | "acp" | "mission_board";
   status: OrchestrationGraphRunStatus;
   maxParallel: number;
   metadata?: Record<string, unknown>;
@@ -2691,6 +2692,9 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /** Internal control-plane record. The graph is the sole executor for these board cards. */
+  missionBoardWorkflow?: MissionBoardWorkflowConfig;
+  missionBoardStage?: "work" | "review";
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -8515,6 +8519,9 @@ export const IPC_CHANNELS = {
   KIT_SUBMIT_MESSAGE_FEEDBACK: "kit:submitMessageFeedback",
 
   // Task Board (Kanban)
+  MISSION_BOARD_CREATE_WORKFLOW: "missionBoard:createWorkflow",
+  MISSION_BOARD_GET_WORKFLOW: "missionBoard:getWorkflow",
+  MISSION_BOARD_CANCEL_WORKFLOW: "missionBoard:cancelWorkflow",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",

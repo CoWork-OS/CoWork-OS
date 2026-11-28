@@ -9463,6 +9463,7 @@ export function App() {
                     }
                     agentsLabel={sidebarDestinationContext.isCalm ? "Team" : undefined}
                     onOpenAttention={handleAttentionClick}
+                    onOpenTask={(id) => void openTaskById(id)}
                     initialCompanyId={missionControlInitialCompanyId}
                     initialIssueId={missionControlInitialIssueId}
                   />

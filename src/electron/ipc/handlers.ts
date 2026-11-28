@@ -1243,6 +1243,9 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIGS.frequent);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_SEND_MESSAGE, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
@@ -10988,9 +10991,62 @@ export async function setupIpcHandlers(
   );
 
   // Task Board handlers
+  const missionBoardWorkflowSchema = z
+    .object({
+      requestId: z.string().uuid(),
+      workspaceId: z.string().uuid(),
+      title: z.string().trim().min(1).max(120),
+      brief: z.string().trim().min(1).max(12_000),
+      assigneeRoleId: z.string().uuid(),
+      reviewerRoleId: z.string().uuid(),
+      dependencyTaskId: z.string().uuid().optional(),
+    })
+    .strict();
+  const requireLocalMissionBoard = (event: IpcMainInvokeEvent) => {
+    const mainWindow = getMainWindow();
+    if (
+      !mainWindow ||
+      BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+      event.senderFrame !== event.sender.mainFrame ||
+      principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+    ) {
+      throw new Error("Mission Board workflows require the main desktop window.");
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const request = validateInput(missionBoardWorkflowSchema, input, "Mission Board workflow");
+    if (request.dependencyTaskId)
+      await authorizeTaskForEvent(event, request.dependencyTaskId, "view");
+    return agentDaemon.createMissionBoardWorkflow(request);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "view");
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "manage");
+    const workflow = await agentDaemon.getMissionBoardWorkflow(taskId);
+    if (["completed", "cancelled", "needs_review"].includes(workflow.phase)) {
+      throw new Error("This workflow has already stopped.");
+    }
+    await agentDaemon.cancelTask(taskId);
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+
   ipcMain.handle(IPC_CHANNELS.TASK_MOVE_COLUMN, async (_, taskId: string, column: string) => {
     checkRateLimit(IPC_CHANNELS.TASK_MOVE_COLUMN);
     const validatedId = validateInput(UUIDSchema, taskId, "task ID");
+    if ((await taskRepo.findById(validatedId))?.agentConfig?.missionBoardWorkflow) {
+      throw new Error("The workflow sets the stage of this Mission Board card.");
+    }
     const task = await taskRepo.moveToColumn(validatedId, column);
     if (task) {
       getMainWindow()?.webContents.send(IPC_CHANNELS.TASK_BOARD_EVENT, {

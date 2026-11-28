@@ -12,6 +12,7 @@ import { MCDetailPanel } from "./MCDetailPanel";
 import { AgentTeamsPanel } from "../AgentTeamsPanel";
 
 interface MissionControlPanelProps {
+  onOpenTask?: (id: string) => void;
   onClose?: () => void;
   onOpenAgents?: () => void;
   initialCompanyId?: string | null;
@@ -29,6 +30,7 @@ export function MissionControlPanel({
   initialCompanyId = null,
   initialIssueId = null,
   onOpenAttention,
+  onOpenTask,
   agentsLabel,
 }: MissionControlPanelProps) {
   const data = useMissionControlData(initialCompanyId, initialIssueId);
@@ -73,7 +75,7 @@ export function MissionControlPanel({
           {activeTab === "feed" && <MCFeedTab data={data} />}
           {activeTab === "ops" && <MCOpsTab data={data} />}
         </div>
-        {detailPanel && <MCDetailPanel data={data} />}
+        {detailPanel && <MCDetailPanel data={data} onOpenTask={onOpenTask} />}
       </div>
 
       {/* Modals */}

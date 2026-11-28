@@ -1,4 +1,16 @@
 import { requireSuccessfulGoalTaskOutcome, withGoalOutcomeSummary } from "./goal-evidence";
+import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifactEvidenceInspector";
+import {
+  isMissionBoardRoleEligible,
+  MISSION_BOARD_REVIEW_KEY,
+  MISSION_BOARD_WORKER_KEY,
+  type CreateMissionBoardWorkflow,
+} from "../../shared/mission-board-workflow";
+import {
+  createMissionBoardGraph,
+  describeMissionBoardWorkflow,
+} from "../mission-control/mission-board-workflow";
+import type { OrchestrationGraphSnapshot } from "./orchestration/OrchestrationGraphRepository";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { buildApprovalReplyMessage } from "../../shared/approval-reply-message";
 import { describeToolApprovalRequest } from "./tool-approval-description";
@@ -1182,6 +1194,8 @@ export class AgentDaemon extends EventEmitter {
       getTaskById: (taskId) => this.getTaskById(taskId),
       cancelTask: (taskId) => this.cancelTask(taskId),
       getActiveAgentRoles: () => this.getActiveAgentRoles(),
+      onMissionBoardProgress: (snapshot) => this.projectMissionBoardWorkflow(snapshot),
+      getMissionBoardArtifacts: (task) => this.collectMissionBoardArtifacts(task),
       remoteAcpAdmission: {
         evaluate: (request) => this.evaluateRemoteAcpAdmission(request),
         requestApproval: (request, reason) => this.requestRemoteAcpApproval(request, reason),
@@ -3142,6 +3156,12 @@ export class AgentDaemon extends EventEmitter {
     }, 2000);
 
     await this.orchestrationGraphEngine.resumeRunningRuns();
+    // A crash between the graph commit and the card projection leaves the root pending.
+    for (const task of this.taskRepo.findByStatus("pending")) {
+      if (!task.agentConfig?.missionBoardWorkflow) continue;
+      const snapshot = this.orchestrationGraphStore.findSnapshotByRunId(task.id);
+      if (snapshot) this.projectMissionBoardWorkflow(snapshot);
+    }
   }
 
   private async reconcileDurableWaitsOnStartup(): Promise<void> {
@@ -3417,6 +3437,8 @@ export class AgentDaemon extends EventEmitter {
    * The task will either start immediately or be queued based on concurrency limits
    */
   async startTask(task: Task, images?: ImageAttachment[]): Promise<void> {
+    if (task.agentConfig?.missionBoardWorkflow)
+      throw new Error("Start this work from Mission Board.");
     await enforceResponsibilityTaskStart(this.getDatabase(), task.id, task.workspaceId);
     this.pendingTaskImages ??= new Map();
     if (this.shutdownRequested) {
@@ -3556,6 +3578,41 @@ export class AgentDaemon extends EventEmitter {
       if (this.shutdownRequested) {
         this.finishQueueSlot(task.id);
         return;
+      }
+      if (task.agentConfig?.missionBoardWorkflow) {
+        this.finishQueueSlot(task.id);
+        return;
+      }
+      if (task.agentConfig?.missionBoardStage) {
+        const current = this.taskRepo.findById(task.id);
+        const role = current?.assignedAgentRoleId
+          ? this.getAgentRoleById(current.assignedAgentRoleId)
+          : undefined;
+        const graph = current?.parentTaskId
+          ? this.orchestrationGraphStore.findSnapshotByRunId(current.parentTaskId)
+          : undefined;
+        const nodeKey =
+          task.agentConfig.missionBoardStage === "work"
+            ? MISSION_BOARD_WORKER_KEY
+            : MISSION_BOARD_REVIEW_KEY;
+        const node = graph?.nodes.find(({ key }) => key === nodeKey);
+        if (
+          !current ||
+          graph?.run.status !== "running" ||
+          node?.taskId !== current.id ||
+          node.status !== "running" ||
+          !role ||
+          !isMissionBoardRoleEligible(role) ||
+          role.id !== node.assignedAgentRoleId
+        ) {
+          this.failTask(
+            task.id,
+            "This Mission Board dispatch is closed or the assigned agent is unavailable.",
+          );
+          this.finishQueueSlotIfTracked(task.id);
+          return;
+        }
+        task = current;
       }
       console.log(`[AgentDaemon] Starting task ${task.id}: ${task.title}`);
 
@@ -6040,6 +6097,210 @@ export class AgentDaemon extends EventEmitter {
     return { ok: true, task: created, role };
   }
 
+  async createMissionBoardWorkflow(input: CreateMissionBoardWorkflow): Promise<Task> {
+    if (this.shutdownRequested) throw new Error("Agent daemon is shutting down.");
+    const admission = this.getDatabase()
+      .transaction(() => {
+        const existing = this.taskRepo.findById(input.requestId);
+        if (existing) {
+          const graph = this.orchestrationGraphStore.findSnapshotByRunId(existing.id);
+          const worker = graph?.nodes.find((node) => node.key === MISSION_BOARD_WORKER_KEY);
+          const reviewer = graph?.nodes.find((node) => node.key === MISSION_BOARD_REVIEW_KEY);
+          if (
+            graph?.run.kind !== "mission_board" ||
+            graph.run.workspaceId !== input.workspaceId ||
+            worker?.title !== input.title ||
+            worker.prompt !== input.brief ||
+            worker.assignedAgentRoleId !== input.assigneeRoleId ||
+            reviewer?.assignedAgentRoleId !== input.reviewerRoleId ||
+            graph.run.metadata?.dependencyTaskId !== input.dependencyTaskId
+          ) {
+            throw new Error("This request was already used for different work.");
+          }
+          return { task: existing, created: false };
+        }
+        const workspace = this.workspaceRepo.findById(input.workspaceId);
+        if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
+          throw new Error("Choose a saved local workspace.");
+        }
+        if (input.assigneeRoleId === input.reviewerRoleId) {
+          throw new Error("Choose a different agent to review the work.");
+        }
+        for (const id of [input.assigneeRoleId, input.reviewerRoleId]) {
+          const role = this.getAgentRoleById(id);
+          if (!role || !isMissionBoardRoleEligible(role)) {
+            throw new Error("Choose active agents that work in the local workspace.");
+          }
+        }
+        if (input.dependencyTaskId) {
+          const dependency = this.taskRepo.findById(input.dependencyTaskId);
+          if (
+            !dependency ||
+            dependency.workspaceId !== workspace.id ||
+            dependency.parentTaskId ||
+            dependency.agentConfig?.botConversation
+          ) {
+            throw new Error("Choose a prerequisite task in the same workspace.");
+          }
+        }
+        const task = this.taskRepo.create({
+          id: input.requestId,
+          title: input.title,
+          prompt: input.brief,
+          workspaceId: input.workspaceId,
+          sessionId: input.requestId,
+          status: "pending",
+          boardColumn: "todo",
+          assignedAgentRoleId: input.assigneeRoleId,
+          // The person typed this brief and selected its workspace in the desktop.
+          ...USER_TYPED_TASK_PROMPT,
+          agentConfig: applyDefaultAccessProfile(
+            {
+              missionBoardWorkflow: {
+                reviewerRoleId: input.reviewerRoleId,
+                ...(input.dependencyTaskId ? { dependencyTaskId: input.dependencyTaskId } : {}),
+              },
+            },
+            PermissionSettingsManager.loadSettings(),
+          ),
+        });
+        this.orchestrationGraphStore.createRun(createMissionBoardGraph(input));
+        return { task, created: true };
+      })
+      .immediate();
+
+    if (admission.created) {
+      this.ensureTaskSessionProjections(admission.task);
+      this.logEvent(admission.task.id, "task_created", {
+        task: admission.task,
+        message: "Created a Mission Board workflow.",
+      });
+    }
+    // Both records are durable. The graph's ordinary reconciliation loop recovers dispatch.
+    void this.orchestrationGraphEngine
+      .tickRun(admission.task.id)
+      .catch((error) => log.warn("Mission Board workflow dispatch will be reconciled", error));
+    return admission.task;
+  }
+
+  private async collectMissionBoardArtifacts(task: Task) {
+    const workspace = this.getEffectiveWorkspaceForTask(task.id);
+    if (!workspace) return [];
+    const [registered, events] = await Promise.all([
+      this.artifactRepo.findByTaskIdPage(task.id, 12, 0),
+      this.eventRepo.findByTaskIdAndTypes(
+        task.id,
+        ["task_completed", "file_created", "file_modified"],
+        40,
+      ),
+    ]);
+    const candidates: unknown[] = registered.map(({ path: filePath }) => filePath);
+    for (const event of events) {
+      const output = event.payload?.outputSummary as TaskOutputSummary | undefined;
+      if (Array.isArray(output?.created)) candidates.push(...output.created);
+      if (Array.isArray(output?.modifiedFallback)) candidates.push(...output.modifiedFallback);
+      if (typeof event.payload?.path === "string") candidates.push(event.payload.path);
+    }
+    const relativePaths = new Set<string>();
+    for (const candidate of candidates) {
+      if (typeof candidate !== "string" || !candidate.trim()) continue;
+      const relative = path.relative(workspace.path, path.resolve(workspace.path, candidate));
+      if (
+        relative &&
+        relative !== ".." &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative)
+      ) {
+        relativePaths.add(relative);
+      }
+    }
+    const inspector = new WorkspaceArtifactEvidenceInspector();
+    return [...relativePaths]
+      .reverse()
+      .slice(0, 12)
+      .flatMap((filePath) => {
+        const evidence = inspector.inspect(workspace, filePath);
+        return evidence.status === "present"
+          ? [{ path: filePath.split(path.sep).join("/"), sha256: evidence.sha256 }]
+          : [];
+      });
+  }
+
+  async getMissionBoardWorkflow(taskId: string) {
+    const task = this.taskRepo.findById(taskId);
+    const workflow = task?.agentConfig?.missionBoardWorkflow;
+    if (!task || !workflow) throw new Error("Mission Board workflow was not found.");
+    const snapshot = await this.getOrchestrationGraphSnapshot(taskId);
+    if (
+      !snapshot ||
+      snapshot.run.kind !== "mission_board" ||
+      snapshot.run.workspaceId !== task.workspaceId
+    ) {
+      throw new Error("The workflow graph is unavailable.");
+    }
+    const dependency = workflow.dependencyTaskId
+      ? this.taskRepo.findById(workflow.dependencyTaskId)
+      : undefined;
+    return describeMissionBoardWorkflow(
+      snapshot,
+      workflow.dependencyTaskId,
+      dependency?.workspaceId === task.workspaceId ? dependency : undefined,
+    );
+  }
+
+  private projectMissionBoardWorkflow(snapshot: OrchestrationGraphSnapshot): void {
+    const task = this.taskRepo.findById(snapshot.run.rootTaskId);
+    const workflow = task?.agentConfig?.missionBoardWorkflow;
+    if (
+      !task ||
+      !workflow ||
+      task.workspaceId !== snapshot.run.workspaceId ||
+      task.status === "cancelled"
+    )
+      return;
+    const dependency = workflow.dependencyTaskId
+      ? this.taskRepo.findById(workflow.dependencyTaskId)
+      : undefined;
+    const view = describeMissionBoardWorkflow(snapshot, workflow.dependencyTaskId, dependency);
+    const status: Task["status"] =
+      view.phase === "completed"
+        ? "completed"
+        : view.phase === "cancelled"
+          ? "cancelled"
+          : view.phase === "needs_review"
+            ? "paused"
+            : "pending";
+    const boardColumn: BoardColumn =
+      status === "completed" || status === "cancelled"
+        ? "done"
+        : view.phase === "needs_review" || view.phase === "reviewing"
+          ? "review"
+          : view.phase === "working"
+            ? "in_progress"
+            : "todo";
+    if (task.status === status && task.boardColumn === boardColumn) return;
+    const completed = status === "completed";
+    const result = view.review?.report || view.worker?.summary;
+    this.taskRepo.update(task.id, {
+      status,
+      boardColumn,
+      error: view.reason ?? null,
+      ...(completed
+        ? { terminalStatus: "ok", completedAt: snapshot.run.completedAt ?? Date.now() }
+        : {}),
+      ...(result ? { resultSummary: result } : {}),
+    });
+    this.logEvent(task.id, "task_status", {
+      status,
+      boardColumn,
+      missionBoardChanged: true,
+      phase: view.phase,
+      message:
+        view.reason ||
+        (completed ? "Mission Board review passed." : "Mission Board workflow updated."),
+    });
+  }
+
   async createOrchestrationGraphRun(params: {
     rootTaskId: string;
     workspaceId: string;
@@ -6532,13 +6793,17 @@ export class AgentDaemon extends EventEmitter {
       mergedAgentConfig = { ...mergedAgentConfig, teamWorkItemLane: true, allowUserInput: true };
     }
 
+    // Link the board child and its queued state in the same write. Startup
+    // can recover it if the process stops before startTask gets to the queue.
+    const boardStage = Boolean(params.graphAdmission && mergedAgentConfig?.missionBoardStage);
     const task = this.taskRepo.create(
       {
         title: params.title,
         prompt: params.prompt,
         rawPrompt: params.prompt,
         userPrompt: params.userPrompt,
-        status: "pending",
+        status: boardStage ? "queued" : "pending",
+        ...(boardStage ? { assignedAgentRoleId: params.assignedAgentRoleId } : {}),
         workspaceId: params.workspaceId,
         parentTaskId: params.parentTaskId,
         agentType: params.agentType,
@@ -7695,6 +7960,7 @@ export class AgentDaemon extends EventEmitter {
    */
   async resumeTask(taskId: string): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
+    if (this.taskRepo.findById(taskId)?.agentConfig?.missionBoardWorkflow) return false;
     const cached = this.activeTasks.get(taskId);
     if (cached) {
       const currentTask = this.taskRepo.findById(taskId);
@@ -15100,6 +15366,9 @@ export class AgentDaemon extends EventEmitter {
    */
   updateTaskWorkspace(taskId: string, workspaceId: string): Task {
     const task = this.taskRepo.findById(taskId);
+    if (task?.agentConfig?.missionBoardWorkflow || task?.agentConfig?.missionBoardStage) {
+      throw new Error("Mission Board workflows stay in the workspace selected at creation.");
+    }
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
@@ -18191,6 +18460,9 @@ export class AgentDaemon extends EventEmitter {
     const storedTask = this.taskRepo.findById(taskId);
     if (!storedTask) {
       throw new Error(`Task ${taskId} not found`);
+    }
+    if (storedTask.agentConfig?.missionBoardWorkflow) {
+      throw new Error("Open the worker or reviewer session from Mission Board to send a message.");
     }
     const task = this.withLegacyTeamWorkItemLane(storedTask);
     if (

@@ -2537,3 +2537,90 @@ html.visual-calm .mc-v2-clock {
 html.visual-calm .mc-v2-tab.active::after {
   background: var(--calm-ink);
 }
+
+.mc-v2-workflow-dialog {
+  box-sizing: border-box;
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  box-shadow: 0 16px 64px #0005;
+  overflow: auto;
+}
+
+.mc-v2-workflow-dialog::backdrop {
+  background: #0007;
+}
+.mc-v2-workflow-dialog h2 {
+  margin-bottom: 1rem;
+  font-size: 1.2rem;
+}
+.mc-v2-workflow-dialog form,
+.mc-v2-workflow-dialog label {
+  display: grid;
+  gap: 0.4rem;
+}
+.mc-v2-workflow-dialog form {
+  gap: 0.8rem;
+}
+.mc-v2-workflow-dialog label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.mc-v2-workflow-dialog label span {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+.mc-v2-workflow-dialog :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--color-bg-secondary);
+  font: inherit;
+  font-weight: 400;
+}
+.mc-v2-workflow-dialog textarea {
+  resize: vertical;
+}
+.mc-v2-workflow-roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.mc-v2-workflow-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.mc-v2-icon-btn.mc-v2-workflow-primary {
+  background: var(--color-accent);
+  color: var(--color-accent-contrast, #101010);
+  border-color: var(--color-accent);
+}
+.mc-v2-icon-btn.mc-v2-workflow-primary:disabled {
+  opacity: 0.55;
+}
+.mc-v2-workflow-evidence {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.85rem 0;
+  padding: 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.mc-v2-workflow-evidence pre {
+  max-height: 12rem;
+  padding: 0.5rem 0;
+  overflow: auto;
+  white-space: pre-wrap;
+}

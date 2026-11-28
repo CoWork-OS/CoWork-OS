@@ -63,6 +63,25 @@ describe("CommandMenu", () => {
     expect(html).not.toContain("Quarterly report");
   });
 
+  it("offers the Files scope only with a file opener and the search method", () => {
+    expect(render()).not.toContain(">Files</button>");
+    const globals = globalThis as { window?: unknown };
+    const previous = globals.window;
+    globals.window = { electronAPI: { searchWorkspaceFiles: async () => null } };
+    try {
+      expect(render()).not.toContain(">Files</button>");
+      const html = render({ onOpenFile: () => {}, initialScope: "files" });
+      expect(html).toMatch(/aria-selected="true"[^>]*>Files<\/button>/);
+      expect(html).toContain("Search sessions, files, actions, settings and messages");
+      expect(html).toContain("Type at least 2 characters to search files.");
+      expect(
+        render({ onOpenFile: () => {}, initialScope: "files", workspaceId: undefined }),
+      ).toContain("Open a workspace to search its files.");
+    } finally {
+      globals.window = previous;
+    }
+  });
+
   it("says so when there is nothing to show", () => {
     expect(render({ tasks: [], actions: [] })).toContain("No results");
   });
@@ -75,6 +94,8 @@ describe("command menu wiring", () => {
     const app = read("App.tsx");
     expect(app).toContain("isCommandMenuShortcut(event)");
     expect(app).toContain("<CommandMenu");
+    expect(app).toContain('onOpenFile={hasHostMethod("searchWorkspaceFiles")');
+    expect(app).toContain("<DocumentAwareFileModal");
     const sidebar = read("components/Sidebar.tsx");
     expect(sidebar).not.toContain("focusSessionSearch");
     expect(sidebar).not.toContain("aria-keyshortcuts");

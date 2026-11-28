@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
+  FileText,
   Keyboard,
   MessageSquare,
   Search,
@@ -8,9 +9,11 @@ import {
   TextSearch,
 } from "lucide-react";
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
+import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
 import { ModalDialog } from "../ModalDialog";
 import {
   COMMAND_MENU_SCOPES,
+  MIN_FILE_QUERY_LENGTH,
   MIN_MESSAGE_QUERY_LENGTH,
   buildCommandMenuSections,
   buildSettingsIndex,
@@ -28,6 +31,10 @@ import "./command-menu.css";
 
 const MESSAGE_SEARCH_DELAY_MS = 250;
 const MESSAGE_SEARCH_LIMIT = 30;
+const FILE_SEARCH_DELAY_MS = 120;
+/** Hits asked for in the Files scope, and in "all" (which shows a few). */
+const FILE_SEARCH_LIMIT = 50;
+const FILE_SEARCH_LIMIT_IN_ALL = 5;
 const LIST_ID = "command-menu-list";
 
 export interface CommandMenuProps {
@@ -48,6 +55,8 @@ export interface CommandMenuProps {
   /** A message hit may be in a session that is not loaded yet. */
   onOpenMessageHit: (taskId: string) => void;
   onOpenSettingsTab: (tab: string) => void;
+  /** Opens a workspace file. Without it the Files scope is hidden. */
+  onOpenFile?: (file: { path: string; root: string }) => void;
 }
 
 function ItemIcon({ kind }: { kind: CommandMenuItem["kind"] }) {
@@ -56,11 +65,13 @@ function ItemIcon({ kind }: { kind: CommandMenuItem["kind"] }) {
   if (kind === "setting") return <SettingsIcon {...props} />;
   if (kind === "message") return <TextSearch {...props} />;
   if (kind === "shortcut") return <Keyboard {...props} />;
+  if (kind === "file") return <FileText {...props} />;
   return <ArrowRight {...props} />;
 }
 
 /**
- * One search box over actions, loaded sessions, Settings sections and message text.
+ * One search box over actions, loaded sessions, workspace files, Settings sections and
+ * message text.
  * Arrow keys move, Enter runs the selected row, Escape closes.
  */
 export function CommandMenu({
@@ -75,6 +86,7 @@ export function CommandMenu({
   onOpenSession,
   onOpenMessageHit,
   onOpenSettingsTab,
+  onOpenFile,
 }: CommandMenuProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<CommandMenuScope>(initialScope);
@@ -84,6 +96,8 @@ export function CommandMenu({
   >([]);
   const [messages, setMessages] = useState<readonly UnifiedRecallResult[]>([]);
   const [searchingMessages, setSearchingMessages] = useState(false);
+  const [files, setFiles] = useState<WorkspaceFileSearchResult | null>(null);
+  const [searchingFiles, setSearchingFiles] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const settingsIndex = providedSettingsIndex ?? loadedSettingsIndex;
 
@@ -148,6 +162,46 @@ export function CommandMenu({
     };
   }, [canSearchMessages, normalizedQuery, workspaceId]);
 
+  const filesAvailable =
+    !!onOpenFile &&
+    typeof window !== "undefined" &&
+    typeof window.electronAPI?.searchWorkspaceFiles === "function";
+  const scopes = useMemo(
+    () => COMMAND_MENU_SCOPES.filter((entry) => entry.id !== "files" || filesAvailable),
+    [filesAvailable],
+  );
+  const wantsFiles = filesAvailable && (scope === "all" || scope === "files");
+  const canSearchFiles =
+    wantsFiles && !!workspaceId && normalizedQuery.length >= MIN_FILE_QUERY_LENGTH;
+  const fileSearchLimit = scope === "files" ? FILE_SEARCH_LIMIT : FILE_SEARCH_LIMIT_IN_ALL;
+
+  useEffect(() => {
+    if (!canSearchFiles || !workspaceId) {
+      setFiles(null);
+      setSearchingFiles(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingFiles(true);
+    const timer = setTimeout(() => {
+      void window.electronAPI
+        .searchWorkspaceFiles({ workspaceId, query: normalizedQuery, limit: fileSearchLimit })
+        .then((result) => {
+          if (!cancelled) setFiles(result ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) setFiles(null);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingFiles(false);
+        });
+    }, FILE_SEARCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [canSearchFiles, fileSearchLimit, normalizedQuery, workspaceId]);
+
   const sections = useMemo(
     () =>
       buildCommandMenuSections({
@@ -158,8 +212,9 @@ export function CommandMenu({
         settings: settingsIndex,
         messages,
         shortcuts,
+        files: wantsFiles ? files : null,
       }),
-    [scope, query, actions, tasks, settingsIndex, messages, shortcuts],
+    [scope, query, actions, tasks, settingsIndex, messages, shortcuts, wantsFiles, files],
   );
   const items = useMemo(() => flattenCommandMenuSections(sections), [sections]);
   const selectedIndex = Math.min(activeIndex, Math.max(items.length - 1, 0));
@@ -184,6 +239,7 @@ export function CommandMenu({
     } else if (item.kind === "action") onRunAction(item.action);
     else if (item.kind === "session") onOpenSession(item.taskId);
     else if (item.kind === "message") onOpenMessageHit(item.taskId);
+    else if (item.kind === "file") onOpenFile?.({ path: item.path, root: item.root });
     else onOpenSettingsTab(item.tab);
     onClose();
   };
@@ -200,14 +256,30 @@ export function CommandMenu({
     }
   };
 
-  const emptyText =
-    searchingMessages && wantsMessages
-      ? "Searching messages…"
-      : scope === "messages" && !workspaceId
-        ? "Open a workspace to search its messages."
-        : scope === "messages" && normalizedQuery.length < MIN_MESSAGE_QUERY_LENGTH
-          ? `Type at least ${MIN_MESSAGE_QUERY_LENGTH} characters to search messages.`
-          : "No results";
+  const emptyText = (() => {
+    if (scope === "files") {
+      if (!workspaceId) return "Open a workspace to search its files.";
+      if (normalizedQuery.length < MIN_FILE_QUERY_LENGTH) {
+        return `Type at least ${MIN_FILE_QUERY_LENGTH} characters to search files.`;
+      }
+      if (searchingFiles) return "Searching files…";
+      return files?.partial
+        ? "No matching files. This folder is very large, so only part of it was searched."
+        : "No matching files";
+    }
+    if (searchingMessages && wantsMessages) return "Searching messages…";
+    if (searchingFiles && wantsFiles) return "Searching files…";
+    if (scope === "messages" && !workspaceId) return "Open a workspace to search its messages.";
+    if (scope === "messages" && normalizedQuery.length < MIN_MESSAGE_QUERY_LENGTH) {
+      return `Type at least ${MIN_MESSAGE_QUERY_LENGTH} characters to search messages.`;
+    }
+    return "No results";
+  })();
+  // A very large folder is only partly searched; say so under the file results.
+  const showPartialNote = scope === "files" && !!files?.partial && items.length > 0;
+  const placeholder = filesAvailable
+    ? "Search sessions, files, actions, settings and messages"
+    : "Search sessions, actions, settings and messages";
 
   return (
     <div
@@ -225,14 +297,14 @@ export function CommandMenu({
             className="command-menu-input"
             type="text"
             role="combobox"
-            aria-label="Search sessions, actions, settings and messages"
+            aria-label={placeholder}
             aria-expanded="true"
             aria-controls={LIST_ID}
             aria-activedescendant={selectedItem ? `command-menu-${selectedItem.id}` : undefined}
             aria-autocomplete="list"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search sessions, actions, settings and messages"
+            placeholder={placeholder}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleInputKeyDown}
@@ -286,10 +358,15 @@ export function CommandMenu({
             </div>
           ))}
           {items.length === 0 && <div className="command-menu-empty">{emptyText}</div>}
+          {showPartialNote && (
+            <div className="command-menu-note">
+              This folder is very large, so only part of it was searched.
+            </div>
+          )}
         </div>
 
         <div className="command-menu-scopes" role="tablist" aria-label="Search scope">
-          {COMMAND_MENU_SCOPES.map((entry) => (
+          {scopes.map((entry) => (
             <button
               key={entry.id}
               type="button"

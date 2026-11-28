@@ -11,6 +11,11 @@ import { IPC_CHANNELS } from "../../shared/types";
 import { validateInput } from "../utils/validation";
 import { FileHubService } from "../file-hub/FileHubService";
 import {
+  MAX_WORKSPACE_FILE_HITS,
+  MAX_WORKSPACE_FILE_QUERY_LENGTH,
+  type WorkspaceFileSearchResult,
+} from "../../shared/workspace-file-search";
+import {
   FILE_HUB_SOURCES,
   UnifiedFile,
   FileHubListOptions,
@@ -37,6 +42,12 @@ const FileHubSearchSchema = z.object({
   query: z.string().max(1000),
   sources: z.array(FileHubSourceSchema).max(FILE_HUB_SOURCES.length).optional(),
   workspaceId: FileHubWorkspaceIdSchema,
+});
+
+const WorkspaceFileSearchSchema = z.object({
+  workspaceId: z.string().min(1).max(256),
+  query: z.string().trim().min(1).max(MAX_WORKSPACE_FILE_QUERY_LENGTH),
+  limit: z.number().int().min(1).max(MAX_WORKSPACE_FILE_HITS).optional(),
 });
 
 const FileHubRecentLimitSchema = z.number().int().min(1).max(200).optional();
@@ -67,6 +78,18 @@ export function setupFileHubHandlers(fileHubService: FileHubService): void {
     async (_, data: unknown): Promise<FileHubSearchResult[]> => {
       const validated = validateInput(FileHubSearchSchema, data, "file hub search");
       return fileHubService.searchFiles(validated.query, validated.sources, validated.workspaceId);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.FILEHUB_SEARCH_WORKSPACE,
+    async (_, data: unknown): Promise<WorkspaceFileSearchResult | null> => {
+      const validated = validateInput(WorkspaceFileSearchSchema, data, "workspace file search");
+      return fileHubService.searchWorkspaceFiles(
+        validated.query,
+        validated.workspaceId,
+        validated.limit ?? 20,
+      );
     },
   );
 

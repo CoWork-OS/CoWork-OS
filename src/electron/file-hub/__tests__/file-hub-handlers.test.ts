@@ -18,6 +18,7 @@ function setup() {
   const service = {
     listFiles: vi.fn(async () => []),
     searchFiles: vi.fn(async () => []),
+    searchWorkspaceFiles: vi.fn(async () => null),
     getRecentFiles: vi.fn(async () => []),
     trackAccess: vi.fn(async () => undefined),
     getAvailableSources: vi.fn(() => ["local", "artifacts"]),
@@ -126,5 +127,34 @@ describe("file hub IPC handlers", () => {
       invoke(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, { ...file, isDirectory: true }),
     ).rejects.toThrow(/Invalid file hub accessed file/);
     expect(service.trackAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates workspace file searches and drops unknown fields", async () => {
+    const { service, invoke } = setup();
+    await invoke(IPC_CHANNELS.FILEHUB_SEARCH_WORKSPACE, {
+      workspaceId: "ws-1",
+      query: "  plan  ",
+      limit: 10,
+      root: "/etc",
+    });
+    expect(service.searchWorkspaceFiles).toHaveBeenCalledWith("plan", "ws-1", 10);
+    await invoke(IPC_CHANNELS.FILEHUB_SEARCH_WORKSPACE, { workspaceId: "ws-1", query: "plan" });
+    expect(service.searchWorkspaceFiles).toHaveBeenLastCalledWith("plan", "ws-1", 20);
+
+    for (const bad of [
+      undefined,
+      { query: "plan" },
+      { workspaceId: "", query: "plan" },
+      { workspaceId: "ws-1", query: "   " },
+      { workspaceId: "ws-1", query: "x".repeat(201) },
+      { workspaceId: "ws-1", query: "plan", limit: 51 },
+      { workspaceId: "ws-1", query: "plan", limit: 1.5 },
+      { workspaceId: 7, query: "plan" },
+    ]) {
+      await expect(invoke(IPC_CHANNELS.FILEHUB_SEARCH_WORKSPACE, bad)).rejects.toThrow(
+        /Invalid workspace file search/,
+      );
+    }
+    expect(service.searchWorkspaceFiles).toHaveBeenCalledTimes(2);
   });
 });

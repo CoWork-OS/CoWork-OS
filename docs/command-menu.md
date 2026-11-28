@@ -8,11 +8,12 @@ Press **Cmd+K** (macOS) or **Ctrl+K** (Windows, Linux, and the app in a browser)
 |---|---|---|
 | Actions | New session, Open Settings, and "Go to" for every sidebar destination available to you | The action runs |
 | Sessions | Sessions already loaded in the app, matched by title, prompt, result summary or ID | The session |
+| Files | Files anywhere in the current workspace folder, matched by name and folder path | The file in the file viewer |
 | Settings | Every Settings section, matched by its name and the same search terms the Settings search box uses | Settings on that section |
 | Messages | Message text in the current workspace | The session the message is in |
 | Shortcuts | Every keyboard shortcut, matched by name, where it works or its keys | Runs it, when the row is an action; otherwise reference only |
 
-With nothing typed, the menu lists the actions and your most recently updated sessions. Type to search everything at once; the combined view shows a few rows per kind. The tabs at the bottom (**All**, **Actions**, **Sessions**, **Settings**, **Messages**, **Shortcuts**) narrow the search to one kind and show up to 50 rows (the whole list for Shortcuts). **Cmd/Ctrl+/** opens the menu straight on **Shortcuts**; see [Keyboard shortcuts](keyboard-shortcuts.md).
+With nothing typed, the menu lists the actions and your most recently updated sessions. Type to search everything at once; the combined view shows a few rows per kind. The tabs at the bottom (**All**, **Actions**, **Sessions**, **Files**, **Settings**, **Messages**, **Shortcuts**) narrow the search to one kind and show up to 50 rows (the whole list for Shortcuts). **Cmd/Ctrl+/** opens the menu straight on **Shortcuts**; see [Keyboard shortcuts](keyboard-shortcuts.md).
 
 Actions include **Next session that needs you**, **Mark all sessions as read** and **Keyboard shortcuts**.
 
@@ -26,7 +27,9 @@ Actions include **Next session that needs you**, **Mark all sessions as read** a
 
 - Sessions are searched among those the app has loaded. Scroll the sidebar to load older ones, or use the Messages scope, which searches stored message text.
 - Message search needs an open workspace and at least 3 characters, and covers that workspace only.
-- Files are not searched.
+- File search needs an open workspace and at least 2 characters. Every word you type must appear in the file's path; a file whose name starts with what you typed comes first. It searches names only, not what is in the files.
+- File search skips hidden files and folders (names starting with a dot, such as `.git` and `.env`), dependency, build and cache folders (`node_modules`, `dist`, `build`, `out`, `coverage`, `target`, `__pycache__`, `venv` and similar), symbolic links, operating-system folders such as `/System` and `/usr`, and the Library folder in your home folder. It lists up to 50,000 files and spends up to 2 seconds doing so; in a larger folder only part is searched, and the Files tab says so. The list is kept for 30 seconds, so a file created just now may take that long to show up.
+- File search isn't available in the app served in a browser.
 - The shortcut does not reach the menu while the keyboard focus is inside a page in the built-in browser, or while another dialog is open.
 - Cmd/Ctrl+K used to focus the sidebar session search. That field is still in the sidebar.
 
@@ -34,8 +37,9 @@ Actions include **Next session that needs you**, **Mark all sessions as read** a
 
 - `src/renderer/components/CommandMenu/command-menu-model.ts` holds the matching, ranking and section rules, with tests in `__tests__/command-menu-model.test.ts`.
 - `CommandMenu.tsx` renders the overlay on `ModalDialog` (focus trap, Escape, focus restore). The Settings section list is imported from the Settings chunk when the menu opens.
-- `App.tsx` owns the shortcut, the action list and what each row does. Message search uses the existing `queryUnifiedRecall` IPC with `sourceTypes: ["message", "conversation"]`.
+- `App.tsx` owns the shortcut, the action list and what each row does. Message search uses the existing `queryUnifiedRecall` IPC with `sourceTypes: ["message", "conversation"]`. A file opens in `DocumentAwareFileModal`, the same viewer the Files panel uses.
+- File search is the `filehub:search-workspace` IPC (`searchWorkspaceFiles`), validated in `src/electron/ipc/file-hub-handlers.ts`. `src/electron/file-hub/workspace-file-search.ts` walks the workspace folder by folder with `fs.opendir`, keeps the list per workspace for 30 seconds, walks one workspace at a time, and ranks matches. It looks the workspace up by its exact id (an unknown id finds nothing); types and limits are in `src/shared/workspace-file-search.ts`.
 
 ```bash
-npx vitest run src/renderer/components/CommandMenu
+npx vitest run src/renderer/components/CommandMenu src/electron/file-hub
 ```

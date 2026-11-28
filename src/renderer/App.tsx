@@ -329,6 +329,11 @@ const SideChatPanel = lazy(() =>
 const TerminalTabsDock = lazy(() =>
   import("./components/TerminalTabsDock").then((module) => ({ default: module.TerminalTabsDock })),
 );
+const DocumentAwareFileModal = lazy(() =>
+  import("./components/DocumentAwareFileModal").then((module) => ({
+    default: module.DocumentAwareFileModal,
+  })),
+);
 const CommandMenu = lazy(() =>
   import("./components/CommandMenu/CommandMenu").then((module) => ({
     default: module.CommandMenu,
@@ -2486,6 +2491,10 @@ export function App() {
   // The scope the menu opens on, and a counter that remounts it on every open.
   const [commandMenuScope, setCommandMenuScope] = useState<CommandMenuScope>("all");
   const [commandMenuOpenCount, setCommandMenuOpenCount] = useState(0);
+  // A workspace file opened from the command menu.
+  const [commandMenuFile, setCommandMenuFile] = useState<{ path: string; root: string } | null>(
+    null,
+  );
   // Sessions in the sidebar list, top to bottom, for Ctrl/Alt+1–9 and "next that needs you".
   const sidebarSessionOrderRef = useRef<readonly string[]>([]);
   const handleSidebarSessionOrderChange = useCallback((taskIds: readonly string[]) => {
@@ -9684,6 +9693,16 @@ export function App() {
             onOpenSession={handleSelectTaskFromShell}
             onOpenMessageHit={(taskId) => void openTaskById(taskId)}
             onOpenSettingsTab={handleCommandMenuOpenSettingsTab}
+            onOpenFile={hasHostMethod("searchWorkspaceFiles") ? setCommandMenuFile : undefined}
+          />
+        </Suspense>
+      )}
+      {commandMenuFile && (
+        <Suspense fallback={null}>
+          <DocumentAwareFileModal
+            filePath={commandMenuFile.path}
+            workspacePath={commandMenuFile.root}
+            onClose={() => setCommandMenuFile(null)}
           />
         </Suspense>
       )}

@@ -40,6 +40,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Bots page with responsibilities (trigger, sources, mode, review boundary, budget; saved paused) and a per-bot work view
 - [x] Icon-rail sidebar (Home, Inbox, Bots, Automations, More) with a session panel, session search, and **Running** / **Needs you** filters
 - [x] Command menu (Cmd/Ctrl+K) over actions, loaded sessions, Settings sections and message text
+- [x] File search in the command menu: file names anywhere in the current workspace, opened in the file viewer
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
 - [x] File tabs in the side panel, with a prompt before leaving unsaved changes
 - [x] Dictate into any app on macOS (Control+Shift+Space, pasted where the cursor is; off by default)

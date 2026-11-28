@@ -141,6 +141,12 @@
   text-align: center;
 }
 
+.command-menu-note {
+  padding: 8px 10px 4px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
 .command-menu-scopes {
   display: flex;
   gap: 4px;
@@ -204,6 +210,7 @@ html.visual-calm .command-menu-scope.is-active {
 html.visual-calm .command-menu-section-label,
 html.visual-calm .command-menu-item-subtitle,
 html.visual-calm .command-menu-empty,
+html.visual-calm .command-menu-note,
 html.visual-calm .command-menu-input::placeholder {
   color: var(--calm-text-muted);
 }

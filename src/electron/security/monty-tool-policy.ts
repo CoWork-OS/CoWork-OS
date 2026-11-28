@@ -32,6 +32,10 @@ export const TOOL_POLICY_UNAVAILABLE_REASON = "workspace tool policy unavailable
  * speculative_runs passes: it is read-only and lists only this workspace's speculative
  * reproduce-and-fix runs (state, outcome, summary, branch or pull request link). It cannot
  * start, stop or deliver a run, and returns no diff or file contents.
+ *
+ * connect_integration passes: it only shows the person a card to sign in to an MCP integration
+ * they already set up and that is signed out. It cannot add a server or read a credential;
+ * signing in is the person's own action on the server's sign-in page, and "Not now" declines.
  */
 const DEFAULT_TOOL_DECISIONS: ReadonlyMap<string, ToolPolicyDecision> = new Map<
   string,
@@ -39,6 +43,7 @@ const DEFAULT_TOOL_DECISIONS: ReadonlyMap<string, ToolPolicyDecision> = new Map<
 >([
   ["list_terminal_tabs", { decision: "pass" }],
   ["speculative_runs", { decision: "pass" }],
+  ["connect_integration", { decision: "pass" }],
   [
     "read_terminal",
     {

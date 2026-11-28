@@ -237,6 +237,8 @@ import type { SurfaceActionOrigin } from "../../../shared/answer-surfaces/action
 import type { BotConversationProjection } from "../../../shared/bot-lifecycle";
 import { BotGreetingTracker, toBotMessage, type BotMessage } from "../../../shared/bot-messages";
 import { isPactAuthorizationInputRequest } from "../../../shared/pact";
+import { isConnectorConnectInputRequest } from "../../../shared/connector-connect";
+import { ConnectorConnectCard } from "./ConnectorConnectCard";
 import { useHomeTodaySignals } from "../../hooks/useHomeTodaySignals";
 import { useTaskDisclosureIntents } from "../../hooks/useTaskDisclosureIntents";
 import type { TaskSurfaceKey } from "../../state/task-view-cache";
@@ -9981,7 +9983,15 @@ function MainContentComponent({
             inputRequest &&
             onSubmitInputRequest &&
             onDismissInputRequest &&
-            (isPactAuthorizationInputRequest(inputRequest) ? (
+            (isConnectorConnectInputRequest(inputRequest) ? (
+              // An integration sign-in: the integration connecting answers it, so the card only
+              // starts the sign-in, opens Settings or declines.
+              <ConnectorConnectCard
+                request={inputRequest}
+                onDecline={() => onDismissInputRequest(inputRequest.id)}
+                onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+              />
+            ) : isPactAuthorizationInputRequest(inputRequest) ? (
               // A business sign-in is answered on the business's own page; the card can only
               // open that page or cancel.
               <Suspense

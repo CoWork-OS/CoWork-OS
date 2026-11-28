@@ -15541,3 +15541,14 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 .attachment-paste-notice button:hover:not(:disabled) {
   text-decoration: underline;
 }
+
+/* Connect card: an integration the task needs is signed out. */
+.connector-connect-card .input-request-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.connector-connect-card .connector-connect-error {
+  color: var(--color-error, #ff453a);
+}

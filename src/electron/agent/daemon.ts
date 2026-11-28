@@ -425,6 +425,14 @@ import {
 } from "./orchestration/remote-acp-admission";
 import { OrchestrationGraphStore } from "./orchestration/OrchestrationGraphRepository";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
+import { canAskPersonToConnect, mcpCredentialFingerprint } from "../mcp/connect/connector-connect";
+import {
+  CONNECTOR_CONNECT_CONNECTED_OPTION,
+  CONNECTOR_CONNECT_QUESTION_ID,
+  buildConnectorConnectQuestion,
+  isConnectorConnectInputRequest,
+  type ConnectorConnectTarget,
+} from "../../shared/connector-connect";
 import { getConfiguredMcpToolPolicy } from "../mcp/tool-policy";
 import { getMailboxServiceInstance } from "../mailbox/MailboxService";
 import { type RecurringApprovalFingerprintInput } from "../security/recurring-approval-service";
@@ -1018,6 +1026,8 @@ export class AgentDaemon extends EventEmitter {
   > = new Map();
   /** PACT consent waits whose tool call is still running in this process. */
   private livePactAuthorizationWaits: Set<string> = new Set();
+  /** Connect cards whose tool call is still waiting, by input request id. */
+  private liveConnectorConnectWaits = new Map<string, (connected: boolean) => void>();
   private pactRuntime: PactRuntime | null = null;
   /** The host connection captured at construction; the PACT runtime runs its units over it. */
   private pactDatabase!: Database.Database;
@@ -2954,6 +2964,7 @@ export class AgentDaemon extends EventEmitter {
     await this.reconcileDurableWaitsOnStartup();
     // PACT: interrupted sends become outcome_unknown and still-valid consent waits resume.
     await this.reconcilePactOnStartup();
+    await this.retireConnectorConnectWaitsOnStartup();
 
     // A follow-up can be journaled before an idle executor changes a terminal
     // task back to executing. If the host exits in that short admission window,
@@ -8865,6 +8876,142 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /**
+   * Ask the person to sign in to an MCP integration the task needs (the connect card), and wait.
+   * The integration answers the card: it settles as soon as the server connects. "Not now", or
+   * the tool call ending, declines it. Returns "unavailable" at once when no card can be shown:
+   * the session is not one the person is in, or another question is already open.
+   */
+  async requestConnectorConnect(
+    taskId: string,
+    target: ConnectorConnectTarget,
+    signal?: AbortSignal,
+  ): Promise<"connected" | "declined" | "unavailable"> {
+    if (signal?.aborted) return "declined";
+    if (!canAskPersonToConnect(this.taskRepo.findById(taskId))) return "unavailable";
+    let manager: MCPClientManager;
+    try {
+      manager = MCPClientManager.getInstance();
+    } catch {
+      return "unavailable";
+    }
+    const isConnected = () => manager.getServerStatus(target.serverId)?.status === "connected";
+    // A server can still show as connected while its calls fail on sign-in; then only a new
+    // connection (after signing in) answers the card.
+    const wasConnected = isConnected();
+    if (target.reason === "requested" && wasConnected) return "connected";
+    if ((await this.inputRequestRepo.findPendingByTaskId(taskId)).length > 0) return "unavailable";
+
+    const request = await this.inputRequestRepo.create({
+      taskId,
+      questions: [buildConnectorConnectQuestion(target)],
+      requestedAt: Date.now(),
+      status: "pending",
+    });
+    this.updateTask(taskId, {
+      status: "paused",
+      terminalStatus: "needs_user_action",
+      failureClass: undefined,
+    });
+    this.logEvent(taskId, "input_request_created", { request });
+    this.logEvent(taskId, "task_paused", {
+      message: `Waiting for sign-in to ${target.serverName}.`,
+      // The card explains itself, like any question card; no separate pause banner.
+      reason: "input_request",
+      requestId: request.id,
+    });
+
+    const answer = new Promise<boolean>((resolve) => {
+      this.liveConnectorConnectWaits.set(request.id, resolve);
+    });
+    // After a failed call, a reconnect with the same credential is not a sign-in: only a
+    // connection after the server's credential changed (signed in, or edited in Settings)
+    // answers the card.
+    const credentialAtOpen = mcpCredentialFingerprint(target.serverId);
+    const onEvent = (event: { type?: string; serverId?: string }) => {
+      if (event?.type !== "server_connected" || event.serverId !== target.serverId) return;
+      if (
+        target.reason === "call_failed" &&
+        mcpCredentialFingerprint(target.serverId) === credentialAtOpen
+      ) {
+        return;
+      }
+      void this.settleConnectorConnect(request.id, true);
+    };
+    const onAbort = () => void this.settleConnectorConnect(request.id, false);
+    manager.on("event", onEvent);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    // It may have connected between the check above and the listener.
+    if (!wasConnected && isConnected()) void this.settleConnectorConnect(request.id, true);
+    try {
+      return (await answer) ? "connected" : "declined";
+    } finally {
+      manager.off("event", onEvent);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /** Settle a connect card: the server connected, or the person or the run declined it. */
+  async settleConnectorConnect(inputRequestId: string, connected: boolean): Promise<void> {
+    const request = await this.inputRequestRepo.findById(inputRequestId);
+    if (!request || request.status !== "pending" || !isConnectorConnectInputRequest(request)) {
+      // Closed another way (stopping the task, accepting its progress): the tool call waiting
+      // on it goes on without the integration instead of waiting forever.
+      const orphan = this.liveConnectorConnectWaits.get(inputRequestId);
+      this.liveConnectorConnectWaits.delete(inputRequestId);
+      orphan?.(false);
+      return;
+    }
+    const resolved = await this.inputRequestRepo.resolve(
+      inputRequestId,
+      connected ? "submitted" : "dismissed",
+      connected
+        ? { [CONNECTOR_CONNECT_QUESTION_ID]: { optionLabel: CONNECTOR_CONNECT_CONNECTED_OPTION } }
+        : undefined,
+    );
+    if (!resolved) return;
+    const waiter = this.liveConnectorConnectWaits.get(inputRequestId);
+    this.liveConnectorConnectWaits.delete(inputRequestId);
+    const task = this.taskRepo.findById(request.taskId);
+    const terminal = !task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task));
+    this.logEvent(
+      request.taskId,
+      connected ? "input_request_resolved" : "input_request_dismissed",
+      {
+        requestId: inputRequestId,
+        status: connected ? "submitted" : "dismissed",
+        connectorConnect: connected ? "connected" : "declined",
+        terminalTask: terminal,
+      },
+    );
+    if (!terminal && waiter) {
+      // The tool call that opened the card is still running and continues with the outcome,
+      // whichever it is: connected, it retries; declined, the agent goes on without it.
+      this.updateTask(request.taskId, {
+        status: "executing",
+        terminalStatus: undefined,
+        failureClass: undefined,
+      });
+    }
+    waiter?.(connected);
+  }
+
+  /**
+   * After a restart no tool call waits on a connect card, and nothing watches its server: close
+   * it, so the session isn't left on a card that can no longer continue anything.
+   */
+  private async retireConnectorConnectWaitsOnStartup(): Promise<void> {
+    try {
+      for (const request of await this.inputRequestRepo.findAllPending()) {
+        if (isConnectorConnectInputRequest(request)) {
+          await this.settleConnectorConnect(request.id, false);
+        }
+      }
+    } catch (error) {
+      console.warn("[AgentDaemon] Closing connect cards after restart failed:", error);
+    }
+  }
+
+  /**
    * Replace the legacy approval modal with the same durable, inline task input
    * used by `request_user_input`. The assistant explains the blocked operation
    * in the timeline, while the task card carries the explicit decision. This
@@ -10978,6 +11125,17 @@ export class AgentDaemon extends EventEmitter {
           "cancelled",
           "The user cancelled the sign-in. Stop the business request and tell the user it was not sent.",
         );
+        inputRequestIdempotency.complete(idempotencyKey, { status: "handled" });
+        return { status: "handled", requestId: response.requestId };
+      }
+      if (isConnectorConnectInputRequest(request)) {
+        // The integration connecting answers a connect card; a "continue" from the renderer is
+        // never evidence of a sign-in. A person can only decline it here.
+        if (response.status === "submitted") {
+          inputRequestIdempotency.complete(idempotencyKey, { status: "in_progress" });
+          return { status: "in_progress", requestId: response.requestId };
+        }
+        await this.settleConnectorConnect(request.id, false);
         inputRequestIdempotency.complete(idempotencyKey, { status: "handled" });
         return { status: "handled", requestId: response.requestId };
       }

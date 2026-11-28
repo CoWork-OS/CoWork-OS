@@ -1141,6 +1141,8 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "send_agent_message",
   "switch_workspace",
   "request_user_input",
+  // Waits on the person signing in; never run beside other calls.
+  "connect_integration",
   "integration_setup",
   "browser_click",
   "browser_fill",
@@ -11913,7 +11915,11 @@ ${transcript}
     // A bot's own desktop is built and started on first use, which can take a few minutes once.
     if (toolName.startsWith("desktop_")) return normalizedSettingsTimeout ?? 20 * 60 * 1000;
 
-    if (toolName === "request_user_input" || toolName === "request_takeover") {
+    if (
+      toolName === "request_user_input" ||
+      toolName === "request_takeover" ||
+      toolName === "connect_integration"
+    ) {
       // Structured user input waits on a real human response and can legitimately
       // exceed a single step window. Avoid timing this out at the step deadline.
       // Use an explicit long default and still allow settings override.
@@ -20912,6 +20918,8 @@ ${transcript}
       "request_takeover",
       ...BotDesktopTools.getToolDefinitions().map((tool) => tool.name),
       "tool_search",
+      // Offered only while an integration the task may need is signed out.
+      "connect_integration",
       "screen_context_resolve",
       "scratchpad_write",
       "scratchpad_read",

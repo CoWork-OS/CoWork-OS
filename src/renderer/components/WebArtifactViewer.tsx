@@ -8,6 +8,7 @@ import {
   Maximize2,
   Mic,
   Minimize2,
+  MousePointerClick,
   Plus,
   Square,
   X,
@@ -27,6 +28,9 @@ import { ModelDropdown } from "./MainContent";
 import type { SpreadsheetTurnContext } from "./SpreadsheetArtifactViewer";
 import { WebArtifactCard } from "./WebArtifactCard";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { WebElementEditPanel } from "./WebElementEditPanel";
+import { useWebElementPicker } from "../hooks/useWebElementPicker";
+import { buildElementEditMessage, workspaceRelativePath } from "../../shared/web-element-picker";
 import "./artifact-viewers.css";
 import { AttachmentTile } from "./AttachmentTile";
 
@@ -230,6 +234,39 @@ export function WebArtifactViewer({
     void window.electronAPI.openFile(filePath, workspacePath);
   };
 
+  // Click-to-edit: pick an element in the preview, say what should change, send it to the task.
+  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const picker = useWebElementPicker(previewFrameRef);
+  const [elementEditSending, setElementEditSending] = useState(false);
+  const [elementEditError, setElementEditError] = useState("");
+  const canEditElements = Boolean(onSendMessage && fileData?.webPreviewUrl && htmlContent);
+  const resetPicker = picker.reset;
+  useEffect(() => {
+    // Another file or a reload ends any pick in progress.
+    resetPicker();
+    setElementEditError("");
+  }, [fileData?.webPreviewUrl, resetPicker]);
+  const handleElementEditSend = async (request: string) => {
+    if (!picker.element || !onSendMessage) return;
+    setElementEditSending(true);
+    setElementEditError("");
+    try {
+      const accepted = await onSendMessage(
+        buildElementEditMessage(
+          workspaceRelativePath(filePath, workspacePath),
+          picker.element,
+          request,
+        ),
+      );
+      if (accepted === false) throw new Error("rejected");
+      picker.reset();
+    } catch {
+      setElementEditError("Could not send the change. Please try again.");
+    } finally {
+      setElementEditSending(false);
+    }
+  };
+
   const handleShowInFinder = () => {
     void window.electronAPI.showInFinder(filePath, workspacePath);
   };
@@ -325,6 +362,7 @@ export function WebArtifactViewer({
     if (!htmlContent) return <div className="web-artifact-state">No web preview available.</div>;
     return (
       <iframe
+        ref={previewFrameRef}
         className="web-artifact-frame"
         title={fileName}
         // Interactive previews load from cowork-preview://, which carries its own
@@ -370,6 +408,18 @@ export function WebArtifactViewer({
             <span>{preview.framework}</span>
           ) : null}
         </div>
+        {canEditElements && (
+          <button
+            type="button"
+            className={`web-artifact-viewer-tool-btn${picker.state !== "idle" ? " is-active" : ""}`}
+            onClick={() => (picker.state === "idle" ? picker.start() : picker.reset())}
+            aria-pressed={picker.state !== "idle"}
+            title="Click a part of the page and describe the change"
+          >
+            <MousePointerClick size={14} />
+            Edit
+          </button>
+        )}
         <button
           type="button"
           className="web-artifact-viewer-tool-btn"
@@ -401,7 +451,28 @@ export function WebArtifactViewer({
         {copyMessage && <div className="web-artifact-viewer-message">{copyMessage}</div>}
       </div>
 
-      <div className="web-artifact-viewer-content">{renderBody()}</div>
+      {picker.state === "picking" && (
+        <div className="web-element-pick-hint" role="status">
+          <span>Click the part of the page to change. Esc cancels.</span>
+          <button type="button" onClick={picker.reset}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <div className="web-artifact-viewer-content">
+        {renderBody()}
+        {picker.state === "picked" && picker.element && (
+          <WebElementEditPanel
+            fileName={workspaceRelativePath(filePath, workspacePath)}
+            element={picker.element}
+            sending={elementEditSending}
+            error={elementEditError}
+            onSend={(request) => void handleElementEditSend(request)}
+            onPickAgain={picker.start}
+            onCancel={picker.reset}
+          />
+        )}
+      </div>
 
       {mode === "fullscreen" && onSendMessage && (
         <div className="spreadsheet-viewer-fullscreen-controls">

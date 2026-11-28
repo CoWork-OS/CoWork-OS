@@ -2,6 +2,7 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
@@ -3330,7 +3331,9 @@ export async function setupIpcHandlers(
             htmlContent = webPreview.htmlContent;
             // Served from cowork-preview:// so the page's own scripts can run.
             if (webPreview.canPreview && htmlContent) {
-              webPreviewUrl = createWebPreviewUrl(htmlContent);
+              // The served copy carries the dormant click-to-edit picker; htmlContent stays
+              // the file's own HTML.
+              webPreviewUrl = createWebPreviewUrl(injectWebElementPicker(htmlContent));
             }
             content = null; // HTML content is in htmlContent
             break;

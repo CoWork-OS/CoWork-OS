@@ -1,10 +1,12 @@
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
+import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
 
 /** What the menu searches. "all" shows a short list from every scope. */
 export type CommandMenuScope =
   | "all"
   | "actions"
   | "sessions"
+  | "files"
   | "settings"
   | "messages"
   | "shortcuts";
@@ -13,6 +15,7 @@ export const COMMAND_MENU_SCOPES: ReadonlyArray<{ id: CommandMenuScope; label: s
   { id: "all", label: "All" },
   { id: "actions", label: "Actions" },
   { id: "sessions", label: "Sessions" },
+  { id: "files", label: "Files" },
   { id: "settings", label: "Settings" },
   { id: "messages", label: "Messages" },
   { id: "shortcuts", label: "Shortcuts" },
@@ -67,6 +70,15 @@ export type CommandMenuItem =
       action: CommandMenuAction;
     }
   | { kind: "session"; id: string; title: string; subtitle?: string; taskId: string }
+  | {
+      kind: "file";
+      id: string;
+      title: string;
+      subtitle?: string;
+      /** Absolute path, and the workspace root it was found under. */
+      path: string;
+      root: string;
+    }
   | { kind: "setting"; id: string; title: string; subtitle?: string; tab: string }
   | { kind: "message"; id: string; title: string; subtitle?: string; taskId: string }
   | {
@@ -88,6 +100,7 @@ export interface CommandMenuSection {
 const ALL_SCOPE_LIMITS = {
   actions: 5,
   sessions: 6,
+  files: 5,
   settings: 5,
   messages: 5,
   shortcuts: 4,
@@ -97,6 +110,8 @@ const SHORTCUT_SCOPE_LIMIT = 100;
 const SINGLE_SCOPE_LIMIT = 50;
 /** Message search starts at this many characters; shorter queries match too much. */
 export const MIN_MESSAGE_QUERY_LENGTH = 3;
+/** File search starts at this many characters. */
+export const MIN_FILE_QUERY_LENGTH = 2;
 const MAX_SEARCHED_PROMPT_LENGTH = 2_000;
 const MAX_SUBTITLE_LENGTH = 140;
 
@@ -269,6 +284,25 @@ export function buildSettingItems(
   );
 }
 
+/** Workspace files, in the order the search ranked them. The folder is the subtitle. */
+export function buildFileItems(
+  result: WorkspaceFileSearchResult | null | undefined,
+  limit: number,
+): CommandMenuItem[] {
+  if (!result) return [];
+  return result.hits.slice(0, limit).map((hit) => {
+    const folder = hit.relativePath.slice(0, Math.max(hit.relativePath.lastIndexOf("/"), 0));
+    return {
+      kind: "file" as const,
+      id: `file:${hit.relativePath}`,
+      title: hit.name,
+      subtitle: folder ? shorten(folder) : undefined,
+      path: hit.path,
+      root: result.root,
+    };
+  });
+}
+
 /**
  * Message search also returns activity-feed rows ("Model routing updated"), which match on
  * a session's title rather than on anything said. Only hits from the conversation index
@@ -317,11 +351,12 @@ export interface CommandMenuSources {
   settings: readonly CommandMenuSettingsEntry[];
   messages: readonly UnifiedRecallResult[];
   shortcuts?: readonly CommandMenuShortcutSpec[];
+  files?: WorkspaceFileSearchResult | null;
 }
 
 /**
  * The sections to show. With an empty query "all" lists the actions and the most recent
- * sessions; settings, messages and shortcuts appear once something is typed.
+ * sessions; files, settings, messages and shortcuts appear once something is typed.
  */
 export function buildCommandMenuSections(sources: CommandMenuSources): CommandMenuSection[] {
   const { scope, query } = sources;
@@ -350,6 +385,13 @@ export function buildCommandMenuSections(sources: CommandMenuSources): CommandMe
       id: "sessions",
       label: hasQuery ? "Sessions" : "Recent sessions",
       items: buildSessionItems(sources.tasks, query, limitFor("sessions")),
+    });
+  }
+  if (wants("files") && hasQuery) {
+    sections.push({
+      id: "files",
+      label: "Files",
+      items: buildFileItems(sources.files, limitFor("files")),
     });
   }
   if (wants("shortcuts") && (hasQuery || scope === "shortcuts")) {

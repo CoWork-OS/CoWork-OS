@@ -59,6 +59,12 @@ export interface FileHubListOptions {
 
 export interface FileHubServiceDeps {
   getWorkspacePath: (workspaceId: string) => string;
+  /**
+   * The folder of exactly this workspace, or null when the id is unknown. Unlike
+   * `getWorkspacePath` it never falls back to another workspace. Workspace file search
+   * finds nothing without it.
+   */
+  findWorkspacePath?: (workspaceId: string) => string | null;
   getArtifacts: (query: { limit: number }) => Promise<Array<Artifact & { workspacePath?: string }>>;
   /** Check which cloud connectors are configured */
   getConnectedSources: () => FileHubSource[];

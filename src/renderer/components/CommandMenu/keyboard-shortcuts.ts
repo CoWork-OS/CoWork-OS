@@ -28,7 +28,7 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     title: "Open the command menu",
     keys: mod("⌘K", "Ctrl+K"),
     where: "Anywhere",
-    keywords: ["search", "find", "palette", "jump"],
+    keywords: ["search", "find", "palette", "jump", "files"],
   },
   {
     id: "shortcut-list",

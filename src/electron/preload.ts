@@ -5003,6 +5003,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   listHubFiles: (options: Any) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_LIST, options),
   searchHubFiles: (query: string, sources?: string[], workspaceId?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query, sources, workspaceId }),
+  searchWorkspaceFiles: (
+    request: import("../shared/workspace-file-search").WorkspaceFileSearchRequest,
+  ) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH_WORKSPACE, request),
   getRecentHubFiles: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_RECENT, limit),
   trackHubFileAccess: (file: import("./file-hub/types").UnifiedFile) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, file),
@@ -5484,6 +5487,10 @@ export interface ElectronAPI {
     sources?: import("./file-hub/types").FileHubSource[],
     workspaceId?: string,
   ) => Promise<import("./file-hub/types").FileHubSearchResult[]>;
+  /** File names anywhere in the workspace; null when it has no folder on disk. */
+  searchWorkspaceFiles: (
+    request: import("../shared/workspace-file-search").WorkspaceFileSearchRequest,
+  ) => Promise<import("../shared/workspace-file-search").WorkspaceFileSearchResult | null>;
   getRecentHubFiles: (limit?: number) => Promise<import("./file-hub/types").UnifiedFile[]>;
   trackHubFileAccess: (file: import("./file-hub/types").UnifiedFile) => Promise<void>;
   getHubSources: () => Promise<import("./file-hub/types").FileHubSource[]>;

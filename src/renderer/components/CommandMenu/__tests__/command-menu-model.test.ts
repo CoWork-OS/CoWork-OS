@@ -3,6 +3,7 @@ import type { Task, UnifiedRecallResult } from "../../../../shared/types";
 import {
   buildActionItems,
   buildCommandMenuSections,
+  buildFileItems,
   buildMessageItems,
   buildSessionItems,
   buildSettingItems,
@@ -317,5 +318,55 @@ describe("shortcuts", () => {
     expect(
       buildCommandMenuSections({ ...base, scope: "all", query: "tab" }).map((s) => s.id),
     ).toEqual(["shortcuts"]);
+  });
+});
+
+describe("files", () => {
+  const files = {
+    root: "/work",
+    partial: false,
+    hits: [
+      { path: "/work/plan.md", relativePath: "plan.md", name: "plan.md" },
+      { path: "/work/docs/q4/plan-b.md", relativePath: "docs/q4/plan-b.md", name: "plan-b.md" },
+    ],
+  };
+
+  it("titles a row with the file name, its folder below, and keeps the root to open it", () => {
+    expect(buildFileItems(files, 10)).toEqual([
+      {
+        kind: "file",
+        id: "file:plan.md",
+        title: "plan.md",
+        subtitle: undefined,
+        path: "/work/plan.md",
+        root: "/work",
+      },
+      {
+        kind: "file",
+        id: "file:docs/q4/plan-b.md",
+        title: "plan-b.md",
+        subtitle: "docs/q4",
+        path: "/work/docs/q4/plan-b.md",
+        root: "/work",
+      },
+    ]);
+    expect(buildFileItems(files, 1)).toHaveLength(1);
+    expect(buildFileItems(null, 10)).toEqual([]);
+  });
+
+  it("shows files after sessions once there is a query, in all and in their own scope", () => {
+    const base = { actions: [], tasks: [], settings: [], messages: [], files };
+    expect(buildCommandMenuSections({ ...base, scope: "all", query: "" })).toEqual([]);
+    expect(buildCommandMenuSections({ ...base, scope: "files", query: "" })).toEqual([]);
+    const all = buildCommandMenuSections({
+      ...base,
+      tasks: [task("t1", "plan review")],
+      scope: "all",
+      query: "plan",
+    });
+    expect(all.map((section) => section.id)).toEqual(["sessions", "files"]);
+    const only = buildCommandMenuSections({ ...base, scope: "files", query: "plan" });
+    expect(only.map((section) => [section.id, section.label])).toEqual([["files", "Files"]]);
+    expect(only[0].items).toHaveLength(2);
   });
 });

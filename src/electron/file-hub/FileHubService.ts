@@ -14,6 +14,8 @@ import {
   FileHubListOptions,
   FileHubServiceDeps,
 } from "./types";
+import type { WorkspaceFileSearchResult } from "../../shared/workspace-file-search";
+import { WorkspaceFileIndex } from "./workspace-file-search";
 
 const MIME_EXTENSIONS: Record<string, string> = {
   ".md": "text/markdown",
@@ -57,6 +59,7 @@ export class FileHubService {
   private deps: FileHubServiceDeps;
   private recentFiles: Map<string, { file: UnifiedFile; accessedAt: number }> = new Map();
   private db: Any;
+  private readonly workspaceFiles = new WorkspaceFileIndex();
 
   constructor(deps: FileHubServiceDeps, db?: Any) {
     this.deps = deps;
@@ -201,6 +204,25 @@ export class FileHubService {
     }
 
     return results.sort((a, b) => (b.score || 0) - (a.score || 0));
+  }
+
+  /**
+   * File names anywhere in the workspace that match `query`, for the command menu. Null when
+   * the id names no workspace or the workspace has no folder on disk.
+   */
+  async searchWorkspaceFiles(
+    query: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<WorkspaceFileSearchResult | null> {
+    const workspacePath = this.deps.findWorkspacePath?.(workspaceId);
+    if (!workspacePath) return null;
+    try {
+      if (!(await fs.promises.stat(workspacePath)).isDirectory()) return null;
+    } catch {
+      return null;
+    }
+    return this.workspaceFiles.search(workspacePath, query, limit);
   }
 
   // ── Recent files ────────────────────────────────────────────────

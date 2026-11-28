@@ -399,4 +399,33 @@ describe("FileHubService", () => {
     const files = await service.listFiles({ source: "local", limit: 3 });
     expect(files.length).toBeLessThanOrEqual(3);
   });
+
+  // ── Workspace file search ─────────────────────────────────────
+
+  it("searches file names in every folder of the requested workspace", async () => {
+    fs.mkdirSync(path.join(tmpDir, "docs", "2026"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "docs", "2026", "budget-plan.xlsx"), "");
+    fs.writeFileSync(path.join(tmpDir, "readme.md"), "");
+    const findWorkspacePath = vi.fn(() => tmpDir);
+    const service = new FileHubService(makeDeps({ findWorkspacePath }));
+
+    const result = await service.searchWorkspaceFiles("budget", "ws-1", 10);
+    expect(findWorkspacePath).toHaveBeenCalledWith("ws-1");
+    expect(result?.root).toBe(path.resolve(tmpDir));
+    expect(result?.hits.map((hit) => hit.relativePath)).toEqual(["docs/2026/budget-plan.xlsx"]);
+  });
+
+  it("returns null for an unknown workspace or one with no folder on disk", async () => {
+    const file = path.join(tmpDir, "not-a-folder.txt");
+    fs.writeFileSync(file, "");
+    for (const workspacePath of [null, "", path.join(tmpDir, "missing"), file]) {
+      const service = new FileHubService(
+        makeDeps({ findWorkspacePath: () => workspacePath, getWorkspacePath: () => tmpDir }),
+      );
+      await expect(service.searchWorkspaceFiles("a", "ws-1", 10)).resolves.toBeNull();
+    }
+    // The default-workspace fallback the Files panel uses is never used for search.
+    const withoutStrictLookup = new FileHubService(makeDeps({ getWorkspacePath: () => tmpDir }));
+    await expect(withoutStrictLookup.searchWorkspaceFiles("a", "ws-1", 10)).resolves.toBeNull();
+  });
 });

@@ -4863,6 +4863,13 @@ if (isMacSafeStorageMigrationWorker) {
                 return "";
               }
             },
+            findWorkspacePath: (wsId) => {
+              try {
+                return new WorkspaceStore(db).findById(wsId)?.path || null;
+              } catch {
+                return null;
+              }
+            },
             getArtifacts: ({ limit }) => fileHubArtifacts.findRecent(limit),
             getConnectedSources: () => [],
           },

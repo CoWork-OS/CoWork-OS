@@ -5,6 +5,8 @@ interface WebElementEditPanelProps {
   /** The file's path in the workspace, as named in the message. */
   fileName: string;
   element: PickedWebElement;
+  /** Set when the preview is a built page: where to make the change instead. */
+  builtPageNote?: string;
   sending: boolean;
   error: string;
   onSend: (request: string) => void;
@@ -16,6 +18,7 @@ interface WebElementEditPanelProps {
 export function WebElementEditPanel({
   fileName,
   element,
+  builtPageNote,
   sending,
   error,
   onSend,
@@ -63,7 +66,7 @@ export function WebElementEditPanel({
       />
       <details className="web-element-edit-context">
         <summary>Sent with your request</summary>
-        <pre>{buildElementContextLines(fileName, element).join("\n")}</pre>
+        <pre>{buildElementContextLines(fileName, element, builtPageNote).join("\n")}</pre>
       </details>
       {error && (
         <div className="web-element-edit-error" role="alert">

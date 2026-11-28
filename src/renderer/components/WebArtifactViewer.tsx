@@ -31,6 +31,7 @@ import { FileTypeIcon } from "./FileTypeIcon";
 import { WebElementEditPanel } from "./WebElementEditPanel";
 import { useWebElementPicker } from "../hooks/useWebElementPicker";
 import { buildElementEditMessage, workspaceRelativePath } from "../../shared/web-element-picker";
+import { buildWebAppBuildRequest, builtPageEditNote } from "../../shared/web-app-build-request";
 import "./artifact-viewers.css";
 import { AttachmentTile } from "./AttachmentTile";
 
@@ -132,6 +133,18 @@ export function WebArtifactViewer({
   const copyTimerRef = useRef<number | null>(null);
   const fileName = fileData?.fileName || getFileName(filePath);
   const preview = fileData?.webPreview;
+  // "Check again" re-reads the page (a build may have finished without a new turn).
+  const [reloadToken, setReloadToken] = useState(0);
+  const [buildRequested, setBuildRequested] = useState(false);
+  const [buildRequestError, setBuildRequestError] = useState("");
+  // The page the preview shows (a built page lives in dist/build/out, not at filePath).
+  const previewedPath = workspaceRelativePath(preview?.sourcePath || filePath, workspacePath);
+  const builtProjectPath = preview?.projectRoot
+    ? workspaceRelativePath(preview.projectRoot, workspacePath)
+    : "";
+  const isBuiltPage = Boolean(
+    preview?.framework && preview.framework !== "html" && preview.canPreview,
+  );
   const htmlContent = preview?.htmlContent || fileData?.htmlContent || "";
   const formatLabel = preview?.format.toUpperCase() || getWebPageFormatLabel(fileName);
   const fullscreenLabel =
@@ -149,8 +162,13 @@ export function WebArtifactViewer({
   });
 
   const cacheKey = useMemo(
-    () => getWebViewerCacheKey({ filePath, workspacePath, refreshKey }),
-    [filePath, workspacePath, refreshKey],
+    () =>
+      getWebViewerCacheKey({
+        filePath,
+        workspacePath,
+        refreshKey: reloadToken ? `${refreshKey ?? ""}#${reloadToken}` : refreshKey,
+      }),
+    [filePath, workspacePath, refreshKey, reloadToken],
   );
 
   useEffect(() => {
@@ -246,6 +264,26 @@ export function WebArtifactViewer({
     resetPicker();
     setElementEditError("");
   }, [fileData?.webPreviewUrl, resetPicker]);
+  // Ask the task to build the project; the agent runs the build under the session's approvals.
+  const handleBuildRequest = async () => {
+    if (!onSendMessage) return;
+    setBuildRequestError("");
+    try {
+      const accepted = await onSendMessage(
+        buildWebAppBuildRequest(preview?.framework, builtProjectPath),
+      );
+      if (accepted === false) throw new Error("rejected");
+      setBuildRequested(true);
+    } catch {
+      setBuildRequestError("Could not ask for the build. Please try again.");
+    }
+  };
+  useEffect(() => {
+    // A new file, or the preview becoming available, ends the "asked to build" note.
+    setBuildRequested(false);
+    setBuildRequestError("");
+  }, [filePath, preview?.canPreview]);
+
   const handleElementEditSend = async (request: string) => {
     if (!picker.element || !onSendMessage) return;
     setElementEditSending(true);
@@ -253,9 +291,10 @@ export function WebArtifactViewer({
     try {
       const accepted = await onSendMessage(
         buildElementEditMessage(
-          workspaceRelativePath(filePath, workspacePath),
+          previewedPath,
           picker.element,
           request,
+          isBuiltPage ? builtPageEditNote(preview?.framework, builtProjectPath) : undefined,
         ),
       );
       if (accepted === false) throw new Error("rejected");
@@ -352,6 +391,37 @@ export function WebArtifactViewer({
     if (loading && !htmlContent)
       return <div className="web-artifact-state">Loading web page...</div>;
     if (error) return <div className="web-artifact-state web-artifact-error">{error}</div>;
+    if (preview && !preview.canPreview && preview.needsBuild) {
+      return (
+        <div className="web-artifact-state web-artifact-needs-build">
+          <p>{preview.previewMessage}</p>
+          {buildRequested ? (
+            <p className="web-artifact-build-status" role="status">
+              Asked CoWork to build it. The preview appears here when the build finishes.
+            </p>
+          ) : null}
+          {buildRequestError && (
+            <p className="web-artifact-build-error" role="alert">
+              {buildRequestError}
+            </p>
+          )}
+          <div className="web-artifact-build-actions">
+            {onSendMessage && !buildRequested && (
+              <button
+                type="button"
+                className="web-artifact-build-primary"
+                onClick={() => void handleBuildRequest()}
+              >
+                Build and preview
+              </button>
+            )}
+            <button type="button" onClick={() => setReloadToken((token) => token + 1)}>
+              Check again
+            </button>
+          </div>
+        </div>
+      );
+    }
     if (preview && !preview.canPreview) {
       return (
         <div className="web-artifact-state">
@@ -463,7 +533,10 @@ export function WebArtifactViewer({
         {renderBody()}
         {picker.state === "picked" && picker.element && (
           <WebElementEditPanel
-            fileName={workspaceRelativePath(filePath, workspacePath)}
+            fileName={previewedPath}
+            builtPageNote={
+              isBuiltPage ? builtPageEditNote(preview?.framework, builtProjectPath) : undefined
+            }
             element={picker.element}
             sending={elementEditSending}
             error={elementEditError}

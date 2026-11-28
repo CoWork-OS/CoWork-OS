@@ -34,6 +34,12 @@ function getAttributes(tag: string): Record<string, string> {
   return attrs;
 }
 
+/** A valueless attribute such as `defer` or `nomodule`, which getAttributes leaves out. */
+function hasBooleanAttribute(tag: string, name: string): boolean {
+  const opening = tag.slice(0, tag.indexOf(">") + 1);
+  return new RegExp(`\\s${name}(?=[\\s>/=])`, "i").test(opening);
+}
+
 function stripUrlDecorators(rawUrl: string): string {
   return rawUrl.split("#", 1)[0].split("?", 1)[0].trim();
 }
@@ -163,9 +169,19 @@ export async function inlineLocalHtmlPreviewAssets({
   }
 
   const scriptReplacements: Array<{ tag: string; replacement: string }> = [];
+  // Deferred classic scripts ran after parsing when external; inlined they would run at once,
+  // before the elements they look for exist, so they move to the end of the body.
+  const deferredScripts: string[] = [];
   for (const match of output.matchAll(SCRIPT_SRC_RE)) {
     const tag = match[0];
     const scriptUrl = match[2];
+    const attrs = getAttributes(tag);
+    const isModule = attrs.type?.trim().toLowerCase() === "module";
+    // The legacy fallback for browsers without modules; this one has modules, so it is dropped.
+    if (hasBooleanAttribute(tag, "nomodule")) {
+      scriptReplacements.push({ tag, replacement: "" });
+      continue;
+    }
     const assetPath = resolveAssetPath(scriptUrl, baseDir, workspaceRoot);
     if (!assetPath) {
       scriptReplacements.push({ tag, replacement: tag });
@@ -177,12 +193,16 @@ export async function inlineLocalHtmlPreviewAssets({
         scriptReplacements.push({ tag, replacement: tag });
         continue;
       }
-      scriptReplacements.push({
-        tag,
-        replacement:
-          `<script data-cowork-inline-asset="${escapeAttributeContent(scriptUrl)}">\n` +
-          `${escapeScriptContent(js)}\n</script>`,
-      });
+      // A module stays a module (inline modules also run after parsing, as built apps expect).
+      const inlined =
+        `<script${isModule ? ' type="module"' : ""} data-cowork-inline-asset="${escapeAttributeContent(scriptUrl)}">\n` +
+        `${escapeScriptContent(js)}\n</script>`;
+      if (!isModule && hasBooleanAttribute(tag, "defer")) {
+        deferredScripts.push(inlined);
+        scriptReplacements.push({ tag, replacement: "" });
+      } else {
+        scriptReplacements.push({ tag, replacement: inlined });
+      }
     } catch (error) {
       if (error instanceof HtmlPreviewAccessError) throw error;
       scriptReplacements.push({ tag, replacement: tag });
@@ -191,6 +211,14 @@ export async function inlineLocalHtmlPreviewAssets({
 
   for (const { tag, replacement } of scriptReplacements) {
     output = output.replace(tag, replacement);
+  }
+  if (deferredScripts.length > 0) {
+    const closingBody = output.toLowerCase().lastIndexOf("</body>");
+    const block = deferredScripts.join("\n");
+    output =
+      closingBody === -1
+        ? `${output}\n${block}`
+        : `${output.slice(0, closingBody)}${block}\n${output.slice(closingBody)}`;
   }
 
   return output;

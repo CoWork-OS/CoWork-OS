@@ -28,9 +28,20 @@ Recognized but not auto-built:
 - React, Vite, or Next project folders
 - React-style `package.json` files
 
-If a React-style project is detected but no built `index.html` exists in `dist`, `build`, or `out`, CoWork shows a structured preview-unavailable state with folder/browser actions instead of starting a dev server or failing the file open.
+If a React-style project is detected but no built `index.html` exists in `dist`, `build`, or `out`, the viewer says the project hasn't been built yet and offers **Build and preview** (see below) instead of failing the file open. Opening a Vite project's own `index.html` (the dev entry page that loads `/src/main.tsx`) shows the built page when there is one, and the same build prompt when there isn't, rather than a blank page.
 
-V1 does not auto-run React, Vite, or Next dev servers. It previews local generated HTML and already-built output only.
+The viewer doesn't start dev servers itself: that would run the project's own scripts outside the agent's approvals. The agent can still start one and open it in the browser workbench when you ask it to.
+
+## Building A Project To Preview It
+
+For a React, Vite or Next.js project with no built page yet:
+
+- **Build and preview** sends the task a follow-up asking the agent to install the project's dependencies if they are missing and run its build script, without changing source files. The agent does this with its own tools, so the session's access profile and approvals apply as usual.
+- The viewer says the preview appears when the build finishes, and it does: once the task finishes and `dist`, `build` or `out` has an `index.html`, the built page loads by itself. **Check again** re-reads it at any time.
+- A Next.js app shows a page only when it exports static pages (`out/`); otherwise the agent is asked to say what is needed.
+- **Edit** on a built page tells the agent the preview is the built output and to make the change in the project's source files, then rebuild.
+
+Built pages run their module scripts as modules: when inlining a built page's scripts, `type="module"` is kept (it used to be dropped, so a Vite entry in `<head>` ran before `<div id="root">` existed and the page stayed blank), deferred classic scripts move to the end of the body, and `nomodule` fallbacks are left out. Code-split chunks loaded with `import()` still can't load in the preview, whose policy blocks every fetch.
 
 ## User Experience
 
@@ -71,7 +82,7 @@ Preview behavior:
 - The iframe uses a sandboxed preview mode.
 - Interactive previews load from the isolated `cowork-preview://` origin (`FileViewerResult.data.webPreviewUrl`). The page is served with its own strict content security policy: inline scripts, styles and `data:`/`blob:` assets run, but every network fetch, navigation target and form submission is blocked, and the frame is sandboxed without same-origin access, so the page cannot reach the app, its storage or the preload API. Preview URLs use an unguessable token that expires after an hour. Read-only previews still render through `srcdoc` with scripts disabled.
 - Built React/Vite/Next output is treated as normal HTML once `dist/index.html`, `build/index.html`, or `out/index.html` exists.
-- React-style source projects without built output return `canPreview: false` plus a preview message explaining that build output is needed.
+- React-style source projects without built output return `canPreview: false`, `needsBuild: true` and a preview message explaining that a build is needed.
 
 The preview contract is `FileViewerResult.data.webPreview`:
 
@@ -86,6 +97,7 @@ The preview contract is `FileViewerResult.data.webPreview`:
   projectRoot?: string;
   framework?: "react" | "vite" | "next" | "html";
   canPreview: boolean;
+  needsBuild?: boolean;
   previewMessage?: string;
 }
 ```

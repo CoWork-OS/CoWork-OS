@@ -409,6 +409,50 @@ export class RoutineWorkflowStore {
     return updated;
   }
 
+  recordApproval(input: {
+    runId: string;
+    stepId: string;
+    approvalId?: string;
+    reviewDigest?: string;
+    approved: boolean;
+    context: Record<string, unknown>;
+  }): RoutineWorkflowRunRecord | null {
+    return this.db
+      .transaction(() => {
+        const run = this.getRun(input.runId);
+        const step = this.getStep(input.stepId);
+        if (
+          run?.status !== "waiting_for_approval" ||
+          step?.runId !== run.id ||
+          step.status !== "waiting_for_approval" ||
+          step.approvalId !== input.approvalId ||
+          step.reviewDigest !== input.reviewDigest
+        ) {
+          return null;
+        }
+        if (input.approved) {
+          this.updateStep(step.id, { status: "pending", error: undefined });
+          return this.updateRun(run.id, {
+            status: "running",
+            context: input.context,
+            error: undefined,
+          });
+        }
+        const finishedAt = this.now();
+        this.updateStep(step.id, {
+          status: "failed",
+          error: "User rejected this workflow action.",
+          finishedAt,
+        });
+        return this.updateRun(run.id, {
+          status: "failed",
+          error: "User rejected a required workflow action.",
+          finishedAt,
+        });
+      })
+      .immediate();
+  }
+
   enqueueEvent(envelope: RoutineWorkflowEventEnvelope): WorkflowEventRecord {
     const existing = this.db
       .prepare(

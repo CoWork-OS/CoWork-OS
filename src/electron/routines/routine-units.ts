@@ -52,6 +52,9 @@ export const ROUTINE_UNITS = {
   routineWorkflow_getStep: clockedStoreUnit(workflowStore, "getStep", { readonly: true }),
   routineWorkflow_findStep: clockedStoreUnit(workflowStore, "findStep", { readonly: true }),
   routineWorkflow_updateStep: clockedStoreUnit(workflowStore, "updateStep", { readonly: false }),
+  routineWorkflow_recordApproval: clockedStoreUnit(workflowStore, "recordApproval", {
+    readonly: false,
+  }),
   routineWorkflow_enqueueEvent: clockedStoreUnit(workflowStore, "enqueueEvent", {
     readonly: false,
   }),

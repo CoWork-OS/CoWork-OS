@@ -24,6 +24,8 @@ export interface BrowserAppAccess {
   offMessage: string;
   /** Says how to get a listener running, when the app is on but none serves it. */
   noListenerMessage: string;
+  /** The host operator has prepared an HTTPS proxy and delegated enable/disable to admins. */
+  setEnabled?: (enabled: boolean) => Promise<void>;
 }
 
 export interface BrowserAppSignInLink {
@@ -41,6 +43,7 @@ export interface BrowserAppStatus {
   /** True when browsers reach the app through an HTTPS proxy, from other devices too. */
   remote: boolean;
   signedInBrowsers: number;
+  canChangeEnabled?: true;
 }
 
 function enabledApplication(access: BrowserAppAccess): WebApplication {
@@ -71,13 +74,16 @@ export function createBrowserAppSignInLink(access: BrowserAppAccess): BrowserApp
 
 export function getBrowserAppStatus(access: BrowserAppAccess): BrowserAppStatus {
   const application = access.getApplication();
-  if (!application?.enabled) return { enabled: false, remote: false, signedInBrowsers: 0 };
+  const management = access.setEnabled ? { canChangeEnabled: true as const } : {};
+  if (!application?.enabled)
+    return { enabled: false, remote: false, signedInBrowsers: 0, ...management };
   const listener = servingListener(access, application);
   return {
     enabled: true,
     ...(listener ? { appUrl: browserAppUrl(listener.origin) } : {}),
     remote: application.getPublicOrigin() !== null,
     signedInBrowsers: application.countSessions(),
+    ...management,
   };
 }
 
@@ -131,6 +137,23 @@ export function registerBrowserAppControlMethods(
     requireAdmin(client);
     return getBrowserAppStatus(access);
   });
+  if (access.setEnabled) {
+    const setEnabled = access.setEnabled;
+    server.registerMethod(Methods.WEB_SET_ENABLED, async (client, params) => {
+      requireAdmin(client);
+      if (
+        !params ||
+        typeof params !== "object" ||
+        Object.keys(params).length !== 1 ||
+        !("enabled" in params) ||
+        typeof params.enabled !== "boolean"
+      ) {
+        throw new Error("Provide the browser app's enabled state.");
+      }
+      await setEnabled(params.enabled);
+      return getBrowserAppStatus(access);
+    });
+  }
   server.registerMethod(Methods.WEB_SIGN_OUT, async (client) => {
     requireAdmin(client);
     return signOutBrowserApp(access);

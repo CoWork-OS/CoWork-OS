@@ -52,7 +52,7 @@ import { validateRoutineWorkflow } from "./workflow/validation";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
 import {
   getGoogleWorkspaceSettingsForAccount,
-  hasGoogleWorkspaceTokens,
+  normalizeGoogleAccountEmail,
 } from "../../shared/google-workspace";
 import { RoutineWorkflowSecretStore } from "./workflow/secret-store";
 import { createLogger } from "../utils/logger";
@@ -90,6 +90,7 @@ export class RoutineService {
       | "onHooksConfigChanged"
       | "onTriggerMutation"
       | "executeWorkflowAction"
+      | "assertWorkflowOwner"
     >;
 
   private readonly workflowRepository: RoutineWorkflowRepository;
@@ -303,7 +304,12 @@ export class RoutineService {
     return event;
   }
 
+  getWorkflowRun(runId: string) {
+    return this.workflowRepository.getRun(runId);
+  }
+
   async respondToWorkflowApproval(request: RoutineWorkflowApprovalRequest) {
+    await this.deps.assertWorkflowOwner?.();
     const run = await this.workflowRepository.getRun(request.runId);
     if (!run) throw new Error(`Workflow run not found: ${request.runId}`);
     const routine = await this.get(run.routineId);
@@ -316,6 +322,7 @@ export class RoutineService {
       runId: run.id,
       stepId: request.stepId,
       approved: request.approved,
+      approvalId: request.approvalId,
       reviewDigest: request.reviewDigest,
     });
     await this.refreshRoutineRunFromWorkflow(updated.id);
@@ -323,6 +330,7 @@ export class RoutineService {
   }
 
   async cancelWorkflowRun(runId: string) {
+    await this.deps.assertWorkflowOwner?.();
     const run = await this.workflowEngine.cancel(runId);
     if (run) await this.refreshRoutineRunFromWorkflow(run.id);
     return run;
@@ -1017,7 +1025,17 @@ export class RoutineService {
       const previousTrigger = previousById.get(trigger.id);
       switch (trigger.type) {
         case "schedule":
-          syncedTriggers.push(await this.syncScheduleTrigger(routine, trigger));
+          // Workflow versions rederive the trigger, so the existing binding is
+          // authoritative even if the newly derived trigger has no job ID.
+          syncedTriggers.push(
+            await this.syncScheduleTrigger(routine, {
+              ...trigger,
+              managedCronJobId:
+                previousTrigger?.type === "schedule"
+                  ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
+                  : trigger.managedCronJobId,
+            }),
+          );
           break;
         case "api":
           syncedTriggers.push(await this.syncApiTrigger(routine, trigger));
@@ -1360,12 +1378,30 @@ export class RoutineService {
     requiredScopes: string[],
   ): void {
     if (requiredScopes.length === 0) return;
-    const accountEmail = workflow.accountBindings?.["google-workspace"];
-    const settings = getGoogleWorkspaceSettingsForAccount(
-      GoogleWorkspaceSettingsManager.loadSettings(),
-      accountEmail,
+    const accountEmail = normalizeGoogleAccountEmail(
+      workflow.accountBindings?.["google-workspace"],
     );
-    if (!settings.enabled || !hasGoogleWorkspaceTokens(settings)) {
+    const settingsData = GoogleWorkspaceSettingsManager.loadSettings();
+    if (
+      !accountEmail &&
+      flattenWorkflowNodes(workflow.nodes).some(
+        (node) => node.operation === "ai.recap_unread_emails",
+      )
+    ) {
+      throw new Error("Select a Google Workspace account before turning on the inbox brief.");
+    }
+    if (
+      accountEmail &&
+      !settingsData.accounts?.some(
+        (account) => normalizeGoogleAccountEmail(account.email) === accountEmail,
+      )
+    ) {
+      throw new Error(
+        "The selected Google Workspace account is unavailable. Reconnect it in Settings.",
+      );
+    }
+    const settings = getGoogleWorkspaceSettingsForAccount(settingsData, accountEmail);
+    if (!settings.enabled || (!settings.accessToken && !settings.refreshToken)) {
       throw new Error("Connect Google Workspace before turning on this flow.");
     }
     const granted = new Set((settings.scopes || []).map((scope) => scope.toLocaleLowerCase()));

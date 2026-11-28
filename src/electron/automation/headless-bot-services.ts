@@ -14,7 +14,8 @@ import {
   WorkingStateRepository,
 } from "../agents/agent-repository-facades";
 import { ActivityRepository } from "../activity/activity-repository-facades";
-import { TaskRepository } from "../database/repository-facades";
+import { TaskEventReplayRepository, TaskRepository } from "../database/repository-facades";
+import { resolveTaskResultText } from "../cron/result-text";
 import { EventTriggerService } from "../triggers/EventTriggerService";
 import {
   attachThreadSubscriptionCleanup,
@@ -48,6 +49,7 @@ export function createHeadlessBotAutomation(input: {
 }) {
   const { db, agentDaemon, runtime } = input;
   const tasks = new TaskRepository(db);
+  const taskEvents = new TaskEventReplayRepository(db);
   const createTask = async (params: Parameters<AgentDaemon["createTask"]>[0]) => {
     const task = await agentDaemon.createTask({
       ...params,
@@ -208,15 +210,22 @@ export function createHeadlessBotAutomation(input: {
     sendTaskMessage,
     onTriggerMutation: syncSubscriptions,
     getTaskSnapshot: async (taskId) => (await tasks.findById(taskId)) ?? null,
+    assertWorkflowOwner: () => runtime.assertOwnership(),
     executeWorkflowAction: createRoutineWorkflowActionExecutor({
+      assertAutomationOwner: () => runtime.assertOwnership(),
+      getTaskReply: async (taskId) =>
+        resolveTaskResultText({
+          events: await taskEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
+        }),
       createAgentTask: (params) =>
         createTask({
           title: params.title,
           prompt: params.prompt,
           workspaceId: params.workspaceId,
-          agentConfig: params.accessProfileId
-            ? { accessProfileId: params.accessProfileId }
-            : undefined,
+          agentConfig: {
+            ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
+            ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
+          },
         }),
       getTaskSnapshot: async (taskId) => (await tasks.findById(taskId)) ?? null,
       cancelAgentTask: (taskId) => agentDaemon.cancelTask(taskId),

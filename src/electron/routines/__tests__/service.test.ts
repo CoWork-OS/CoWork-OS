@@ -540,6 +540,46 @@ describeWithSqlite("RoutineService", () => {
     expect(runs[0]?.artifactsSummary).toBe("Build checks passed.");
   });
 
+  it("retains one managed cron job when a scheduled workflow draft becomes active", async () => {
+    const routine = await routineService.create({
+      name: "Scheduled brief",
+      enabled: false,
+      workspaceId: "ws-1",
+      instructions: "Summarize supplied information.",
+      workflow: {
+        version: 1,
+        starterNodeId: "starter",
+        nodes: [
+          {
+            id: "starter",
+            kind: "starter",
+            operation: "starter.schedule",
+            name: "Each day",
+            config: { scheduleKind: "every", expression: "1440", timezone: "UTC" },
+          },
+          {
+            id: "summary",
+            kind: "ai",
+            operation: "ai.summarize",
+            name: "Brief",
+            config: { input: "Input for the recap" },
+          },
+        ],
+        edges: [{ id: "starter-summary", sourceNodeId: "starter", targetNodeId: "summary" }],
+      },
+    });
+    const [draft] = await routineService.listWorkflowVersions(routine.id);
+    const activated = await routineService.activateWorkflowVersion(routine.id, draft.id);
+    expect(activated?.triggers).toEqual([
+      expect.objectContaining({ type: "schedule", managedCronJobId: "cron-1" }),
+    ]);
+    expect(cronService.add).toHaveBeenCalledOnce();
+    expect(cronService.update).toHaveBeenCalledWith(
+      "cron-1",
+      expect.objectContaining({ enabled: true, runMode: "workflow" }),
+    );
+  });
+
   it("keeps a cron polling timeout non-terminal while its backing task is still running", async () => {
     const routine = await routineService.create({
       name: "Daily Plan",

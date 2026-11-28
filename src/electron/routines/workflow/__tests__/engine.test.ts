@@ -161,6 +161,80 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
     expect(executeAction).toHaveBeenCalledTimes(1);
   });
 
+  it("records one late decision and replays its result after the response is lost", async () => {
+    let clock = 10_000;
+    const now = () => clock;
+    const executeAction = vi.fn(async () => ({ message: { name: "spaces/ops/messages/one" } }));
+    const repository = new Repository(db, now);
+    const engine = new Engine(repository, { executeAction, now });
+    const peer = new Engine(repository, { executeAction, now });
+    const definition = chatDeliveryWorkflow();
+
+    const waiting = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "v1",
+      trigger: {},
+    });
+    const step = repository.findStep(waiting.id, "notify")!;
+    const decision = {
+      routine,
+      workflow: definition,
+      runId: waiting.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      approved: true,
+    };
+    clock += 8 * 60 * 60 * 1_000;
+    const results = await Promise.allSettled([
+      engine.respondToApproval(decision),
+      peer.respondToApproval({ ...decision, approved: false }),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await peer.respondToApproval(decision)).status).toBe("completed");
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(repository.findStep(waiting.id, "notify")?.output?.message).toEqual({
+      name: "spaces/ops/messages/one",
+    });
+  });
+
+  it("requires a fresh decision to recover a Chat delivery with no receipt", async () => {
+    const { WorkflowChatDeliveryUnconfirmedError } = await import("../engine");
+    const executeAction = vi
+      .fn()
+      .mockRejectedValueOnce(new WorkflowChatDeliveryUnconfirmedError("lost connection"))
+      .mockResolvedValueOnce({ message: { name: "spaces/ops/messages/one" } });
+    const repository = new Repository(db);
+    const engine = new Engine(repository, { executeAction });
+    const definition = chatDeliveryWorkflow();
+    const waiting = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "v1",
+      trigger: {},
+    });
+    const step = repository.findStep(waiting.id, "notify")!;
+    const decision = {
+      routine,
+      workflow: definition,
+      runId: waiting.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      approved: true,
+    };
+
+    expect((await engine.respondToApproval(decision)).status).toBe("waiting_for_approval");
+    const refreshed = repository.getStep(step.id)!;
+    expect(refreshed.approvalId).not.toBe(step.approvalId);
+    await expect(engine.respondToApproval(decision)).rejects.toThrow("review changed");
+    expect(
+      (await engine.respondToApproval({ ...decision, approvalId: refreshed.approvalId })).status,
+    ).toBe("completed");
+    expect(executeAction.mock.calls.map(([params]) => params.stepId)).toEqual([step.id, step.id]);
+  });
+
   it("shows the resolved action input and refreshes approval when that input changes", async () => {
     routine.approvalPolicy = { mode: "confirm_external" };
     const executeAction = vi.fn(async ({ input }) => ({ messageId: input.to }));
@@ -602,5 +676,23 @@ function externalWriteWorkflow(): RoutineWorkflowDefinition {
       },
     ],
     edges: [{ id: "edge", sourceNodeId: "starter", targetNodeId: "email" }],
+  };
+}
+
+function chatDeliveryWorkflow(): RoutineWorkflowDefinition {
+  return {
+    version: 1,
+    starterNodeId: "starter",
+    nodes: [
+      { id: "starter", kind: "starter", operation: "starter.manual", name: "Manual", config: {} },
+      {
+        id: "notify",
+        kind: "action",
+        operation: "chat.notify",
+        name: "Send brief",
+        config: { spaceName: "spaces/ops", text: "Unread inbox brief" },
+      },
+    ],
+    edges: [{ id: "one", sourceNodeId: "starter", targetNodeId: "notify" }],
   };
 }

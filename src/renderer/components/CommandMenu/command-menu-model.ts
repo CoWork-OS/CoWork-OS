@@ -27,7 +27,9 @@ export type CommandMenuAction =
   | { type: "navigate"; destination: string }
   | { type: "show-shortcuts" }
   | { type: "next-attention-session" }
-  | { type: "mark-all-read" };
+  | { type: "mark-all-read" }
+  /** An action on the session on screen, published by the session view. */
+  | { type: "session-command"; id: string };
 
 /** An action the app offers, before any query is applied. */
 export interface CommandMenuActionSpec {

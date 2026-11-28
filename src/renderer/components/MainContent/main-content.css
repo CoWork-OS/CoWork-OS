@@ -15377,3 +15377,167 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   font-family: var(--cw-transcript-font);
   font-size: var(--cw-transcript-meta-size);
 }
+
+/* ---------- Find in session (Cmd/Ctrl+F) ----------
+   A zero-height host pinned to the top of the scrolling body; the bar hangs from its right
+   edge so the feed underneath does not move. Matches use the CSS Custom Highlight API. */
+.session-find-host {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 30;
+}
+
+.session-find-bar {
+  position: absolute;
+  top: -12px;
+  right: -16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  max-width: min(440px, calc(100vw - 48px));
+  padding: 4px 4px 4px 6px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-bg-elevated);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+.session-find-bar input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 7px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
+.session-find-count {
+  min-width: 58px;
+  padding: 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.session-find-bar button {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.session-find-bar button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+  color: var(--color-text);
+}
+
+.session-find-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.session-find-bar .session-find-earlier {
+  flex: 1 0 100%;
+  width: auto;
+  justify-content: flex-start;
+  padding: 0 6px;
+  color: var(--color-accent);
+  font-size: 12px;
+}
+
+::highlight(cowork-session-find) {
+  background-color: color-mix(in srgb, #f5c518 35%, transparent);
+}
+
+::highlight(cowork-session-find-current) {
+  background-color: #f5a623;
+  color: #1a1a1a;
+}
+
+/* "Diagnostics" under an error row opens the session's diagnostics report. */
+.event-details-diagnostics-link {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.event-details-diagnostics-link:hover {
+  color: var(--color-text);
+}
+
+/* Context meter in the composer: how full the session's context was on its last turn. */
+.context-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.context-meter circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.context-meter-track {
+  stroke: color-mix(in srgb, var(--color-text) 15%, transparent);
+}
+
+.context-meter-fill {
+  stroke: var(--color-text-secondary);
+  stroke-linecap: round;
+}
+
+.context-meter-medium .context-meter-fill {
+  stroke: var(--color-warning, #ff9f0a);
+}
+
+.context-meter-high .context-meter-fill {
+  stroke: var(--color-error, #ff453a);
+}
+
+/* After a long paste became a "Pasted text" file: a way to put it back in the message. */
+.attachment-paste-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.attachment-paste-notice button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.attachment-paste-notice button:hover:not(:disabled) {
+  text-decoration: underline;
+}

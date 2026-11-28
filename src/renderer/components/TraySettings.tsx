@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { DictationSetupChecklist } from "./DictationSetupChecklist";
 import {
   NOTIFICATION_SOUND_NAMES,
   type CompletionNotificationMode,
@@ -292,6 +293,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   <span className="toggle-slider" />
                 </label>
               </div>
+              {settings?.dictationShortcut && <DictationSetupChecklist enabled />}
             </div>
           )}
 

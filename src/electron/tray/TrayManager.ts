@@ -41,6 +41,7 @@ import {
   isTempWorkspaceId,
   COMPLETION_NOTIFICATION_MODES,
   isNotificationSound,
+  type DictationSetupStatus,
   type TraySettings as SharedTraySettings,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
@@ -1109,6 +1110,15 @@ export class TrayManager {
     } catch (error) {
       console.error("[TrayManager] Failed to save settings:", error);
     }
+  }
+
+  /** What dictation into other apps needs (Settings checklist). */
+  getDictationStatus(): DictationSetupStatus {
+    return this.dictation.status(this.settings.dictationShortcut);
+  }
+
+  requestDictationMicrophone(): Promise<DictationSetupStatus> {
+    return this.dictation.requestMicrophone(this.settings.dictationShortcut);
   }
 
   /**

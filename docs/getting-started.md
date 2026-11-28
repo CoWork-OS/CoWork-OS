@@ -410,6 +410,10 @@ Offers, such as a suggested hold, meeting prep or the offer to draft replies, us
   - Tool calls
   - Files created/modified
   - Errors
+- **Find in session**: **Cmd/Ctrl+F** searches the session's messages and moves between matches. See [Keyboard shortcuts](keyboard-shortcuts.md#finding-text-in-a-session).
+- **Context meter**: after the first turn, a small ring next to the composer's buttons shows how full the session's context was on its latest turn (for example **42%**; hover for the token counts). CoWork summarizes older turns on its own near 90%. See [Context compaction](context-compaction.md#context-meter).
+- **Long pastes**: pasting more than about 5,000 characters or 100 lines adds it as a **Pasted text.txt** attachment instead of filling the message box. The agent reads it like any attached file. **Put it in the message instead** under the attachments puts it back in the message.
+- **Session diagnostics**: for a session that failed or hit an error, **Diagnostics** under an error, **Session diagnostics…** in the **…** menu, or **Show session diagnostics** in the command menu opens a report of the app version, model, settings and errors. Your messages and files aren't included, and folder names, emails and anything that looks like a key are masked; error text appears as written and can quote parts of your work, so read it before sharing. **Copy** puts it on the clipboard; **Report an issue** copies it and opens a new GitHub issue to paste it into.
 
 ### Approvals
 

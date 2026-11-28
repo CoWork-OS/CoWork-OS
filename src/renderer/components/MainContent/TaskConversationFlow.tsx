@@ -1,4 +1,7 @@
+import { createPortal } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
+import { useSessionFind } from "../../hooks/useSessionFind";
+import { SessionFindBar } from "./SessionFindBar";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import {
   Fragment,
@@ -819,6 +822,44 @@ const TaskConversationRenderedRows = memo(
       }
       captureReadingAnchor();
     });
+    // Find in session (Cmd/Ctrl+F). A row outside the virtualized window is scrolled in first.
+    const revealFindRow = useCallback(
+      (key: string) => {
+        const container = mainBodyRef.current;
+        const virtualList = virtualFeedListRef.current;
+        const rowIndex = renderableFeedRows.findIndex((row) => row.key === key);
+        if (!container || !virtualList || !useVirtualizedFeed || rowIndex < 0) return false;
+        const offset = getVirtualFeedRowOffset(rowIndex);
+        if (offset === null) return false;
+        const listTop =
+          virtualList.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        container.scrollTop += listTop + offset - container.clientHeight / 3;
+        syncVirtualFeedScroll();
+        return true;
+      },
+      [
+        getVirtualFeedRowOffset,
+        mainBodyRef,
+        renderableFeedRows,
+        syncVirtualFeedScroll,
+        useVirtualizedFeed,
+      ],
+    );
+    const sessionFind = useSessionFind({
+      taskId,
+      rows: renderableFeedRows,
+      containerRef: mainBodyRef,
+      revealRow: revealFindRow,
+    });
+    const [sessionFindHost, setSessionFindHost] = useState<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+      setSessionFindHost(
+        sessionFind.open
+          ? (mainBodyRef.current?.querySelector<HTMLElement>("[data-session-find-host]") ?? null)
+          : null,
+      );
+    }, [mainBodyRef, sessionFind.open, taskId]);
+
     const showBootstrapProgress = shouldShowBootstrapProgressRow({
       isTaskWorking,
       visibleRenderableFeedRowsLength: renderableFeedRows.length,
@@ -832,6 +873,24 @@ const TaskConversationRenderedRows = memo(
 
     return (
       <div className="conversation-flow" ref={setConversationFlowNode}>
+        {sessionFind.open &&
+          sessionFindHost &&
+          createPortal(
+            <SessionFindBar
+              query={sessionFind.query}
+              index={sessionFind.index}
+              matchCount={sessionFind.matchCount}
+              capped={sessionFind.capped}
+              focusToken={sessionFind.focusToken}
+              hasEarlierHistory={Boolean(hasMoreTimelineHistory) && !timelineHistoryError}
+              isLoadingEarlierHistory={Boolean(isLoadingTimelineHistory)}
+              onLoadEarlierHistory={() => handleLoadMoreTimelineHistory({ loadAll: true })}
+              onQueryChange={sessionFind.setQuery}
+              onStep={sessionFind.step}
+              onClose={sessionFind.close}
+            />,
+            sessionFindHost,
+          )}
         {transcriptMode === "inspect" && canReturnToLiveView && (
           <div
             style={{

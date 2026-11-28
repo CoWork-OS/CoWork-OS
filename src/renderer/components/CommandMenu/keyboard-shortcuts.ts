@@ -110,6 +110,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     where: "Session",
     keywords: ["web", "workbench", "fullscreen"],
   },
+  {
+    id: "find-in-session",
+    title: "Find in session",
+    keys: mod("⌘F", "Ctrl+F"),
+    where: "Session",
+    keywords: ["search", "messages", "transcript", "next match"],
+  },
 
   // Composer
   { id: "send", title: "Send message", keys: same("Enter"), where: "Composer" },

@@ -26,8 +26,14 @@ import {
   lazy,
   Suspense,
   startTransition,
+  useSyncExternalStore,
 } from "react";
 import { PulseConsentPrompt } from "./components/PulseConsentPrompt";
+import {
+  getSessionCommands,
+  runSessionCommand,
+  subscribeSessionCommands,
+} from "./utils/session-commands";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useReplayMode, type ReplayControls } from "./hooks/useReplayMode";
 import { useTaskDuration } from "./hooks/useTaskDuration";
@@ -8295,6 +8301,7 @@ export function App() {
   );
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
+  const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);
   const commandMenuActions = useMemo<CommandMenuActionSpec[]>(() => {
     const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
     return [
@@ -8342,8 +8349,18 @@ export function App() {
         shortcut: isMac ? "⌘/" : "Ctrl+/",
         action: { type: "show-shortcuts" },
       },
+      // Actions on the session on screen: rename, pin, fork, copy as Markdown…
+      ...(currentView === "main" && selectedTaskId
+        ? sessionCommands.map((command) => ({
+            id: command.id,
+            title: command.title,
+            keywords: command.keywords,
+            shortcut: command.shortcut,
+            action: { type: "session-command" as const, id: command.id },
+          }))
+        : []),
     ];
-  }, [sidebarDestinationContext]);
+  }, [currentView, selectedTaskId, sessionCommands, sidebarDestinationContext]);
   const keyboardShortcuts = useMemo(
     () =>
       buildKeyboardShortcuts(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
@@ -8389,6 +8406,9 @@ export function App() {
       else if (action.type === "mark-all-read") setUnseenCompletedTaskIds([]);
       // The menu closes after running a row; reopen it on the shortcut list.
       else if (action.type === "show-shortcuts") queueMicrotask(() => openCommandMenu("shortcuts"));
+      // After the menu closes, so a rename dialog or the find bar gets the focus.
+      else if (action.type === "session-command")
+        queueMicrotask(() => runSessionCommand(action.id));
       else handleSidebarNavigate(action.destination as SidebarDestinationId);
     },
     [goToNextAttentionSession, handleSidebarNavigate, openCommandMenu],

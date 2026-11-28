@@ -5,6 +5,7 @@
  */
 import { ClipboardItem, clipboard, globalShortcut, systemPreferences } from "electron";
 import { checkAccessibilityTrusted } from "../computer-use/computer-use-permissions";
+import type { DictationSetupStatus } from "../../shared/types";
 import { createLogger } from "../utils/logger";
 import { getVoiceService } from "../voice/VoiceService";
 import { DictationController, type DictationDeps } from "./dictation-controller";
@@ -55,6 +56,20 @@ async function microphoneAccess(): Promise<"granted" | "denied"> {
   return "denied";
 }
 
+function microphoneStatus(): DictationSetupStatus["microphone"] {
+  try {
+    const status = systemPreferences.getMediaAccessStatus("microphone");
+    return status === "granted" ||
+      status === "denied" ||
+      status === "not-determined" ||
+      status === "restricted"
+      ? status
+      : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export class DictationShortcut {
   private registered = false;
   private cancelKeyRegistered = false;
@@ -78,6 +93,27 @@ export class DictationShortcut {
     }
   }
 
+  /** What dictation needs, read now (no prompts), for the setup checklist. */
+  status(enabled: boolean): DictationSetupStatus {
+    const supported = process.platform === "darwin";
+    return {
+      supported,
+      enabled,
+      shortcutRegistered: this.registered,
+      transcriptionReady: getVoiceService().isTranscriptionAvailable(),
+      microphone: supported ? microphoneStatus() : "unknown",
+      accessibility: supported ? checkAccessibilityTrusted(false) : false,
+    };
+  }
+
+  /** Asks for the microphone if macOS hasn't asked yet, then reports the status. */
+  async requestMicrophone(enabled: boolean): Promise<DictationSetupStatus> {
+    if (process.platform === "darwin" && microphoneStatus() === "not-determined") {
+      await systemPreferences.askForMediaAccess("microphone").catch(() => false);
+    }
+    return this.status(enabled);
+  }
+
   dispose(): void {
     void this.controller?.cancel();
     this.setCancelKey(false);
@@ -98,6 +134,7 @@ export class DictationShortcut {
     if (this.controller) return this.controller;
     const overlay = new DictationOverlay((action) => {
       if (action === "finish") void this.controller?.finish();
+      else if (action === "retry") void this.controller?.retry();
       else void this.controller?.cancel();
     });
     const deps: DictationDeps = {

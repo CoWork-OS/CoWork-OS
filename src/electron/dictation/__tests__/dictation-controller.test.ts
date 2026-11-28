@@ -4,6 +4,7 @@ import {
   DictationController,
   MAX_DICTATION_BYTES,
   MAX_DICTATION_MS,
+  RETRY_VISIBLE_MS,
   tidyTranscript,
   type DictationDeps,
   type DictationView,
@@ -123,10 +124,74 @@ describe("DictationController", () => {
     });
     await controller.toggle();
     await controller.toggle();
-    expect(views.at(-1)).toEqual({ state: "error", message: DICTATION_MESSAGES.transcribeFailed });
+    expect(views.at(-1)).toEqual({
+      state: "error",
+      message: DICTATION_MESSAGES.transcribeFailed,
+      retry: true,
+    });
     expect(deps.deliver).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.stringContaining("transcription failed"));
     expect(log.mock.calls.flat().join(" ")).not.toContain("sk-abc");
+  });
+
+  it("keeps the recording when speech-to-text fails and sends it again on Try again", async () => {
+    const transcribe = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce("Second time lucky.");
+    const { controller, deps, views, cancelKey } = setup({ transcribe });
+    await controller.toggle();
+    await controller.toggle();
+    expect(controller.currentPhase).toBe("showing");
+    expect(views.at(-1)?.retry).toBe(true);
+
+    await controller.retry();
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(transcribe.mock.calls[1][0]).toEqual(Buffer.from(SPEECH));
+    expect(views.some((view) => view.state === "working")).toBe(true);
+    expect(deps.deliver).toHaveBeenCalledWith("Second time lucky.", { paste: true });
+    expect(views.at(-1)).toEqual({ state: "done", message: DICTATION_MESSAGES.pasted });
+    expect(cancelKey.at(-1)).toBe(false);
+  });
+
+  it("drops a kept recording when the message goes away, a new dictation starts or it is cancelled", async () => {
+    const failing = () =>
+      vi.fn(async () => {
+        throw new Error("down");
+      });
+    // Message timed out.
+    let ctx = setup({ transcribe: failing() });
+    await ctx.controller.toggle();
+    await ctx.controller.toggle();
+    ctx.fire(RETRY_VISIBLE_MS);
+    expect(ctx.controller.currentPhase).toBe("idle");
+    await ctx.controller.retry();
+    expect(ctx.deps.transcribe).toHaveBeenCalledTimes(1);
+
+    // Cancelled from the overlay.
+    ctx = setup({ transcribe: failing() });
+    await ctx.controller.toggle();
+    await ctx.controller.toggle();
+    await ctx.controller.cancel();
+    await ctx.controller.retry();
+    expect(ctx.deps.transcribe).toHaveBeenCalledTimes(1);
+
+    // A new dictation replaces it.
+    ctx = setup({ transcribe: failing() });
+    await ctx.controller.toggle();
+    await ctx.controller.toggle();
+    await ctx.controller.toggle();
+    expect(ctx.controller.currentPhase).toBe("recording");
+    await ctx.controller.retry();
+    expect(ctx.deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Try again only for speech-to-text failures", async () => {
+    const { controller, overlay, views } = setup();
+    overlay.stop.mockResolvedValueOnce(new Uint8Array(10));
+    await controller.toggle();
+    await controller.toggle();
+    expect(views.at(-1)?.retry).toBeUndefined();
   });
 
   it("only copies when you switched apps while dictating", async () => {

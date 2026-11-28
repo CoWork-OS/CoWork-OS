@@ -4124,3 +4124,77 @@ html.visual-calm
   font-size: 12px;
   color: var(--color-error);
 }
+
+/* Dictation setup checklist under the dictation setting. */
+.dictation-checklist {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+}
+
+.dictation-checklist ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.dictation-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.dictation-checklist li > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.dictation-checklist li.is-ok > svg {
+  color: var(--color-success, #32d74b);
+}
+
+.dictation-checklist li.is-missing > svg {
+  color: var(--color-warning, #ff9f0a);
+}
+
+.dictation-checklist-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dictation-checklist-label {
+  color: var(--color-text-primary);
+}
+
+.dictation-checklist-detail {
+  color: var(--color-text-secondary);
+}
+
+.dictation-checklist-action,
+.dictation-checklist-recheck {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dictation-checklist-recheck {
+  margin-top: 10px;
+}
+
+.dictation-checklist-action:hover,
+.dictation-checklist-recheck:hover {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}

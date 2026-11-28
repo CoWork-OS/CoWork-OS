@@ -17,9 +17,10 @@ describe("dictation overlay page", () => {
     expect(html).toContain("window.__dictation");
   });
 
-  it("reads only its own two button actions from console messages", () => {
+  it("reads only its own button actions from console messages", () => {
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}finish`)).toBe("finish");
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}cancel`)).toBe("cancel");
+    expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}retry`)).toBe("retry");
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}paste`)).toBeNull();
     expect(parseDictationAction("finish")).toBeNull();
   });

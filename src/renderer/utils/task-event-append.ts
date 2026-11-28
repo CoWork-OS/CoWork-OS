@@ -150,14 +150,18 @@ export function isRendererNoiseEvent(event: TaskEvent): boolean {
 /**
  * The newest `llm_usage` event of each task. Its payload carries the task's cumulative
  * token and cost totals, so it is kept through the cap even though usage events are
- * otherwise droppable noise; evicting it made displayed totals fall back to zero.
+ * otherwise droppable noise; evicting it made displayed totals fall back to zero. The newest
+ * one that recorded the context size is kept too, for the composer's context meter.
  */
 function getLatestUsageEventsByTask(events: TaskEvent[]): Set<TaskEvent> {
   const latestByTask = new Map<string, TaskEvent>();
+  const latestContextByTask = new Map<string, TaskEvent>();
   for (const event of events) {
-    if (getEffectiveTaskEventType(event) === "llm_usage") latestByTask.set(event.taskId, event);
+    if (getEffectiveTaskEventType(event) !== "llm_usage") continue;
+    latestByTask.set(event.taskId, event);
+    if (event.payload?.context) latestContextByTask.set(event.taskId, event);
   }
-  return new Set(latestByTask.values());
+  return new Set([...latestByTask.values(), ...latestContextByTask.values()]);
 }
 
 export function capTaskEvents(

@@ -44,6 +44,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Find in session (Cmd/Ctrl+F) and the open session's actions in the command menu
 - [x] Session diagnostics with copy and report issue; context meter in the composer; long pastes attached as a text file
 - [x] Dictation keeps a failed recording for Try again, with a setup checklist in Settings
+- [x] Connect card: sign in again to a signed-out MCP integration from inside a task (`connect_integration`)
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
 - [x] File tabs in the side panel, with a prompt before leaving unsaved changes
 - [x] Dictate into any app on macOS (Control+Shift+Space, pasted where the cursor is; off by default)

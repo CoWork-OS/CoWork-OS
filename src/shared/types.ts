@@ -5346,6 +5346,11 @@ export interface RequestUserInputQuestion {
    * only, and the answer is still one of `options`.
    */
   actionCard?: ApprovalActionCard;
+  /**
+   * The integration a "connect" card asks the person to sign in to. Set only by the main
+   * process (src/shared/connector-connect.ts); the server connecting answers the card.
+   */
+  connector?: import("./connector-connect").ConnectorConnectTarget;
 }
 
 export interface RequestUserInputPreview {

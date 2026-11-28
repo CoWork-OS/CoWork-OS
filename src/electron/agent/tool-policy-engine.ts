@@ -211,6 +211,9 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   // Suggested tasks: noticing work worth proposing is never tied to the request's wording.
   "propose_task",
   "withdraw_task_proposal",
+  // Defined only while an integration the person set up is signed out, and only where they
+  // can answer the card; the request's wording rarely names sign-in.
+  "connect_integration",
   "read_file",
   "read_files",
   "write_file",

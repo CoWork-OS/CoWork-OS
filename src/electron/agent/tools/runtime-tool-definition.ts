@@ -224,6 +224,9 @@ const ALWAYS_EXPOSE_TOOLS = new Set([
   // Runtime policy still gates execution; deferring this tool makes delegation
   // silently unavailable when the prompt omits the exact tool name.
   "send_agent_message",
+  // Defined only while an integration the person set up is signed out; when it exists the
+  // agent must see it, since that integration's own tools are missing.
+  "connect_integration",
 ]);
 
 function inferCapabilityTags(toolName: string): RuntimeToolCapabilityTag[] {

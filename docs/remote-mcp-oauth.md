@@ -39,6 +39,19 @@ While a sign-in waits for the browser, **Cancel** next to **Signing in...** stop
 - **Legacy SSE servers:** credentials are sent as `Authorization` or API-key headers on the event stream and on every message, never in the URL. A redirect is followed only within the configured origin. A server that can only read a query token can opt in with `auth.sendTokenInQuery`; this applies to the stream request only and is off by default, because proxies and server logs record URLs.
 - **Write approvals:** new remote OAuth servers default to running read-only tools without prompts and asking before any tool that can change data. The approval card names the server and shows the call's arguments exactly as they will be sent, so you decide on the actual change. Approval needs an access profile that asks (**Ask for approval** or **Approve for me**): under **Full access**, which never asks, a tool that requires consent is blocked instead of prompted.
 
+## Signing in again from a task
+
+When a session you started needs an MCP integration that is signed out (its credential expired, was revoked, or the server stopped on a sign-in error), the agent can ask you to sign in without leaving the task:
+
+- A **Connect** card appears above the message box: "Linear needs you to sign in again to continue."
+- For a server with OAuth sign-in, **Sign in** opens the server's own sign-in page in your browser. CoWork never sees your password. For other servers, **Open settings** goes to **Settings > MCP Servers** to reconnect it there.
+- The card closes by itself as soon as the server connects, and the task continues: the agent retries the call that failed. There is no "continue" button, because only the server connecting counts as signed in.
+- **Not now** lets the task go on without the integration. The agent isn't offered that integration again in the same task.
+- Only integrations you already set up and enabled are offered, never new ones, and not one blocked by your administrator. The card appears only in top-level sessions you started in the app. Sub-agents, bots, scheduled and automated tasks, channel conversations and CLI runs keep failing with the error as before, because no one may be there to sign in.
+- If the app restarts while a card is open, the card is closed; send a follow-up to try again.
+
+For the agent this is the `connect_integration` tool. It is offered only while a configured integration is signed out (or a call to it just failed on sign-in), and it lists those integrations by name. A failed MCP call that needs sign-in tells the agent to call it and then retry the call.
+
 ## Headless use
 
 Token renewal is plain Node and needs neither Electron nor a browser, so it runs in the desktop app, in `--headless` runs and in the daemon. An agent-key identity works entirely without a person. A delegate identity needs one sign-in in the desktop app; after that the stored refresh token keeps it working headless until the refresh token expires (24 hours for Workday unless it is used).

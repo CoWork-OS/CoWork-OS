@@ -179,6 +179,8 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   thread_subscribe: "app",
   thread_unsubscribe: "app",
   tool_search: "app",
+  // Shows the person a card to sign in to an integration they set up; no data leaves.
+  connect_integration: "app",
   update_lore: "app",
   visual_open_annotator: "app",
   visual_update_annotator: "app",

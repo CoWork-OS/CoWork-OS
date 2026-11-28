@@ -155,6 +155,7 @@ const SERVICE_TOOLS = new Set([
   "web_fetch",
   "http_request",
   "tool_search",
+  "connect_integration",
   "request_user_input",
   "request_takeover",
   "revise_plan",

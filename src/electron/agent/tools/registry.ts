@@ -124,6 +124,13 @@ import type { LLMTool, LLMToolPromptRenderContext } from "../llm/types";
 import { SearchProviderFactory } from "../search";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { MCPSettingsManager } from "../../mcp/settings";
+import {
+  canAskPersonToConnect,
+  connectorSignInKind,
+  isMcpSignInError,
+  listServersNeedingSignIn,
+} from "../../mcp/connect/connector-connect";
+import type { ConnectorConnectTarget } from "../../../shared/connector-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
 import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
@@ -1897,6 +1904,9 @@ export class ToolRegistry {
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
+    // Asking the person to sign in to an integration that needs it, only where they are present.
+    const connectTool = this.getConnectIntegrationToolDefinition(proposingTask);
+    if (connectTool) allTools.push(connectTool);
     // Read-only history of speculate_fix runs; only where that runtime is running.
     if (SpeculativeRunTools.isAvailable()) {
       allTools.push(...SpeculativeRunTools.getToolDefinitions());
@@ -3627,6 +3637,9 @@ export class ToolRegistry {
     );
     register("tool_search", async ({ request }) =>
       this.searchDeferredTools(request.input?.query || "", request.input?.limit),
+    );
+    register("connect_integration", async ({ request }) =>
+      this.connectIntegration(request.input, request.runtime),
     );
     registerPredicate(
       (name) => BrowserTools.isBrowserTool(name),
@@ -6795,9 +6808,167 @@ ${skillDescriptions}`;
           tool: mcpToolName,
         };
       }
+      // An integration that needs sign-in: point the agent at connect_integration, which asks
+      // the person in the session (when someone is there to ask) and waits for the sign-in.
+      if (routedServer && isMcpSignInError(error)) {
+        this.signInFailedServerIds.add(routedServer.id);
+        const task =
+          typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+        if (canAskPersonToConnect(task) && !this.declinedConnectServerIds.has(routedServer.id)) {
+          throw new Error(
+            `MCP tool '${mcpToolName}' failed: ${message}. ${routedServer.name} needs the user to sign in again: call connect_integration with integration "${routedServer.name}", then retry this call.`,
+          );
+        }
+      }
       // Tool was registered but execution failed - propagate the error with context
       throw new Error(`MCP tool '${mcpToolName}' failed: ${message}`);
     }
+  }
+
+  /** Integrations the person declined to sign in to in this task; they are not asked again. */
+  private declinedConnectIds?: Set<string>;
+  /** Integrations whose calls failed on sign-in in this task, though still shown as connected. */
+  private signInFailedIds?: Set<string>;
+  private get declinedConnectServerIds(): Set<string> {
+    return (this.declinedConnectIds ??= new Set());
+  }
+  private get signInFailedServerIds(): Set<string> {
+    return (this.signInFailedIds ??= new Set());
+  }
+
+  /** Shows the connect card for an integration and waits for the outcome. */
+  private async askToConnect(
+    target: ConnectorConnectTarget,
+    runtime?: Record<string, unknown>,
+  ): Promise<"connected" | "declined" | "unavailable"> {
+    if (this.declinedConnectServerIds.has(target.serverId)) return "declined";
+    if (typeof this.daemon.requestConnectorConnect !== "function") return "unavailable";
+    const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    const outcome = await this.daemon.requestConnectorConnect(this.taskId, target, signal);
+    if (outcome === "declined") this.declinedConnectServerIds.add(target.serverId);
+    return outcome;
+  }
+
+  /** Integrations that need sign-in, offered to connect_integration. */
+  private serversNeedingSignIn(): Array<
+    Pick<ConnectorConnectTarget, "serverId" | "serverName" | "signIn">
+  > {
+    let manager: MCPClientManager;
+    try {
+      manager = MCPClientManager.getInstance();
+    } catch {
+      return [];
+    }
+    const settings = MCPSettingsManager.loadSettings();
+    const servers = settings.servers || [];
+    const isBlocked = (server: MCPServerConfig) => findBlockedConnectorId(server) !== null;
+    const needing = listServersNeedingSignIn(servers, manager.getStatus(), isBlocked);
+    for (const server of servers) {
+      if (
+        this.signInFailedServerIds.has(server.id) &&
+        server.enabled &&
+        !isBlocked(server) &&
+        !needing.some((entry) => entry.serverId === server.id)
+      ) {
+        needing.push({
+          serverId: server.id,
+          serverName: server.name,
+          signIn: connectorSignInKind(server),
+        });
+      }
+    }
+    return needing;
+  }
+
+  private getConnectIntegrationToolDefinition(task: Task | undefined): LLMTool | null {
+    if (!canAskPersonToConnect(task)) return null;
+    const servers = this.serversNeedingSignIn().filter(
+      (server) => !this.declinedConnectServerIds.has(server.serverId),
+    );
+    if (servers.length === 0) return null;
+    return {
+      name: "connect_integration",
+      description:
+        "Use when the task needs an integration that is set up but signed out, so its tools are " +
+        "missing. Shows the user a card to sign in and waits; once they do, the integration's " +
+        "tools become available (use tool_search if you don't see them). Signed out now: " +
+        servers.map((server) => server.serverName).join(", ") +
+        ". Don't call it for an integration the task doesn't need.",
+      input_schema: {
+        type: "object",
+        properties: {
+          integration: {
+            type: "string",
+            enum: servers.map((server) => server.serverName),
+            description: "The integration to sign in to, by name.",
+          },
+          reason: {
+            type: "string",
+            description: "One short sentence on what the task needs it for.",
+          },
+        },
+        required: ["integration"],
+      },
+    };
+  }
+
+  private async connectIntegration(
+    input: Any,
+    runtime?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const wanted = typeof input?.integration === "string" ? input.integration.trim() : "";
+    const task =
+      typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    if (!canAskPersonToConnect(task)) {
+      return {
+        success: false,
+        error:
+          "No one can sign in from this session. Tell the user which integration to reconnect.",
+      };
+    }
+    const server = this.serversNeedingSignIn().find(
+      (candidate) => candidate.serverName.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (!server) {
+      return {
+        success: false,
+        error: `"${wanted}" is not an integration that needs sign-in right now.`,
+      };
+    }
+    const outcome = await this.askToConnect(
+      {
+        ...server,
+        reason: this.signInFailedServerIds.has(server.serverId) ? "call_failed" : "requested",
+      },
+      runtime,
+    );
+    if (outcome === "connected") this.signInFailedServerIds.delete(server.serverId);
+    if (outcome === "connected") {
+      const manager = MCPClientManager.getInstance();
+      const prefix = MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_";
+      const tools = manager
+        .getAllTools()
+        .filter((tool) => manager.getServerIdForTool(tool.name) === server.serverId)
+        .map((tool) => `${prefix}${tool.name}`);
+      return {
+        success: true,
+        message: `${server.serverName} is connected. Its tools are available now; use tool_search if you don't see them.`,
+        tools: tools.slice(0, 40),
+      };
+    }
+    if (outcome === "declined") {
+      // The card did its job; declining is the person's answer, not a tool failure.
+      return {
+        success: true,
+        connected: false,
+        message: `The user chose not to sign in to ${server.serverName} now. Continue without it, or tell them what it is needed for.`,
+      };
+    }
+    return {
+      success: false,
+      error:
+        "A sign-in card can't be shown right now (another question is open). Try again after it is answered.",
+    };
   }
 
   /**

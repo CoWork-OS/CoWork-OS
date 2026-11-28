@@ -440,6 +440,7 @@ import type {
   TailscaleMode,
   TaskLabelListQuery,
   TraySettings,
+  DictationSetupStatus,
   TunnelProvider,
   TunnelStatus,
   TunnelStatusData,
@@ -2497,7 +2498,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Shell APIs
   openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.SHELL_OPEN_EXTERNAL, url),
-  openSystemSettings: (target: "microphone" | "dictation") =>
+  openSystemSettings: (target: "microphone" | "dictation" | "accessibility") =>
     ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_OPEN_SETTINGS, target),
 
   getComposerPrediction: (
@@ -3888,6 +3889,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Tray (Menu Bar) APIs
   getTraySettings: () => ipcRenderer.invoke(IPC_CHANNELS.TRAY_GET_SETTINGS),
+  getDictationStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TRAY_GET_DICTATION_STATUS),
+  requestDictationMicrophone: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.TRAY_REQUEST_DICTATION_MICROPHONE),
   saveTraySettings: (settings: Partial<TraySettings>) =>
     ipcRenderer.invoke(IPC_CHANNELS.TRAY_SAVE_SETTINGS, settings),
 
@@ -6107,7 +6111,7 @@ export interface ElectronAPI {
   onMailboxEvent: (callback: (event: MailboxEvent) => void) => () => void;
   openExternal: (url: string) => Promise<void>;
   openSystemSettings: (
-    target: "microphone" | "dictation",
+    target: "microphone" | "dictation" | "accessibility",
   ) => Promise<{ success: boolean; error?: string }>;
   createTask: (data: Any) => Promise<Any>;
   getTask: (id: string) => Promise<Any>;
@@ -7754,6 +7758,8 @@ export interface ElectronAPI {
   onComputerViewEvent: (callback: (state: ComputerViewState) => void) => () => void;
   // Tray (Menu Bar)
   getTraySettings: () => Promise<TraySettings>;
+  getDictationStatus: () => Promise<DictationSetupStatus>;
+  requestDictationMicrophone: () => Promise<DictationSetupStatus>;
   saveTraySettings: (
     settings: Partial<TraySettings>,
   ) => Promise<{ success: boolean; settings: TraySettings }>;

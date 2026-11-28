@@ -13,6 +13,8 @@ export type DictationViewState = "listening" | "working" | "done" | "error";
 export interface DictationView {
   state: DictationViewState;
   message: string;
+  /** Shows "Try again": the recording was kept after speech-to-text failed. */
+  retry?: boolean;
 }
 
 export interface DictationOverlayLike {
@@ -55,6 +57,8 @@ export const MAX_DICTATION_BYTES = 24 * 1024 * 1024;
 const MIN_DICTATION_BYTES = 1_000;
 const DONE_VISIBLE_MS = 900;
 const MESSAGE_VISIBLE_MS = 3_500;
+/** How long a failed recording can be retried before it is dropped. */
+export const RETRY_VISIBLE_MS = 15_000;
 
 export const DICTATION_MESSAGES = {
   listening: "Listening… press ⌃⇧Space when done",
@@ -69,7 +73,7 @@ export const DICTATION_MESSAGES = {
   noMicrophone: "No microphone found.",
   nothingHeard: "Didn't catch anything.",
   tooLong: "That was too long to write down in one go.",
-  transcribeFailed: "Speech-to-text failed. Check Settings > Voice.",
+  transcribeFailed: "Speech-to-text failed. Your recording is kept: try again.",
   pasteFailed: "Couldn't paste the text.",
 } as const;
 
@@ -88,6 +92,8 @@ export class DictationController {
   private run = 0;
   private cancelMaxTimer: (() => void) | null = null;
   private cancelHideTimer: (() => void) | null = null;
+  /** The recording whose speech-to-text failed, kept in memory for "Try again". */
+  private failedAudio: Buffer | null = null;
 
   constructor(private readonly deps: DictationDeps) {}
 
@@ -107,6 +113,7 @@ export class DictationController {
   async start(): Promise<void> {
     const run = ++this.run;
     this.clearHideTimer();
+    this.failedAudio = null;
     this.phase = "starting";
 
     if (!this.deps.transcriptionReady()) {
@@ -166,13 +173,34 @@ export class DictationController {
       return;
     }
 
+    await this.transcribeAndDeliver(run, Buffer.from(audio));
+  }
+
+  /** "Try again" after speech-to-text failed: sends the kept recording once more. */
+  async retry(): Promise<void> {
+    const audio = this.failedAudio;
+    if (this.phase !== "showing" || !audio) return;
+    const run = ++this.run;
+    this.clearHideTimer();
+    this.failedAudio = null;
+    this.phase = "working";
+    this.deps.setCancelKey(true);
+    await this.deps.overlay.show({ state: "working", message: DICTATION_MESSAGES.working });
+    if (run !== this.run) return;
+    await this.transcribeAndDeliver(run, audio);
+  }
+
+  private async transcribeAndDeliver(run: number, audio: Buffer): Promise<void> {
     let text: string;
     try {
-      text = tidyTranscript(await this.deps.transcribe(Buffer.from(audio)));
+      text = tidyTranscript(await this.deps.transcribe(audio));
     } catch (error) {
       // The provider's message can carry request details, so only the error's kind is logged.
       this.deps.log?.(`Dictation transcription failed (${errorName(error)})`);
-      if (run === this.run) await this.end(run, "error", DICTATION_MESSAGES.transcribeFailed);
+      if (run !== this.run) return;
+      // Keep the recording (in memory only) so the words aren't lost to a network blip.
+      this.failedAudio = audio;
+      await this.end(run, "error", DICTATION_MESSAGES.transcribeFailed, RETRY_VISIBLE_MS, true);
       return;
     }
     if (run !== this.run) return;
@@ -214,6 +242,7 @@ export class DictationController {
     const wasWorking = this.phase === "working";
     this.run += 1;
     this.phase = "idle";
+    this.failedAudio = null;
     this.clearMaxTimer();
     this.clearHideTimer();
     this.deps.setCancelKey(false);
@@ -226,9 +255,10 @@ export class DictationController {
     state: DictationViewState,
     message: string,
     visibleMs = MESSAGE_VISIBLE_MS,
+    retry = false,
   ): Promise<void> {
     this.deps.setCancelKey(false);
-    await this.showMessage(run, state, message, visibleMs);
+    await this.showMessage(run, state, message, visibleMs, retry);
   }
 
   private async showMessage(
@@ -236,14 +266,16 @@ export class DictationController {
     state: DictationViewState,
     message: string,
     visibleMs = MESSAGE_VISIBLE_MS,
+    retry = false,
   ): Promise<void> {
     if (run !== this.run) return;
     this.phase = "showing";
-    await this.deps.overlay.show({ state, message });
+    await this.deps.overlay.show(retry ? { state, message, retry } : { state, message });
     this.clearHideTimer();
     this.cancelHideTimer = this.deps.schedule(() => {
       if (run !== this.run || this.phase !== "showing") return;
       this.phase = "idle";
+      this.failedAudio = null;
       this.deps.overlay.hide();
     }, visibleMs);
   }

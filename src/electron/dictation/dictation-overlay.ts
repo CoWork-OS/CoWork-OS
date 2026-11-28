@@ -78,7 +78,7 @@ export class DictationOverlay implements DictationOverlayLike {
     if (!win) return;
     await this.run(
       win,
-      `window.__dictation.setState(${JSON.stringify(view.state)}, ${JSON.stringify(view.message)})`,
+      `window.__dictation.setState(${JSON.stringify(view.state)}, ${JSON.stringify(view.message)}, ${view.retry === true})`,
     );
     if (!win.isVisible()) {
       win.setBounds(this.bounds());

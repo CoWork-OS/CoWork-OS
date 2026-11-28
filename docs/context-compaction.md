@@ -104,6 +104,12 @@ The completed event includes:
 - **Deduplication** — The legacy `context_summarized` compatibility event is hidden when it belongs to the same `compactionId`, including failed lifecycles
 - **Safe persistence** — Compatibility events contain only a sanitized preview/reference, not the full generated handoff
 
+## Context meter
+
+The composer of an open session shows a small ring with how full the context was on the session's latest turn, such as **42%**. Hovering shows the token counts, for example "84k of 200k tokens". The ring turns orange from 60% and red from 85%; near 90% CoWork compacts on its own, after which the ring is hidden until the next turn reports the smaller size.
+
+The number comes from the `llm_usage` event of each main agent turn, which records `context: { promptTokens, windowTokens }`: the request's input tokens (cached input included) and the model's context window. Side requests such as compaction summaries don't record it.
+
 ## Safety Mechanisms
 
 ### Overflow Guard

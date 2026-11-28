@@ -15,6 +15,17 @@ Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser)
 - **Next session that needs you** opens the next session, in sidebar order, that waits on an approval or a question, or that finished while you were elsewhere and is still marked unread. It wraps to the top, and also reaches waiting sessions the sidebar is not showing. If nothing waits, a short notice says so.
 - **Mark all sessions as read** (command menu action, no shortcut) clears the unread dot on every finished session. Sessions waiting on an approval or a question stay marked until you answer.
 
+## Finding text in a session
+
+Press **Cmd+F** (macOS) or **Ctrl+F** (Windows, Linux, and the app in a browser) in an open session to search its messages: your prompt, your follow-ups and the replies. A small bar opens at the top right of the conversation.
+
+- Matches are highlighted and the bar shows **3 of 17**. **Enter** goes to the next match and **Shift+Enter** to the previous one; both wrap around. **Escape** closes the bar and clears the highlights.
+- It finds matches anywhere in the conversation, scrolling to them even in a long session that only draws the part on screen.
+- Steps, tool output and command output are not searched, only the messages.
+- When older messages haven't been loaded yet, the bar offers **Search earlier messages**, which loads the rest of the session.
+- A match split across formatting (part of it bold, say) is counted, and its message scrolls into view, but it may not be highlighted.
+- While the keyboard focus is in the built-in browser, Cmd/Ctrl+F finds in that page instead. **Find in session** is also in the command menu.
+
 ## Attaching the window you are looking at (macOS)
 
 From any app, press **Cmd+Shift+2**. CoWork takes a picture of the window in front, comes forward, and attaches two files to the message box of the open session (or a new one):
@@ -42,7 +53,9 @@ Turn on **Settings > System & Security > Menu Bar > Dictate into any app with âŒ
 - The first time, macOS asks for **Microphone** permission. Pasting needs **Accessibility** permission (System Settings > Privacy & Security > Accessibility); without it the text is put on the clipboard and the pill says to press Cmd+V.
 - If you switch to another app while CoWork listens or writes down, nothing is pasted: the text is put on the clipboard and the pill says so.
 - CoWork pastes by putting the text on the clipboard and pressing Cmd+V for you, then puts back what the clipboard held a moment before, unless something else was copied in between. A password manager's copied password is never put back, and the old contents aren't kept when they can't be held (a very large picture, for example); the dictated text then stays on the clipboard instead.
-- If another app already uses Control+Shift+Space, CoWork can't register it. Windows and Linux don't have it yet.
+- If speech-to-text fails (a dropped connection, a provider error), the recording is kept for 15 seconds and the pill offers **Try again**, which sends it once more. It is kept in memory only and is gone once the pill closes, you cancel or you start a new dictation.
+- With the setting on, a checklist under it shows what dictation needs: a speech-to-text provider, Microphone permission, Accessibility permission (to paste for you) and the shortcut itself, with **Allow** or **Open System Settings** for each missing part and **Check again**.
+- If another app already uses Control+Shift+Space, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
 
 ## Sending while the agent works
 

@@ -134,3 +134,31 @@
   border-color: var(--color-accent);
   box-shadow: 0 0 0 3px var(--color-accent-subtle);
 }
+
+/* Session diagnostics: a wider dialog with the report in a scrollable block. */
+.confirm-dialog.task-diagnostics-dialog {
+  width: min(600px, 100%);
+}
+
+.task-diagnostics-report {
+  max-height: 320px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--color-border-subtle, var(--color-border));
+  border-radius: 10px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.task-diagnostics-status {
+  margin: -4px 0 12px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+}

@@ -698,7 +698,7 @@ type FileViewerRequestOptions = {
   includePdfBase64?: boolean;
   presentationRenderMode?: PptxPreviewRenderMode;
 };
-type MacSystemSettingsTarget = "microphone" | "dictation";
+type MacSystemSettingsTarget = "microphone" | "dictation" | "accessibility";
 
 let sharedPptxPreviewService: PptxPreviewService | null = null;
 
@@ -947,7 +947,7 @@ const generateTranscodedVideoPreviewDataUrl = async (
 };
 
 const isMacSystemSettingsTarget = (value: unknown): value is MacSystemSettingsTarget =>
-  value === "microphone" || value === "dictation";
+  value === "microphone" || value === "dictation" || value === "accessibility";
 
 const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<void> => {
   const urlCandidates =
@@ -956,11 +956,16 @@ const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<v
           "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
           "x-apple.systempreferences:com.apple.preference.security?Privacy",
         ]
-      : [
-          "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
-          "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
-          "x-apple.systempreferences:com.apple.preference.keyboard",
-        ];
+      : target === "accessibility"
+        ? [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            "x-apple.systempreferences:com.apple.preference.security?Privacy",
+          ]
+        : [
+            "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
+            "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
+            "x-apple.systempreferences:com.apple.preference.keyboard",
+          ];
 
   for (const url of urlCandidates) {
     try {
@@ -972,7 +977,7 @@ const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<v
   }
 
   const appleScriptCandidates: string[][] =
-    target === "microphone"
+    target === "microphone" || target === "accessibility"
       ? [
           [
             'tell application "System Settings" to activate',
@@ -12153,6 +12158,18 @@ function setupMCPHandlers(): void {
     // Import trayManager lazily to avoid circular dependencies
     const { trayManager } = await import("../tray");
     return trayManager.getSettings();
+  });
+
+  // What the dictation shortcut needs, for the checklist under its setting. Takes no input.
+  ipcMain.handle(IPC_CHANNELS.TRAY_GET_DICTATION_STATUS, async () => {
+    const { trayManager } = await import("../tray");
+    return trayManager.getDictationStatus();
+  });
+
+  // Asks macOS for the microphone when it hasn't asked yet; otherwise reports the answer.
+  ipcMain.handle(IPC_CHANNELS.TRAY_REQUEST_DICTATION_MICROPHONE, async () => {
+    const { trayManager } = await import("../tray");
+    return trayManager.requestDictationMicrophone();
   });
 
   ipcMain.handle(IPC_CHANNELS.TRAY_SAVE_SETTINGS, async (_, settings) => {

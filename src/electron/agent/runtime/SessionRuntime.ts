@@ -1201,9 +1201,20 @@ export class SessionRuntime {
       const cumulativeOutput = this.getCumulativeOutputTokens();
       const cumulativeCost = this.getCumulativeCost();
       const cacheInvalidation = this.state.promptCache?.promptCacheInvalidationReason;
+      // How full the context was on this turn, for the composer's context meter. The prompt
+      // size counts cached input (the shared usage contract includes it in inputTokens).
+      let contextWindowTokens = 0;
+      try {
+        contextWindowTokens = this.deps.getContextManager().getModelTokenLimit();
+      } catch {
+        contextWindowTokens = 0;
+      }
       this.deps.emitEvent("llm_usage", {
         providerType: this.deps.getModelMetadata().providerType,
         modelId: this.deps.getModelMetadata().modelId,
+        ...(safeInput > 0 && contextWindowTokens > 0
+          ? { context: { promptTokens: safeInput, windowTokens: contextWindowTokens } }
+          : {}),
         delta: {
           inputTokens: safeInput,
           outputTokens: safeOutput,

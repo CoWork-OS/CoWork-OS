@@ -2,18 +2,18 @@
  * The dictation overlay page: a small pill that records from the microphone and shows
  * what dictation is doing. Main drives it with `executeJavaScript` (`window.__dictation`)
  * and reads the recording back as the return value, so the page needs no preload and no
- * IPC. Its two buttons report clicks as console messages with ACTION_PREFIX.
+ * IPC. Its buttons report clicks as console messages with ACTION_PREFIX.
  *
  * It is served from a file, not a data: URL, because the microphone needs a secure context.
  */
 
 export const DICTATION_ACTION_PREFIX = "cowork-dictation:";
-export type DictationOverlayAction = "finish" | "cancel";
+export type DictationOverlayAction = "finish" | "cancel" | "retry";
 
 export function parseDictationAction(message: string): DictationOverlayAction | null {
   if (!message.startsWith(DICTATION_ACTION_PREFIX)) return null;
   const action = message.slice(DICTATION_ACTION_PREFIX.length);
-  return action === "finish" || action === "cancel" ? action : null;
+  return action === "finish" || action === "cancel" || action === "retry" ? action : null;
 }
 
 export const DICTATION_OVERLAY_WIDTH = 380;
@@ -57,6 +57,8 @@ export function buildDictationOverlayHtml(): string {
   button.icon { width: 28px; padding: 0; font-size: 15px; }
   .pill:not([data-state="listening"]) #finish { display: none; }
   .pill[data-state="done"] #cancel, .pill[data-state="error"] #cancel { display: none; }
+  .pill:not([data-retry="true"]) #retry { display: none; }
+  .pill[data-retry="true"] #cancel { display: block; }
   @keyframes wait { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(0.7); } }
   @media (prefers-reduced-motion: reduce) {
     .meter i { transition: none; }
@@ -70,6 +72,7 @@ export function buildDictationOverlayHtml(): string {
   <span class="mark" id="mark" aria-hidden="true"></span>
   <span class="text" id="text"></span>
   <button type="button" id="finish">Done</button>
+  <button type="button" id="retry">Try again</button>
   <button type="button" id="cancel" class="icon" aria-label="Cancel dictation">×</button>
 </div>
 <script>
@@ -88,6 +91,7 @@ export function buildDictationOverlayHtml(): string {
 
   document.getElementById("finish").addEventListener("click", () => console.log(PREFIX + "finish"));
   document.getElementById("cancel").addEventListener("click", () => console.log(PREFIX + "cancel"));
+  document.getElementById("retry").addEventListener("click", () => console.log(PREFIX + "retry"));
 
   function setLevel(level) {
     bars.forEach((bar, index) => bar.style.setProperty("--level", String(Math.min(1, level * weights[index]))));
@@ -133,8 +137,9 @@ export function buildDictationOverlayHtml(): string {
   }
 
   window.__dictation = {
-    setState(state, message) {
+    setState(state, message, retry) {
       pill.dataset.state = state;
+      pill.dataset.retry = retry ? "true" : "false";
       text.textContent = message;
       mark.textContent = state === "done" ? "✓" : state === "error" ? "!" : "";
     },

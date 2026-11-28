@@ -1540,6 +1540,21 @@ describe("SessionRuntime", () => {
     );
   });
 
+  it("records how full the context was on the turn, for the composer's context meter", () => {
+    const harness = createHarness();
+    const runtime = harness.runtime as Any;
+    runtime.deps.getContextManager = () => ({ getModelTokenLimit: () => 200_000 });
+    harness.runtime.updateTracking(84_000, 45, 80_000);
+    runtime.deps.getContextManager = () => {
+      throw new Error("no context manager");
+    };
+    harness.runtime.updateTracking(1_000, 10, 0);
+
+    const usage = harness.emittedEvents.filter((event) => event.type === "llm_usage");
+    expect(usage[0]?.payload.context).toEqual({ promptTokens: 84_000, windowTokens: 200_000 });
+    expect(usage[1]?.payload).not.toHaveProperty("context");
+  });
+
   it("installs and persists a summary when compacting before continuation", async () => {
     const harness = createHarness();
     const runtime = harness.runtime as Any;

@@ -1,4 +1,5 @@
 import React from "react";
+import { requestTaskDiagnostics } from "../../utils/task-diagnostics";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
 import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
@@ -1319,7 +1320,18 @@ export function renderEventDetails(
         </div>
       );
     }
-    return <div className="event-details event-details-failure">{message || "Timeline error"}</div>;
+    return (
+      <div className="event-details event-details-failure">
+        {message || "Timeline error"}
+        <button
+          type="button"
+          className="event-details-diagnostics-link"
+          onClick={requestTaskDiagnostics}
+        >
+          Diagnostics
+        </button>
+      </div>
+    );
   }
 
   if (effectiveType === "diagram_created") {
@@ -2066,6 +2078,13 @@ export function renderEventDetails(
             String(event.payload.error || event.payload.message || ""),
             { task: taskForEvent },
           )}
+          <button
+            type="button"
+            className="event-details-diagnostics-link"
+            onClick={requestTaskDiagnostics}
+          >
+            Diagnostics
+          </button>
         </div>
       );
     default:

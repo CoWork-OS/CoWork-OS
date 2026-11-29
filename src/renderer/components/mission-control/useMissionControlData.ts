@@ -1133,6 +1133,24 @@ export function useMissionControlData(
 
     const unsubTaskEvents = window.electronAPI.onTaskEvent((event: TaskEvent) => {
       const effectiveType = getEffectiveTaskEventType(event);
+      if (event.payload?.missionBoardChanged === true) {
+        const status = getTaskEventStatus(effectiveType, event.payload);
+        if (status) {
+          setTasks((previous) =>
+            previous.map((task) =>
+              task.id === event.taskId && task.agentConfig?.missionBoardWorkflow
+                ? {
+                    ...task,
+                    status,
+                    boardColumn: event.payload.boardColumn,
+                    updatedAt: event.timestamp,
+                  }
+                : task,
+            ),
+          );
+        }
+        return;
+      }
       const isAutoApproval =
         effectiveType === "approval_requested" && event.payload?.autoApproved === true;
       if (effectiveType === "task_created") {
@@ -1206,6 +1224,19 @@ export function useMissionControlData(
   }, []);
 
   // ── Task actions ──
+  const openCreatedBoardWorkflow = useCallback((task: Task) => {
+    setTasks((previous) =>
+      previous.some((current) => current.id === task.id) ? previous : [task, ...previous],
+    );
+    setDetailPanel({ kind: "task", taskId: task.id });
+    if (
+      workspaceIdRef.current !== ALL_WORKSPACES_ID &&
+      workspaceIdRef.current !== task.workspaceId
+    ) {
+      setSelectedWorkspaceId(task.workspaceId);
+    }
+  }, []);
+
   const getMissionColumnForTask = useCallback((task: Task) => {
     return resolveMissionColumnForTask(task);
   }, []);
@@ -1804,6 +1835,7 @@ export function useMissionControlData(
 
     // Callbacks
     getTasksByColumn,
+    openCreatedBoardWorkflow,
     getAgent,
     getAgentStatus,
     getMissionColumnForTask,

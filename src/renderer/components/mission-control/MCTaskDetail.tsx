@@ -1,3 +1,5 @@
+import { MissionBoardWorkflowEvidence } from "./MissionBoardWorkflow";
+import { hasHostMethod } from "../../host/browser-capabilities";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Calendar, PackageOpen, Tag, X, Zap } from "lucide-react";
 import { ActivityFeed } from "../ActivityFeed";
@@ -13,6 +15,7 @@ import type {
 } from "../../../shared/types";
 
 interface MCTaskDetailProps {
+  onOpenTask?: (id: string) => void;
   data: MissionControlData;
   taskId: string;
 }
@@ -56,7 +59,7 @@ function renderEvidenceLabel(ref: EvidenceRef): string {
   return ref.snippet ? `${prefix}: ${ref.snippet}` : `${prefix}: ${ref.sourceUrlOrPath}`;
 }
 
-export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
+export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
   const {
     tasks,
     agents,
@@ -197,6 +200,7 @@ export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
   const visibleLearningProgress = [...learningProgress].sort(
     (a, b) => b.completedAt - a.completedAt,
   );
+  const workflow = task.agentConfig?.missionBoardWorkflow;
   const assignedAgent = task.assignedAgentRoleId
     ? agents.find((agent) => agent.id === task.assignedAgentRoleId) || null
     : null;
@@ -231,8 +235,17 @@ export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
         {attentionReason && <div className="mc-v2-task-reason">{attentionReason}</div>}
       </div>
 
+      {workflow && hasHostMethod("getMissionBoardWorkflow") && (
+        <MissionBoardWorkflowEvidence
+          task={task}
+          key={task.id}
+          reviewerName={agents.find(({ id }) => id === workflow.reviewerRoleId)?.displayName}
+          onOpenTask={onOpenTask}
+        />
+      )}
+
       <div className="mc-v2-task-action-row">
-        {assignedAgent && !terminal && (
+        {!workflow && assignedAgent && !terminal && (
           <button
             className="mc-v2-task-primary-action"
             onClick={() => handleTriggerHeartbeat(assignedAgent.id)}
@@ -241,7 +254,7 @@ export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
             Wake owner
           </button>
         )}
-        {!terminal && getMissionColumnForTask(task) !== "done" && (
+        {!workflow && !terminal && getMissionColumnForTask(task) !== "done" && (
           <button
             className="mc-v2-task-primary-action"
             onClick={() => handleMoveTask(task.id, nextMissionColumn)}
@@ -317,6 +330,7 @@ export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
           {agentContext.getUiCopy("mcTaskAssigneeLabel")}
           <select
             value={task.assignedAgentRoleId || ""}
+            disabled={Boolean(workflow)}
             onChange={(e) => handleAssignTask(task.id, e.target.value || null)}
           >
             <option value="">{agentContext.getUiCopy("mcTaskUnassigned")}</option>
@@ -333,6 +347,7 @@ export function MCTaskDetail({ data, taskId }: MCTaskDetailProps) {
           {agentContext.getUiCopy("mcTaskStageLabel")}
           <select
             value={getMissionColumnForTask(task)}
+            disabled={Boolean(workflow)}
             onChange={(e) => handleMoveTask(task.id, e.target.value)}
           >
             {BOARD_COLUMNS.map((column) => (

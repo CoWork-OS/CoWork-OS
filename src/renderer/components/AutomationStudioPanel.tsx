@@ -1051,6 +1051,7 @@ export default function AutomationStudioPanel({
           runId: step.runId,
           stepId: step.id,
           approved,
+          approvalId: step.approvalId,
           reviewDigest: step.reviewDigest,
         }),
       "The approval could not be recorded.",
@@ -2037,7 +2038,11 @@ export default function AutomationStudioPanel({
                         }))
                       }
                     >
-                      <option value="">Current active account</option>
+                      <option value="">
+                        {workflow.nodes.some((node) => node.operation === "ai.recap_unread_emails")
+                          ? "Select an account"
+                          : "Current active account"}
+                      </option>
                       {googleAccounts.map((email) => (
                         <option value={email} key={email}>
                           {email}

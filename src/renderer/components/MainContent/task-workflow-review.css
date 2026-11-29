@@ -1,0 +1,94 @@
+.task-workflow-review {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  box-sizing: border-box;
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--color-border, #6b6b6b);
+  border-radius: 12px;
+  background: var(--color-bg-primary, Canvas);
+  color: var(--color-text-primary, CanvasText);
+  box-shadow: 0 12px 45px #0004;
+  overflow: auto;
+}
+
+.task-workflow-review::backdrop {
+  background: #0007;
+}
+
+.task-workflow-review h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.2rem;
+}
+
+.task-workflow-review p,
+.task-workflow-review details {
+  margin: 0.75rem 0;
+}
+
+.task-workflow-review label {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+  font-weight: 600;
+}
+
+.task-workflow-review :is(input, textarea, button) {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--color-border, #6b6b6b);
+  border-radius: 6px;
+  background: var(--color-bg-secondary, Canvas);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.task-workflow-review button:disabled {
+  opacity: 0.55;
+}
+
+.task-workflow-review textarea {
+  resize: vertical;
+}
+
+.task-workflow-review .task-workflow-primary {
+  background: var(--color-accent, Highlight);
+  color: var(--color-accent-contrast, HighlightText);
+}
+
+.task-workflow-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.task-workflow-versions {
+  display: grid;
+  gap: 0.3rem;
+  list-style: none;
+  padding: 0;
+}
+
+.task-workflow-version-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.task-goal-evidence {
+  padding: 0.75rem 0.9rem;
+  margin: 0.75rem 0;
+  border: 1px solid var(--color-border, #6b6b6b);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.task-goal-evidence ul {
+  margin: 0.5rem 0;
+  padding-left: 1.2rem;
+}
+
+.task-goal-evidence li + li {
+  margin-top: 0.45rem;
+}

@@ -59,7 +59,8 @@ import { isActiveSessionStatus, isAwaitingSessionStatus } from "./Sidebar";
 import { getPlatformVisualIcon } from "./DeviceIcons";
 import { RemoteFilePicker } from "./RemoteFilePicker";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
-import { hasHostMethod } from "../host/browser-capabilities";
+import { AlwaysOnDeviceBrowser } from "./AlwaysOnDeviceBrowser";
+import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
 import { scrollBehavior } from "../utils/motion";
 import { deviceMetricLabel } from "../utils/device-metrics";
 import { remoteGatewayUrlProblem } from "../utils/remote-gateway-url";
@@ -1613,6 +1614,12 @@ export function DevicesPanel({
           </div>
         )}
       </div>
+
+      {!isBrowserHost() &&
+        activeDevice?.role === "remote" &&
+        activeDevice.status === "connected" && (
+          <AlwaysOnDeviceBrowser key={activeDevice.id} device={activeDevice} />
+        )}
 
       <div className="dp-support-grid">
         <section ref={appsRef} className="dp-support-card">

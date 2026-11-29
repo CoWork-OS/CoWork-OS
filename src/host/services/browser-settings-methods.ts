@@ -881,6 +881,14 @@ export function createBrowserSettingsDefinitions(
           enabled: settings.enabled === true,
           credentialsConfigured: Boolean(settings.accessToken || settings.refreshToken),
           scopes: Array.isArray(settings.scopes) ? settings.scopes.slice(0, 100) : null,
+          ...(settings.accounts?.length
+            ? {
+                accounts: settings.accounts
+                  .filter((account) => account.accessToken || account.refreshToken)
+                  .slice(0, 100)
+                  .map(({ email }) => ({ email })),
+              }
+            : {}),
         };
       },
       {

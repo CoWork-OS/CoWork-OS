@@ -1,3 +1,11 @@
+import type {
+  ApproveCompletedTaskSkill,
+  CompletedTaskSkillDraft,
+} from "../shared/completed-task-skill";
+import type {
+  CreateMissionBoardWorkflow,
+  MissionBoardWorkflowDetails,
+} from "../shared/mission-board-workflow";
 import type { ComputerViewState } from "../shared/computer-view";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
@@ -3633,7 +3641,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Custom Skills APIs
   listCustomSkills: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST),
-  listTaskSkills: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS),
+  listTaskSkills: (workspaceId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, workspaceId),
+  draftCompletedTaskSkill: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT, taskId),
+  approveCompletedTaskSkill: (request: ApproveCompletedTaskSkill) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE, request),
   createCustomSkill: (skill: Any) => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_CREATE, skill),
   updateCustomSkill: (id: string, updates: Any) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_UPDATE, id, updates),
@@ -4768,6 +4781,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.CORE_LEARNINGS_LIST, request) as Promise<CoreLearningsEntry[]>,
 
   // Task Board APIs
+  createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, input),
+  getMissionBoardWorkflow: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, taskId),
+  cancelMissionBoardWorkflow: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, taskId),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -7472,7 +7491,11 @@ export interface ElectronAPI {
   ) => () => void;
   // Custom Skills APIs
   listCustomSkills: () => Promise<CustomSkill[]>;
-  listTaskSkills: () => Promise<CustomSkill[]>;
+  listTaskSkills: (workspaceId?: string) => Promise<CustomSkill[]>;
+  draftCompletedTaskSkill: (taskId: string) => Promise<CompletedTaskSkillDraft>;
+  approveCompletedTaskSkill: (
+    request: ApproveCompletedTaskSkill,
+  ) => Promise<CompletedTaskSkillDraft>;
   createCustomSkill: (skill: Omit<CustomSkill, "filePath">) => Promise<CustomSkill>;
   updateCustomSkill: (id: string, updates: Partial<CustomSkill>) => Promise<CustomSkill>;
   deleteCustomSkill: (id: string) => Promise<boolean>;
@@ -8700,6 +8723,9 @@ export interface ElectronAPI {
   setTaskEstimate: (taskId: string, estimatedMinutes: number | null) => Promise<Any>;
   addTaskLabel: (taskId: string, labelId: string) => Promise<Any>;
   removeTaskLabel: (taskId: string, labelId: string) => Promise<Any>;
+  createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) => Promise<Task>;
+  getMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
+  cancelMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;

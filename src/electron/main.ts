@@ -4495,7 +4495,13 @@ if (isMacSafeStorageMigrationWorker) {
           workContextService: new WorkContextService(db),
         });
         const routineTaskRepo = new TaskStore(db);
+        const routineEvents = new TaskEventReplayRepository(db);
         const executeWorkflowAction = createRoutineWorkflowActionExecutor({
+          assertAutomationOwner: () => automationRuntime.assertOwnership(),
+          getTaskReply: async (taskId) =>
+            resolveTaskResultText({
+              events: await routineEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
+            }),
           createAgentTask: async (params) => {
             const task = await agentDaemon.createTask({
               title: params.title,
@@ -4503,6 +4509,7 @@ if (isMacSafeStorageMigrationWorker) {
               workspaceId: params.workspaceId,
               agentConfig: {
                 backgroundSchedulerFence: automationRuntime.captureFence(),
+                ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
                 ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
               },
               source: "api",
@@ -4617,6 +4624,7 @@ if (isMacSafeStorageMigrationWorker) {
             }
           },
           onTriggerMutation: syncMcpTriggerSubscriptions,
+          assertWorkflowOwner: () => automationRuntime.assertOwnership(),
           executeWorkflowAction,
         });
         setupRoutineHandlers(routineService);

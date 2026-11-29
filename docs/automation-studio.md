@@ -36,7 +36,7 @@ Structured flows are stored as Routines for compatibility, but each activation p
 Start in one of three ways:
 
 - Describe the outcome. Generation is deliberately conservative: CoWork deterministically matches a known template when confidence is sufficient. Otherwise it creates a manual-starter draft with one bounded agent step. It does not invent unknown connector arguments or activate the result.
-- Select a built-in template.
+- Select a built-in template. For a daemon-hosted Gmail recap with reviewed Google Chat delivery, see [Always-on inbox brief](always-on-inbox-brief.md).
 - Select **Blank flow**.
 
 The bundled patterns cover unread email recaps, saving Gmail attachments to Drive, meeting pre-briefs, meeting follow-ups, email-to-task routing, sheet-change notifications, Drive-folder notifications, and drafting replies from a reference document.

@@ -304,6 +304,7 @@ export interface RoutineServiceDeps {
   getManagedSessionSnapshot?: (
     sessionId: string,
   ) => Promise<RoutineManagedSessionSnapshot | null> | RoutineManagedSessionSnapshot | null;
+  assertWorkflowOwner?: () => Promise<void>;
   executeWorkflowAction?: (params: {
     routine: Routine;
     workflow: RoutineWorkflowDefinition;
@@ -311,6 +312,7 @@ export interface RoutineServiceDeps {
     input: Record<string, unknown>;
     runId: string;
     stepId: string;
+    deliveryRequestId?: string;
     dryRun: boolean;
     signal: AbortSignal;
     accessProfileId?: AccessProfileId;

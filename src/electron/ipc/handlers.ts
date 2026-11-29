@@ -81,8 +81,17 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 
-import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-paths";
+import {
+  assertWorkspaceFilesystemAccess,
+  evaluateWorkspaceFilesystemAccess,
+} from "../security/access-profile-paths";
 import { createBackgroundKitPathGuard } from "../security/background-write-guard";
+import {
+  approveCompletedTaskSkillSchema,
+  COMPLETED_TASK_SKILL_EVENTS,
+  CompletedTaskSkillService,
+} from "../agent/skills/CompletedTaskSkillService";
+import { loadPolicies } from "../admin/policies";
 import { withEffectiveAccessProfile } from "../security/effective-workspace";
 import { withSettingsResponseStyleMirror } from "../memory/memory-read-side";
 import * as path from "path";
@@ -401,7 +410,11 @@ import { listIntegrationMentionOptions } from "../integrations/integration-menti
 import { ProfileManager } from "../profiles/ProfileManager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { resolveAccessProfileDefinitionWithStatus } from "../../shared/access-profiles";
-import { applyDefaultAccessProfile } from "../security/access-profile-resolver";
+import {
+  applyAccessProfileToWorkspace,
+  applyDefaultAccessProfile,
+  resolveEffectiveAccessProfile,
+} from "../security/access-profile-resolver";
 import { TaskProposalService } from "../task-proposals/TaskProposalService";
 import { removeWorkspacePermissionManifestRule } from "../security/workspace-permission-manifest";
 import {
@@ -1230,6 +1243,9 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIGS.frequent);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_SEND_MESSAGE, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
@@ -6991,9 +7007,76 @@ export async function setupIpcHandlers(
     return customSkillLoader.listSkills();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async () => {
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async (_, workspaceId?: string) => {
     await ensureCustomSkillLoaderInitialized();
+    if (typeof workspaceId === "string" && workspaceId.length <= 150) {
+      const workspace = await workspaceRepo.findById(workspaceId);
+      if (workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id)) {
+        try {
+          assertWorkspaceFilesystemAccess(
+            withEffectiveAccessProfile(workspace),
+            "skills",
+            "read",
+            "workspace skills",
+          );
+          return customSkillLoader.forWorkspace(workspace.path).listTaskSkills();
+        } catch {
+          // Keep shared shortcuts available when workspace skill access is restricted.
+        }
+      }
+    }
     return customSkillLoader.listTaskSkills();
+  });
+
+  const completedTaskSkills = new CompletedTaskSkillService(customSkillLoader);
+  const loadCompletedTaskSkillContext = async (
+    event: Electron.IpcMainInvokeEvent,
+    taskId: string,
+  ) => {
+    if (
+      BrowserWindow.fromWebContents(event.sender) !== computerUseMainWindow() ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("Skill reviews require the main desktop window.");
+    }
+    const task = await taskRepo.findById(taskId);
+    if (!task) throw new Error("Task was not found.");
+    const workspace = await workspaceRepo.findById(task.workspaceId);
+    if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
+      throw new Error("Open a completed task from a persistent workspace.");
+    }
+    const effectiveWorkspace = applyAccessProfileToWorkspace(
+      workspace,
+      resolveEffectiveAccessProfile({
+        task,
+        workspace,
+        settings: PermissionSettingsManager.loadSettings(),
+        adminPolicies: loadPolicies(),
+      }),
+    );
+    const events = await taskEventRepo.findByTaskIdAndTypes(
+      task.id,
+      COMPLETED_TASK_SKILL_EVENTS,
+      300,
+    );
+    await ensureCustomSkillLoaderInitialized();
+    return { task, workspace: effectiveWorkspace, events };
+  };
+
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT);
+    const context = await loadCompletedTaskSkillContext(
+      event,
+      validateInput(UUIDSchema, input, "task id"),
+    );
+    return completedTaskSkills.draft(context.workspace, context.task, context.events);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE);
+    const request = validateInput(approveCompletedTaskSkillSchema, input, "skill approval");
+    const context = await loadCompletedTaskSkillContext(event, request.taskId);
+    return completedTaskSkills.approve(context.workspace, context.task, context.events, request);
   });
 
   ipcMain.handle(
@@ -10908,9 +10991,62 @@ export async function setupIpcHandlers(
   );
 
   // Task Board handlers
+  const missionBoardWorkflowSchema = z
+    .object({
+      requestId: z.string().uuid(),
+      workspaceId: z.string().uuid(),
+      title: z.string().trim().min(1).max(120),
+      brief: z.string().trim().min(1).max(12_000),
+      assigneeRoleId: z.string().uuid(),
+      reviewerRoleId: z.string().uuid(),
+      dependencyTaskId: z.string().uuid().optional(),
+    })
+    .strict();
+  const requireLocalMissionBoard = (event: IpcMainInvokeEvent) => {
+    const mainWindow = getMainWindow();
+    if (
+      !mainWindow ||
+      BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+      event.senderFrame !== event.sender.mainFrame ||
+      principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+    ) {
+      throw new Error("Mission Board workflows require the main desktop window.");
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const request = validateInput(missionBoardWorkflowSchema, input, "Mission Board workflow");
+    if (request.dependencyTaskId)
+      await authorizeTaskForEvent(event, request.dependencyTaskId, "view");
+    return agentDaemon.createMissionBoardWorkflow(request);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "view");
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "manage");
+    const workflow = await agentDaemon.getMissionBoardWorkflow(taskId);
+    if (["completed", "cancelled", "needs_review"].includes(workflow.phase)) {
+      throw new Error("This workflow has already stopped.");
+    }
+    await agentDaemon.cancelTask(taskId);
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+
   ipcMain.handle(IPC_CHANNELS.TASK_MOVE_COLUMN, async (_, taskId: string, column: string) => {
     checkRateLimit(IPC_CHANNELS.TASK_MOVE_COLUMN);
     const validatedId = validateInput(UUIDSchema, taskId, "task ID");
+    if ((await taskRepo.findById(validatedId))?.agentConfig?.missionBoardWorkflow) {
+      throw new Error("The workflow sets the stage of this Mission Board card.");
+    }
     const task = await taskRepo.moveToColumn(validatedId, column);
     if (task) {
       getMainWindow()?.webContents.send(IPC_CHANNELS.TASK_BOARD_EVENT, {

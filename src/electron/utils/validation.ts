@@ -1,3 +1,4 @@
+import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 /**
@@ -389,6 +390,17 @@ export const AgentConfigSchema = z
       .object({
         objective: z.string().min(1).max(MAX_PROMPT_LENGTH),
         status: z.enum(["active", "paused", "completed", "cleared"]),
+        checks: z
+          .array(
+            z
+              .object({
+                type: z.enum(["command", "artifact", "readback"]),
+                target: z.string(),
+              })
+              .strict(),
+          )
+          .refine(validGoalCompletionChecks, "Invalid goal completion checks")
+          .optional(),
         createdAt: z.number().int().nonnegative(),
         updatedAt: z.number().int().nonnegative(),
         completedAt: z.number().int().nonnegative().optional(),

@@ -1,3 +1,5 @@
+import type { CompletedTaskSkillHistory } from "./completed-task-skill";
+import type { MissionBoardWorkflowConfig } from "./mission-board-workflow";
 import type {
   ExecutionEnvironmentSelection,
   ExecutionEnvironmentBinding,
@@ -950,7 +952,7 @@ export interface OrchestrationGraphRun {
   id: string;
   rootTaskId: string;
   workspaceId: string;
-  kind: "delegation" | "team" | "acp";
+  kind: "delegation" | "team" | "acp" | "mission_board";
   status: OrchestrationGraphRunStatus;
   maxParallel: number;
   metadata?: Record<string, unknown>;
@@ -2482,9 +2484,26 @@ export type EntropySweepPolicy = "off" | "balanced" | "strict";
 export type TaskRiskLevel = "low" | "medium" | "high";
 export type PersistentTaskGoalStatus = "active" | "paused" | "completed" | "cleared";
 
+export interface GoalCompletionCheck {
+  type: "command" | "artifact" | "readback";
+  target: string;
+}
+
+export interface GoalCheckResult {
+  check: GoalCompletionCheck;
+  passed: boolean;
+  detail: string;
+  checkedAt: number;
+  sha256?: string;
+  operationId?: string;
+}
+
 export interface PersistentTaskGoalConfig {
   objective: string;
   status: PersistentTaskGoalStatus;
+  checks?: GoalCompletionCheck[];
+  evidence?: GoalCheckResult[];
+  repairAttempts?: number;
   createdAt: number;
   updatedAt: number;
   completedAt?: number;
@@ -2673,6 +2692,9 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /** Internal control-plane record. The graph is the sole executor for these board cards. */
+  missionBoardWorkflow?: MissionBoardWorkflowConfig;
+  missionBoardStage?: "work" | "review";
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -8497,6 +8519,9 @@ export const IPC_CHANNELS = {
   KIT_SUBMIT_MESSAGE_FEEDBACK: "kit:submitMessageFeedback",
 
   // Task Board (Kanban)
+  MISSION_BOARD_CREATE_WORKFLOW: "missionBoard:createWorkflow",
+  MISSION_BOARD_GET_WORKFLOW: "missionBoard:getWorkflow",
+  MISSION_BOARD_CANCEL_WORKFLOW: "missionBoard:cancelWorkflow",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",
@@ -8570,6 +8595,8 @@ export const IPC_CHANNELS = {
   SKILL_GET: "skill:get",
 
   // Custom User Skills
+  COMPLETED_TASK_SKILL_DRAFT: "customSkill:completedTaskDraft",
+  COMPLETED_TASK_SKILL_APPROVE: "customSkill:approveCompletedTask",
   CUSTOM_SKILL_LIST: "customSkill:list",
   CUSTOM_SKILL_LIST_TASKS: "customSkill:listTasks", // List only task skills (for dropdown)
   CUSTOM_SKILL_CREATE: "customSkill:create",
@@ -11155,6 +11182,7 @@ export interface SkillInvocationPolicy {
 
 // Skill metadata for registry and extended features
 export interface SkillMetadata {
+  completedTaskHistory?: CompletedTaskSkillHistory;
   version?: string;
   author?: string;
   homepage?: string;

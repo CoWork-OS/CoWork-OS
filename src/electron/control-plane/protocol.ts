@@ -372,6 +372,7 @@ export const Methods = {
   // Browser app (the desktop app served to a web browser by this host; admin scope)
   WEB_PAIR: "web.pair",
   WEB_SIGN_IN_LINK: "web.signInLink",
+  WEB_SET_ENABLED: "web.setEnabled",
   WEB_STATUS: "web.status",
   WEB_SIGN_OUT: "web.signOut",
 

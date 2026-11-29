@@ -28,11 +28,16 @@ export interface RoutineWorkflowActionExecutorParams {
   input: Record<string, unknown>;
   runId: string;
   stepId: string;
+  /** Stable receipt key for a top-level Chat delivery. Nested actions share a step ID. */
+  deliveryRequestId?: string;
   dryRun: boolean;
   signal: AbortSignal;
   /** Access profile selected by the scheduler for agent-backed actions. */
   accessProfileId?: AccessProfileId;
 }
+
+/** A Chat create may have crossed the network, but no provider receipt came back. */
+export class WorkflowChatDeliveryUnconfirmedError extends Error {}
 
 export interface RoutineWorkflowEngineOptions {
   executeAction?: (params: RoutineWorkflowActionExecutorParams) => Promise<Record<string, unknown>>;
@@ -58,6 +63,7 @@ type StoredRunContext = {
   approvedStepIds: string[];
   dryRun: boolean;
   executedOperationCount: number;
+  approvalWaitMs?: number;
   /** Persisted so recovery/retry cannot lose the scheduler's access boundary. */
   accessProfileId?: AccessProfileId;
 };
@@ -169,8 +175,11 @@ export class RoutineWorkflowEngine {
       if (run.status === "completed" || run.status === "failed" || run.status === "cancelled")
         return run;
       const limits = { ...DEFAULT_WORKFLOW_LIMITS, ...workflow.settings };
-      const deadline = (run.startedAt || this.now()) + limits.maxRunDurationMs;
       const initialContext = this.getContext(run);
+      const deadline =
+        (run.startedAt || this.now()) +
+        limits.maxRunDurationMs +
+        (initialContext.approvalWaitMs ?? 0);
       const budget: ExecutionBudget = {
         deadline,
         remaining: Math.max(0, limits.maxStepCount - initialContext.executedOperationCount),
@@ -262,25 +271,50 @@ export class RoutineWorkflowEngine {
     stepId: string;
     approved: boolean;
     reviewDigest?: string;
+    approvalId?: string;
   }): Promise<RoutineWorkflowRunRecord> {
     const run = await this.requireRun(input.runId);
     const step = await this.repository.getStep(input.stepId);
-    if (!step || step.runId !== run.id || step.status !== "waiting_for_approval") {
+    if (
+      run.status !== "waiting_for_approval" ||
+      !step ||
+      step.runId !== run.id ||
+      step.status !== "waiting_for_approval"
+    ) {
+      // If the client lost the response, a replay of the same accepted decision
+      // can read the outcome, but it cannot start the action again.
+      if (
+        step?.runId === run.id &&
+        input.approvalId &&
+        step.approvalId === input.approvalId &&
+        step.reviewDigest === input.reviewDigest &&
+        this.getContext(run).approvedStepIds.includes(step.id) === input.approved &&
+        (input.approved || step.error === "User rejected this workflow action.")
+      ) {
+        return run;
+      }
       throw new Error("Workflow approval is no longer pending.");
     }
-    if (!input.approved) {
-      await this.repository.updateStep(step.id, {
-        status: "failed",
-        error: "User rejected this workflow action.",
-        finishedAt: this.now(),
-      });
-      return (await this.repository.updateRun(run.id, {
-        status: "failed",
-        error: "User rejected a required workflow action.",
-        finishedAt: this.now(),
-      }))!;
+    if (
+      input.approvalId !== step.approvalId &&
+      (input.approvalId !== undefined ||
+        (step.operation === "chat.notify" && step.attemptCount > 0))
+    ) {
+      throw new Error("The action review changed. Reload the current details before responding.");
     }
     const context = this.getContext(run);
+    if (!input.approved) {
+      const rejected = await this.repository.recordApproval({
+        runId: run.id,
+        stepId: step.id,
+        approvalId: step.approvalId,
+        reviewDigest: step.reviewDigest,
+        approved: false,
+        context,
+      });
+      if (!rejected) throw new Error("Workflow approval is no longer pending.");
+      return rejected;
+    }
     if (input.reviewDigest !== step.reviewDigest) {
       throw new Error("The action review changed. Reload the current details before approving.");
     }
@@ -319,8 +353,17 @@ export class RoutineWorkflowEngine {
       return this.requireRun(run.id);
     }
     context.approvedStepIds = Array.from(new Set([...context.approvedStepIds, step.id]));
-    await this.repository.updateRun(run.id, { status: "running", context });
-    await this.repository.updateStep(step.id, { status: "pending", approvalId: "approved" });
+    context.approvalWaitMs =
+      (context.approvalWaitMs ?? 0) + Math.max(0, this.now() - run.updatedAt);
+    const approved = await this.repository.recordApproval({
+      runId: run.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      approved: true,
+      context,
+    });
+    if (!approved) throw new Error("Workflow approval is no longer pending.");
     return this.continueRun(input.routine, input.workflow, run.id);
   }
 
@@ -351,6 +394,10 @@ export class RoutineWorkflowEngine {
     if (interrupted.length === 0) return run;
 
     const context = this.getContext(run);
+    if (interrupted.some((step) => step.output?.deliveryRequestId === step.id)) {
+      context.approvalWaitMs =
+        (context.approvalWaitMs ?? 0) + Math.max(0, this.now() - run.updatedAt);
+    }
     const interruptedIds = new Set(interrupted.map((step) => step.id));
     context.approvedStepIds = context.approvedStepIds.filter((id) => !interruptedIds.has(id));
     for (const step of interrupted) {
@@ -358,9 +405,12 @@ export class RoutineWorkflowEngine {
       await this.repository.updateStep(step.id, {
         status: "waiting_for_approval",
         approvalId: randomUUID(),
-        error: node
-          ? `${node.name} was interrupted. Its external outcome is unknown; verify it before approving a retry.`
-          : "This step was interrupted. Verify its external outcome before approving a retry.",
+        error:
+          step.output?.deliveryRequestId === step.id
+            ? "Chat delivery was interrupted. Approve once to check using the original request ID."
+            : node
+              ? `${node.name} was interrupted. Its external outcome is unknown; verify it before approving a retry.`
+              : "This step was interrupted. Verify its external outcome before approving a retry.",
         finishedAt: undefined,
       });
     }
@@ -479,12 +529,14 @@ export class RoutineWorkflowEngine {
       backoffMultiplier: Math.max(1, node.retry?.backoffMultiplier ?? 2),
       maxDelayMs: Math.max(0, node.retry?.maxDelayMs ?? 10_000),
     };
+    const deliveryRequestId = node.operation === "chat.notify" ? step.id : undefined;
     let lastError: unknown;
     for (let attempt = step.attemptCount + 1; attempt <= retry.maxAttempts; attempt += 1) {
       await this.repository.updateStep(step.id, {
         status: attempt === 1 ? "running" : "retrying",
         attemptCount: attempt,
         input: redactForStorage(resolvedInput),
+        ...(deliveryRequestId ? { output: { deliveryRequestId } } : {}),
         error: undefined,
         startedAt: step.startedAt || this.now(),
       });
@@ -504,6 +556,7 @@ export class RoutineWorkflowEngine {
             budget,
             controller.signal,
             context.accessProfileId,
+            deliveryRequestId,
           ),
           Math.max(1_000, node.timeoutMs ?? 120_000),
           `${node.name} timed out.`,
@@ -538,6 +591,25 @@ export class RoutineWorkflowEngine {
       }
     }
     if ((await this.repository.getRun(runId))?.status === "cancelled") return "failed";
+    if (
+      lastError instanceof WorkflowChatDeliveryUnconfirmedError &&
+      deliveryRequestId &&
+      approved &&
+      step.reviewDigest &&
+      step.attemptCount < 1
+    ) {
+      context.approvedStepIds = context.approvedStepIds.filter((id) => id !== step.id);
+      await this.repository.updateRun(runId, { context });
+      await this.savePendingActionReview({
+        run,
+        step,
+        input: resolvedInput,
+        reviewDigest: step.reviewDigest,
+        message:
+          "Google Chat did not return a delivery receipt. Approve once to check delivery using the original request ID.",
+      });
+      return "waiting_for_approval";
+    }
     const message = lastError instanceof Error ? lastError.message : String(lastError);
     await this.repository.updateStep(step.id, {
       status: "failed",
@@ -560,6 +632,7 @@ export class RoutineWorkflowEngine {
     budget: ExecutionBudget,
     signal: AbortSignal,
     accessProfileId?: AccessProfileId,
+    deliveryRequestId?: string,
   ): Promise<Record<string, unknown>> {
     throwIfAborted(signal);
     if (this.now() > budget.deadline) {
@@ -646,6 +719,7 @@ export class RoutineWorkflowEngine {
       input,
       runId,
       stepId,
+      deliveryRequestId,
       dryRun,
       signal,
       accessProfileId,
@@ -750,6 +824,7 @@ export class RoutineWorkflowEngine {
         ? raw.approvedStepIds.filter((value): value is string => typeof value === "string")
         : [],
       dryRun: Boolean(raw.dryRun),
+      approvalWaitMs: typeof raw.approvalWaitMs === "number" ? Math.max(0, raw.approvalWaitMs) : 0,
       executedOperationCount: Number.isFinite(Number(raw.executedOperationCount))
         ? Math.max(0, Number(raw.executedOperationCount))
         : 0,

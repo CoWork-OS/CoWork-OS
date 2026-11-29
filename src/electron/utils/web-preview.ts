@@ -79,6 +79,47 @@ async function findBuiltHtmlEntry(projectRoot: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * A dev-server entry page: it loads the app's source through a module script (Vite's
+ * `<script type="module" src="/src/main.tsx">`). Read as a file it shows nothing, because the
+ * source needs a build first.
+ */
+const DEV_ENTRY_SCRIPT_RE =
+  /<script\b[^>]*\btype\s*=\s*["']module["'][^>]*\bsrc\s*=\s*["'](?:\.?\/)?src\/[^"']+\.(?:tsx|ts|jsx|js|mjs)["']/i;
+
+async function isDevEntryHtml(htmlPath: string, options: WebPreviewReadOptions): Promise<boolean> {
+  try {
+    const readablePath = options.authorizeReadPath
+      ? await options.authorizeReadPath(htmlPath)
+      : htmlPath;
+    return DEV_ENTRY_SCRIPT_RE.test(await fs.readFile(readablePath, "utf-8"));
+  } catch {
+    return false;
+  }
+}
+
+const FRAMEWORK_LABELS: Record<string, string> = { react: "React", vite: "Vite", next: "Next.js" };
+
+/** The "build it first" state for a project with no built page yet. */
+function needsBuildPreview(args: {
+  sourcePath: string;
+  projectRoot: string;
+  framework: WebPagePreview["framework"];
+}): WebPagePreview {
+  const label = FRAMEWORK_LABELS[args.framework ?? ""] ?? "web app";
+  return {
+    format: "html",
+    previewMode: "sandboxed_iframe",
+    sourcePath: args.sourcePath,
+    baseDir: args.projectRoot,
+    projectRoot: args.projectRoot,
+    framework: args.framework,
+    canPreview: false,
+    needsBuild: true,
+    previewMessage: `This ${label} project hasn't been built yet, so there is no page to show. Build it to preview it here (the page appears from dist, build or out).`,
+  };
+}
+
 async function buildPreviewFromHtmlFile(args: {
   htmlPath: string;
   workspaceRoot: string;
@@ -134,6 +175,20 @@ export async function buildWebPagePreviewFromPath(
       options,
     );
     const framework = projectRoot ? detectFramework(projectRoot.packageJson) : "html";
+    // A project's dev entry page (index.html loading /src/main.tsx) shows the built page.
+    if (projectRoot && (await isDevEntryHtml(sourcePath, options))) {
+      const builtEntry = await findBuiltHtmlEntry(projectRoot.path);
+      if (!builtEntry) {
+        return needsBuildPreview({ sourcePath, projectRoot: projectRoot.path, framework });
+      }
+      return buildPreviewFromHtmlFile({
+        htmlPath: builtEntry,
+        workspaceRoot,
+        projectRoot: projectRoot.path,
+        framework,
+        options,
+      });
+    }
     return buildPreviewFromHtmlFile({
       htmlPath: sourcePath,
       workspaceRoot,
@@ -161,17 +216,7 @@ export async function buildWebPagePreviewFromPath(
       });
     }
 
-    return {
-      format: "html",
-      previewMode: "sandboxed_iframe",
-      sourcePath,
-      baseDir: projectRoot.path,
-      projectRoot: projectRoot.path,
-      framework,
-      canPreview: false,
-      previewMessage:
-        "This looks like a React project, but no built index.html was found in dist, build, or out.",
-    };
+    return needsBuildPreview({ sourcePath, projectRoot: projectRoot.path, framework });
   }
 
   return {

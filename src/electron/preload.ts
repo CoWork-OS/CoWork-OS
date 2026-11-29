@@ -5093,6 +5093,8 @@ export interface FileViewerResult {
       projectRoot?: string;
       framework?: "react" | "vite" | "next" | "html";
       canPreview: boolean;
+      /** A React/Vite/Next project with no built page yet (see shared/web-page-preview.ts). */
+      needsBuild?: boolean;
       previewMessage?: string;
     };
     /** cowork-preview:// URL serving the preview with its scripts enabled. */

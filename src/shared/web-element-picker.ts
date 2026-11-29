@@ -79,12 +79,21 @@ export function buildWebPickerCommand(type: "start" | "stop", nonce: string) {
 
 /** The file's path inside the workspace, so the agent knows which file to change. */
 export function workspaceRelativePath(filePath: string, workspacePath: string): string {
-  const normalizedFile = filePath.replace(/\\/g, "/");
-  const normalizedRoot = workspacePath.replace(/\\/g, "/").replace(/\/+$/, "");
+  // macOS shows the same temporary folders as /var and /private/var.
+  const normalize = (value: string) =>
+    value
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .replace(/^\/private(?=\/var\/)/, "");
+  const normalizedFile = normalize(filePath);
+  const normalizedRoot = normalize(workspacePath);
+  if (normalizedRoot && normalizedFile === normalizedRoot) return "";
   if (normalizedRoot && normalizedFile.startsWith(`${normalizedRoot}/`)) {
     return normalizedFile.slice(normalizedRoot.length + 1);
   }
-  return normalizedFile.replace(/^\.\//, "");
+  if (!/^(?:[A-Za-z]:)?\//.test(normalizedFile)) return normalizedFile.replace(/^\.\//, "");
+  // An absolute path outside the workspace: only its name, so local folders don't leak.
+  return normalizedFile.slice(normalizedFile.lastIndexOf("/") + 1);
 }
 
 /** Backticks would end the quoted block early. */
@@ -97,7 +106,12 @@ function quote(value: string): string {
  * lines so the person sees everything that goes along with their request. Backticks are
  * replaced so page content can't close the quoted block early.
  */
-export function buildElementContextLines(fileName: string, element: PickedWebElement): string[] {
+export function buildElementContextLines(
+  fileName: string,
+  element: PickedWebElement,
+  /** When the preview is a built page: where its source lives (from the app, not the page). */
+  builtPageNote?: string,
+): string[] {
   // Cleaned again here, so the message is safe whatever built the element.
   const selector = clampString(element.selector, MAX_SELECTOR_CHARS);
   const text = clampString(element.text, MAX_TEXT_CHARS);
@@ -115,6 +129,7 @@ export function buildElementContextLines(fileName: string, element: PickedWebEle
       "```",
     );
   }
+  if (builtPageNote) lines.push(builtPageNote);
   lines.push("Change only what the request asks for, and keep the rest of the page as it is.");
   return lines;
 }
@@ -127,8 +142,11 @@ export function buildElementEditMessage(
   fileName: string,
   element: PickedWebElement,
   request: string,
+  builtPageNote?: string,
 ): string {
-  return [request.trim(), "", ...buildElementContextLines(fileName, element)].join("\n");
+  return [request.trim(), "", ...buildElementContextLines(fileName, element, builtPageNote)].join(
+    "\n",
+  );
 }
 
 /**

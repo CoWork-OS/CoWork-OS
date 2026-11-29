@@ -107,7 +107,11 @@ describe("web element picker", () => {
     expect(workspaceRelativePath("/w/site/index.html", "/w/")).toBe("site/index.html");
     expect(workspaceRelativePath("C:\\w\\site\\a.html", "C:\\w")).toBe("site/a.html");
     expect(workspaceRelativePath("./site/a.html", "/w")).toBe("site/a.html");
-    expect(workspaceRelativePath("/other/a.html", "/w")).toBe("/other/a.html");
+    expect(workspaceRelativePath("/other/secret/a.html", "/w")).toBe("a.html");
+    expect(workspaceRelativePath("/w", "/w/")).toBe("");
+    expect(
+      workspaceRelativePath("/private/var/folders/x/ws/site/a.html", "/var/folders/x/ws"),
+    ).toBe("site/a.html");
   });
 
   it("adds the picker once, before the end of the body", () => {

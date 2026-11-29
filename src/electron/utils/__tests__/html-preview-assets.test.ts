@@ -98,6 +98,34 @@ describe("inlineLocalHtmlPreviewAssets", () => {
     expect(result).not.toContain('src="/assets/app.js"');
   });
 
+  it("keeps module scripts as modules, runs deferred scripts after the body, and drops nomodule fallbacks", async () => {
+    const workspace = path.join(tempRoot, "workspace");
+    const distDir = path.join(workspace, "dist");
+    await fs.mkdir(path.join(distDir, "assets"), { recursive: true });
+    await fs.writeFile(path.join(distDir, "assets", "app.js"), "window.APP = 1;");
+    await fs.writeFile(path.join(distDir, "assets", "late.js"), "window.LATE = 1;");
+    await fs.writeFile(path.join(distDir, "assets", "legacy.js"), "window.LEGACY = 1;");
+    const html = [
+      "<html><head>",
+      '<script type="module" crossorigin src="/assets/app.js"></script>',
+      '<script defer src="/assets/late.js"></script>',
+      '<script nomodule src="/assets/legacy.js"></script>',
+      '</head><body><div id="root"></div></body></html>',
+    ].join("\n");
+
+    const result = await inlineLocalHtmlPreviewAssets({
+      htmlContent: html,
+      htmlFilePath: path.join(distDir, "index.html"),
+      workspaceRoot: workspace,
+    });
+
+    expect(result).toContain('<script type="module" data-cowork-inline-asset="/assets/app.js">');
+    expect(result).not.toContain("window.LEGACY");
+    const late = result.indexOf("window.LATE = 1;");
+    expect(late).toBeGreaterThan(result.indexOf('<div id="root">'));
+    expect(late).toBeLessThan(result.indexOf("</body>"));
+  });
+
   it("does not inline symlinked assets that resolve outside the workspace", async () => {
     const workspace = path.join(tempRoot, "workspace");
     const outside = path.join(tempRoot, "outside");

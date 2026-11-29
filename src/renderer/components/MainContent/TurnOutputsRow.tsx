@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { RefreshCw, RotateCcw } from "lucide-react";
+import { describeKeepCurrentEvery } from "../../../shared/keep-file-current";
 import {
   TURN_FILE_UNDO_BLOCK_TEXT,
   type TurnChangeSet,
@@ -8,6 +9,7 @@ import {
 } from "../../../shared/turn-changes";
 import { FileChipIcon } from "../markdown-components";
 import { useFileActionMenu } from "../FileActionMenu";
+import { useKeepFileCurrent } from "../KeepFileCurrent/keep-file-current-context";
 import type { TurnOutputFile } from "./turn-outputs";
 
 const MAX_VISIBLE_FILES = 3;
@@ -146,6 +148,7 @@ export function TurnOutputsRow({
     workspacePath,
     onOpenInPanel: onOpenFile,
   });
+  const keepCurrent = useKeepFileCurrent();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,19 +174,28 @@ export function TurnOutputsRow({
     <div className="turn-outputs" role="group" aria-label="Files from this turn">
       <span className="turn-outputs-label">{describeTurnOutputs(files)}</span>
       <span className="turn-outputs-files">
-        {visibleFiles.map((file) => (
-          <button
-            key={file.path}
-            type="button"
-            className="turn-outputs-file"
-            onClick={() => onOpenFile(file.path)}
-            onContextMenu={(event) => openFileActionMenu(event, file.path)}
-            title={`${file.path}\n\nClick to open - Right-click for more options`}
-          >
-            <FileChipIcon filePath={file.path} />
-            <span className="turn-outputs-file-name">{getFileName(file.path)}</span>
-          </button>
-        ))}
+        {visibleFiles.map((file) => {
+          const kept = keepCurrent?.keptCurrent(file.path);
+          const keptText = kept?.enabled
+            ? `Kept current. ${describeKeepCurrentEvery(kept.settings)}`
+            : "";
+          return (
+            <button
+              key={file.path}
+              type="button"
+              className="turn-outputs-file"
+              onClick={() => onOpenFile(file.path)}
+              onContextMenu={(event) => openFileActionMenu(event, file.path)}
+              title={`${file.path}${keptText ? `\n${keptText}` : ""}\n\nClick to open - Right-click for more options`}
+            >
+              <FileChipIcon filePath={file.path} />
+              <span className="turn-outputs-file-name">{getFileName(file.path)}</span>
+              {keptText && (
+                <RefreshCw size={11} className="turn-outputs-file-kept" aria-label={keptText} />
+              )}
+            </button>
+          );
+        })}
         {hiddenCount > 0 && <span className="turn-outputs-more">+{hiddenCount} more</span>}
       </span>
       {lineChanges && (

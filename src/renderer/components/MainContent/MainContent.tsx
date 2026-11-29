@@ -188,6 +188,13 @@ import {
   requestTaskDiagnostics,
 } from "../../utils/task-diagnostics";
 import { TaskDiagnosticsDialog } from "./TaskDiagnosticsDialog";
+import { KeepFileCurrentDialog } from "../KeepFileCurrent/KeepFileCurrentDialog";
+import {
+  KeepFileCurrentContext,
+  type KeepFileCurrentContextValue,
+} from "../KeepFileCurrent/keep-file-current-context";
+import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { workspaceFilePath } from "../../../shared/keep-file-current";
 import { ContextMeter } from "./ContextMeter";
 import {
   appendPastedText,
@@ -7137,6 +7144,37 @@ function MainContentComponent({
     [events, remoteSession, task],
   );
 
+  // Keep current: file menus in this session can set a file to be updated on a schedule.
+  const keepCurrentWorkspacePath = workspace?.path;
+  const keepCurrentAvailable =
+    Boolean(task && keepCurrentWorkspacePath && workspace?.id) &&
+    !isBotConversation &&
+    !taskHeaderRoutineUnavailableReason &&
+    (!task?.workspaceId || task.workspaceId === workspace?.id);
+  const { byPath: keptCurrentFiles, reload: reloadKeptCurrentFiles } = useKeptCurrentFiles(
+    workspace?.id,
+    keepCurrentAvailable,
+  );
+  const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
+  useEffect(() => {
+    setKeepCurrentPath(null);
+  }, [task?.id]);
+  const keepFileCurrentValue = useMemo<KeepFileCurrentContextValue | null>(() => {
+    const root = keepCurrentWorkspacePath;
+    if (!keepCurrentAvailable || !root) return null;
+    return {
+      canKeepCurrent: (path) => workspaceFilePath(path, root) !== null,
+      keptCurrent: (path) => {
+        const relativePath = workspaceFilePath(path, root);
+        return relativePath ? (keptCurrentFiles.get(relativePath) ?? null) : null;
+      },
+      open: (path) => {
+        const relativePath = workspaceFilePath(path, root);
+        if (relativePath) setKeepCurrentPath(relativePath);
+      },
+    };
+  }, [keepCurrentAvailable, keepCurrentWorkspacePath, keptCurrentFiles]);
+
   // Session diagnostics: opened from a failure row, the "…" menu or the command menu.
   const [showTaskDiagnostics, setShowTaskDiagnostics] = useState(false);
   const diagnosticsTaskId = task?.id;
@@ -9016,7 +9054,7 @@ function MainContentComponent({
       : header;
 
   // Task view
-  return (
+  const taskView = (
     <div
       className={`main-content${isBotConversation ? " bot-conversation" : ""}${
         isCalm ? " calm-main calm-task" : ""
@@ -10606,7 +10644,27 @@ function MainContentComponent({
           onClose={() => setViewerFilePath(null)}
         />
       )}
+      {keepCurrentPath && keepFileCurrentValue && task && workspace?.id && (
+        <KeepFileCurrentDialog
+          relativePath={keepCurrentPath}
+          kept={keptCurrentFiles.get(keepCurrentPath) ?? null}
+          workspaceId={workspace.id}
+          sourceTask={{
+            id: task.id,
+            title: task.title,
+            assignedAgentRoleId: task.assignedAgentRoleId,
+          }}
+          deeplink={taskDeeplink}
+          onClose={() => setKeepCurrentPath(null)}
+          onChanged={reloadKeptCurrentFiles}
+        />
+      )}
     </div>
+  );
+  return (
+    <KeepFileCurrentContext.Provider value={keepFileCurrentValue}>
+      {taskView}
+    </KeepFileCurrentContext.Provider>
   );
 }
 

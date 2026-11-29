@@ -202,6 +202,22 @@ than guessed from the old combined success counter.
 - Worktree execution cannot continue an existing thread. Choose `New task` for worktree-style automation.
 - Remote-session task views should not create local automations from the remote shadow task.
 
+## Keeping A File Current
+
+Right-click a file the agent wrote in a session (on the turn's file line or a file chip in a reply) and choose **Keep current…** to have the agent update that file on a schedule.
+
+- **Update**: every hour, every day, weekdays or every Monday, at a time you choose (except hourly).
+- **Run each update**: **In this session** sends each update as a follow-up in the session, so the agent knows how the file was made; **In a new session each time** keeps the session quiet and starts each update from the file itself.
+- **Anything to keep in mind**: optional notes added to every update.
+
+Each update asks the agent to refresh the information the file is based on and rewrite it in place, keeping its format, structure and name, and to say in one line what changed. Updates run while CoWork is open, with the session's access settings.
+
+The file's chip then shows a small refresh mark, and its menu says **Kept current…**. That opens the same dialog with the schedule and when it last updated, plus **Update now**, **Save** and **Stop updating** (which removes the routine).
+
+It is saved as an ordinary routine named `Keep <file> current`, so it also appears with your other routines. Its context bindings mark it (`source: keep_file_current`, `keepCurrentPath`, `keepCurrentEvery`, `keepCurrentTime`), and it gets a short prompt: just its instructions, without the generic routine header.
+
+It is offered only for files inside the session's workspace, in sessions you started (not bot conversations or remote sessions) where routines can be created.
+
 ## Implementation Notes
 
 The task automation UI is implemented in `src/renderer/components/MainContent/MainContent.tsx`.

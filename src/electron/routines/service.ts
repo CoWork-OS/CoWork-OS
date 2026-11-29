@@ -18,6 +18,7 @@ import { generateHookToken } from "../hooks/settings";
 import type { HookMappingConfig, HooksConfig } from "../hooks/types";
 import type { CronDeliveryConfig, CronEvent } from "../cron/types";
 import { CHANNEL_TYPES, type ChannelType } from "../gateway/channels/types";
+import { KEEP_FILE_CURRENT_SOURCE } from "../../shared/keep-file-current";
 import type {
   EventTrigger,
   TriggerCondition,
@@ -2361,6 +2362,20 @@ function buildRoutinePrompt(
   triggerLabel: string,
   extraLines: string[] = [],
 ): string {
+  // A routine that keeps one file current runs as a follow-up the person reads in their own
+  // session, so it gets a short prompt: its instructions already say everything needed, and
+  // the routing fields in its context bindings are for the scheduler, not the agent.
+  if (
+    routine.contextBindings.metadata?.source === KEEP_FILE_CURRENT_SOURCE &&
+    routine.contextBindings.metadata.keepCurrentPath &&
+    (triggerLabel === "manual" || triggerLabel === "schedule")
+  ) {
+    return [
+      `${routine.name} (${triggerLabel === "manual" ? "update requested now" : "scheduled update"})`,
+      "",
+      routine.instructions,
+    ].join("\n");
+  }
   const sections = [
     "You are running a saved CoWork Routine.",
     `Routine: ${routine.name}`,

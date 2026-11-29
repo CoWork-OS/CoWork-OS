@@ -22,6 +22,7 @@ import {
   type OpenAICompatibleToolOptions,
 } from "./openai-compatible";
 import { buildOpenAIPromptCacheFields, isPromptCacheRequestUnsupportedError } from "./prompt-cache";
+import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   applyTextToolCallFallback,
   recordTextToolProtocolActivation,
@@ -473,6 +474,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const offeredTools = request.tools && request.tools.length > 0 ? request.tools : undefined;
 
     const deadline = createRequestDeadline(
@@ -635,7 +642,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (error instanceof NativeToolsUnsupportedRetry) {
         // The model is now marked, so this request goes out once more with the
         // tools described in the prompt instead of the tools field.
-        return await this.createMessage(request);
+        return await this.createMessageWithSafeToolNames(request);
       }
       if (
         request.promptCache &&
@@ -647,7 +654,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         console.warn(
           `[${this.providerName}] Prompt cache controls rejected; retrying without cache controls`,
         );
-        return await this.createMessage({ ...request, promptCache: undefined });
+        return await this.createMessageWithSafeToolNames({ ...request, promptCache: undefined });
       }
 
       if (error instanceof AtomicChatProviderError) {

@@ -29,6 +29,7 @@ import { isOpenCodeGoBaseUrl, normalizeOpenCodeGoModelId } from "./opencode-go-r
 import { isFable52Model } from "../../../shared/anthropic-model-capabilities";
 import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
 import { ensureNoTrailingAssistantPrefill } from "./assistant-prefill";
+import { ANTHROPIC_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   anthropicReasoningFromResponse,
   classifyAnthropicThinkingRejection,
@@ -164,6 +165,12 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, ANTHROPIC_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const tools = request.tools ? this.convertTools(request.tools) : undefined;
     const model = this.normalizeModelForEndpoint(request.model || this.defaultModel);
     const normalizedMessages = ensureNoTrailingAssistantPrefill(

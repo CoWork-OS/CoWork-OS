@@ -8508,6 +8508,8 @@ export const IPC_CHANNELS = {
   AGENT_SECURITY_RULES_CHECK: "agentSecurity:rulesCheck",
   AGENT_SECURITY_HOOK_INSTALL: "agentSecurity:hookInstall",
   AGENT_SECURITY_HOOK_UNINSTALL: "agentSecurity:hookUninstall",
+  SECURITY_FINDINGS_LOAD: "securityFindings:load",
+  SECURITY_FINDINGS_SET_TRIAGE: "securityFindings:setTriage",
 
   // Workspace Kit (.cowork)
   KIT_GET_STATUS: "kit:getStatus",

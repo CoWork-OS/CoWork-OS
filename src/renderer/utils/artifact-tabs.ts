@@ -3,7 +3,12 @@
  * to the others without finding them in the conversation again.
  */
 
-export type ArtifactTabKind = "spreadsheet" | "document" | "presentation" | "webpage";
+export type ArtifactTabKind =
+  | "spreadsheet"
+  | "document"
+  | "presentation"
+  | "webpage"
+  | "security-findings";
 
 export interface ArtifactTab {
   kind: ArtifactTabKind;

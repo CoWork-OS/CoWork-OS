@@ -365,6 +365,11 @@ const WebArtifactViewer = lazy(() =>
     default: module.WebArtifactViewer,
   })),
 );
+const SecurityFindingsViewer = lazy(() =>
+  import("./components/SecurityFindings/SecurityFindingsViewer").then((module) => ({
+    default: module.SecurityFindingsViewer,
+  })),
+);
 import { BrowserWorkbenchDock } from "./components/BrowserWorkbench/BrowserWorkbenchDock";
 import { ArtifactTabsBar } from "./components/ArtifactTabsBar";
 import {
@@ -433,7 +438,7 @@ const SPREADSHEET_SIDEBAR_MIN_WIDTH = RESIZABLE_SIDEBAR_MIN_WIDTH;
 /** Conversation column width beside an open artifact in the calm theme. */
 const CALM_CHAT_COLUMN_WIDTH = 400;
 const SPREADSHEET_SIDEBAR_WIDTH_STORAGE_KEY = "cowork:spreadsheetSidebarWidth";
-type ActiveArtifactKind = "spreadsheet" | "document" | "presentation" | "webpage";
+type ActiveArtifactKind = ArtifactTab["kind"];
 type BrowserWorkbenchOpenRequest = {
   requestId: string;
   taskId: string;
@@ -1194,6 +1199,9 @@ const SelectedTaskWorkspaceView = memo(
       path: string;
       mode: "sidebar" | "fullscreen";
     } | null>(null);
+    // The file showing now, for openers that file chips may hold from an earlier render.
+    const spreadsheetArtifactRef = useRef(spreadsheetArtifact);
+    spreadsheetArtifactRef.current = spreadsheetArtifact;
     const [browserWorkbench, setBrowserWorkbench] = useState<{
       sessionId: string;
       /** URL of the latest open request; the workbench opens it once per requestId. */
@@ -1260,7 +1268,7 @@ const SelectedTaskWorkspaceView = memo(
     );
     const openArtifact = useCallback(
       (kind: ArtifactTab["kind"], path: string) => {
-        const current = spreadsheetArtifact;
+        const current = spreadsheetArtifactRef.current;
         if (current?.path === path && current.kind === kind) {
           prepareArtifactSidebar();
           return;
@@ -1281,7 +1289,7 @@ const SelectedTaskWorkspaceView = memo(
         );
         showArtifact({ kind, path }, current?.mode ?? "sidebar");
       },
-      [prepareArtifactSidebar, showArtifact, spreadsheetArtifact],
+      [prepareArtifactSidebar, showArtifact],
     );
     const openSpreadsheetArtifact = useCallback(
       (path: string) => openArtifact("spreadsheet", path),
@@ -1297,6 +1305,10 @@ const SelectedTaskWorkspaceView = memo(
     );
     const openWebArtifact = useCallback(
       (path: string) => openArtifact("webpage", path),
+      [openArtifact],
+    );
+    const openSecurityFindings = useCallback(
+      (path: string) => openArtifact("security-findings", path),
       [openArtifact],
     );
     const selectArtifactTab = useCallback(
@@ -1881,6 +1893,8 @@ const SelectedTaskWorkspaceView = memo(
                 />
               ) : spreadsheetArtifact.kind === "webpage" ? (
                 <WebArtifactViewer {...artifactViewerProps} refreshKey={artifactRefreshKey} />
+              ) : spreadsheetArtifact.kind === "security-findings" ? (
+                <SecurityFindingsViewer {...artifactViewerProps} refreshKey={artifactRefreshKey} />
               ) : (
                 <SpreadsheetArtifactViewer {...artifactViewerProps} taskId={task?.id} />
               )}
@@ -2003,6 +2017,7 @@ const SelectedTaskWorkspaceView = memo(
                 onOpenDocumentArtifact={openDocumentArtifact}
                 onOpenPresentationArtifact={openPresentationArtifact}
                 onOpenWebArtifact={openWebArtifact}
+                onOpenSecurityFindings={openSecurityFindings}
                 onOpenBrowserWorkbenchSidebar={
                   canUseInteractiveBrowser && task && workspace?.path && !remoteTaskView
                     ? openEmptyBrowserWorkbenchSidebar
@@ -2099,6 +2114,7 @@ const SelectedTaskWorkspaceView = memo(
                         onOpenDocumentArtifact={openDocumentArtifact}
                         onOpenPresentationArtifact={openPresentationArtifact}
                         onOpenWebArtifact={openWebArtifact}
+                        onOpenSecurityFindings={openSecurityFindings}
                       />
                     ) : visibleBrowserWorkbench && task ? (
                       <div className="browser-workbench-slot" ref={setBrowserWorkbenchSlot} />
@@ -2151,6 +2167,7 @@ const SelectedTaskWorkspaceView = memo(
                   onOpenDocumentArtifact={openDocumentArtifact}
                   onOpenPresentationArtifact={openPresentationArtifact}
                   onOpenWebArtifact={openWebArtifact}
+                  onOpenSecurityFindings={openSecurityFindings}
                   rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                   costReceiptEnabled={costReceiptEnabled}
                   subAgentStatsEnabled={subAgentStatsEnabled}

@@ -689,6 +689,7 @@ interface MainContentProps {
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
   onOpenWebArtifact?: (path: string) => void;
+  onOpenSecurityFindings?: (path: string) => void;
   onOpenBrowserWorkbenchSidebar?: (url?: string) => void;
   onOpenWebLinkInSidebar?: (url: string) => void;
   selectedModel: string;
@@ -977,6 +978,7 @@ function MainContentComponent({
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
   onOpenWebArtifact,
+  onOpenSecurityFindings,
   onOpenBrowserWorkbenchSidebar,
   onOpenWebLinkInSidebar,
   selectedModel,
@@ -1999,10 +2001,17 @@ function MainContentComponent({
           spreadsheet: openSpreadsheetArtifact,
           document: openDocumentArtifact,
           presentation: openPresentationArtifact,
+          "security-findings": onOpenSecurityFindings,
         },
         setViewerFilePath,
       ),
-    [openDocumentArtifact, openPresentationArtifact, openSpreadsheetArtifact, openWebArtifact],
+    [
+      onOpenSecurityFindings,
+      openDocumentArtifact,
+      openPresentationArtifact,
+      openSpreadsheetArtifact,
+      openWebArtifact,
+    ],
   );
   const [llmWikiVaultSummary, setLlmWikiVaultSummary] = useState<LlmWikiVaultSummary | null>(null);
   const [llmWikiVaultLoading, setLlmWikiVaultLoading] = useState(false);
@@ -10782,6 +10791,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onOpenDocumentArtifact === next.onOpenDocumentArtifact &&
     prev.onOpenPresentationArtifact === next.onOpenPresentationArtifact &&
     prev.onOpenWebArtifact === next.onOpenWebArtifact &&
+    prev.onOpenSecurityFindings === next.onOpenSecurityFindings &&
     prev.onOpenBrowserWorkbenchSidebar === next.onOpenBrowserWorkbenchSidebar &&
     prev.onOpenWebLinkInSidebar === next.onOpenWebLinkInSidebar &&
     prev.onOpenSideChat === next.onOpenSideChat &&

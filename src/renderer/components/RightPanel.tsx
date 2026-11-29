@@ -868,6 +868,7 @@ interface RightPanelProps {
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
   onOpenWebArtifact?: (path: string) => void;
+  onOpenSecurityFindings?: (path: string) => void;
   rendererPerfLoggingEnabled?: boolean;
   /** Opt-in Appearance setting; the Cost section is hidden by default. */
   costReceiptEnabled?: boolean;
@@ -1927,6 +1928,7 @@ function RightPanelComponent({
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
   onOpenWebArtifact,
+  onOpenSecurityFindings,
   rendererPerfLoggingEnabled = false,
   costReceiptEnabled = false,
   subAgentStatsEnabled = false,
@@ -1981,11 +1983,13 @@ function RightPanelComponent({
           spreadsheet: onOpenSpreadsheetArtifact,
           document: onOpenDocumentArtifact,
           presentation: onOpenPresentationArtifact,
+          "security-findings": onOpenSecurityFindings,
         },
         setViewerFilePath,
       );
     },
     [
+      onOpenSecurityFindings,
       onOpenDocumentArtifact,
       onOpenPresentationArtifact,
       onOpenSpreadsheetArtifact,
@@ -2853,6 +2857,7 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.onOpenDocumentArtifact === next.onOpenDocumentArtifact &&
     prev.onOpenPresentationArtifact === next.onOpenPresentationArtifact &&
     prev.onOpenWebArtifact === next.onOpenWebArtifact &&
+    prev.onOpenSecurityFindings === next.onOpenSecurityFindings &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.costReceiptEnabled === next.costReceiptEnabled &&
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&

@@ -3,6 +3,9 @@
 All audit files live in `{artifactDir}`. The two checkers in `{baseDir}/scripts/` enforce the
 ledger and findings formats exactly. Unknown fields are errors, so a typo fails loudly.
 
+`triage.json` may also appear in an earlier run's folder: a copy of the user's marks from
+the app. The audit only reads it, as an unverified hint (see `recon.md`, 1.2).
+
 ## run.json
 
 Written at setup, updated when the status changes. Not machine-checked, but keep these fields:

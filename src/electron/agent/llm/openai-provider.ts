@@ -40,6 +40,7 @@ import {
 } from "./openai-compatible";
 import { resolveOutputTokenParamName, withReasoningOutputHeadroom } from "./output-token-policy";
 import { classifyProviderError } from "./provider-error-classifier";
+import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   buildOpenAIPromptCacheFields,
   minOpenAIPromptCacheTier,
@@ -265,14 +266,16 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
-    if (this.isSiwc()) {
-      return this.createMessageWithSiwc(request);
-    }
-    if (this.authMethod === "oauth") {
-      return this.createMessageWithOAuth(request);
-    } else {
-      return this.createMessageWithApiKey(request);
-    }
+    return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) => {
+      if (this.isSiwc()) {
+        return this.createMessageWithSiwc(safeRequest);
+      }
+      if (this.authMethod === "oauth") {
+        return this.createMessageWithOAuth(safeRequest);
+      } else {
+        return this.createMessageWithApiKey(safeRequest);
+      }
+    });
   }
 
   private toStructuredProviderError(error: Any, phase: OpenAIProviderErrorPhase): Error {

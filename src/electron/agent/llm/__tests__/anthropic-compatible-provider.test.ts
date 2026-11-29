@@ -731,3 +731,71 @@ describe("Anthropic-compatible thinking", () => {
     expect(bodies[2]).not.toHaveProperty("thinking");
   });
 });
+
+describe("Anthropic-compatible tool names", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const mcpName = "google-workspace.calendar_events_list";
+  const safeName = "google-workspace_calendar_events_list";
+
+  function okResponse(content: unknown[], stopReason: string) {
+    return {
+      ok: true,
+      json: async () => ({
+        content,
+        stop_reason: stopReason,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    };
+  }
+
+  it("sends dotted MCP tool names to Azure Anthropic under a safe alias and maps calls back", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        okResponse([{ type: "tool_use", id: "tool-1", name: safeName, input: {} }], "tool_use"),
+      )
+      .mockResolvedValue(okResponse([{ type: "text", text: "done" }], "end_turn"));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new AzureAnthropicProvider({
+      type: "azure-anthropic",
+      model: "claude-opus-4-6",
+      azureAnthropicApiKey: "azure-key",
+      azureAnthropicEndpoint: "https://example.openai.azure.com",
+      azureAnthropicDeployment: "claude-opus-4-6",
+    });
+    const tool = (name: string) => ({
+      name,
+      description: "Fixture tool",
+      input_schema: { type: "object" as const, properties: {} },
+    });
+    const request: LLMRequest = {
+      model: "claude-opus-4-6",
+      maxTokens: 1_000,
+      system: "system",
+      messages: [{ role: "user", content: "What is on my calendar today?" }],
+      tools: [tool(mcpName), tool("read_file")],
+    };
+
+    const first = await provider.createMessage(request);
+    await provider.createMessage({
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: "assistant", content: first.content },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tool-1", content: "[]" }] },
+      ],
+    });
+
+    expect(first.content).toEqual([{ type: "tool_use", id: "tool-1", name: mcpName, input: {} }]);
+    const bodies = fetchMock.mock.calls.map((call: Any[]) => JSON.parse(call[1].body));
+    expect(bodies[0].tools.map((item: Any) => item.name)).toEqual([safeName, "read_file"]);
+    expect(bodies[1].messages[1]).toEqual({
+      role: "assistant",
+      content: [{ type: "tool_use", id: "tool-1", name: safeName, input: {} }],
+    });
+    expect(JSON.stringify(bodies)).not.toContain(mcpName);
+  });
+});

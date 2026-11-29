@@ -102,6 +102,58 @@ describe("BedrockProvider", () => {
     expect(capturedConverseInput.messages[1].content[0]).toHaveProperty("toolUse");
   });
 
+  it("sends MCP tool names as safe names of at most 64 characters and maps calls back", async () => {
+    const mcpName = "google-workspace.calendar_events_list";
+    const longName = `google-workspace.${"calendar_".repeat(6)}events_list`;
+    const provider = new BedrockProvider(config);
+    const send = (await (provider as Any).getRuntime()).client.send;
+    send.mockImplementationOnce(async (command: Any) => {
+      capturedConverseInput = command.input;
+      const [offered, long] = command.input.toolConfig.tools;
+      return {
+        output: {
+          message: {
+            content: [
+              { toolUse: { toolUseId: "tool_2", name: offered.toolSpec.name, input: {} } },
+              { toolUse: { toolUseId: "tool_3", name: long.toolSpec.name, input: {} } },
+            ],
+          },
+        },
+        stopReason: "tool_use",
+      };
+    });
+    const tool = (name: string) => ({
+      name,
+      description: "Fixture tool",
+      input_schema: { type: "object" as const, properties: {} },
+    });
+
+    const response = await provider.createMessage({
+      model: config.model!,
+      maxTokens: 1_000,
+      system: "system",
+      tools: [tool(mcpName), tool(longName), tool("lookup")],
+      messages: [
+        { role: "user", content: "What is on my calendar today?" },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "tool_1", name: mcpName, input: {} }],
+        },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tool_1", content: "[]" }] },
+      ],
+    });
+
+    const names = capturedConverseInput.toolConfig.tools.map((item: Any) => item.toolSpec.name);
+    expect(names[0]).toBe("google-workspace_calendar_events_list");
+    expect(names[1]).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+    expect(names[2]).toBe("lookup");
+    expect(capturedConverseInput.messages[1].content[0].toolUse.name).toBe(names[0]);
+    expect(response.content).toEqual([
+      { type: "tool_use", id: "tool_2", name: mcpName, input: {} },
+      { type: "tool_use", id: "tool_3", name: longName, input: {} },
+    ]);
+  });
+
   it("does not retry a cache-related backend error when no cache controls were sent", async () => {
     const provider = new BedrockProvider(config);
     const send = (await (provider as Any).getRuntime()).client.send;

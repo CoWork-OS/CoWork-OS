@@ -5749,6 +5749,12 @@ button.collab-timeline-thought-agent:hover {
   white-space: nowrap;
 }
 
+/* A routine keeps this file current. */
+.turn-outputs-file-kept {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
 .turn-outputs-view-all {
   padding: 0;
   border: 0;

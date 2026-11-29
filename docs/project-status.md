@@ -47,6 +47,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Connect card: sign in again to a signed-out MCP integration from inside a task (`connect_integration`)
 - [x] Click-to-edit in the web page viewer: pick an element, describe the change, send it to the task
 - [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
+- [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
 - [x] File tabs in the side panel, with a prompt before leaving unsaved changes
 - [x] Dictate into any app on macOS (Control+Shift+Space, pasted where the cursor is; off by default)

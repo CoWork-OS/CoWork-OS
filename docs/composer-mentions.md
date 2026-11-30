@@ -35,7 +35,7 @@ Integration chips:
 
 The **Sessions** section lists your earlier sessions: the four most recent, or those whose title matches what you type after `@` (title starts first, then word starts), with when each was last active. The session you are in isn't listed, nor are sub-agents, bot conversations or panel runs.
 
-Picking one inserts it as a chip. It is written into the message as a link, `[title](cowork://tasks/<id>)`, the same form as a session's **Copy link**. In the sent message it shows as a session link; clicking it opens that session.
+Picking one inserts it as a chip. It is written into the message as a link to `cowork://tasks/<id>` labelled with the session's title, the same address as a session's **Copy link**. In the sent message it shows as a session link; clicking it opens that session.
 
 The agent reads a mentioned session with the `session_read` tool: its title, status, outcome summary and conversation (your messages and its replies, oldest first, paged for long sessions). It can read only:
 

@@ -91,22 +91,30 @@ describe("OpenAICompatibleProvider tool names", () => {
     ]);
   });
 
-  it("maps a text tool call that uses the alias back to the MCP name", async () => {
+  it("keeps the alias on a text-protocol retry and maps the tool call back", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          completion(
-            { content: `<tool_call>{"name": "${safeName}", "arguments": {}}</tool_call>` },
-            "stop",
-          ),
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { message: "This model does not support tools" } }),
+      })
+      .mockResolvedValueOnce(
+        completion(
+          { content: `<tool_call>{"name": "${safeName}", "arguments": {}}</tool_call>` },
+          "stop",
         ),
-    );
+      );
+    vi.stubGlobal("fetch", fetchMock);
 
     const response = await provider("mlx", "http://localhost:8080/v1").createMessage(request);
 
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [nativeRequest, textRequest] = requestBodies(fetchMock);
+    expect(nativeRequest.tools[0].function.name).toBe(safeName);
+    expect(textRequest).not.toHaveProperty("tools");
+    expect(textRequest.messages[0].content).toContain(`- ${safeName}:`);
     expect(response.content).toEqual([
       expect.objectContaining({ type: "tool_use", name: mcpName, input: {} }),
     ]);

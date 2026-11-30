@@ -760,8 +760,8 @@ describe("AnthropicProvider", () => {
       description: "Fixture tool",
       input_schema: { type: "object" as const, properties: {} },
     });
-    const mcpName = "google-workspace.calendar_events_list";
-    const safeName = "google-workspace_calendar_events_list";
+    const mcpName = "mcp_google-workspace.calendar_events_list";
+    const safeName = "mcp_google-workspace_calendar_events_list";
 
     it("sends a dotted MCP tool name under a safe alias and returns the original name", async () => {
       const provider = new AnthropicProvider({

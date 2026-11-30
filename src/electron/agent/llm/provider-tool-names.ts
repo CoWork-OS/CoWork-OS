@@ -8,7 +8,7 @@
  * such a tool under a safe alias and map the model's tool calls back, so the
  * executor, the tool registry and the stored history keep the original names.
  */
-import { createHash } from "crypto";
+import { createHash } from "node:crypto";
 
 import type { LLMContent, LLMMessage, LLMRequest, LLMResponse, LLMToolResult } from "./types";
 
@@ -22,7 +22,7 @@ export const BEDROCK_TOOL_NAME_MAX_LENGTH = 64;
 const SAFE_TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
 const UNSAFE_TOOL_NAME_CHARS = /[^a-zA-Z0-9_-]/g;
 
-export interface ProviderToolNameMap {
+interface ProviderToolNameMap {
   /** At least one name is sent under an alias. */
   readonly renamed: boolean;
   /** The name to send for a name used in the request. */
@@ -45,7 +45,7 @@ export function buildProviderToolNameMap(
   names: Iterable<string>,
   maxLength: number,
 ): ProviderToolNameMap {
-  const unique = [...new Set(names)];
+  const unique = [...new Set(names)].sort();
   const toProvider = new Map<string, string>();
   const fromProvider = new Map<string, string>();
   const assign = (name: string, alias: string) => {
@@ -110,7 +110,7 @@ function renameToolUses(message: LLMMessage, rename: (name: string) => string): 
 }
 
 /** The request with its tool definitions and tool-call history under provider names. */
-export function toProviderToolNames(request: LLMRequest, map: ProviderToolNameMap): LLMRequest {
+function toProviderToolNames(request: LLMRequest, map: ProviderToolNameMap): LLMRequest {
   return {
     ...request,
     ...(request.tools
@@ -121,10 +121,7 @@ export function toProviderToolNames(request: LLMRequest, map: ProviderToolNameMa
 }
 
 /** The response with its tool calls under their original names. */
-export function fromProviderToolNames(
-  response: LLMResponse,
-  map: ProviderToolNameMap,
-): LLMResponse {
+function fromProviderToolNames(response: LLMResponse, map: ProviderToolNameMap): LLMResponse {
   return {
     ...response,
     content: response.content.map((item) =>

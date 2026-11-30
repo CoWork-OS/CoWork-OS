@@ -56,11 +56,11 @@ describe("buildProviderToolNameMap", () => {
     expect(aliases.map((alias) => map.fromProvider(alias))).toEqual(names);
   });
 
-  it("maps the same names to the same aliases every time", () => {
+  it("assigns the same aliases when colliding names arrive in a different order", () => {
     const names = ["a.b", "a:b", "server.tool"];
 
     expect(names.map(buildProviderToolNameMap(names, 64).toProvider)).toEqual(
-      names.map(buildProviderToolNameMap(names, 64).toProvider),
+      names.map(buildProviderToolNameMap([...names].reverse(), 64).toProvider),
     );
   });
 

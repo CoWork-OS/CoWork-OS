@@ -71,10 +71,28 @@ type ComposerLinkSpan = {
   url: string;
   label: string;
   domain: string;
+  /** A link to an earlier session (an @-mention), not a web page. */
+  session?: boolean;
 };
 
 const canonicalMentionText = (mention: IntegrationMentionSelection): string => `@${mention.label}`;
-const markdownLinkPattern = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi;
+const markdownLinkPattern =
+  /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|cowork:\/\/tasks\/[0-9a-f-]{36})\)/gi;
+const SESSION_LINK_RE =
+  /^cowork:\/\/tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The composer text for an @-mentioned session: a link the agent and the app both read. */
+export function sessionMentionMarkdown(title: string, taskId: string): string {
+  const label =
+    title
+      .replace(/[[\]()\n\r]+/g, " ")
+      // No address in the label: a title can't carry a link to another session.
+      .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80) || "Untitled session";
+  return `[${label}](cowork://tasks/${taskId})`;
+}
 
 function parseWebUrl(text: string): URL | null {
   try {
@@ -157,6 +175,10 @@ function parseMarkdownLinks(value: string, mentions: IntegrationMentionSpan[]): 
     const end = start + markdown.length;
     if (!label || !urlText) continue;
     if (mentionRanges.some((span) => span.start < end && span.end > start)) continue;
+    if (SESSION_LINK_RE.test(urlText)) {
+      links.push({ start, end, markdown, url: urlText, label, domain: "", session: true });
+      continue;
+    }
     const url = parseWebUrl(urlText);
     if (!url) continue;
     links.push({
@@ -521,13 +543,23 @@ function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
       chip.className = "composer-link-chip";
       chip.contentEditable = "false";
       chip.dataset.composerLinkText = part.span.markdown;
-      chip.title = part.span.url;
+      chip.title = part.span.session ? "Earlier session" : part.span.url;
 
-      const icon = document.createElement("img");
-      icon.className = "composer-link-favicon";
-      icon.src = getFaviconUrl(part.span.domain);
-      icon.alt = "";
-      icon.draggable = false;
+      let icon: HTMLElement;
+      if (part.span.session) {
+        // A session, not a site: a fixed icon, nothing fetched.
+        icon = document.createElement("span");
+        icon.className = "composer-link-session-icon";
+        icon.setAttribute("aria-hidden", "true");
+        chip.classList.add("composer-session-chip");
+      } else {
+        const favicon = document.createElement("img");
+        favicon.className = "composer-link-favicon";
+        favicon.src = getFaviconUrl(part.span.domain);
+        favicon.alt = "";
+        favicon.draggable = false;
+        icon = favicon;
+      }
 
       const label = document.createElement("span");
       label.className = "composer-link-label";

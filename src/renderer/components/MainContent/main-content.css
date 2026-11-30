@@ -9339,6 +9339,29 @@ button.collab-timeline-thought-agent:hover {
   white-space: nowrap;
 }
 
+/* A session in the @ menu: the icon carries its own background (the shared one is white). */
+.mention-autocomplete-icon.mention-autocomplete-session-icon {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-subtle);
+}
+
+/* An @-mentioned earlier session in the composer. */
+.composer-session-chip {
+  background: var(--color-accent-subtle, rgba(37, 99, 235, 0.08));
+}
+
+.composer-link-session-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
 .integration-mention-message-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -1,5 +1,6 @@
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
+import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
 import { requestBotMemoryContext } from "./components/memory/memory-hub-focus";
 import {
@@ -2715,6 +2716,17 @@ export function App() {
   );
   const handleCloseTerminalTabs = useCallback(() => {
     setTerminalTabsOpen(false);
+  }, []);
+  // A session link in a message (an @-mention) opens that session. openTaskById is defined
+  // further down, so it is reached through a ref.
+  const openTaskByIdRef = useRef<((taskId: string) => Promise<void> | void) | null>(null);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const taskId = (event as CustomEvent<OpenSessionRequest>).detail?.taskId;
+      if (typeof taskId === "string" && taskId) void openTaskByIdRef.current?.(taskId);
+    };
+    window.addEventListener(OPEN_SESSION_EVENT, open);
+    return () => window.removeEventListener(OPEN_SESSION_EVENT, open);
   }, []);
   // "Show in terminal" on a code block's output opens the panel on the tab it ran in.
   useEffect(() => {
@@ -8317,6 +8329,7 @@ export function App() {
     },
     [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
   );
+  openTaskByIdRef.current = openTaskById;
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
   const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);

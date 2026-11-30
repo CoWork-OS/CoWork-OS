@@ -49,6 +49,15 @@ describe("normalizeTraySettings", () => {
     expect(s.confirmQuitWhileRunning).toBe(true);
     expect(s.windowCaptureShortcut).toBe(true);
     expect(s.dictationShortcut).toBe(false);
+    expect(s.voiceTaskShortcut).toBe(false);
+  });
+
+  it("keeps the voice task shortcut on once turned on, and ignores non-booleans", () => {
+    expect(normalizeTraySettings({ voiceTaskShortcut: true }).voiceTaskShortcut).toBe(true);
+    expect(
+      normalizeTraySettings({ voiceTaskShortcut: 1 } as unknown as Partial<TraySettings>)
+        .voiceTaskShortcut,
+    ).toBe(false);
   });
 
   it("keeps the dictation shortcut on once turned on, and ignores non-booleans", () => {

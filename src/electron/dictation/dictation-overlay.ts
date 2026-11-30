@@ -71,14 +71,24 @@ export class DictationOverlay implements DictationOverlayLike {
   private window: BrowserWindow | null = null;
   private loading: Promise<void> | null = null;
 
-  constructor(private readonly onAction: (action: DictationOverlayAction) => void) {}
+  constructor(
+    private readonly onAction: (action: DictationOverlayAction) => void,
+    private readonly width = DICTATION_OVERLAY_WIDTH,
+  ) {}
 
   async show(view: DictationView): Promise<void> {
     const win = await this.ensureWindow();
     if (!win) return;
     await this.run(
       win,
-      `window.__dictation.setState(${JSON.stringify(view.state)}, ${JSON.stringify(view.message)}, ${view.retry === true})`,
+      `window.__dictation.setState(${JSON.stringify(view.state)}, ${JSON.stringify(view.message)}, ${view.retry === true}, ${JSON.stringify(
+        {
+          ...(typeof view.target === "string" ? { target: view.target } : {}),
+          canChangeTarget: view.canChangeTarget === true,
+          open: view.open === true,
+          ...(typeof view.finishLabel === "string" ? { finishLabel: view.finishLabel } : {}),
+        },
+      )})`,
     );
     if (!win.isVisible()) {
       win.setBounds(this.bounds());
@@ -140,9 +150,9 @@ export class DictationOverlay implements DictationOverlayLike {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const area = display.workArea;
     return {
-      x: Math.round(area.x + (area.width - DICTATION_OVERLAY_WIDTH) / 2),
+      x: Math.round(area.x + (area.width - this.width) / 2),
       y: Math.round(area.y + area.height - DICTATION_OVERLAY_HEIGHT - BOTTOM_MARGIN),
-      width: DICTATION_OVERLAY_WIDTH,
+      width: this.width,
       height: DICTATION_OVERLAY_HEIGHT,
     };
   }

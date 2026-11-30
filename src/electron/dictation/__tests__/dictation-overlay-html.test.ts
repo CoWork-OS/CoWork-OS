@@ -21,6 +21,9 @@ describe("dictation overlay page", () => {
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}finish`)).toBe("finish");
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}cancel`)).toBe("cancel");
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}retry`)).toBe("retry");
+    expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}target`)).toBe("target");
+    expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}open`)).toBe("open");
+    expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}constructor`)).toBeNull();
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}paste`)).toBeNull();
     expect(parseDictationAction("finish")).toBeNull();
   });

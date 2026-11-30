@@ -29,6 +29,10 @@ describe("isCompletionAlertCandidate", () => {
     ).toBe(true);
   });
 
+  it("accepts a task started by voice", () => {
+    expect(isCompletionAlertCandidate(task({ promptProvenance: "user_spoken" }))).toBe(true);
+  });
+
   it.each([
     ["a sub-agent", { parentTaskId: "parent" }],
     ["a parallel agent", { agentType: "parallel" as const }],

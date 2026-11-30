@@ -11,6 +11,31 @@ const ready: DictationSetupStatus = {
   accessibility: true,
 };
 
+describe("voice task setup checklist", () => {
+  it("leaves out Accessibility and checks the voice task shortcut", () => {
+    const rows = buildDictationChecklist(
+      {
+        ...ready,
+        accessibility: false,
+        voiceTask: { enabled: true, shortcutRegistered: false },
+      },
+      { allowMicrophone: vi.fn(), openSettings: vi.fn() },
+      "voice_task",
+    );
+    expect(rows.map((row) => row.id)).toEqual(["transcription", "microphone", "shortcut"]);
+    expect(rows.at(-1)).toMatchObject({ ok: false, label: "⌃⇧Return shortcut" });
+  });
+
+  it("skips the shortcut row while the setting is off", () => {
+    const rows = buildDictationChecklist(
+      ready,
+      { allowMicrophone: vi.fn(), openSettings: vi.fn() },
+      "voice_task",
+    );
+    expect(rows.map((row) => row.id)).toEqual(["transcription", "microphone"]);
+  });
+});
+
 describe("dictation setup checklist", () => {
   it("shows every part as ready when nothing is missing", () => {
     const rows = buildDictationChecklist(ready, {

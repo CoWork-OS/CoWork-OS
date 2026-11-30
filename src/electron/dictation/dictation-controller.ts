@@ -8,13 +8,21 @@
  */
 import type { DeliveryOptions, DeliveryResult } from "./paste-into-front-app";
 
-export type DictationViewState = "listening" | "working" | "done" | "error";
+/** "ready": voice tasks only, the words written down and about to be sent. */
+export type DictationViewState = "listening" | "working" | "ready" | "done" | "error";
 
 export interface DictationView {
   state: DictationViewState;
   message: string;
   /** Shows "Try again": the recording was kept after speech-to-text failed. */
   retry?: boolean;
+  /** Voice tasks: where the words go (shown as a chip), and whether a click changes it. */
+  target?: string;
+  canChangeTarget?: boolean;
+  /** Voice tasks: shows "Open" for the session the words went to. */
+  open?: boolean;
+  /** Voice tasks: the label of the finish button ("Send now" while ready). */
+  finishLabel?: string;
 }
 
 export interface DictationOverlayLike {

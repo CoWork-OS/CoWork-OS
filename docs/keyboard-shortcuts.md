@@ -57,6 +57,23 @@ Turn on **Settings > System & Security > Menu Bar > Dictate into any app with �
 - With the setting on, a checklist under it shows what dictation needs: a speech-to-text provider, Microphone permission, Accessibility permission (to paste for you) and the shortcut itself, with **Allow** or **Open System Settings** for each missing part and **Check again**.
 - If another app already uses Control+Shift+Space, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
 
+## Starting or steering a session by voice (macOS)
+
+Turn on **Settings > System & Security > Menu Bar > Start or steer a session by voice with ⌃⇧Return**. Then, from any app:
+
+1. Press **Control+Shift+Return**. The pill at the bottom of the screen listens and shows where your words will go: **To: New session**.
+2. Say what you want done, then press **Control+Shift+Return** again (or click **Done**).
+3. The pill shows what it heard for 3 seconds. **Send now** sends it at once; **Esc** or **×** cancels and nothing is sent.
+4. A new session starts in the background, in the workspace you used most recently. The app you are in stays in front. The pill says **Started** with **Open**, which shows the session in CoWork. You get the usual alert when it finishes.
+
+To steer a session that is already working, click the **To:** chip while the pill listens or shows your words. It steps through up to three sessions of yours that are working now, most recently active first, then back to **New session**. Your words go to that session as a message that steers it, like a message you send while the agent works, and the pill says **Sent to** with **Open**.
+
+- Only sessions you started in CoWork, by typing or by voice, are offered. Sub-agents, bots, automations, channel sessions and Mission Board workers aren't, nor is a session waiting for you to answer a question or an approval: your words never read as that answer. If the session finished or started waiting in the meantime, nothing is sent and the pill offers **Try again**.
+- What you say is sent without being read first, so audio playing nearby could put words in it. That's why the pill shows the words before sending them, and why a spoken request never counts as typed: it can't use the tools that change CoWork's own settings, persona, rules or check-ins. Type those requests instead. Everything else works under the session's usual access and approvals.
+- Speech goes to the speech-to-text provider in **Settings > Voice**, whether or not voice mode is on, and never appears in the main window as you speak. Nothing is pasted and the clipboard isn't touched, so Accessibility permission isn't needed; Microphone permission is.
+- If speech-to-text fails, the recording is kept in memory for 15 seconds and the pill offers **Try again**. If the session couldn't be started or the message couldn't be sent, the written-down words are kept for **Try again** instead, so you don't have to say them again.
+- Dictation and voice tasks share the microphone and the pill, so one waits while the other is under way. A checklist under the setting shows whether the provider, the microphone and the shortcut are ready. If another app already uses Control+Shift+Return, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
+
 ## Sending while the agent works
 
 While the agent is working, a message you send can go three ways:

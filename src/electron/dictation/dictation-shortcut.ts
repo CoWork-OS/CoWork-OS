@@ -46,7 +46,8 @@ const electronClipboard: ClipboardAccess = {
   changeCount: () => readPasteboardChangeCount(),
 };
 
-async function microphoneAccess(): Promise<"granted" | "denied"> {
+/** Asks for the microphone when macOS hasn't asked yet. Shared with voice tasks. */
+export async function microphoneAccess(): Promise<"granted" | "denied"> {
   if (process.platform !== "darwin") return "granted";
   const status = systemPreferences.getMediaAccessStatus("microphone");
   if (status === "granted") return "granted";
@@ -76,12 +77,21 @@ export class DictationShortcut {
   private overlay: DictationOverlay | null = null;
   private controller: DictationController | null = null;
 
+  /** `otherBusy`: a voice task is being heard or sent, so the shortcut waits. */
+  constructor(private readonly otherBusy: () => boolean = () => false) {}
+
+  get busy(): boolean {
+    const phase = this.controller?.currentPhase;
+    return phase !== undefined && phase !== "idle" && phase !== "showing";
+  }
+
   /** Register or unregister to match the setting. */
   apply(enabled: boolean): void {
     if (process.platform !== "darwin") return;
     if (enabled && !this.registered) {
       try {
         this.registered = globalShortcut.register(DICTATION_ACCELERATOR, () => {
+          if (this.otherBusy()) return;
           void this.getController().toggle();
         });
         if (!this.registered) logger.warn(`${DICTATION_ACCELERATOR} is in use by another app`);
@@ -135,7 +145,7 @@ export class DictationShortcut {
     const overlay = new DictationOverlay((action) => {
       if (action === "finish") void this.controller?.finish();
       else if (action === "retry") void this.controller?.retry();
-      else void this.controller?.cancel();
+      else if (action === "cancel") void this.controller?.cancel();
     });
     const deps: DictationDeps = {
       overlay,

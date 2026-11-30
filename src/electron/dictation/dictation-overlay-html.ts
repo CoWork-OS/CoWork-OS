@@ -8,15 +8,28 @@
  */
 
 export const DICTATION_ACTION_PREFIX = "cowork-dictation:";
-export type DictationOverlayAction = "finish" | "cancel" | "retry";
+/** "target" and "open" come from the voice task pill only: change where it goes, open it. */
+export type DictationOverlayAction = "finish" | "cancel" | "retry" | "target" | "open";
+
+const OVERLAY_ACTIONS: readonly DictationOverlayAction[] = [
+  "finish",
+  "cancel",
+  "retry",
+  "target",
+  "open",
+];
 
 export function parseDictationAction(message: string): DictationOverlayAction | null {
   if (!message.startsWith(DICTATION_ACTION_PREFIX)) return null;
   const action = message.slice(DICTATION_ACTION_PREFIX.length);
-  return action === "finish" || action === "cancel" || action === "retry" ? action : null;
+  return (OVERLAY_ACTIONS as readonly string[]).includes(action)
+    ? (action as DictationOverlayAction)
+    : null;
 }
 
 export const DICTATION_OVERLAY_WIDTH = 380;
+/** The voice task pill also shows where the words go. */
+export const VOICE_TASK_OVERLAY_WIDTH = 480;
 export const DICTATION_OVERLAY_HEIGHT = 56;
 
 export function buildDictationOverlayHtml(): string {
@@ -44,20 +57,27 @@ export function buildDictationOverlayHtml(): string {
   .pill[data-state="working"] .meter i:nth-child(3) { animation-delay: 240ms; }
   .pill[data-state="working"] .meter i:nth-child(4) { animation-delay: 360ms; }
   .pill[data-state="working"] .meter i:nth-child(5) { animation-delay: 480ms; }
-  .pill[data-state="done"] .meter, .pill[data-state="error"] .meter { display: none; }
+  .pill[data-state="done"] .meter, .pill[data-state="error"] .meter,
+  .pill[data-state="ready"] .meter { display: none; }
   .mark { display: none; flex: none; width: 18px; text-align: center; font-weight: 600; }
   .pill[data-state="done"] .mark { display: block; color: #32d74b; }
   .pill[data-state="error"] .mark { display: block; color: #ff9f0a; }
   .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pill[data-state="done"] .text, .pill[data-state="error"] .text { white-space: normal;
+  .pill[data-state="done"] .text, .pill[data-state="error"] .text,
+  .pill[data-state="ready"] .text { white-space: normal;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; }
   button { flex: none; border: none; border-radius: 14px; height: 28px; padding: 0 12px;
     font: inherit; color: #f5f5f7; background: rgba(255, 255, 255, 0.12); cursor: default; }
   button:hover { background: rgba(255, 255, 255, 0.2); }
   button.icon { width: 28px; padding: 0; font-size: 15px; }
-  .pill:not([data-state="listening"]) #finish { display: none; }
+  .pill:not([data-state="listening"]):not([data-state="ready"]) #finish { display: none; }
   .pill[data-state="done"] #cancel, .pill[data-state="error"] #cancel { display: none; }
   .pill:not([data-retry="true"]) #retry { display: none; }
+  .pill:not([data-open="true"]) #open { display: none; }
+  #target { display: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; color: #c7c7cc; background: rgba(255, 255, 255, 0.08); }
+  .pill[data-target="true"] #target { display: block; }
+  #target[aria-disabled="true"]:hover { background: rgba(255, 255, 255, 0.08); }
   .pill[data-retry="true"] #cancel { display: block; }
   @keyframes wait { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(0.7); } }
   @media (prefers-reduced-motion: reduce) {
@@ -71,7 +91,9 @@ export function buildDictationOverlayHtml(): string {
   <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   <span class="mark" id="mark" aria-hidden="true"></span>
   <span class="text" id="text"></span>
+  <button type="button" id="target"></button>
   <button type="button" id="finish">Done</button>
+  <button type="button" id="open">Open</button>
   <button type="button" id="retry">Try again</button>
   <button type="button" id="cancel" class="icon" aria-label="Cancel dictation">×</button>
 </div>
@@ -81,6 +103,7 @@ export function buildDictationOverlayHtml(): string {
   const pill = document.getElementById("pill");
   const text = document.getElementById("text");
   const mark = document.getElementById("mark");
+  const finish = document.getElementById("finish");
   const bars = Array.from(document.querySelectorAll(".meter i"));
   const weights = [0.55, 0.85, 1, 0.8, 0.6];
   let stream = null;
@@ -92,6 +115,11 @@ export function buildDictationOverlayHtml(): string {
   document.getElementById("finish").addEventListener("click", () => console.log(PREFIX + "finish"));
   document.getElementById("cancel").addEventListener("click", () => console.log(PREFIX + "cancel"));
   document.getElementById("retry").addEventListener("click", () => console.log(PREFIX + "retry"));
+  const target = document.getElementById("target");
+  target.addEventListener("click", () => {
+    if (target.getAttribute("aria-disabled") !== "true") console.log(PREFIX + "target");
+  });
+  document.getElementById("open").addEventListener("click", () => console.log(PREFIX + "open"));
 
   function setLevel(level) {
     bars.forEach((bar, index) => bar.style.setProperty("--level", String(Math.min(1, level * weights[index]))));
@@ -137,9 +165,20 @@ export function buildDictationOverlayHtml(): string {
   }
 
   window.__dictation = {
-    setState(state, message, retry) {
+    setState(state, message, retry, extras) {
+      const more = extras || {};
       pill.dataset.state = state;
       pill.dataset.retry = retry ? "true" : "false";
+      pill.dataset.open = more.open ? "true" : "false";
+      pill.dataset.target = typeof more.target === "string" ? "true" : "false";
+      target.textContent = typeof more.target === "string" ? more.target : "";
+      target.setAttribute("aria-disabled", more.canChangeTarget ? "false" : "true");
+      target.setAttribute(
+        "aria-label",
+        more.canChangeTarget ? "Where this goes: " + target.textContent + ". Click to change." : "Where this goes: " + target.textContent,
+      );
+      target.title = more.canChangeTarget ? "Click to send it somewhere else" : "";
+      finish.textContent = typeof more.finishLabel === "string" ? more.finishLabel : "Done";
       text.textContent = message;
       mark.textContent = state === "done" ? "✓" : state === "error" ? "!" : "";
     },

@@ -42,7 +42,11 @@ const EXAMPLES: Record<ExplicitConsentKind, Partial<PermissionEngineRequest>> = 
   data_export: { toolName: "analyze_image", approvalType: "data_export" },
   external_service: { toolName: "post_update", approvalType: "external_service" },
   location: { toolName: "get_current_location", approvalType: "location_access" },
-  protected_credential: { toolName: "request_protected_credential" },
+  // Sending a saved secret asks; asking the person for one (its card) is their consent.
+  protected_credential: {
+    toolName: "http_request",
+    toolInput: { url: "https://api.github.com/user", credentialId: "cred-1" },
+  },
   app_action: { toolName: "gmail_action" },
   voice_call: { toolName: "voice_call" },
   unconfigured_connector: { toolName: "mcp_tracker_create_issue" },
@@ -53,6 +57,12 @@ describe("explicit consent kinds", () => {
     const call = request(EXAMPLES[kind]);
     expect(PermissionEngine.explicitConsentKinds(call)).toContain(kind);
     expect(PermissionEngine.evaluate(call).decision).toBe("ask");
+  });
+
+  it("needs no consent to ask the person for a secret: the card is that consent", () => {
+    expect(
+      PermissionEngine.explicitConsentKinds(request({ toolName: "request_protected_credential" })),
+    ).not.toContain("protected_credential");
   });
 
   it("reports no reason for an ordinary workspace read", () => {

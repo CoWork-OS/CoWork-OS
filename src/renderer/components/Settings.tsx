@@ -232,6 +232,10 @@ const StorageSettingsPanel = lazySettingsPanel(
   () => import("./StorageSettings/StorageSettingsPanel"),
   "StorageSettingsPanel",
 );
+const SecretsSettingsPanel = lazySettingsPanel(
+  () => import("./SecretsSettings/SecretsSettingsPanel"),
+  "SecretsSettingsPanel",
+);
 const AgentImportPanel = lazySettingsPanel(
   () => import("./AgentImport/AgentImportPanel"),
   "AgentImportPanel",
@@ -333,7 +337,8 @@ export type SettingsTab =
   | "webaccess"
   | "browser"
   | "import"
-  | "storage";
+  | "storage"
+  | "secrets";
 
 // A missing browser service should produce an explanation, never an endless loading panel.
 const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
@@ -356,6 +361,7 @@ const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
   memory: ["getMemorySettings", "getMemoryFeaturesSettings", "getRecentMemories"],
   import: ["detectAgentImports", "applyAgentImport", "listWorkspaces"],
   storage: ["getStorageBreakdown"],
+  secrets: ["listProtectedCredentials", "addProtectedCredential"],
   tools: ["getBuiltinToolsSettings", "saveBuiltinToolsSettings"],
   integrations: ["getConnectorSettings"],
   customize: ["listPluginPacks"],
@@ -927,6 +933,12 @@ const sidebarItems: SidebarItem[] = [
     icon: <Monitor {...I} />,
   },
   {
+    tab: "secrets",
+    label: "Secrets",
+    group: "Advanced",
+    icon: <KeyRound {...I} />,
+  },
+  {
     tab: "browser",
     label: "Browser",
     group: "Advanced",
@@ -1183,6 +1195,20 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "migrate",
         "migration",
         "move from",
+      ],
+    },
+  ],
+  secrets: [
+    {
+      terms: [
+        "secrets",
+        "secret",
+        "api key",
+        "api keys",
+        "token",
+        "tokens",
+        "credentials",
+        "vault",
       ],
     },
   ],
@@ -9978,6 +10004,8 @@ export function Settings({
                 <UsageInsightsPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />
               ) : activeTab === "storage" ? (
                 <StorageSettingsPanel />
+              ) : activeTab === "secrets" ? (
+                <SecretsSettingsPanel />
               ) : activeTab === "import" ? (
                 <AgentImportPanel workspaceId={workspaceId} />
               ) : activeTab === "pulse" ? (

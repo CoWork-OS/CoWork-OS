@@ -336,6 +336,28 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(allowlist.has("channel_history")).toBe(true);
   });
 
+  it("offers the secret request tool to steps that call an API", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = {
+      title: "Issues",
+      prompt: "List my issues",
+      agentConfig: { taskIntent: "execution" },
+    };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const build = (text: string) =>
+      (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+        executor,
+        { requiredTools: new Set<string>() },
+        "analysis",
+        "general",
+        text,
+      );
+    expect(build("Call the GitHub API with my token").has("request_protected_credential")).toBe(
+      true,
+    );
+    expect(build("Summarise the README").has("request_protected_credential")).toBe(false);
+  });
+
   it("keeps the meeting transcript tools in every step of a notes task", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {

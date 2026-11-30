@@ -15558,3 +15558,35 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 .connector-connect-card .connector-connect-error {
   color: var(--color-error, #ff453a);
 }
+
+/* The "add a secret" card: a single masked field above the actions. */
+.protected-credential-card .input-request-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.protected-credential-form {
+  margin: 10px 0 4px;
+}
+
+.protected-credential-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.protected-credential-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.protected-credential-card .protected-credential-error {
+  color: var(--color-error);
+}

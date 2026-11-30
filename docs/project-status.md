@@ -49,6 +49,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
 - [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
 - [x] Security findings workbench: triage an audit's findings.json, one-click fix or validation requests, decisions kept by the app, copied to triage.json for the next audit
+- [x] Meeting recorder: microphone plus the computer's sound, written down in 5-minute parts while recording, saved as a local meeting transcript, Write notes session, recovery after a quit or crash
 - [x] Voice tasks (macOS): Control+Shift+Return from any app starts a background session from what you say, or steers a session of yours that is working; the words are shown for 3 seconds first, and spoken prompts never count as typed
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
 - [x] File tabs in the side panel, with a prompt before leaving unsaved changes

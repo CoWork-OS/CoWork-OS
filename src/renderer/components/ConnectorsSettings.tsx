@@ -11,6 +11,7 @@ import { GoogleWorkspaceSettings } from "./GoogleWorkspaceSettings";
 import { AgentMailSettings } from "./AgentMailSettings";
 import { DropboxSettings } from "./DropboxSettings";
 import { TeamsMeetingSettings } from "./TeamsMeetingSettings";
+import { MeetingRecorderSettings } from "./MeetingRecorder/MeetingRecorderSettings";
 import { SharePointSettings } from "./SharePointSettings";
 import { PactSettings } from "./PactSettings";
 import { ConnectorBrandIcon } from "./ConnectorBrandIcon";
@@ -801,6 +802,7 @@ const INTEGRATION_COMPONENTS: Record<NativeIntegrationKey, ReactNode> = {
   box: <BoxSettings />,
   dropbox: <DropboxSettings />,
   "teams-meetings": <TeamsMeetingSettings />,
+  "meeting-recorder": <MeetingRecorderSettings />,
   pact: <PactSettings />,
 };
 

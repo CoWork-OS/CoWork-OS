@@ -336,6 +336,34 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(allowlist.has("channel_history")).toBe(true);
   });
 
+  it("keeps the meeting transcript tools in every step of a notes task", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = {
+      title: "Notes: Meeting recording, 30 Nov 2026, 14:05",
+      prompt: "Write notes for the meeting. Read its transcript with meeting_artifact_get.",
+      agentConfig: { taskIntent: "execution" },
+    };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const allowlist = (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+      executor,
+      { requiredTools: new Set<string>() },
+      "mutation_required",
+      "general",
+      "Notes: Meeting recording\nWrite notes for the meeting. Read its transcript with meeting_artifact_get.",
+    );
+    expect(allowlist.has("meeting_artifact_get")).toBe(true);
+    expect(allowlist.has("meeting_artifacts_list")).toBe(true);
+
+    const other = (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+      executor,
+      { requiredTools: new Set<string>() },
+      "analysis",
+      "general",
+      "Fix the login bug",
+    );
+    expect(other.has("meeting_artifact_get")).toBe(false);
+  });
+
   it("ignores unrecognized integration mention tool names in step-scoped allowlists", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {

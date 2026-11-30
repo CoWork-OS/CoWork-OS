@@ -50,6 +50,15 @@ describe("normalizeTraySettings", () => {
     expect(s.windowCaptureShortcut).toBe(true);
     expect(s.dictationShortcut).toBe(false);
     expect(s.voiceTaskShortcut).toBe(false);
+    expect(s.meetingCallAudio).toBe(true);
+  });
+
+  it("keeps the meeting recorder's computer sound off once turned off", () => {
+    expect(normalizeTraySettings({ meetingCallAudio: false }).meetingCallAudio).toBe(false);
+    expect(
+      normalizeTraySettings({ meetingCallAudio: "no" } as unknown as Partial<TraySettings>)
+        .meetingCallAudio,
+    ).toBe(true);
   });
 
   it("keeps the voice task shortcut on once turned on, and ignores non-booleans", () => {

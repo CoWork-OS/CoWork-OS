@@ -1,0 +1,66 @@
+/* The integration dialog draws its own title; this keeps the content off its edges. */
+.meeting-recorder-settings {
+  padding: 4px 20px 16px;
+}
+
+.meeting-recorder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.meeting-recorder-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.meeting-recorder-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--color-error, #e5484d);
+  animation: meeting-recorder-pulse 1.6s ease-in-out infinite;
+}
+
+.meeting-recorder-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 8px;
+  cursor: default;
+}
+
+.meeting-recorder-option input {
+  margin-top: 3px;
+}
+
+.meeting-recorder-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.meeting-recorder-option-title {
+  font-weight: 500;
+}
+
+@keyframes meeting-recorder-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-recorder-dot {
+    animation: none;
+  }
+}

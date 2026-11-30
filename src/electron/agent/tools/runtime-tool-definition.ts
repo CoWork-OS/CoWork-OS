@@ -18,6 +18,9 @@ import {
 
 const READ_PARALLEL_TOOLS = new Set([
   "local_photoshop_inspect",
+  // Saved meeting transcripts, read only.
+  "meeting_artifacts_list",
+  "meeting_artifact_get",
   "native_application_inspect",
   "pact_discover",
   "pact_get_conversation",

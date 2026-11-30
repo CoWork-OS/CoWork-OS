@@ -31,7 +31,19 @@ import { type Channel } from "../database/repositories";
 import { AgentDaemon } from "../agent/daemon";
 import { QuickInputWindow } from "./QuickInputWindow";
 import { WindowCaptureShortcut } from "../window-capture/window-capture-shortcut";
-import { DictationShortcut } from "../dictation/dictation-shortcut";
+import {
+  DictationShortcut,
+  microphoneAccess,
+  microphoneStatus,
+} from "../dictation/dictation-shortcut";
+import { getVoiceService } from "../voice/VoiceService";
+import { MeetingArtifactsService } from "../meetings/meeting-artifacts-service";
+import { artifactIdFor } from "../meetings/artifact-store";
+import { MeetingRecorder } from "../meetings/recorder/meeting-recorder";
+import { RecorderWindow } from "../meetings/recorder/recorder-window";
+import { RecordingFiles } from "../meetings/recorder/recording-files";
+import { buildLocalMeetingMarkdown } from "../meetings/recorder/meeting-transcript";
+import { buildMeetingNotesRequest } from "../meetings/recorder/meeting-notes";
 import { VoiceTaskShortcut } from "../voice-tasks/voice-task-shortcut";
 import {
   isVoiceTaskSteerable,
@@ -50,6 +62,8 @@ import {
   COMPLETION_NOTIFICATION_MODES,
   isNotificationSound,
   type DictationSetupStatus,
+  type MeetingArtifactSummary,
+  type MeetingRecorderStatus,
   type TraySettings as SharedTraySettings,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
@@ -122,6 +136,8 @@ const DEFAULT_SETTINGS: TraySettings = {
   dictationShortcut: false,
   // Off until turned on: it needs the microphone and a speech-to-text provider.
   voiceTaskShortcut: false,
+  // The other people on a call; off records the microphone only.
+  meetingCallAudio: true,
 };
 
 /**
@@ -206,6 +222,10 @@ export function normalizeTraySettings(raw: Partial<TraySettings> | null | undefi
       typeof merged.voiceTaskShortcut === "boolean"
         ? merged.voiceTaskShortcut
         : DEFAULT_SETTINGS.voiceTaskShortcut,
+    meetingCallAudio:
+      typeof merged.meetingCallAudio === "boolean"
+        ? merged.meetingCallAudio
+        : DEFAULT_SETTINGS.meetingCallAudio,
   };
 }
 
@@ -340,6 +360,12 @@ export class TrayManager {
     this.dictation.apply(this.settings.dictationShortcut);
     // Control+Shift+Return starts or steers a session by voice (macOS, when turned on).
     this.voiceTasks.apply(this.settings.voiceTaskShortcut);
+    // Save meetings left by a run that quit or crashed while recording, once things settle.
+    const recovery = setTimeout(() => {
+      // Through the recorder, which never treats the recording under way as left over.
+      if (!this.shuttingDown) void this.getMeetingRecorder().recoverLeftovers();
+    }, 30_000);
+    recovery.unref?.();
 
     console.log("[TrayManager] Initialized");
   }
@@ -698,6 +724,122 @@ export class TrayManager {
       messageId: randomUUID(),
       returnOnAccepted: true,
     });
+  }
+
+  // ---- Meeting recorder ----
+
+  private meetingRecorder: MeetingRecorder | null = null;
+  private recorderWindow: RecorderWindow | null = null;
+
+  private recordingFiles(): RecordingFiles {
+    return new RecordingFiles(path.join(getUserDataDir(), "meeting-artifacts", "local-recordings"));
+  }
+
+  getMeetingRecorderStatus(): MeetingRecorderStatus {
+    return this.getMeetingRecorder().status();
+  }
+
+  async startMeetingRecording(): Promise<MeetingRecorderStatus> {
+    const recorder = this.getMeetingRecorder();
+    // Anything left from an earlier run is saved first, in the background.
+    void recorder.recoverLeftovers();
+    return recorder.start();
+  }
+
+  stopMeetingRecording(): Promise<MeetingRecorderStatus> {
+    return this.getMeetingRecorder().stop();
+  }
+
+  /** From the app's own window: start the notes session and show it there. */
+  async writeMeetingNotes(artifactId: string): Promise<{ taskId: string } | null> {
+    const started = await this.getMeetingRecorder().writeNotes(artifactId);
+    if (started) this.openTaskInMainWindow(started.taskId);
+    return started;
+  }
+
+  private getMeetingRecorder(): MeetingRecorder {
+    if (this.meetingRecorder) return this.meetingRecorder;
+    const window = new RecorderWindow(
+      (action) => void this.meetingRecorder?.onAction(action),
+      () => void this.meetingRecorder?.windowGone(),
+    );
+    const meetings = () => {
+      const service = MeetingArtifactsService.getInstance();
+      if (!service) throw new Error("Meeting transcripts aren't available.");
+      return service;
+    };
+    this.recorderWindow = window;
+    this.meetingRecorder = new MeetingRecorder({
+      window,
+      files: this.recordingFiles(),
+      microphoneAccess,
+      microphoneStatus,
+      transcriptionReady: () => getVoiceService().isTranscriptionAvailable(),
+      // force: starting a recording is its own consent to speech-to-text, whether or not
+      // voice mode is on. quiet: the words go only into the saved meeting.
+      transcribe: (audio) => getVoiceService().transcribe(audio, { force: true, quiet: true }),
+      wantsCallAudio: () => this.settings.meetingCallAudio,
+      saveMeeting: (input) =>
+        meetings().saveLocalMeeting(
+          {
+            id: artifactIdFor("local", input.sessionId),
+            provider: "local",
+            title: input.title,
+            startTime: new Date(input.startedAt).toISOString(),
+            endTime: new Date(input.endedAt).toISOString(),
+            retrievedAt: new Date().toISOString(),
+            cueCount: input.parts.length,
+            recordings: [],
+            sourceRef: {
+              audio:
+                input.callAudio === "on" || input.callAudio === "lost"
+                  ? "microphone+computer"
+                  : "microphone",
+            },
+          },
+          buildLocalMeetingMarkdown(input),
+        ),
+      startNotes: (artifact) => this.startMeetingNotes(artifact),
+      getArtifact: (id) => MeetingArtifactsService.getInstance()?.store.get(id) ?? null,
+      openTask: (taskId) => this.openTaskInMainWindow(taskId),
+      revealArtifact: (id) => {
+        const markdownPath = MeetingArtifactsService.getInstance()?.store.markdownPathFor(id);
+        if (markdownPath) _shell.showItemInFolder(markdownPath);
+      },
+      newId: () => randomUUID(),
+      now: () => Date.now(),
+      schedule: (callback, ms) => {
+        const timer = setTimeout(callback, ms);
+        return () => clearTimeout(timer);
+      },
+      emit: (status) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed())
+            win.webContents.send(IPC_CHANNELS.MEETING_RECORDER_CHANGED, status);
+        }
+      },
+      log: (message) => trayLogger.info(`[MeetingRecorder] ${message}`),
+    });
+    return this.meetingRecorder;
+  }
+
+  /**
+   * A new session that writes notes from a recorded meeting, in the most recent workspace.
+   * The prompt is CoWork's, not typed (no provenance): it names the meeting, and the agent
+   * reads the transcript itself, as information.
+   */
+  private async startMeetingNotes(artifact: MeetingArtifactSummary): Promise<{ taskId: string }> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    const request = buildMeetingNotesRequest(artifact);
+    const task = await this.taskRepo.create({
+      title: request.title,
+      prompt: request.prompt,
+      workspaceId: await this.defaultTaskWorkspaceId(),
+      status: "queued",
+      agentConfig: taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+    });
+    await this.agentDaemon.startTask(task);
+    return { taskId: task.id };
   }
 
   private openTaskInMainWindow(taskId: string): void {
@@ -1257,6 +1399,12 @@ export class TrayManager {
     this.windowCapture.dispose();
     this.dictation.dispose();
     this.voiceTasks.dispose();
+    const recorder = this.meetingRecorder;
+    const recorderWindow = this.recorderWindow;
+    this.meetingRecorder = null;
+    this.recorderWindow = null;
+    // What was recorded so far is kept and saved at the next start.
+    void (recorder?.shutdown() ?? Promise.resolve()).finally(() => recorderWindow?.destroy());
 
     if (this.quickInputWindow) {
       this.quickInputWindow.destroy();

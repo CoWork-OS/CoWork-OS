@@ -29,6 +29,11 @@ export const NATIVE_INTEGRATIONS = [
     description: "Save transcripts of Teams meetings you organize as local notes.",
   },
   {
+    key: "meeting-recorder",
+    name: "Meeting recorder",
+    description: "Record a meeting on this computer, write it down and turn it into notes.",
+  },
+  {
     key: "pact",
     name: "PACT business agents",
     description:

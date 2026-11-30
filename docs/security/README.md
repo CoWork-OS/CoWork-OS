@@ -13,6 +13,7 @@ This documentation covers the security architecture of CoWork OS, an AI-powered 
 7. [Codex Security Scans](../codex-security-scans.md) - Repository, diff, and deep-scan workflow containment
 8. [Agent Security with Numbat](../agent-security-numbat.md) - Optional monitor/enforce decisions, policy, operations, and retention
 9. [Security Findings Workbench](../security-findings-workbench.md) - Triage an audit's findings and ask the agent to fix them
+10. [Secrets](../secrets.md) - API keys and tokens the agent uses without seeing them, each limited to its sites
 
 ## Quick Start
 

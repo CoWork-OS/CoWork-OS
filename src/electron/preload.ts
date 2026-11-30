@@ -2946,6 +2946,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     >,
   revokeProtectedCredential: (credentialId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, credentialId) as Promise<boolean>,
+  addProtectedCredential: (request: {
+    name: string;
+    value: string;
+    destinationAllowlist: string[];
+  }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD,
+      request,
+    ) as Promise<ProtectedCredentialSummary>,
+  updateProtectedCredentialDestinations: (credentialId: string, destinationAllowlist: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS, {
+      credentialId,
+      destinationAllowlist,
+    }) as Promise<ProtectedCredentialSummary>,
+  deleteProtectedCredential: (credentialId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, credentialId) as Promise<boolean>,
   setSessionAutoApprove: (enabled: boolean) =>
     ipcRenderer.invoke(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_SET, enabled),
   getSessionAutoApprove: () => ipcRenderer.invoke(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_GET),
@@ -6495,6 +6511,18 @@ export interface ElectronAPI {
   denyProtectedCredentialRequest: (requestId: string) => Promise<boolean>;
   listProtectedCredentials: () => Promise<ProtectedCredentialSummary[]>;
   revokeProtectedCredential: (credentialId: string) => Promise<boolean>;
+  /** Settings > Secrets: the value goes into the protected vault and is never returned. */
+  addProtectedCredential: (request: {
+    name: string;
+    value: string;
+    destinationAllowlist: string[];
+  }) => Promise<ProtectedCredentialSummary>;
+  updateProtectedCredentialDestinations: (
+    credentialId: string,
+    destinationAllowlist: string[],
+  ) => Promise<ProtectedCredentialSummary>;
+  /** Removes the secret and its value for good. */
+  deleteProtectedCredential: (credentialId: string) => Promise<boolean>;
   setSessionAutoApprove: (enabled: boolean) => Promise<void>;
   getSessionAutoApprove: () => Promise<boolean>;
   listInputRequests: (query?: {

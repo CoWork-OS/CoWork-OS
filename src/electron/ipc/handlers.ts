@@ -1249,6 +1249,12 @@ rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIG
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_SEND_MESSAGE, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_START, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(
+  IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS,
+  RATE_LIMIT_CONFIGS.standard,
+);
+rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_STOP, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
@@ -6835,24 +6841,80 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_FULFILL, async (event, request: Any) => {
     const requestId = requireString(request?.requestId, "requestId");
     await authorizeProtectedCredentialRequest(event, requestId);
-    return protectedCredentialService.fulfillRequest(
+    const credential = protectedCredentialService.fulfillRequest(
       requestId,
       typeof request?.value === "string" ? request.value : "",
     );
+    // The task's "add a secret" card, if one waits on this request, continues with it.
+    const taskId = protectedCredentialService.requestTaskId(requestId);
+    if (taskId) {
+      await agentDaemon
+        .settleProtectedCredentialCardForRequest(taskId, requestId, true)
+        .catch((error) => logger.warn("Could not settle the secret card:", error));
+    }
+    return credential;
   });
   ipcMain.handle(
     IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_DENY,
     async (event, requestId: string) => {
       const id = requireString(requestId, "requestId");
       await authorizeProtectedCredentialRequest(event, id);
-      return protectedCredentialService.denyRequest(id);
+      const denied = protectedCredentialService.denyRequest(id);
+      const taskId = protectedCredentialService.requestTaskId(id);
+      if (taskId) {
+        await agentDaemon
+          .settleProtectedCredentialCardForRequest(taskId, id, false)
+          .catch((error) => logger.warn("Could not settle the secret card:", error));
+      }
+      return denied;
     },
   );
-  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_LIST, async () => {
+  // The vault is the local owner's: listing, adding, changing or removing secrets is only for
+  // their own window, never a collaborator's or a remote client's.
+  const requireVaultOwner = (event: IpcMainInvokeEvent): void => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId) {
+      throw new Error("Only the owner of this computer can manage its secrets.");
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_LIST, async (event) => {
+    requireVaultOwner(event);
     return protectedCredentialService.listCredentials();
   });
-  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, async (_, credentialId: string) => {
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, async (event, credentialId: string) => {
+    requireVaultOwner(event);
     return protectedCredentialService.revokeCredential(requireString(credentialId, "credentialId"));
+  });
+  // Settings > Secrets. The value goes only into the protected vault and is never sent back.
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD, async (event, request: Any) => {
+    requireVaultOwner(event);
+    checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD);
+    const destinations = Array.isArray(request?.destinationAllowlist)
+      ? request.destinationAllowlist.filter((value: unknown) => typeof value === "string")
+      : [];
+    return protectedCredentialService.addCredential({
+      name: requireString(request?.name, "name"),
+      value: typeof request?.value === "string" ? request.value : "",
+      destinationAllowlist: destinations,
+    });
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS,
+    async (event, request: Any) => {
+      requireVaultOwner(event);
+      checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS);
+      const destinations = Array.isArray(request?.destinationAllowlist)
+        ? request.destinationAllowlist.filter((value: unknown) => typeof value === "string")
+        : [];
+      return protectedCredentialService.updateCredentialDestinations(
+        requireString(request?.credentialId, "credentialId"),
+        destinations,
+      );
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, async (event, credentialId: unknown) => {
+    requireVaultOwner(event);
+    checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE);
+    return protectedCredentialService.deleteCredential(requireString(credentialId, "credentialId"));
   });
 
   const previewForTask = async (previewId: string) => {

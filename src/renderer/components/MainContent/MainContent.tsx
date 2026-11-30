@@ -249,6 +249,8 @@ import { BotGreetingTracker, toBotMessage, type BotMessage } from "../../../shar
 import { isPactAuthorizationInputRequest } from "../../../shared/pact";
 import { isConnectorConnectInputRequest } from "../../../shared/connector-connect";
 import { ConnectorConnectCard } from "./ConnectorConnectCard";
+import { isProtectedCredentialInputRequest } from "../../../shared/protected-credential-card";
+import { ProtectedCredentialCard } from "./ProtectedCredentialCard";
 import { useHomeTodaySignals } from "../../hooks/useHomeTodaySignals";
 import { useTaskDisclosureIntents } from "../../hooks/useTaskDisclosureIntents";
 import type { TaskSurfaceKey } from "../../state/task-view-cache";
@@ -10069,7 +10071,13 @@ function MainContentComponent({
             inputRequest &&
             onSubmitInputRequest &&
             onDismissInputRequest &&
-            (isConnectorConnectInputRequest(inputRequest) ? (
+            (isProtectedCredentialInputRequest(inputRequest) ? (
+              // A secret the task needs: saving it to the vault answers the card.
+              <ProtectedCredentialCard
+                request={inputRequest}
+                onDecline={() => onDismissInputRequest(inputRequest.id)}
+              />
+            ) : isConnectorConnectInputRequest(inputRequest) ? (
               // An integration sign-in: the integration connecting answers it, so the card only
               // starts the sign-in, opens Settings or declines.
               <ConnectorConnectCard

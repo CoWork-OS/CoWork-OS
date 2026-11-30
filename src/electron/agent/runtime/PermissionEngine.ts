@@ -1408,9 +1408,11 @@ export class PermissionEngine {
       request.toolInput && typeof request.toolInput === "object"
         ? (request.toolInput as Record<string, unknown>).credentialId
         : undefined;
+    // Asking for a secret (request_protected_credential) needs no consent of its own: it only
+    // shows the person the "add a secret" card, which is that consent. Sending a saved secret
+    // anywhere (web_fetch or http_request with credentialId) still asks every time.
     const isProtectedCredential =
       approvalType === "protected_credential" ||
-      toolName === "request_protected_credential" ||
       ((toolName === "web_fetch" || toolName === "http_request") &&
         typeof credentialId === "string" &&
         credentialId.trim().length > 0);

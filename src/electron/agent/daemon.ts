@@ -446,6 +446,15 @@ import {
   isConnectorConnectInputRequest,
   type ConnectorConnectTarget,
 } from "../../shared/connector-connect";
+import {
+  PROTECTED_CREDENTIAL_QUESTION_ID,
+  PROTECTED_CREDENTIAL_SAVED_OPTION,
+  buildProtectedCredentialQuestion,
+  isProtectedCredentialInputRequest,
+  readProtectedCredentialTarget,
+  type ProtectedCredentialCardTarget,
+} from "../../shared/protected-credential-card";
+import { ProtectedCredentialService } from "../security/protected-credential-service";
 import { getConfiguredMcpToolPolicy } from "../mcp/tool-policy";
 import { getMailboxServiceInstance } from "../mailbox/MailboxService";
 import { type RecurringApprovalFingerprintInput } from "../security/recurring-approval-service";
@@ -1042,6 +1051,8 @@ export class AgentDaemon extends EventEmitter {
   private livePactAuthorizationWaits: Set<string> = new Set();
   /** Connect cards whose tool call is still waiting, by input request id. */
   private liveConnectorConnectWaits = new Map<string, (connected: boolean) => void>();
+  /** Tool calls waiting on an "add a secret" card, by input request id. */
+  private liveCredentialCardWaits = new Map<string, (saved: boolean) => void>();
   private pactRuntime: PactRuntime | null = null;
   /** The host connection captured at construction; the PACT runtime runs its units over it. */
   private pactDatabase!: Database.Database;
@@ -2981,6 +2992,7 @@ export class AgentDaemon extends EventEmitter {
     // PACT: interrupted sends become outcome_unknown and still-valid consent waits resume.
     await this.reconcilePactOnStartup();
     await this.retireConnectorConnectWaitsOnStartup();
+    await this.retireCredentialCardWaitsOnStartup();
 
     // A follow-up can be journaled before an idle executor changes a terminal
     // task back to executing. If the host exits in that short admission window,
@@ -9280,6 +9292,131 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /**
+   * Ask the person for a secret the task needs (the "add a secret" card), and wait. The vault
+   * answers the card: it settles when the credential request is fulfilled, which only the
+   * person's own window can do. "Not now", or the tool call ending, declines it. Returns
+   * "unavailable" at once when no card can be shown: the session is not one the person is in,
+   * or another question is already open.
+   */
+  async requestProtectedCredentialCard(
+    taskId: string,
+    target: ProtectedCredentialCardTarget,
+    signal?: AbortSignal,
+  ): Promise<"saved" | "declined" | "unavailable"> {
+    if (signal?.aborted) return "declined";
+    if (!canAskPersonToConnect(this.taskRepo.findById(taskId))) return "unavailable";
+    if ((await this.inputRequestRepo.findPendingByTaskId(taskId)).length > 0) return "unavailable";
+
+    const request = await this.inputRequestRepo.create({
+      taskId,
+      questions: [buildProtectedCredentialQuestion(target)],
+      requestedAt: Date.now(),
+      status: "pending",
+    });
+    this.updateTask(taskId, {
+      status: "paused",
+      terminalStatus: "needs_user_action",
+      failureClass: undefined,
+    });
+    this.logEvent(taskId, "input_request_created", { request });
+    this.logEvent(taskId, "task_paused", {
+      message: `Waiting for you to add ${target.name}.`,
+      reason: "input_request",
+      requestId: request.id,
+    });
+    const answer = new Promise<boolean>((resolve) => {
+      this.liveCredentialCardWaits.set(request.id, resolve);
+    });
+    const onAbort = () => void this.settleProtectedCredentialCard(request.id, false);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return (await answer) ? "saved" : "declined";
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /**
+   * The vault's credential request was fulfilled (the secret is saved) or denied: settle the
+   * task card waiting on it, if any.
+   */
+  async settleProtectedCredentialCardForRequest(
+    taskId: string,
+    credentialRequestId: string,
+    saved: boolean,
+  ): Promise<void> {
+    for (const request of await this.inputRequestRepo.findPendingByTaskId(taskId)) {
+      if (readProtectedCredentialTarget(request)?.requestId === credentialRequestId) {
+        await this.settleProtectedCredentialCard(request.id, saved);
+      }
+    }
+  }
+
+  /** Settle an "add a secret" card: the secret was saved, or the person or the run declined. */
+  async settleProtectedCredentialCard(inputRequestId: string, saved: boolean): Promise<void> {
+    const request = await this.inputRequestRepo.findById(inputRequestId);
+    if (!saved) {
+      // A card closed without a save leaves no request open to fulfil later, from anywhere.
+      const credentialRequestId = readProtectedCredentialTarget(request)?.requestId;
+      if (credentialRequestId) this.denyProtectedCredentialRequest(credentialRequestId);
+    }
+    if (!request || request.status !== "pending" || !isProtectedCredentialInputRequest(request)) {
+      // Closed another way (stopping the task): the waiting tool call goes on without it.
+      const orphan = this.liveCredentialCardWaits.get(inputRequestId);
+      this.liveCredentialCardWaits.delete(inputRequestId);
+      orphan?.(false);
+      return;
+    }
+    const resolved = await this.inputRequestRepo.resolve(
+      inputRequestId,
+      saved ? "submitted" : "dismissed",
+      saved
+        ? { [PROTECTED_CREDENTIAL_QUESTION_ID]: { optionLabel: PROTECTED_CREDENTIAL_SAVED_OPTION } }
+        : undefined,
+    );
+    if (!resolved) return;
+    const waiter = this.liveCredentialCardWaits.get(inputRequestId);
+    this.liveCredentialCardWaits.delete(inputRequestId);
+    const task = this.taskRepo.findById(request.taskId);
+    const terminal = !task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task));
+    this.logEvent(request.taskId, saved ? "input_request_resolved" : "input_request_dismissed", {
+      requestId: inputRequestId,
+      status: saved ? "submitted" : "dismissed",
+      protectedCredential: saved ? "saved" : "declined",
+      terminalTask: terminal,
+    });
+    if (!terminal && waiter) {
+      this.updateTask(request.taskId, {
+        status: "executing",
+        terminalStatus: undefined,
+        failureClass: undefined,
+      });
+    }
+    waiter?.(saved);
+  }
+
+  private denyProtectedCredentialRequest(requestId: string): void {
+    try {
+      new ProtectedCredentialService(this.getDatabase()).denyRequest(requestId);
+    } catch (error) {
+      console.warn("[AgentDaemon] Could not close a secret request:", error);
+    }
+  }
+
+  /** After a restart no tool call waits on an "add a secret" card: close it. */
+  private async retireCredentialCardWaitsOnStartup(): Promise<void> {
+    try {
+      for (const request of await this.inputRequestRepo.findAllPending()) {
+        if (isProtectedCredentialInputRequest(request)) {
+          await this.settleProtectedCredentialCard(request.id, false);
+        }
+      }
+    } catch (error) {
+      console.warn("[AgentDaemon] Closing secret cards after restart failed:", error);
+    }
+  }
+
+  /**
    * Replace the legacy approval modal with the same durable, inline task input
    * used by `request_user_input`. The assistant explains the blocked operation
    * in the timeline, while the task card carries the explicit decision. This
@@ -11393,6 +11530,17 @@ export class AgentDaemon extends EventEmitter {
           "cancelled",
           "The user cancelled the sign-in. Stop the business request and tell the user it was not sent.",
         );
+        inputRequestIdempotency.complete(idempotencyKey, { status: "handled" });
+        return { status: "handled", requestId: response.requestId };
+      }
+      if (isProtectedCredentialInputRequest(request)) {
+        // Saving the secret to the vault answers this card; the card's own answer never carries
+        // the secret and is never evidence that it was saved. A person can only decline here.
+        if (response.status === "submitted") {
+          inputRequestIdempotency.complete(idempotencyKey, { status: "in_progress" });
+          return { status: "in_progress", requestId: response.requestId };
+        }
+        await this.settleProtectedCredentialCard(request.id, false);
         inputRequestIdempotency.complete(idempotencyKey, { status: "handled" });
         return { status: "handled", requestId: response.requestId };
       }

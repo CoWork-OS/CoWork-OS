@@ -876,7 +876,9 @@ export class TaskStore {
       ...normalizedTask,
       // Who wrote the prompt is fixed here and never updated (it is not an update field). Only
       // the exact marker is kept: anything else means the user did not write the prompt.
-      ...(promptProvenance === "user_typed" ? { promptProvenance } : {}),
+      ...(promptProvenance === "user_typed" || promptProvenance === "user_spoken"
+        ? { promptProvenance }
+        : {}),
       id: requestedId || uuidv4(),
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -2159,7 +2161,10 @@ export class TaskStore {
       billingCode: row.billing_code || undefined,
       semanticSummary: row.semantic_summary || undefined,
       targetNodeId: row.target_node_id || undefined,
-      promptProvenance: row.prompt_provenance === "user_typed" ? "user_typed" : undefined,
+      promptProvenance:
+        row.prompt_provenance === "user_typed" || row.prompt_provenance === "user_spoken"
+          ? row.prompt_provenance
+          : undefined,
     });
   }
 

@@ -32,6 +32,14 @@ import { AgentDaemon } from "../agent/daemon";
 import { QuickInputWindow } from "./QuickInputWindow";
 import { WindowCaptureShortcut } from "../window-capture/window-capture-shortcut";
 import { DictationShortcut } from "../dictation/dictation-shortcut";
+import { VoiceTaskShortcut } from "../voice-tasks/voice-task-shortcut";
+import {
+  isVoiceTaskSteerable,
+  voiceTaskTargets,
+  voiceTaskTitle,
+  VOICE_TASK_WORKING_STATUSES,
+} from "../voice-tasks/voice-task-sessions";
+import type { VoiceTaskTarget } from "../voice-tasks/voice-task-controller";
 import { getUpdatePrompt } from "../updater";
 import {
   TEMP_WORKSPACE_NAME,
@@ -65,7 +73,7 @@ import {
 import { showDesktopNotification } from "../notifications/desktop-delivery";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
-import { USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
+import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
 
 const trayLogger = createLogger("TrayManager");
@@ -112,6 +120,8 @@ const DEFAULT_SETTINGS: TraySettings = {
   windowCaptureShortcut: true,
   // Off until turned on: it needs the microphone, Accessibility and a speech-to-text provider.
   dictationShortcut: false,
+  // Off until turned on: it needs the microphone and a speech-to-text provider.
+  voiceTaskShortcut: false,
 };
 
 /**
@@ -192,6 +202,10 @@ export function normalizeTraySettings(raw: Partial<TraySettings> | null | undefi
       typeof merged.dictationShortcut === "boolean"
         ? merged.dictationShortcut
         : DEFAULT_SETTINGS.dictationShortcut,
+    voiceTaskShortcut:
+      typeof merged.voiceTaskShortcut === "boolean"
+        ? merged.voiceTaskShortcut
+        : DEFAULT_SETTINGS.voiceTaskShortcut,
   };
 }
 
@@ -208,7 +222,17 @@ export class TrayManager {
     () => this.mainWindow,
     () => this.showMainWindow(),
   );
-  private readonly dictation = new DictationShortcut();
+  // The two voice shortcuts share the microphone, the pill's place and Escape: one at a time.
+  private readonly dictation: DictationShortcut = new DictationShortcut(
+    (): boolean => this.voiceTasks.busy,
+  );
+  private readonly voiceTasks: VoiceTaskShortcut = new VoiceTaskShortcut({
+    otherBusy: (): boolean => this.dictation.busy,
+    listTargets: () => this.listVoiceTaskTargets(),
+    startTask: (text) => this.startVoiceTask(text),
+    steerTask: (taskId, text) => this.steerVoiceTask(taskId, text),
+    openTask: (taskId) => this.openTaskInMainWindow(taskId),
+  });
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
   private activeTaskCount: number = 0;
@@ -314,6 +338,8 @@ export class TrayManager {
     this.windowCapture.apply(this.settings.windowCaptureShortcut);
     // Control+Shift+Space dictates into the app in front (macOS, when turned on).
     this.dictation.apply(this.settings.dictationShortcut);
+    // Control+Shift+Return starts or steers a session by voice (macOS, when turned on).
+    this.voiceTasks.apply(this.settings.voiceTaskShortcut);
 
     console.log("[TrayManager] Initialized");
   }
@@ -574,21 +600,7 @@ export class TrayManager {
     this.currentStepInfo = "";
 
     try {
-      // Get or select workspace
-      let wsId = workspaceId;
-      if (!wsId) {
-        // Get the first non-temp workspace, or use temp workspace as fallback
-        const workspaces = (await this.workspaceRepo.findAll()).filter(
-          (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
-        );
-        if (workspaces.length > 0) {
-          wsId = workspaces[0].id;
-        } else {
-          // No user workspaces, use temp workspace
-          const tempWorkspace = await this.getOrCreateTempWorkspace();
-          wsId = tempWorkspace.id;
-        }
-      }
+      const wsId = workspaceId || (await this.defaultTaskWorkspaceId());
 
       // Create task
       const task = await this.taskRepo.create({
@@ -621,6 +633,79 @@ export class TrayManager {
       );
       this.currentQuickTaskId = null;
     }
+  }
+
+  /** The most recently used workspace that isn't temporary, or the temporary one. */
+  private async defaultTaskWorkspaceId(): Promise<string> {
+    if (!this.workspaceRepo) throw new Error("Workspaces aren't available.");
+    const workspaces = (await this.workspaceRepo.findAll()).filter(
+      (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+    );
+    if (workspaces.length > 0) return workspaces[0].id;
+    return (await this.getOrCreateTempWorkspace()).id;
+  }
+
+  /**
+   * Sessions the voice task shortcut can send words to: yours, working now, and not waiting
+   * for you to answer a question or an approval (spoken words must never read as that answer).
+   */
+  private async listVoiceTaskTargets(): Promise<VoiceTaskTarget[]> {
+    if (!this.taskRepo) return [];
+    const working = await this.taskRepo.findByStatus([...VOICE_TASK_WORKING_STATUSES]);
+    return voiceTaskTargets(
+      working.filter((task) => !this.agentDaemon?.hasPendingUserDecisionForTask(task.id)),
+    );
+  }
+
+  /** A new session from spoken words, started in the background (the main window stays put). */
+  private async startVoiceTask(text: string): Promise<VoiceTaskTarget> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    const title = voiceTaskTitle(text);
+    const task = await this.taskRepo.create({
+      title,
+      prompt: text,
+      workspaceId: await this.defaultTaskWorkspaceId(),
+      status: "queued",
+      agentConfig: taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+      // Said to the voice task shortcut and sent unread: the person's, but never "typed", so it
+      // can't expose the admin-lane tools (Task.promptProvenance).
+      ...USER_SPOKEN_TASK_PROMPT,
+    });
+    await this.agentDaemon.startTask(task);
+    return { taskId: task.id, title };
+  }
+
+  /**
+   * Spoken words to a working session, as a message that steers it. The session is checked
+   * again here: it was picked when listening started. No "user_typed" provenance: spoken text
+   * was sent unread, so it never exposes the admin-lane tools.
+   */
+  private async steerVoiceTask(taskId: string, text: string): Promise<void> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    // Picked up to a few minutes ago: it must still be working, and not waiting for an answer,
+    // so the words neither revive a finished session nor answer a question.
+    const task = await this.taskRepo.findById(taskId);
+    if (
+      !task ||
+      !(VOICE_TASK_WORKING_STATUSES as readonly string[]).includes(task.status) ||
+      !isVoiceTaskSteerable(task) ||
+      this.agentDaemon.hasPendingUserDecisionForTask(taskId)
+    ) {
+      throw new Error("That session can't take messages now.");
+    }
+    await this.agentDaemon.sendMessage(taskId, text, undefined, undefined, {
+      messageSource: "user",
+      messageId: randomUUID(),
+      returnOnAccepted: true,
+    });
+  }
+
+  private openTaskInMainWindow(taskId: string): void {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    this.showMainWindow();
+    win.webContents.send(IPC_CHANNELS.NAVIGATE_TO_TASK, taskId);
   }
 
   /**
@@ -1107,6 +1192,7 @@ export class TrayManager {
       this.applyDockIconSetting();
       this.windowCapture.apply(this.settings.windowCaptureShortcut);
       this.dictation.apply(this.settings.dictationShortcut);
+      this.voiceTasks.apply(this.settings.voiceTaskShortcut);
     } catch (error) {
       console.error("[TrayManager] Failed to save settings:", error);
     }
@@ -1114,11 +1200,23 @@ export class TrayManager {
 
   /** What dictation into other apps needs (Settings checklist). */
   getDictationStatus(): DictationSetupStatus {
-    return this.dictation.status(this.settings.dictationShortcut);
+    return this.withVoiceTaskStatus(this.dictation.status(this.settings.dictationShortcut));
   }
 
-  requestDictationMicrophone(): Promise<DictationSetupStatus> {
-    return this.dictation.requestMicrophone(this.settings.dictationShortcut);
+  async requestDictationMicrophone(): Promise<DictationSetupStatus> {
+    return this.withVoiceTaskStatus(
+      await this.dictation.requestMicrophone(this.settings.dictationShortcut),
+    );
+  }
+
+  private withVoiceTaskStatus(status: DictationSetupStatus): DictationSetupStatus {
+    return {
+      ...status,
+      voiceTask: {
+        enabled: this.settings.voiceTaskShortcut,
+        shortcutRegistered: this.voiceTasks.shortcutRegistered,
+      },
+    };
   }
 
   /**
@@ -1158,6 +1256,7 @@ export class TrayManager {
     this.unregisterGlobalShortcut();
     this.windowCapture.dispose();
     this.dictation.dispose();
+    this.voiceTasks.dispose();
 
     if (this.quickInputWindow) {
       this.quickInputWindow.destroy();

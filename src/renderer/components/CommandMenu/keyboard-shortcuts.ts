@@ -97,6 +97,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     keywords: ["dictation", "voice", "speech", "microphone", "talk", "type"],
   },
   {
+    id: "voice-task",
+    title: "Start or steer a session by voice (when turned on)",
+    keys: { mac: "⌃⇧Return" },
+    where: "From any app",
+    keywords: ["voice", "speech", "microphone", "talk", "task", "session", "steer", "background"],
+  },
+  {
     id: "rail-reorder",
     title: "Move a sidebar destination up or down",
     keys: mod("⌥↑ / ⌥↓", "Alt+↑ / Alt+↓"),

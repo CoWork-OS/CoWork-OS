@@ -13,7 +13,7 @@ type CompletionTask = Pick<
   Partial<Task>;
 
 /**
- * True for a task a person started in a CoWork composer. Everything else reports on its
+ * True for a task a person started in a CoWork composer or with the voice task shortcut. Everything else reports on its
  * own path and would only add noise here: sub-agents report to their parent, scheduled
  * tasks and bots raise their own notifications, channel tasks answer in the channel.
  */
@@ -24,7 +24,11 @@ export function isCompletionAlertCandidate(task: CompletionTask | null | undefin
   if (isSpeculativeTask(task) || isAutomatedTaskLike(task as Task)) return false;
   if (task.agentConfig?.botConversation) return false;
   if (task.agentConfig?.gatewayContext || task.agentConfig?.originChannel) return false;
-  return task.promptProvenance === "user_typed" || task.source === "suggested_task";
+  return (
+    task.promptProvenance === "user_typed" ||
+    task.promptProvenance === "user_spoken" ||
+    task.source === "suggested_task"
+  );
 }
 
 export function wantsCompletionAlert(

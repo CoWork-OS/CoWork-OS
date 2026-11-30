@@ -130,6 +130,11 @@ export interface TraySettings {
   windowCaptureShortcut: boolean;
   /** macOS: Control+Shift+Space from any app dictates into the text field in front. */
   dictationShortcut: boolean;
+  /**
+   * macOS: Control+Shift+Return from any app starts a new session from what you say, or
+   * tells a session that is working.
+   */
+  voiceTaskShortcut: boolean;
 }
 
 /** What dictation into other apps needs, for the setup checklist under its setting. */
@@ -144,6 +149,8 @@ export interface DictationSetupStatus {
   microphone: "granted" | "denied" | "not-determined" | "restricted" | "unknown";
   /** Without it the text is copied instead of pasted. */
   accessibility: boolean;
+  /** The voice task shortcut (Control+Shift+Return), which shares the microphone and provider. */
+  voiceTask?: { enabled: boolean; shortcutRegistered: boolean };
 }
 
 /**
@@ -3441,10 +3448,11 @@ export function isMessageSurfaceOrigin(value: unknown): value is MessageSurfaceO
 export type FollowUpTextProvenance = "user_typed";
 
 /**
- * Who wrote a task's prompt (Task.promptProvenance). "user_typed": a person typed it. There
- * is no other value: unset means CoWork or someone else wrote it.
+ * Who wrote a task's prompt (Task.promptProvenance). "user_typed": a person typed it.
+ * "user_spoken": the person said it to the voice task shortcut, and it was sent as speech-to-text
+ * heard it, without being read first. Unset means CoWork or someone else wrote it.
  */
-export type TaskPromptProvenance = "user_typed";
+export type TaskPromptProvenance = "user_typed" | "user_spoken";
 
 /**
  * A runtime notice that reaches the session as a follow-up event: work that finished outside

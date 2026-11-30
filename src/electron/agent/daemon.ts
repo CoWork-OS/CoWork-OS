@@ -596,7 +596,8 @@ export function orphanedTaskRecovery(input: {
 }): "resume" | "skip" | "await_user" | "fail" {
   if (input.hasSavedState) return input.resumesOnStartup ? "resume" : "skip";
   const typedInApp =
-    input.task.promptProvenance === "user_typed" &&
+    (input.task.promptProvenance === "user_typed" ||
+      input.task.promptProvenance === "user_spoken") &&
     input.task.agentConfig?.gatewayContext === undefined &&
     input.task.agentConfig?.originChannel === undefined;
   return input.resumesOnStartup && typedInApp ? "await_user" : "fail";

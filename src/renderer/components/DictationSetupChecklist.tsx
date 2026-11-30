@@ -11,13 +11,17 @@ interface ChecklistRow {
   action?: { label: string; run: () => void | Promise<void> };
 }
 
-/** The rows of the dictation checklist, from what the main process reports. */
+/** Dictation into other apps, or voice tasks (which share the microphone and provider). */
+export type VoiceSetupKind = "dictation" | "voice_task";
+
+/** The rows of the dictation or voice task checklist, from what the main process reports. */
 export function buildDictationChecklist(
   status: DictationSetupStatus,
   actions: {
     allowMicrophone: () => void | Promise<void>;
     openSettings: (target: "microphone" | "accessibility") => void | Promise<void>;
   },
+  kind: VoiceSetupKind = "dictation",
 ): ChecklistRow[] {
   const rows: ChecklistRow[] = [
     {
@@ -43,6 +47,20 @@ export function buildDictationChecklist(
         ? { label: "Allow", run: actions.allowMicrophone }
         : { label: "Open System Settings", run: () => actions.openSettings("microphone") },
   });
+  if (kind === "voice_task") {
+    // Voice tasks never paste, so Accessibility isn't needed.
+    if (status.voiceTask?.enabled) {
+      rows.push({
+        id: "shortcut",
+        ok: status.voiceTask.shortcutRegistered,
+        label: "⌃⇧Return shortcut",
+        detail: status.voiceTask.shortcutRegistered
+          ? undefined
+          : "Another app is using it. Change that app's shortcut, then turn this off and on.",
+      });
+    }
+    return rows;
+  }
   rows.push({
     id: "accessibility",
     ok: status.accessibility,
@@ -66,7 +84,13 @@ export function buildDictationChecklist(
 }
 
 /** What dictation into other apps needs, checked live, with a way to fix each part. */
-export function DictationSetupChecklist({ enabled }: { enabled: boolean }) {
+export function DictationSetupChecklist({
+  enabled,
+  kind = "dictation",
+}: {
+  enabled: boolean;
+  kind?: VoiceSetupKind;
+}) {
   const [status, setStatus] = useState<DictationSetupStatus | null>(null);
   const available = hasHostMethod("getDictationStatus");
 
@@ -88,15 +112,22 @@ export function DictationSetupChecklist({ enabled }: { enabled: boolean }) {
 
   if (!available || !status?.supported) return null;
 
-  const rows = buildDictationChecklist(status, {
-    allowMicrophone: async () => setStatus(await window.electronAPI.requestDictationMicrophone()),
-    openSettings: async (target) => {
-      await window.electronAPI.openSystemSettings(target);
+  const rows = buildDictationChecklist(
+    status,
+    {
+      allowMicrophone: async () => setStatus(await window.electronAPI.requestDictationMicrophone()),
+      openSettings: async (target) => {
+        await window.electronAPI.openSystemSettings(target);
+      },
     },
-  });
+    kind,
+  );
 
   return (
-    <div className="dictation-checklist" aria-label="Dictation setup">
+    <div
+      className="dictation-checklist"
+      aria-label={kind === "voice_task" ? "Voice task setup" : "Dictation setup"}
+    >
       <ul>
         {rows.map((row) => (
           <li key={row.id} className={row.ok ? "is-ok" : "is-missing"}>

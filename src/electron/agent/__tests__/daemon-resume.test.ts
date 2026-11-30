@@ -260,6 +260,13 @@ describe("orphaned task recovery after a crash", () => {
     expect(
       orphanedTaskRecovery({ hasSavedState: false, resumesOnStartup: true, task: typed }),
     ).toBe("await_user");
+    expect(
+      orphanedTaskRecovery({
+        hasSavedState: false,
+        resumesOnStartup: true,
+        task: { ...typed, promptProvenance: "user_spoken" },
+      }),
+    ).toBe("await_user");
   });
 
   it.each([

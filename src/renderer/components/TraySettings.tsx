@@ -297,6 +297,38 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             </div>
           )}
 
+          {isMacOS && (
+            <div className="settings-form-group tray-settings-option">
+              <div className="tray-settings-option-inner">
+                <div className="tray-settings-option-text">
+                  <span className="tray-settings-option-title">
+                    Start or steer a session by voice with ⌃⇧Return
+                  </span>
+                  <p className="tray-settings-option-desc">
+                    From any app, press ⌃⇧Return, say what you want done, and press it again. The
+                    pill shows what it heard for 3 seconds (Esc cancels), then CoWork starts a new
+                    session in the background, in your most recent workspace. While a session of
+                    yours is working, click the pill's “To:” chip to send your words to it instead.
+                    Spoken requests can't change CoWork's own settings or personality; type those.
+                    Speech goes to the speech-to-text provider from Settings &gt; Voice. Needs
+                    Microphone permission.
+                  </p>
+                </div>
+                <label className="settings-toggle tray-settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={settings?.voiceTaskShortcut ?? false}
+                    onChange={(e) => void handleSave({ voiceTaskShortcut: e.target.checked })}
+                    disabled={saving}
+                    aria-label="Start or steer a session by voice with Control Shift Return"
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+              {settings?.voiceTaskShortcut && <DictationSetupChecklist enabled kind="voice_task" />}
+            </div>
+          )}
+
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">

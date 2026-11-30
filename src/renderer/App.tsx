@@ -37,6 +37,7 @@ import {
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useReplayMode, type ReplayControls } from "./hooks/useReplayMode";
 import { useTaskDuration } from "./hooks/useTaskDuration";
+import { useMeetingRecorder } from "./hooks/useMeetingRecorder";
 import { useComposerDraft } from "./hooks/useComposerDraft";
 import { useThreadModelSelection } from "./hooks/useThreadModelSelection";
 import { useAttentionSnapshot } from "./hooks/useAttentionSnapshot";
@@ -8319,6 +8320,10 @@ export function App() {
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
   const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);
+  const meetingRecorder = useMeetingRecorder();
+  const meetingRecorderState = meetingRecorder.available
+    ? (meetingRecorder.status?.state ?? "idle")
+    : null;
   const commandMenuActions = useMemo<CommandMenuActionSpec[]>(() => {
     const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
     return [
@@ -8359,6 +8364,25 @@ export function App() {
         keywords: ["clear", "unread", "dots", "seen"],
         action: { type: "mark-all-read" },
       },
+      ...(meetingRecorderState === "idle"
+        ? [
+            {
+              id: "meeting-recorder-start",
+              title: "Record a meeting",
+              keywords: ["meeting", "record", "transcript", "notes", "call", "audio"],
+              action: { type: "meeting-recorder" as const, command: "start" as const },
+            },
+          ]
+        : meetingRecorderState === "recording"
+          ? [
+              {
+                id: "meeting-recorder-stop",
+                title: "Stop recording the meeting and save it",
+                keywords: ["meeting", "record", "stop", "save"],
+                action: { type: "meeting-recorder" as const, command: "stop" as const },
+              },
+            ]
+          : []),
       {
         id: "show-shortcuts",
         title: "Keyboard shortcuts",
@@ -8377,7 +8401,13 @@ export function App() {
           }))
         : []),
     ];
-  }, [currentView, selectedTaskId, sessionCommands, sidebarDestinationContext]);
+  }, [
+    currentView,
+    meetingRecorderState,
+    selectedTaskId,
+    sessionCommands,
+    sidebarDestinationContext,
+  ]);
   const keyboardShortcuts = useMemo(
     () =>
       buildKeyboardShortcuts(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
@@ -8421,6 +8451,25 @@ export function App() {
       else if (action.type === "open-settings") setCurrentView("settings");
       else if (action.type === "next-attention-session") goToNextAttentionSession();
       else if (action.type === "mark-all-read") setUnseenCompletedTaskIds([]);
+      else if (action.type === "meeting-recorder") {
+        const command =
+          action.command === "start"
+            ? window.electronAPI.startMeetingRecording()
+            : window.electronAPI.stopMeetingRecording();
+        void command
+          .then((status) => {
+            if (action.command === "start" && status.lastError) {
+              addToastRef.current({ type: "error", title: status.lastError, durationMs: 5000 });
+            }
+          })
+          .catch((error: unknown) =>
+            addToastRef.current({
+              type: "error",
+              title: error instanceof Error ? error.message : "The meeting recorder failed.",
+              durationMs: 5000,
+            }),
+          );
+      }
       // The menu closes after running a row; reopen it on the shortcut list.
       else if (action.type === "show-shortcuts") queueMicrotask(() => openCommandMenu("shortcuts"));
       // After the menu closes, so a rename dialog or the find bar gets the focus.

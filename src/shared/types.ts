@@ -135,6 +135,11 @@ export interface TraySettings {
    * tells a session that is working.
    */
   voiceTaskShortcut: boolean;
+  /**
+   * The meeting recorder also records the computer's sound (the other people on a call),
+   * not just the microphone. Off: microphone only, and macOS never asks for screen access.
+   */
+  meetingCallAudio: boolean;
 }
 
 /** What dictation into other apps needs, for the setup checklist under its setting. */
@@ -8688,7 +8693,13 @@ export const IPC_CHANNELS = {
   MEETINGS_GET_ARTIFACT: "meetings:getArtifact",
   MEETINGS_DOWNLOAD_RECORDING: "meetings:downloadRecording",
   MEETINGS_REVEAL_ARTIFACT: "meetings:revealArtifact",
+  MEETINGS_DELETE_ARTIFACT: "meetings:deleteArtifact",
   MEETINGS_CHANGED: "meetings:changed",
+  MEETING_RECORDER_GET_STATUS: "meetingRecorder:getStatus",
+  MEETING_RECORDER_START: "meetingRecorder:start",
+  MEETING_RECORDER_STOP: "meetingRecorder:stop",
+  MEETING_RECORDER_WRITE_NOTES: "meetingRecorder:writeNotes",
+  MEETING_RECORDER_CHANGED: "meetingRecorder:changed",
   GATEWAY_GET_USERS: "gateway:getUsers",
   GATEWAY_LIST_CHATS: "gateway:listChats",
   GATEWAY_SEND_TEST_MESSAGE: "gateway:sendTestMessage",
@@ -9937,7 +9948,34 @@ export interface WebhookChannelHealth {
 }
 
 // Meeting artifacts (post-meeting transcripts and recordings)
-export type MeetingArtifactProvider = "teams" | "google-meet";
+/** "local": recorded on this computer by the meeting recorder. */
+export type MeetingArtifactProvider = "teams" | "google-meet" | "local";
+
+/** What the meeting recorder is doing. */
+export type MeetingRecorderState = "idle" | "starting" | "recording" | "saving";
+
+/**
+ * Whether the computer's sound is recorded: "on"; "off" by the setting; "unavailable" when
+ * the system didn't give it (no permission, not supported); "lost" when it stopped mid-way.
+ */
+export type MeetingCallAudio = "on" | "off" | "unavailable" | "lost";
+
+export interface MeetingRecorderStatus {
+  state: MeetingRecorderState;
+  /** Epoch ms, while recording or saving. */
+  startedAt?: number;
+  callAudio?: MeetingCallAudio;
+  /** Parts recorded so far, and how many of them are written down. */
+  parts: number;
+  partsWritten: number;
+  /** A speech-to-text provider is set up in Settings > Voice. */
+  transcriptionReady: boolean;
+  microphone: "granted" | "denied" | "not-determined" | "restricted" | "unknown";
+  /** The meeting saved most recently in this run. */
+  lastArtifactId?: string;
+  /** Why the last start or save failed, in words for the person. */
+  lastError?: string;
+}
 
 export interface MeetingArtifactRecording {
   id: string;

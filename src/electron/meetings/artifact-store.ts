@@ -65,17 +65,37 @@ export class MeetingArtifactStore {
   get(id: string): MeetingArtifactSummary | null {
     if (!ARTIFACT_ID_RE.test(id)) return null;
     try {
-      return JSON.parse(fs.readFileSync(this.metaPath(id), "utf8")) as MeetingArtifactSummary;
+      const artifact = JSON.parse(
+        fs.readFileSync(this.metaPath(id), "utf8"),
+      ) as MeetingArtifactSummary;
+      // The sidecar's own fields are not trusted: its id and provider must be the ones its
+      // place on disk says.
+      if (artifact?.id !== id || artifact.provider !== id.split(":")[0]) return null;
+      return artifact;
     } catch {
       return null;
     }
   }
 
-  readMarkdown(id: string): string | null {
+  /**
+   * The artifact's transcript file, only when it is a Markdown file in its provider's own
+   * folder: a sidecar naming any other file is ignored.
+   */
+  markdownPathFor(id: string): string | null {
     const artifact = this.get(id);
-    if (!artifact) return null;
+    if (!artifact || typeof artifact.markdownPath !== "string") return null;
+    const resolved = path.resolve(artifact.markdownPath);
+    return path.dirname(resolved) === this.providerDir(artifact.provider) &&
+      resolved.endsWith(".md")
+      ? resolved
+      : null;
+  }
+
+  readMarkdown(id: string): string | null {
+    const markdownPath = this.markdownPathFor(id);
+    if (!markdownPath) return null;
     try {
-      return fs.readFileSync(artifact.markdownPath, "utf8");
+      return fs.readFileSync(markdownPath, "utf8");
     } catch {
       return null;
     }
@@ -86,7 +106,7 @@ export class MeetingArtifactStore {
   ): MeetingArtifactSummary[] {
     const providers: MeetingArtifactProvider[] = options.provider
       ? [options.provider]
-      : ["teams", "google-meet"];
+      : ["teams", "google-meet", "local"];
     const results: MeetingArtifactSummary[] = [];
     for (const provider of providers) {
       const dir = path.join(this.providerDir(provider), ".meta");
@@ -108,6 +128,16 @@ export class MeetingArtifactStore {
       (b.startTime || b.retrievedAt).localeCompare(a.startTime || a.retrievedAt),
     );
     return results.slice(0, options.limit ?? results.length);
+  }
+
+  /** Removes an artifact's transcript and sidecar. */
+  delete(id: string): boolean {
+    if (!this.get(id)) return false;
+    // Only a transcript inside this provider's folder: the sidecar's path is not trusted.
+    const markdown = this.markdownPathFor(id);
+    if (markdown) fs.rmSync(markdown, { force: true });
+    fs.rmSync(this.metaPath(id), { force: true });
+    return true;
   }
 
   recordingPath(id: string, recordingId: string, extension = "mp4"): string {

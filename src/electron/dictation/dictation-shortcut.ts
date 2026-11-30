@@ -57,7 +57,8 @@ export async function microphoneAccess(): Promise<"granted" | "denied"> {
   return "denied";
 }
 
-function microphoneStatus(): DictationSetupStatus["microphone"] {
+/** The microphone permission, read without asking. Shared with the meeting recorder. */
+export function microphoneStatus(): DictationSetupStatus["microphone"] {
   try {
     const status = systemPreferences.getMediaAccessStatus("microphone");
     return status === "granted" ||

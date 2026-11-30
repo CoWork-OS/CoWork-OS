@@ -14,6 +14,7 @@ import {
   resolveHumanInputPolicy,
 } from "../../shared/human-input-policy";
 import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantics";
+import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 
 export type ToolLane =
   | "core"
@@ -541,6 +542,13 @@ export function evaluateToolAvailability(
       hasNativeDesktopGuiIntent(taskText)
       ? { decision: "allow", metadata }
       : { decision: "defer", reason: "computer_intent_missing", metadata };
+  }
+
+  // Saved meeting transcripts: offered when the task is about meetings or names the tools.
+  if (MEETING_ARTIFACT_TOOLS.has(normalizedToolName)) {
+    return hasMeetingArtifactIntent(taskText)
+      ? { decision: "allow", metadata }
+      : { decision: "defer", reason: "meeting_intent_missing", metadata };
   }
 
   if (normalizedToolName === "read_pdf_visual") {

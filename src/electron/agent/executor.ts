@@ -491,6 +491,7 @@ import {
   normalizeExecutionMode,
   normalizeTaskDomain,
 } from "./tool-policy-engine";
+import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
@@ -21212,6 +21213,10 @@ ${transcript}
     if (this.hasMessagingChannelIntent(stepText || "")) {
       base.add("channel_list_chats");
       base.add("channel_history");
+    }
+    // Saved meeting transcripts, for a task about meetings (such as "Write notes").
+    if (hasMeetingArtifactIntent(stepText || "")) {
+      for (const toolName of MEETING_ARTIFACT_TOOLS) base.add(toolName);
     }
     // Intent-scoped additions. Names that are not registered or not permitted
     // are dropped later, when the allowlist is intersected with available tools.

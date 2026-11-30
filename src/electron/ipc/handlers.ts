@@ -393,6 +393,7 @@ import { SearchProviderFactory, SearchSettings, SearchProviderType } from "../ag
 import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { setupTerminalBlockRunHandlers } from "./terminal-block-run-handlers";
+import { setupSecurityFindingsHandlers } from "./security-findings-handlers";
 import { setupAgentTerminalHandlers } from "./agent-terminal-handlers";
 import { normalizeTerminalAttachInput } from "../terminal/terminal-input-policy";
 import { ChannelGateway } from "../gateway";
@@ -4670,6 +4671,14 @@ export async function setupIpcHandlers(
       touchTempWorkspaceLease(id);
     }
     return workspaceRepo.findById(id);
+  });
+
+  // Security findings workbench: only files inside a workspace the person set up. The
+  // person's decisions live in the app's own folder, outside every workspace.
+  setupSecurityFindingsHandlers({
+    listWorkspacePaths: async () =>
+      (await workspaceRepo.findAll()).map((workspace) => workspace.path).filter(Boolean),
+    storeDir: path.join(_app.getPath("userData"), "security-findings"),
   });
 
   // Run buttons on shell code blocks in answers: authorized and audited per conversation.

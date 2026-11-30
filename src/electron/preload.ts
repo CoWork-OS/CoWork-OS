@@ -94,6 +94,11 @@ import * as os from "os";
 import { randomBytes } from "crypto";
 import { IPC_CHANNELS as SHARED_IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
 import type {
+  SecurityFindingsResult,
+  SecurityTriageResult,
+  TriageStatus,
+} from "../shared/security-findings";
+import type {
   AgentImportDetection,
   AgentImportPreview,
   AgentImportRequest,
@@ -1575,6 +1580,21 @@ contextBridge.exposeInMainWorld("electronAPI", {
     options?: ReadFileForViewerOptions,
   ) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE_READ_FOR_VIEWER, { filePath, workspacePath, ...options }),
+  loadSecurityFindings: (data: { filePath: string; workspacePath: string }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SECURITY_FINDINGS_LOAD,
+      data,
+    ) as Promise<SecurityFindingsResult>,
+  setSecurityFindingTriage: (data: {
+    filePath: string;
+    workspacePath: string;
+    fingerprint: string;
+    status: TriageStatus | "open";
+  }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SECURITY_FINDINGS_SET_TRIAGE,
+      data,
+    ) as Promise<SecurityTriageResult>,
   updateSpreadsheetFile: (data: {
     filePath: string;
     workspacePath: string;
@@ -5557,6 +5577,16 @@ export interface ElectronAPI {
     workspacePath?: string,
     options?: ReadFileForViewerOptions,
   ) => Promise<FileViewerResult>;
+  loadSecurityFindings: (data: {
+    filePath: string;
+    workspacePath: string;
+  }) => Promise<SecurityFindingsResult>;
+  setSecurityFindingTriage: (data: {
+    filePath: string;
+    workspacePath: string;
+    fingerprint: string;
+    status: TriageStatus | "open";
+  }) => Promise<SecurityTriageResult>;
   updateSpreadsheetFile: (data: {
     filePath: string;
     workspacePath: string;

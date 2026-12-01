@@ -141,6 +141,7 @@ keys and messaging channel tokens, still need the key itself.
 | Xiaomi MiMo                   | API key in Settings                            | Provider billing                                                        |
 | Venice AI                     | API key in Settings                            | Provider billing                                                        |
 | Synthetic                     | API key in Settings                            | Provider billing                                                        |
+| Morse                         | API key in Settings                            | Provider billing                                                        |
 | Kimi Code                     | API key in Settings                            | Provider billing                                                        |
 | Kimi Coding                   | API key in Settings                            | Provider billing                                                        |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings                 | Provider billing                                                        |
@@ -819,6 +820,7 @@ Configure these in **Settings** > **AI & Models** > **Model Access** by entering
 | Xiaomi MiMo                   | API key in Settings                 |
 | Venice AI                     | API key in Settings                 |
 | Synthetic                     | API key in Settings                 |
+| Morse                         | API key in Settings                 |
 | Kimi Code                     | API key in Settings                 |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings      |
 | Anthropic-Compatible (Custom) | API key + base URL in Settings      |

@@ -36,6 +36,11 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "minimax::MiniMax-M2.1-highspeed": "not in the catalogue",
   "minimax-portal::MiniMax-M2.1-highspeed": "not in the catalogue",
   "nano-gpt::google/gemini-3-pro-preview": "nano-gpt route id, not in the catalogue",
+  "morse::z-ai/glm-5.3-uncensored": "Morse route, not in the catalogue",
+  "morse::z-ai/glm-5.3-flash-uncensored": "Morse route, not in the catalogue",
+  "morse::deepseek-ai/deepseek-v4.1-flash-uncensored": "Morse route, not in the catalogue",
+  "morse::qwen/qwen3.8-27b-uncensored": "Morse route, not in the catalogue",
+  "morse::moonshotai/kimi-k3.1-pro-uncensored": "Morse route, not in the catalogue",
 };
 
 function offeredModelIds(): string[] {

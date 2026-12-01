@@ -9458,6 +9458,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "xiaomi",
   "venice",
   "synthetic",
+  "morse",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

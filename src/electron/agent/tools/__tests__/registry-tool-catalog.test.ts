@@ -131,6 +131,7 @@ vi.mock("../../../hooks/settings", () => ({
 }));
 
 import { ToolRegistry } from "../registry";
+import { NotionTools } from "../notion-tools";
 import { ChannelTools } from "../channel-tools";
 import * as montyPolicy from "../../../security/monty-tool-policy";
 
@@ -1912,5 +1913,20 @@ describe("MCP current authority at transport submission", () => {
     task.status = "executing";
     daemon.evaluatePermissionRequest.mockResolvedValue({ evaluation: { decision: "deny" } });
     expect(await AgentDaemon.prototype.getToolEffectAuthority.call(daemon, "task", {})).toBeNull();
+  });
+});
+
+describe("built-in integration tools in the catalog", () => {
+  it("offers notion_action while Notion is turned on, and not otherwise", () => {
+    const enabled = vi.spyOn(NotionTools, "isEnabled").mockReturnValue(true);
+    try {
+      const on = new ToolRegistry(createWorkspace() as never, createDaemon(), "task");
+      expect(on.getTools().map((tool) => tool.name)).toContain("notion_action");
+      enabled.mockReturnValue(false);
+      const off = new ToolRegistry(createWorkspace() as never, createDaemon(), "task");
+      expect(off.getTools().map((tool) => tool.name)).not.toContain("notion_action");
+    } finally {
+      enabled.mockRestore();
+    }
   });
 });

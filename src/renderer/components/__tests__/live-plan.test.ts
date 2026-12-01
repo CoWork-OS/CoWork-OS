@@ -120,6 +120,37 @@ describe("LivePlan", () => {
     }
   });
 
+  it("lists working sub-agents under the current step", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LivePlan, { plan, scopeKey: "task-1", workingSubAgents: 1 }),
+    );
+    expect(markup).toMatch(
+      /class="live-plan-item is-active" aria-current="step"[\s\S]*<span class="live-plan-subagents">1 subagent working<\/span><\/li>/,
+    );
+    expect(markup.match(/live-plan-subagents/g)).toHaveLength(1);
+  });
+
+  it("opens the sub-agents panel from the sub-agent line", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LivePlan, {
+        plan,
+        scopeKey: "task-1",
+        workingSubAgents: 3,
+        onViewSubAgents: () => undefined,
+      }),
+    );
+    expect(markup).toMatch(
+      /<button type="button" class="live-plan-subagents"[^>]*>3 subagents working<\/button>/,
+    );
+  });
+
+  it("shows no sub-agent line when none are working", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LivePlan, { plan, scopeKey: "task-1", workingSubAgents: 0 }),
+    );
+    expect(markup).not.toContain("live-plan-subagents");
+  });
+
   it("has no toggle for a single-step plan", () => {
     const single: LivePlanModel = { ...plan, items: [plan.items[1]], doneCount: 0 };
     const markup = renderToStaticMarkup(createElement(LivePlan, { plan: single, scopeKey: "t" }));
@@ -141,6 +172,20 @@ describe("TaskStatusStrip live plan", () => {
     expect(markup).toMatch(
       /task-status-strip-shell[\s\S]*class="live-plan"[\s\S]*task-status-strip"/,
     );
+  });
+
+  it("passes working sub-agents through to the live plan", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TaskStatusStrip, {
+        model: stripModel(),
+        activityGroups: [],
+        outcomeMetrics: [],
+        livePlan: plan,
+        livePlanScopeKey: "task-1",
+        workingSubAgents: 2,
+      }),
+    );
+    expect(markup).toContain("2 subagents working");
   });
 
   it("omits the live plan when there is none", () => {

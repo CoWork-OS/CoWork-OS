@@ -536,6 +536,26 @@ describe("VoiceSettingsManager", () => {
       );
     });
 
+    it("keeps a picked microphone's name as plain text and drops an empty one", () => {
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        microphoneLabel: "  Studio Mic" + String.fromCharCode(0, 0x202e) + "  ",
+      });
+      expect(mockRepositorySave).toHaveBeenLastCalledWith(
+        "voice",
+        expect.objectContaining({ microphoneLabel: "Studio Mic" }),
+      );
+
+      VoiceSettingsManager.saveSettings({ ...DEFAULT_VOICE_SETTINGS, microphoneLabel: " " });
+      expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("microphoneLabel");
+
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        microphoneLabel: 42 as unknown as string,
+      });
+      expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("microphoneLabel");
+    });
+
     it("should clamp speechRate to 0.5-2.0", () => {
       VoiceSettingsManager.saveSettings({
         ...DEFAULT_VOICE_SETTINGS,

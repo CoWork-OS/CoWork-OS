@@ -34,6 +34,7 @@ import { WindowCaptureShortcut } from "../window-capture/window-capture-shortcut
 import {
   DictationShortcut,
   microphoneAccess,
+  preferredMicrophone,
   microphoneStatus,
 } from "../dictation/dictation-shortcut";
 import { getVoiceService } from "../voice/VoiceService";
@@ -762,6 +763,7 @@ export class TrayManager {
     const window = new RecorderWindow(
       (action) => void this.meetingRecorder?.onAction(action),
       () => void this.meetingRecorder?.windowGone(),
+      preferredMicrophone,
     );
     const meetings = () => {
       const service = MeetingArtifactsService.getInstance();

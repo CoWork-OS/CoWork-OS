@@ -8,6 +8,7 @@ import { checkAccessibilityTrusted } from "../computer-use/computer-use-permissi
 import type { DictationSetupStatus } from "../../shared/types";
 import { createLogger } from "../utils/logger";
 import { getVoiceService } from "../voice/VoiceService";
+import { VoiceSettingsManager } from "../voice/voice-settings-manager";
 import { DictationController, type DictationDeps } from "./dictation-controller";
 import { DictationOverlay } from "./dictation-overlay";
 import {
@@ -45,6 +46,18 @@ const electronClipboard: ClipboardAccess = {
   clear: () => clipboard.clear(),
   changeCount: () => readPasteboardChangeCount(),
 };
+
+/**
+ * The microphone picked in Settings > Voice, by name, or undefined for the system default.
+ * Shared with voice tasks and the meeting recorder.
+ */
+export function preferredMicrophone(): string | undefined {
+  try {
+    return VoiceSettingsManager.loadSettings().microphoneLabel;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Asks for the microphone when macOS hasn't asked yet. Shared with voice tasks. */
 export async function microphoneAccess(): Promise<"granted" | "denied"> {
@@ -143,11 +156,15 @@ export class DictationShortcut {
 
   private getController(): DictationController {
     if (this.controller) return this.controller;
-    const overlay = new DictationOverlay((action) => {
-      if (action === "finish") void this.controller?.finish();
-      else if (action === "retry") void this.controller?.retry();
-      else if (action === "cancel") void this.controller?.cancel();
-    });
+    const overlay = new DictationOverlay(
+      (action) => {
+        if (action === "finish") void this.controller?.finish();
+        else if (action === "retry") void this.controller?.retry();
+        else if (action === "cancel") void this.controller?.cancel();
+      },
+      undefined,
+      preferredMicrophone,
+    );
     const deps: DictationDeps = {
       overlay,
       microphoneAccess,

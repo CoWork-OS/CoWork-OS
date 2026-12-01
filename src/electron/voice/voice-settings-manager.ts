@@ -21,6 +21,7 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
 import { getSystemVoiceCapabilities } from "./system-voice";
+import { normalizeMicrophoneLabel } from "../../shared/microphone-choice";
 
 // Legacy file names for migration
 const LEGACY_SETTINGS_FILE = "voice-settings.json";
@@ -413,6 +414,11 @@ export class VoiceSettingsManager {
       1,
       Math.min(10, validated.silenceTimeout || DEFAULT_VOICE_SETTINGS.silenceTimeout),
     );
+
+    // The picked microphone's name: plain text, capped; anything else means the system default.
+    const microphoneLabel = normalizeMicrophoneLabel(validated.microphoneLabel);
+    if (microphoneLabel) validated.microphoneLabel = microphoneLabel;
+    else delete validated.microphoneLabel;
 
     return validated;
   }

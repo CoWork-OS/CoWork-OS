@@ -200,6 +200,19 @@ describe("MeetingRecorder", () => {
     expect(off.views.at(-1)?.sub).toBe(RECORDER_MESSAGES.micOnly);
   });
 
+  it("says when the picked microphone isn't available and the default is recording", async () => {
+    const t = setup();
+    t.window.start.mockResolvedValueOnce({
+      ok: true,
+      callAudio: "on",
+      startedAt: 1,
+      defaultMicrophone: true,
+    } as never);
+    await t.recorder.start();
+    expect(t.recorder.status().state).toBe("recording");
+    expect(t.views.at(-1)?.sub).toBe(RECORDER_MESSAGES.defaultMicrophone);
+  });
+
   it("notes when the computer's sound stops part way", async () => {
     const t = setup();
     await t.recorder.start();

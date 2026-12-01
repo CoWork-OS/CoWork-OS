@@ -8,6 +8,8 @@
  * system offers it); the page asks for the smallest picture and never records or reads it.
  */
 
+import { OPEN_PREFERRED_MICROPHONE_SCRIPT } from "../../../shared/microphone-choice";
+
 export const RECORDER_ACTION_PREFIX = "cowork-recorder:";
 export type RecorderAction = "stop" | "discard" | "notes" | "show" | "open" | "close";
 const RECORDER_ACTIONS: readonly RecorderAction[] = [
@@ -81,6 +83,7 @@ export function buildRecorderHtml(): string {
   <button type="button" id="close" class="icon" hidden aria-label="Close">×</button>
 </div>
 <script>
+${OPEN_PREFERRED_MICROPHONE_SCRIPT}
 (() => {
   const PREFIX = ${JSON.stringify(RECORDER_ACTION_PREFIX)};
   const pill = document.getElementById("pill");
@@ -175,9 +178,10 @@ export function buildRecorderHtml(): string {
       partIndex = 0;
       partMs = options.partMs;
       try {
-        mic = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        mic = await openPreferredMicrophone(
+          { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          options.microphone,
+        );
       } catch (error) {
         release();
         return { ok: false, error: (error && error.name) || "Error" };
@@ -217,7 +221,8 @@ export function buildRecorderHtml(): string {
       }
       rotateTimer = setInterval(rotate, partMs);
       clockTimer = setInterval(tick, 1000);
-      return { ok: true, callAudio, startedAt };
+      const micTrack = mic.getAudioTracks()[0];
+      return { ok: true, callAudio, startedAt, microphone: (micTrack && micTrack.label) || "" };
     },
     /** Finished parts since the last call, and what the current part holds so far. */
     async take() {

@@ -19,6 +19,13 @@ describe("meeting recorder page", () => {
     expect(html).not.toMatch(/new MediaRecorder\(screen/);
   });
 
+  it("records the microphone picked in Settings, through the shared opener", () => {
+    const html = buildRecorderHtml();
+    expect(html).toContain("async function openPreferredMicrophone(audio, preferred)");
+    expect(html).toContain("options.microphone");
+    expect(html.match(/getUserMedia\(/g)).toHaveLength(1);
+  });
+
   it("reads only its own button actions from console messages", () => {
     for (const action of ["stop", "discard", "notes", "show", "open", "close"]) {
       expect(parseRecorderAction(`${RECORDER_ACTION_PREFIX}${action}`)).toBe(action);

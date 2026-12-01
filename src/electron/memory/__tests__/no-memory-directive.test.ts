@@ -30,4 +30,11 @@ describe("no-memory directives", () => {
       taskDisablesMemoryCapture({ parentTaskId: "parent", agentConfig: { retainMemory: true } }),
     ).toBe(false);
   });
+
+  it("never keeps memory for a temporary session, even if retention was asked for", () => {
+    expect(taskDisablesMemoryCapture({ agentConfig: { temporary: true } })).toBe(true);
+    expect(
+      taskDisablesMemoryCapture({ agentConfig: { temporary: true, retainMemory: true } }),
+    ).toBe(true);
+  });
 });

@@ -56,3 +56,29 @@ export const TURN_FILE_UNDO_BLOCK_TEXT: Record<TurnFileUndoBlock, string> = {
   outside_workspace: "is outside the workspace",
   protected: "is in a protected folder",
 };
+
+/** Text files up to this size can be reviewed and put back hunk by hunk. */
+export const MAX_REVIEW_TEXT_BYTES = 2 * 1024 * 1024;
+
+/** One file's two versions in a turn, for reviewing and putting back part of it. */
+export interface TurnFileDiff {
+  path: string;
+  displayPath: string;
+  kind: TurnFileChangeKind;
+  /** The file before the turn ("" when the turn created it); absent when not shown as text. */
+  before?: string;
+  /** The file as the turn left it ("" when the turn deleted it). */
+  after?: string;
+  /** Why the text isn't shown: a binary file, too large, or no copy kept. */
+  notText?: "binary" | "too_large" | "not_kept";
+  /** Set when this file can't be put back. */
+  blocked?: TurnFileUndoBlock;
+}
+
+/** The result of putting back one file, or one change in it. */
+export interface TurnFileRevertResult {
+  ok: boolean;
+  error?: string;
+  /** The turn as it stands afterwards (absent when it has no changes left). */
+  changeSet?: TurnChangeSet;
+}

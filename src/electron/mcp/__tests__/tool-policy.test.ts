@@ -38,6 +38,14 @@ describe("saved MCP tool policy", () => {
     ).toBe("prompt");
   });
 
+  it("carries the person's connector rules, cleaned, and leaves them out when empty", () => {
+    expect(resolveMcpToolPolicy(tool, { ...server, rules: " Never delete \n\n" }).rules).toBe(
+      "Never delete",
+    );
+    expect(resolveMcpToolPolicy(tool, { ...server, rules: "  " })).not.toHaveProperty("rules");
+    expect(MCPServerUpdateSchema.parse({ rules: "Only #sales" }).rules).toBe("Only #sales");
+  });
+
   it("does not infer read-only authority from names or idempotence", () => {
     expect(
       resolveMcpToolPolicy(

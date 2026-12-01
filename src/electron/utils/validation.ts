@@ -306,6 +306,7 @@ export const AgentConfigSchema = z
     lifetimeMaxTurns: z.number().int().min(1).max(5000).optional(),
     maxTokens: z.number().int().min(1).max(1_000_000).optional(),
     retainMemory: z.boolean().optional(),
+    temporary: z.boolean().optional(),
     bypassQueue: z.boolean().optional(),
     allowUserInput: z.boolean().optional(),
     humanInputPolicy: z
@@ -610,6 +611,7 @@ export const TaskMessageSchema = z
       })
       .optional(),
     surfaceOrigin: z.enum(MESSAGE_SURFACE_ORIGINS).optional(),
+    retryOfEventId: z.string().trim().min(1).max(200).optional(),
     permissionMode: PermissionModeSchema.optional(),
     shellAccess: z.boolean().optional(),
     accessProfileId: AccessProfileIdSchema.optional(),
@@ -2534,6 +2536,18 @@ export const WorktreeSettingsSchema = z
     autoCleanOnMerge: z.boolean(),
     branchPrefix: z.string().trim().min(1).max(100),
     commitMessagePrefix: z.string().max(200),
+    setupRecipes: z
+      .record(
+        z.string().min(1).max(200),
+        z
+          .object({
+            copyFiles: z.array(z.string().max(300)).max(50).optional(),
+            setupCommand: z.string().max(2000).optional(),
+          })
+          .strict(),
+      )
+      .refine((recipes) => Object.keys(recipes).length <= 200, "Too many setup recipes")
+      .optional(),
   })
   .strict();
 
@@ -2623,6 +2637,7 @@ export const MCPServerConfigSchema = z.object({
     .record(z.string().min(1).max(200), z.enum(["auto", "prompt", "writes", "approve"]))
     .optional(),
   disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
+  rules: z.string().max(4000).optional(),
 
   // Metadata
   version: z.string().max(100).optional(),

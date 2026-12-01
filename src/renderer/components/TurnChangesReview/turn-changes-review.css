@@ -1,0 +1,229 @@
+/* Review a turn's file changes and put back one file or one change (TurnChangesReview). */
+.tcr-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal, 1000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.tcr-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 100%);
+  height: min(760px, 100%);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-bg-primary, #fff);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+
+.tcr-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.tcr-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.tcr-close {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.tcr-close:hover {
+  background: var(--color-bg-hover);
+}
+
+.tcr-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.tcr-files {
+  flex: 0 0 260px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-right: 1px solid var(--color-border-subtle);
+  list-style: none;
+}
+
+.tcr-file-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tcr-file-item:hover,
+.tcr-file-item.selected {
+  background: var(--color-bg-hover);
+}
+
+.tcr-file-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tcr-file-item-lines {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.tcr-added-count {
+  color: var(--color-success);
+}
+
+.tcr-removed-count {
+  color: var(--color-error);
+}
+
+.tcr-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.tcr-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.tcr-file-name {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.tcr-revert-file,
+.tcr-revert-hunk {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tcr-revert-file:hover:not(:disabled),
+.tcr-revert-hunk:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.tcr-revert-file:disabled,
+.tcr-revert-hunk:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tcr-diff {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm, 6px);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.tcr-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.tcr-sign {
+  flex: none;
+  width: 10px;
+  color: var(--color-text-muted);
+  user-select: none;
+}
+
+.tcr-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tcr-added {
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.tcr-removed {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.tcr-fold {
+  padding: 2px 26px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+.tcr-revert-hunk {
+  margin: 1px 0;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+.tcr-note,
+.tcr-empty {
+  margin: 0 0 8px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.tcr-empty {
+  padding: 16px;
+}
+
+.tcr-error {
+  margin: 0 0 8px;
+  color: var(--color-error);
+  font-size: 12.5px;
+}
+
+.tcr-footer {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}

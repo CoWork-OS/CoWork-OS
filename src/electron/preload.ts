@@ -2253,6 +2253,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     limit?: number;
     force?: boolean;
   }) => ipcRenderer.invoke(IPC_CHANNELS.YOUTUBE_ASK_VIDEO, data),
+  getTurnFileDiff: (taskId: string, turnKey: string, path: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, { taskId, turnKey, path }) as Promise<
+      import("../shared/turn-changes").TurnFileDiff | null
+    >,
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, {
+      taskId,
+      turnKey,
+      path,
+      ...(hunk ? { hunk } : {}),
+    }) as Promise<import("../shared/turn-changes").TurnFileRevertResult>,
   getLlmWikiVaultSummary: (data: { workspacePath: string; vaultPath?: string }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.LLM_WIKI_GET_VAULT_SUMMARY,
@@ -2852,6 +2868,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      retryOfEventId?: string;
     },
   ) => {
     const validatedImages = validateSendMessageAttachments(images);
@@ -2873,6 +2890,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
         ? { integrationMentions: options.integrationMentions ?? [] }
         : {}),
       ...(options?.surfaceOrigin ? { surfaceOrigin: options.surfaceOrigin } : {}),
+      ...(options?.retryOfEventId ? { retryOfEventId: options.retryOfEventId } : {}),
     });
   },
 
@@ -5933,6 +5951,19 @@ export interface ElectronAPI {
   listTurnChanges: (taskId: string) => Promise<TurnChangeSet[]>;
   /** Put back the files one turn changed, as they were before it. */
   undoTurnChanges: (taskId: string, turnKey: string) => Promise<TurnChangesUndoResult>;
+  /** One file's versions before and after a turn, for reviewing it. */
+  getTurnFileDiff: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+  ) => Promise<import("../shared/turn-changes").TurnFileDiff | null>;
+  /** Put back one file a turn changed, or one change in it. */
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<import("../shared/turn-changes").TurnFileRevertResult>;
   onBrowserWorkbenchOpenRequest: (
     callback: (request: BrowserWorkbenchOpenRequest) => void,
   ) => () => void;
@@ -6417,6 +6448,8 @@ export interface ElectronAPI {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      /** This message asks to redo that reply: shown as a new version of it. */
+      retryOfEventId?: string;
     },
   ) => Promise<{
     queued: boolean;

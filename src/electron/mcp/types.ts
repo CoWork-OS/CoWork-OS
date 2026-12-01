@@ -135,6 +135,11 @@ export interface MCPServerConfig {
    * and refused if called. The server still lists them in Settings so they can be turned on.
    */
   disabledTools?: string[];
+  /**
+   * The person's own rules for this connector ("Never delete tickets"). Shown to the model with
+   * each of its tools; a call that can change something asks for approval with them shown.
+   */
+  rules?: string;
 
   // Metadata
   version?: string;

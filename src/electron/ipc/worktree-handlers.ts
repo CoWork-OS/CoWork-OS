@@ -1,4 +1,5 @@
 import { ipcMain } from "electron";
+import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
 import { IPC_CHANNELS, type MergeReview, type WorktreeWorkspaceInfo } from "../../shared/types";
 import { GitService } from "../git/GitService";
 import { buildMergeReview } from "../git/merge-review";
@@ -196,7 +197,13 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
   ipcMain.handle(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS, async (_, settings: unknown) => {
     checkRateLimit(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS);
     const validatedSettings = validateInput(WorktreeSettingsSchema, settings, "worktree settings");
-    worktreeManager.saveSettings(validatedSettings);
+    // Setup recipes are kept cleaned: safe relative paths and a one-line command, or dropped.
+    const setupRecipes: Record<string, WorktreeSetupRecipe> = {};
+    for (const [workspaceId, recipe] of Object.entries(validatedSettings.setupRecipes ?? {})) {
+      const cleaned = normalizeRecipe(recipe);
+      if (cleaned) setupRecipes[workspaceId] = cleaned;
+    }
+    worktreeManager.saveSettings({ ...validatedSettings, setupRecipes });
     return { success: true };
   });
 }

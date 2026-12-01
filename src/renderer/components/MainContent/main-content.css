@@ -5783,7 +5783,8 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-error, #cb2431);
 }
 
-.turn-outputs-undo {
+.turn-outputs-undo,
+.turn-outputs-review {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -5798,6 +5799,8 @@ button.collab-timeline-thought-agent:hover {
 
 .turn-outputs-undo:hover,
 .turn-outputs-undo:focus-visible,
+.turn-outputs-review:hover,
+.turn-outputs-review:focus-visible,
 .turn-outputs-undo[aria-expanded="true"] {
   background: var(--color-bg-hover);
   color: var(--color-text);
@@ -15726,3 +15729,53 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   white-space: pre-wrap;
   overflow-x: auto;
 }
+
+/* Temporary session: the switch in the new-session menu and the note at the top. */
+.temporary-session-toggle {
+  margin: 0;
+}
+
+.temporary-session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.temporary-session-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warning);
+}
+
+/* The new session's Temporary switch, beside Skills under the message box. */
+.input-status-temporary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.input-status-temporary:hover {
+  color: var(--color-text);
+}
+
+.input-status-temporary.active {
+  color: var(--color-warning);
+}
+

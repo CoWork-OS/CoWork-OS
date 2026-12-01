@@ -6306,6 +6306,42 @@ if (isMacSafeStorageMigrationWorker) {
       );
     });
 
+    // One file of a turn: its two versions for review, and putting back the file or one change.
+    // The path must be one the turn itself changed; the journal refuses any other.
+    const turnChangePath = (value: unknown): string => {
+      if (typeof value !== "string" || !value || value.length > 4096 || !path.isAbsolute(value))
+        throw new Error("A valid file path is required");
+      return value;
+    };
+    const turnChangeHunk = (value: unknown): { index: number; key: string } | undefined => {
+      if (value === undefined || value === null) return undefined;
+      const hunk = value as { index?: unknown; key?: unknown };
+      if (
+        !Number.isInteger(hunk.index) ||
+        (hunk.index as number) < 0 ||
+        (hunk.index as number) > 100_000 ||
+        typeof hunk.key !== "string" ||
+        !/^[0-9a-f-]{1,100}$/.test(hunk.key)
+      )
+        throw new Error("A valid change is required");
+      return { index: hunk.index as number, key: hunk.key };
+    };
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, async (_event, data: Any) => {
+      return await agentDaemon.turnFileDiff(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+      );
+    });
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, async (_event, data: Any) => {
+      return await agentDaemon.revertTurnFile(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+        turnChangeHunk(data?.hunk),
+      );
+    });
+
     ipcMain.handle(IPC_CHANNELS.ANNOTATION_DISMISS, async (_event, data: Any) => {
       const id = typeof data?.id === "string" ? data.id.trim() : "";
       if (!id) throw new Error("Annotation id is required");

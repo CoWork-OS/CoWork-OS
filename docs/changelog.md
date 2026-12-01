@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Review an agent's changes and put back one file or one change**: **Review** at the end of a turn lists each file's changes; **Revert** puts back a single change, **Revert file** a single file, and the rest stays. The agent is told what you put back. See [Getting Started](getting-started.md#task-view-right).
+- **Retry a reply with a change**: **Retry** under the last reply redoes it as is, shorter, more detailed or with a change you type, and keeps every version to flip between. See [Getting Started](getting-started.md#task-view-right).
+- **Rules for each connector**: write your own rules for an MCP server ("Never delete tickets"); the agent sees them with each of its tools, and calls that can change something ask you first, showing them. See [Getting Started](getting-started.md).
+- **Setup for new worktrees**: per workspace, files to copy into each new task worktree (such as `.env`) and a setup command the agent runs there first. See [Build in a Git worktree](worktrees.md#setup-for-new-worktrees).
+- **Temporary session**: a session that keeps no memory and is deleted for good once you leave it. See [Getting Started](getting-started.md#task-view-right).
 - **Follow up on pull requests the session opened**: a chip beside the session title shows each GitHub pull request the agent opened, with live checks, review, comments and what blocks the merge. **Repair** asks the agent to fix failing checks, address review comments or update with the base branch. Status is read with your `gh` sign-in. See [Getting Started](getting-started.md#task-view-right).
 - **Vocabulary for speech-to-text**: **Settings > Voice > Vocabulary** lists names and words speech-to-text should get right, one per line. OpenAI and Azure Whisper get them as a transcription hint, for the message box, dictation, voice tasks and the meeting recorder. See [Keyboard shortcuts](keyboard-shortcuts.md#dictating-into-any-app-macos).
 - **Fix a memory where it was used**: under a reply, each fact in **Memory used** now has **Why**, **Correct** and **Delete**. See [Getting Started](getting-started.md#task-view-right).

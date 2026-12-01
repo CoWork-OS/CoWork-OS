@@ -57,6 +57,7 @@ import {
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
 import { TaskPullRequestIndex } from "../git/task-pull-requests";
+import { normalizeConnectorRules } from "../../shared/connector-rules";
 import {
   ApprovalRepository,
   ArtifactRepository,
@@ -4930,6 +4931,10 @@ export async function setupIpcHandlers(
       ? {
           ...accessProfileAgentConfig,
           ...(accessProfileAgentConfig.autonomousMode ? { allowUserInput: false } : {}),
+          // A temporary session keeps nothing: no memory and no Chronicle, whatever else asked.
+          ...(accessProfileAgentConfig.temporary === true
+            ? { temporary: true, retainMemory: false, chronicleMode: "disabled" as const }
+            : {}),
         }
       : undefined;
 
@@ -6060,6 +6065,23 @@ export async function setupIpcHandlers(
     await deleteTaskCompletely(id);
   });
 
+  // Temporary sessions left over from the last run (the app quit before you left them) are
+  // deleted for good shortly after start; one that was resumed is stopped with it.
+  setTimeout(() => {
+    void (async () => {
+      try {
+        const ids = await taskRepo.findTemporaryTaskIds();
+        for (const id of ids) {
+          await deleteTaskCompletely(id).catch((error) =>
+            logger.warn(`[Temporary session] Could not delete ${id}:`, error),
+          );
+        }
+      } catch (error) {
+        logger.warn("[Temporary session] Startup cleanup failed:", error);
+      }
+    })();
+  }, 15_000).unref?.();
+
   // Remove a workspace from CoWork: its sessions (each deleted like TASK_DELETE), its
   // memory in every store, then the workspace record. Files in the folder are never touched.
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_REMOVE, async (_, rawId: unknown) => {
@@ -6280,6 +6302,17 @@ export async function setupIpcHandlers(
     },
   );
 
+  /** True when `eventId` is one of the task's own replies (a message or completion summary). */
+  const replyEventRepo = new TaskEventReplayRepository(db);
+  const isTaskReplyEvent = async (taskId: string, eventId: string): Promise<boolean> => {
+    const replies = await replyEventRepo.findByTaskIdAndTypes(
+      taskId,
+      ["assistant_message", "task_completed"],
+      2000,
+    );
+    return replies.some((event) => event.id === eventId);
+  };
+
   // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
   // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
   // session itself opened can be read.
@@ -6403,6 +6436,11 @@ export async function setupIpcHandlers(
             : validated.surfaceOrigin
               ? { surfaceOrigin: validated.surfaceOrigin }
               : {}),
+          // Retry under a reply: kept only when it names one of this task's own replies.
+          ...(validated.retryOfEventId &&
+          (await isTaskReplyEvent(validated.taskId, validated.retryOfEventId))
+            ? { retryOfEventId: validated.retryOfEventId }
+            : {}),
         },
       );
       // Both queued turns and newly accepted background turns can read images after IPC returns.
@@ -11955,13 +11993,16 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
+    if (validatedUpdates.rules !== undefined)
+      validatedUpdates.rules = normalizeConnectorRules(validatedUpdates.rules);
     const updated = MCPSettingsManager.updateServer(
       validatedId,
       validatedUpdates,
       expectedReadReviewVersion,
     );
-    // Turning a tool off or on takes effect at once: the catalog the agent sees is rebuilt.
-    if (validatedUpdates.disabledTools !== undefined) {
+    // Turning a tool off or on, or changing the connector's rules, takes effect at once: the
+    // catalog the agent sees is rebuilt.
+    if (validatedUpdates.disabledTools !== undefined || validatedUpdates.rules !== undefined) {
       try {
         MCPClientManager.getInstance().refreshToolCatalog();
       } catch {

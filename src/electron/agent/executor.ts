@@ -523,6 +523,7 @@ type TaskExecutorFollowUpOptions = Pick<
   | "inReplyToMessageId"
   | "inReplyToTaskId"
   | "surfaceOrigin"
+  | "retryOfEventId"
   | "textProvenance"
 > & {
   /**
@@ -20039,6 +20040,20 @@ ${transcript}
     return [environment, gitLine].filter(Boolean).join("\n");
   }
 
+  /** The workspace's worktree setup command, from app settings (never from the repository). */
+  private worktreeSetupCommand(): string | undefined {
+    try {
+      const daemon = this.daemon as {
+        getWorktreeManager?: () => {
+          getSetupRecipe(workspaceId: string): { setupCommand?: string } | null;
+        };
+      };
+      return daemon.getWorktreeManager?.()?.getSetupRecipe(this.task.workspaceId)?.setupCommand;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Reads the workspace root's `.git` entry once per task. Plain file reads only:
    * running `git` here could execute repository-configured hooks or filters outside
@@ -20821,6 +20836,7 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
         EXECUTION_SYSTEM_PROMPT_TOTAL_BUDGET +
@@ -42356,10 +42372,12 @@ Return ONLY a JSON object:
       | "inReplyToMessageId"
       | "inReplyToTaskId"
       | "surfaceOrigin"
+      | "retryOfEventId"
     >,
   ): Record<string, string> {
     return {
       ...(context?.surfaceOrigin ? { surfaceOrigin: context.surfaceOrigin } : {}),
+      ...(context?.retryOfEventId ? { retryOfEventId: context.retryOfEventId } : {}),
       ...(context?.notificationKind ? { notificationKind: context.notificationKind } : {}),
       ...(context?.messageSource ? { messageSource: context.messageSource } : {}),
       ...(context?.messageId ? { messageId: context.messageId } : {}),
@@ -43059,6 +43077,7 @@ Return ONLY a JSON object:
         | "inReplyToMessageId"
         | "inReplyToTaskId"
         | "surfaceOrigin"
+        | "retryOfEventId"
         | "textProvenance"
       > &
         Pick<TaskExecutorFollowUpOptions, "typedText">;

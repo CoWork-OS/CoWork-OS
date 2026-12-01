@@ -23,6 +23,8 @@ export function isCompletionAlertCandidate(task: CompletionTask | null | undefin
   if (task.agentType && task.agentType !== "main") return false;
   if (isSpeculativeTask(task) || isAutomatedTaskLike(task as Task)) return false;
   if (task.agentConfig?.botConversation) return false;
+  // A temporary session is deleted once you leave it; a notice would point at nothing.
+  if (task.agentConfig?.temporary) return false;
   if (task.agentConfig?.gatewayContext || task.agentConfig?.originChannel) return false;
   return (
     task.promptProvenance === "user_typed" ||

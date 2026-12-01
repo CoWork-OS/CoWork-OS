@@ -1,0 +1,106 @@
+/* Retry under the last reply, the version switcher, and the lines standing in for retries. */
+
+.reply-retry {
+  position: relative;
+  display: inline-flex;
+}
+
+.reply-retry-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 260px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-primary, #fff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  font-family: var(--font-ui);
+}
+
+.reply-retry-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reply-retry-item:hover:not(:disabled),
+.reply-retry-item:focus-visible {
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+.reply-retry-change {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.reply-retry-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
+.reply-retry-send {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.reply-retry-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.reply-retry-error {
+  margin: 2px 8px 4px;
+  color: var(--color-error);
+  font-size: 12px;
+}
+
+.reply-version-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.reply-version-count {
+  min-width: 36px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.reply-retry-note,
+.reply-replaced-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}

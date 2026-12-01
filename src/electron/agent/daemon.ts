@@ -160,7 +160,11 @@ import { APPLICATION_DECISION_PREFIX, resolveApplicationInput } from "./tools/ap
 import { AnnotationResultService } from "../annotations/AnnotationResultService";
 import { RevisionSnapshotStore } from "../annotations/revision-snapshots";
 import { TurnChangeJournal, type TurnStart } from "../turn-changes/turn-change-journal";
-import type { TurnChangeSet, TurnChangesUndoResult } from "../../shared/turn-changes";
+import type {
+  TurnFileRevertResult,
+  TurnChangeSet,
+  TurnChangesUndoResult,
+} from "../../shared/turn-changes";
 import { getUserDataDir } from "../utils/user-data-dir";
 import {
   loadSessionRetentionSettings,
@@ -859,6 +863,7 @@ type DaemonFollowUpOptions = Pick<
   | "inReplyToMessageId"
   | "inReplyToTaskId"
   | "surfaceOrigin"
+  | "retryOfEventId"
   | "textProvenance"
   | "waitForTurn"
 > & {
@@ -3878,6 +3883,12 @@ export class AgentDaemon extends EventEmitter {
             path: worktreeInfo.worktreePath,
             baseBranch: worktreeInfo.baseBranch,
             message: `Working on branch "${worktreeInfo.branchName}" in isolated worktree.`,
+            ...(worktreeInfo.recipeCopy
+              ? {
+                  setupCopiedFiles: worktreeInfo.recipeCopy.copied,
+                  setupSkippedFiles: worktreeInfo.recipeCopy.skipped,
+                }
+              : {}),
           });
           console.log(
             `[AgentDaemon] Worktree created: branch=${worktreeInfo.branchName}, path=${worktreeInfo.worktreePath}`,
@@ -18489,30 +18500,103 @@ export class AgentDaemon extends EventEmitter {
     return result;
   }
 
+  private turnChangeBlockedByStatus(taskId: string): string | null {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) return "Session not found.";
+    // Paused and blocked sessions resume into the same turn and may write again.
+    if (["planning", "executing", "interrupted", "paused", "blocked"].includes(task.status)) {
+      return "Stop this session or let it finish before putting changes back.";
+    }
+    return null;
+  }
+
+  /** One file's versions before and after a turn, for the Review panel. */
+  async turnFileDiff(taskId: string, turnKey: string, filePath: string) {
+    if (!this.taskRepo.findById(taskId)) return null;
+    return this.getTurnChangeJournal().fileDiff(
+      taskId,
+      turnKey,
+      filePath,
+      this.turnStartsFor(taskId),
+      this.workspacePathForTask(taskId),
+    );
+  }
+
+  /**
+   * Put back one file a turn changed, or one change in it. Refused while the task works; the
+   * agent is told on its next turn.
+   */
+  async revertTurnFile(
+    taskId: string,
+    turnKey: string,
+    filePath: string,
+    hunk?: { index: number; key: string },
+  ): Promise<TurnFileRevertResult> {
+    const blocked = this.turnChangeBlockedByStatus(taskId);
+    if (blocked) return { ok: false, error: blocked };
+    const workspacePath = this.workspacePathForTask(taskId);
+    const result = await this.getTurnChangeJournal().revertFile(
+      taskId,
+      turnKey,
+      filePath,
+      this.turnStartsFor(taskId),
+      workspacePath,
+      hunk,
+    );
+    if (result.ok) {
+      this.logEvent(taskId, "turn_changes_undone", {
+        turnKey,
+        files: [workspacePath ? path.relative(workspacePath, filePath) || filePath : filePath],
+        complete: true,
+        part: hunk ? "change" : "file",
+      });
+    }
+    return result;
+  }
+
   /** A note for the agent's next message about files the user put back, and the undos it covers. */
   private async buildTurnUndoFollowUpNote(
     taskId: string,
   ): Promise<{ note: string; turnKeys: string[] }> {
-    let undos: Array<{ turnKey: string; paths: string[] }>;
+    let undos: Array<{ turnKey: string; paths: string[]; partial?: boolean }>;
     try {
       undos = await this.getTurnChangeJournal().untoldUndos(taskId);
     } catch {
       return { note: "", turnKeys: [] };
     }
     const workspacePath = this.workspacePathForTask(taskId);
-    const paths = [...new Set(undos.flatMap((undo) => undo.paths))];
-    if (paths.length === 0) return { note: "", turnKeys: [] };
+    const whole = [...new Set(undos.filter((u) => !u.partial).flatMap((undo) => undo.paths))];
+    const partial = [
+      ...new Set(undos.filter((u) => u.partial).flatMap((undo) => undo.paths)),
+    ].filter((filePath) => !whole.includes(filePath));
+    if (whole.length === 0 && partial.length === 0) return { note: "", turnKeys: [] };
     // File names are quoted, so a name with line breaks can't read as more of the note.
-    const shown = paths.slice(0, 40).map((filePath) => {
-      const relative = workspacePath ? path.relative(workspacePath, filePath) : "";
-      return `- ${JSON.stringify(relative && !relative.startsWith("..") ? relative : filePath)}`;
-    });
+    const list = (paths: string[]) => {
+      const shown = paths.slice(0, 40).map((filePath) => {
+        const relative = workspacePath ? path.relative(workspacePath, filePath) : "";
+        return `- ${JSON.stringify(relative && !relative.startsWith("..") ? relative : filePath)}`;
+      });
+      return [
+        ...shown,
+        ...(paths.length > shown.length ? [`- and ${paths.length - shown.length} more`] : []),
+      ];
+    };
     const note = [
       "## Files the user put back",
-      "",
-      "Since your last reply, the user undid the file changes from an earlier turn of this conversation. These files are back to how they were before that turn (files that turn created were moved to the Trash). Read them again before relying on their contents:",
-      ...shown,
-      ...(paths.length > shown.length ? [`- and ${paths.length - shown.length} more`] : []),
+      ...(whole.length
+        ? [
+            "",
+            "Since your last reply, the user undid your file changes from an earlier turn of this conversation. These files are back to how they were before that turn (files that turn created were moved to the Trash). Read them again before relying on their contents:",
+            ...list(whole),
+          ]
+        : []),
+      ...(partial.length
+        ? [
+            "",
+            "The user also put back some of your changes in these files and kept the rest. Read them again before relying on their contents, and don't redo the changes they removed unless asked:",
+            ...list(partial),
+          ]
+        : []),
     ].join("\n");
     return { note, turnKeys: undos.map((undo) => undo.turnKey) };
   }
@@ -19061,6 +19145,9 @@ export class AgentDaemon extends EventEmitter {
         ...(effectiveOptions?.surfaceOrigin
           ? { surfaceOrigin: effectiveOptions.surfaceOrigin }
           : {}),
+        ...(effectiveOptions?.retryOfEventId
+          ? { retryOfEventId: effectiveOptions.retryOfEventId }
+          : {}),
         ...(effectiveOptions?.queuedAttachmentRefs?.length
           ? { queuedAttachmentRefs: effectiveOptions.queuedAttachmentRefs }
           : {}),
@@ -19169,6 +19256,9 @@ export class AgentDaemon extends EventEmitter {
         ...(quotedAssistantMessage ? { quotedAssistantMessage } : {}),
         ...(effectiveOptions?.surfaceOrigin
           ? { surfaceOrigin: effectiveOptions.surfaceOrigin }
+          : {}),
+        ...(effectiveOptions?.retryOfEventId
+          ? { retryOfEventId: effectiveOptions.retryOfEventId }
           : {}),
         ...(effectiveOptions?.queuedAttachmentRefs?.length
           ? { queuedAttachmentRefs: effectiveOptions.queuedAttachmentRefs }
@@ -19327,6 +19417,7 @@ export class AgentDaemon extends EventEmitter {
           inReplyToMessageId: effectiveOptions?.inReplyToMessageId,
           inReplyToTaskId: effectiveOptions?.inReplyToTaskId,
           surfaceOrigin: effectiveOptions?.surfaceOrigin,
+          retryOfEventId: effectiveOptions?.retryOfEventId,
           textProvenance: effectiveOptions?.textProvenance,
           // Open annotations add the result text they point at, which the user did not type.
           typedText: message,

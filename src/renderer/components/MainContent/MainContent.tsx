@@ -19,6 +19,7 @@ import {
   GitFork,
   Globe,
   History,
+  Hourglass,
   Link as LinkIcon,
   ListTree,
   MessageCircle,
@@ -195,6 +196,7 @@ import {
   type KeepFileCurrentContextValue,
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -1589,6 +1591,8 @@ function MainContentComponent({
   const [clarifyingCheckinsEnabled, setClarifyingCheckinsEnabled] = useState(false);
   const [collaborativeModeEnabled, setCollaborativeModeEnabled] = useState(false);
   const [chronicleEnabledForTask, setChronicleEnabledForTask] = useState(true);
+  // Temporary session: no memory, no Chronicle, deleted once you leave it.
+  const [temporarySession, setTemporarySession] = useState(false);
   const [modeDrafts, setModeDrafts] = useState<Record<string, InteractionModeSelection>>({});
   const modeDraftKey =
     draftSnapshot?.draftKey ?? `${workspace?.id ?? "unscoped"}:${selectedTaskId ?? "new"}`;
@@ -5511,13 +5515,14 @@ function MainContentComponent({
         const modeOptions: CreateTaskOptions = {
           executionMode,
           taskDomain,
-          chronicleMode: chronicleEnabledForTask ? "inherit" : "disabled",
+          chronicleMode: chronicleEnabledForTask && !temporarySession ? "inherit" : "disabled",
           videoGenerationMode: taskDomain === "media" ? true : undefined,
           agentConfig: {
             interactionMode: selectedInteractionMode,
             ...(clarifyingCheckinsEnabled
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
+            ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
           },
           ...createIntegrationMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -5533,6 +5538,8 @@ function MainContentComponent({
           ...(verificationAgentEnabled ? { verificationAgent: true } : {}),
         };
         const created = await onCreateTask(title, message, options, imagePayload);
+        // Each temporary session is chosen on purpose: the next new one starts normal again.
+        if (temporarySession) setTemporarySession(false);
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
           return;
@@ -7807,6 +7814,31 @@ function MainContentComponent({
               </span>
             </button>
           </div>
+          <div className="overflow-menu-item" role="none">
+            <button
+              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target temporary-session-toggle"
+              onClick={() => {
+                setOverflowSubmenu(null);
+                setTemporarySession(!temporarySession);
+              }}
+              data-tooltip="No memory or Chronicle, and the session is deleted once you leave it"
+              role="menuitemcheckbox"
+              aria-checked={temporarySession}
+              data-overflow-menu-item
+            >
+              <span className="goal-mode-toggle-switch-content">
+                <span className="goal-mode-toggle-text">
+                  <span className="goal-mode-label">Temporary</span>
+                </span>
+                <span
+                  className={`goal-mode-switch-track ${temporarySession ? "on" : ""}`}
+                  aria-hidden="true"
+                >
+                  <span className="goal-mode-switch-thumb" />
+                </span>
+              </span>
+            </button>
+          </div>
         </div>
       )}
       {showOverflowMenu && renderWelcomeOverflowSubmenu()}
@@ -8841,6 +8873,16 @@ function MainContentComponent({
                       </div>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    className={`input-status-temporary${temporarySession ? " active" : ""}`}
+                    aria-pressed={temporarySession}
+                    onClick={() => setTemporarySession(!temporarySession)}
+                    title="Temporary: no memory or Chronicle, and the session is deleted once you leave it"
+                  >
+                    <Hourglass size={13} aria-hidden="true" />
+                    <span>Temporary</span>
+                  </button>
                   <div className="skills-menu-container" ref={skillsMenuRef}>
                     <button
                       className={`input-status-skills ${showSkillsMenu ? "active" : ""}`}
@@ -9863,6 +9905,8 @@ function MainContentComponent({
                 <DebugSessionPanel events={events} />
               </Suspense>
             )}
+
+            {task?.agentConfig?.temporary === true && <TemporarySessionBadge />}
 
             {researchWorkflowEnabled && (
               <div

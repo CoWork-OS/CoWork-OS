@@ -360,6 +360,17 @@ export function conversationIndexedType(type: string, legacyType?: string | null
 // Schema
 // ---------------------------------------------------------------------------
 
+/** The tasks table's agent config column, or NULL where an older table has none. */
+function taskAgentConfigColumn(db: Pick<Database.Database, "prepare">, alias: string): string {
+  try {
+    const columns = db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name?: string }>;
+    if (columns.some((column) => column.name === "agent_config")) return `${alias}.agent_config`;
+  } catch {
+    // Treated as missing.
+  }
+  return "NULL AS agent_config";
+}
+
 function tableExists(db: Pick<Database.Database, "prepare">, name: string): boolean {
   return Boolean(
     db
@@ -672,12 +683,13 @@ export class ConversationIndexStore {
       .prepare(
         hasTasks
           ? `SELECT s.task_id, s.timestamp, s.type, s.payload_json, s.event_id, s.seq,
-                    t.workspace_id, t.prompt, t.raw_prompt
+                    t.workspace_id, t.prompt, t.raw_prompt, ${taskAgentConfigColumn(this.db, "t")}
              FROM transcript_spans s
              LEFT JOIN tasks t ON t.id = s.task_id
              WHERE s.rowid > ? AND s.rowid <= ?`
           : `SELECT s.task_id, s.timestamp, s.type, s.payload_json, s.event_id, s.seq,
-                    NULL AS workspace_id, NULL AS prompt, NULL AS raw_prompt
+                    NULL AS workspace_id, NULL AS prompt, NULL AS raw_prompt,
+                    NULL AS agent_config
              FROM transcript_spans s
              WHERE s.rowid > ? AND s.rowid <= ?`,
       )
@@ -690,6 +702,7 @@ export class ConversationIndexStore {
         taskDisablesMemoryCapture({
           prompt: row.prompt as string,
           rawPrompt: row.raw_prompt as string,
+          agentConfig: parseAgentConfigColumn(row.agent_config),
         })
       ) {
         continue;
@@ -757,7 +770,7 @@ export class ConversationIndexStore {
     const rows = this.db
       .prepare(
         `SELECT e.id, e.task_id, e.timestamp, e.type, e.legacy_type, e.payload, e.event_id, e.seq,
-                t.workspace_id, t.prompt, t.raw_prompt
+                t.workspace_id, t.prompt, t.raw_prompt, ${taskAgentConfigColumn(this.db, "t")}
          FROM task_events e
          JOIN tasks t ON t.id = e.task_id
          WHERE e.rowid > ? AND e.rowid <= ?
@@ -773,6 +786,7 @@ export class ConversationIndexStore {
         taskDisablesMemoryCapture({
           prompt: row.prompt as string,
           rawPrompt: row.raw_prompt as string,
+          agentConfig: parseAgentConfigColumn(row.agent_config),
         })
       ) {
         continue;
@@ -1097,5 +1111,25 @@ export class ConversationIndexStore {
 
   private deleteMeta(key: string): void {
     this.db.prepare(`DELETE FROM ${META_TABLE} WHERE key = ?`).run(key);
+  }
+}
+
+/** The task's saved agent config, for the memory checks; null when missing or unreadable. */
+function parseAgentConfigColumn(
+  value: unknown,
+): { retainMemory?: boolean; temporary?: boolean } | null {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    return parsed && typeof parsed === "object"
+      ? {
+          ...(typeof parsed.retainMemory === "boolean"
+            ? { retainMemory: parsed.retainMemory }
+            : {}),
+          ...(parsed.temporary === true ? { temporary: true } : {}),
+        }
+      : null;
+  } catch {
+    return null;
   }
 }

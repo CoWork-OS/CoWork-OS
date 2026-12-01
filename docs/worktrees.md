@@ -22,6 +22,24 @@ and the worktree APIs provide cleanup;
 **Settings → Integrations → Git → Worktrees** controls branch naming, automatic commits
 on completion, and cleanup after merging.
 
+## Setup for new worktrees
+
+A fresh worktree has only tracked files, so it misses things like `.env` and installed
+dependencies. **Settings → Integrations → Git → Worktrees → Setup for new worktrees** sets up
+each workspace's new task worktrees:
+
+- **Files to copy**: one path per line, relative to the repository (for example `.env` or
+  `apps/web/.env.local`). They are copied from the main checkout when the worktree is made.
+  Only regular files inside the repository, up to 1 MB each, that the worktree doesn't already
+  have. Paths under `.git` or `.cowork`, and paths that lead outside the repository, are
+  skipped.
+- **Setup command**: one command, such as `npm install`. The agent runs it first in each new
+  worktree with its usual command tool, so it goes through the same approvals and sandbox as
+  any other command.
+
+The recipe is kept in the app's settings, never read from the repository, so a cloned
+repository can't set one. A follow-up that reuses a worktree doesn't run it again.
+
 ## Compare
 
 **Compare** (next to Local and Worktree) builds the same request as 2 or 3 variants, each in
@@ -60,6 +78,7 @@ Mission Control lists each file two or more tasks are changing: in the same fold
 keep their own resource locks; they are not part of these claims.
 
 This uses CoWork's existing named task branches and repository-local
-`.cowork-worktrees` directory. Detached-HEAD checkouts, local-change copying, setup-script environments, and
-Local/Worktree session handoff are not supported.
+`.cowork-worktrees` directory. Detached-HEAD checkouts, copying uncommitted changes into a
+worktree, a cleanup command before a worktree is removed, and Local/Worktree session handoff
+are not supported.
 The Build location selector currently requires the desktop host API.

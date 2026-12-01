@@ -222,7 +222,10 @@ jobs:
           key: ${{ steps.electron-cache.outputs.cache-primary-key }}
 
       - name: Install Chromium for browser integration tests
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: |
+          # Playwright's Ubuntu dependency installation can hit a transient mirror timeout.
+          npx playwright install --with-deps chromium || npx playwright install --with-deps chromium
 
       - name: Rebuild node-pty for tests
         run: npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund

@@ -3881,7 +3881,11 @@ export function App() {
             ? "integrations"
             : tab === "search"
               ? "search"
-              : "llm",
+              : tab === "system"
+                ? "system"
+                : tab === "browser"
+                  ? "browser"
+                  : "llm",
       );
       setCurrentView("settings");
     };

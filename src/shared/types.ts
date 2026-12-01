@@ -8581,6 +8581,8 @@ export const IPC_CHANNELS = {
   TASK_TRACE_LIST: "taskTrace:list",
   TASK_TRACE_GET: "taskTrace:get",
   TASK_LEARNING_PROGRESS: "task:learningProgress",
+  LIFECYCLE_HOOKS_STATUS: "lifecycleHooks:status",
+  LIFECYCLE_HOOKS_SET_APPROVAL: "lifecycleHooks:setApproval",
   TASK_PULL_REQUESTS: "task:pullRequests",
   TASK_PULL_REQUEST_STATUS: "task:pullRequestStatus",
   TASK_LEARNING_EVENT: "task:learningEvent",

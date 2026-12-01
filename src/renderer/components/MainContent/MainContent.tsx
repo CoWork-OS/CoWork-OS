@@ -196,6 +196,7 @@ import {
   type KeepFileCurrentContextValue,
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
@@ -7267,6 +7268,25 @@ function MainContentComponent({
     workspace?.id,
     keepCurrentAvailable,
   );
+  // What the latest error was, for the plain-language diagnosis under a failed session.
+  const latestErrorFacts = useMemo(() => {
+    let payload: Record<string, unknown> = {};
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const type = getEffectiveTaskEventType(events[i]);
+      if (type === "error" || type === "follow_up_failed") {
+        payload = (events[i].payload as Record<string, unknown>) ?? {};
+        break;
+      }
+    }
+    return {
+      message: String(payload.message ?? payload.error ?? task?.error ?? ""),
+      failureClass: payload.failureClass ?? task?.failureClass,
+      providerReason: payload.providerReason,
+      providerStatus: payload.providerStatus,
+      providerType: payload.providerType ?? task?.agentConfig?.providerType,
+    };
+  }, [events, task?.error, task?.failureClass, task?.agentConfig?.providerType]);
+
   // Pull requests this session opened, shown as chips beside the title.
   const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
@@ -10141,6 +10161,15 @@ function MainContentComponent({
         {taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible && (
           <div className="composer-status-strip">
             <TaskStatusStrip
+              failureDiagnosis={
+                task && task.status === "failed" ? (
+                  <ErrorDiagnosisStrip
+                    facts={latestErrorFacts}
+                    taskId={task.id}
+                    canRetry={!remoteSession}
+                  />
+                ) : undefined
+              }
               model={taskStatusStripModel}
               activityGroups={statusTaskEventUi.activityGroups}
               outcomeMetrics={statusTaskEventUi.outcomeMetrics}

@@ -1,4 +1,5 @@
 import { requireSuccessfulGoalTaskOutcome, withGoalOutcomeSummary } from "./goal-evidence";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
 import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifactEvidenceInspector";
 import {
   isMissionBoardRoleEligible,
@@ -12014,6 +12015,7 @@ export class AgentDaemon extends EventEmitter {
       // Optional call: event logging also runs on partial daemon objects.
       this.settleAnnotationsSoon?.(taskId);
     }
+    if (type === "task_completed") this.runSessionEndHooksSoon?.(taskId);
     const payloadObj: Record<string, unknown> =
       payload && typeof payload === "object" && !Array.isArray(payload)
         ? ({ ...(payload as Record<string, unknown>) } as Record<string, unknown>)
@@ -18442,6 +18444,49 @@ export class AgentDaemon extends EventEmitter {
       log: (message, error) => log.warn(message, error),
     });
     return this.turnChangeJournal;
+  }
+
+  /**
+   * The workspace's approved session_end hooks (.cowork/policy/hooks.json), after a session
+   * finishes. In the background; their runs show in the session's activity.
+   */
+  private runSessionEndHooksSoon(taskId: string): void {
+    const service = getLifecycleHooksService();
+    if (!service) return;
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const task = this.taskRepo.findById(taskId);
+          const workspace = task ? this.workspaceRepo.findById(task.workspaceId) : undefined;
+          if (!task || !workspace || task.agentConfig?.temporary === true) return;
+          // The session's own permissions (a task may have no shell even where the workspace does).
+          const effective =
+            this.getEffectiveWorkspaceForTask(taskId) ??
+            (task.worktreePath ? { ...workspace, path: task.worktreePath } : workspace);
+          if (service.hooksFor(effective, "session_end", {}).length === 0) return;
+          for (const run of await service.run(effective, "session_end", {})) {
+            this.logEvent(taskId, "log", {
+              message: `Workspace hook (session_end): ${
+                run.skipped
+                  ? `didn't run (${run.skipped})`
+                  : run.timedOut
+                    ? "timed out"
+                    : `exited with ${run.exitCode}`
+              }`,
+              lifecycleHook: {
+                event: "session_end",
+                command: run.hook.command.slice(0, 200),
+                exitCode: run.exitCode,
+                timedOut: run.timedOut,
+                ...(run.skipped ? { skipped: run.skipped } : {}),
+              },
+            });
+          }
+        } catch (error) {
+          console.warn("[LifecycleHooks] session_end hooks failed:", error);
+        }
+      })();
+    }, 0);
   }
 
   /** The task's user messages, which open its turns after the first. */

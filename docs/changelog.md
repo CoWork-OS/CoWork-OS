@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Follow up on pull requests the session opened**: a chip beside the session title shows each GitHub pull request the agent opened, with live checks, review, comments and what blocks the merge. **Repair** asks the agent to fix failing checks, address review comments or update with the base branch. Status is read with your `gh` sign-in. See [Getting Started](getting-started.md#task-view-right).
 - **Vocabulary for speech-to-text**: **Settings > Voice > Vocabulary** lists names and words speech-to-text should get right, one per line. OpenAI and Azure Whisper get them as a transcription hint, for the message box, dictation, voice tasks and the meeting recorder. See [Keyboard shortcuts](keyboard-shortcuts.md#dictating-into-any-app-macos).
 - **Fix a memory where it was used**: under a reply, each fact in **Memory used** now has **Why**, **Correct** and **Delete**. See [Getting Started](getting-started.md#task-view-right).
 - **Turn off single connector tools**: **View tools** on an MCP server lists its tools with a switch each; a tool turned off is never offered to the agent and a call to it is refused. **Refresh tools** asks the server for its list again. See [Getting Started](getting-started.md).

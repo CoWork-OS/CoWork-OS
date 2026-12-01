@@ -51,9 +51,12 @@ import {
 } from "../agents/agent-repository-facades";
 import {
   BotMessageRepository,
+  TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
+import { PullRequestStatusReader } from "../git/pull-request-status";
+import { TaskPullRequestIndex } from "../git/task-pull-requests";
 import {
   ApprovalRepository,
   ArtifactRepository,
@@ -1245,6 +1248,8 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
@@ -6274,6 +6279,31 @@ export async function setupIpcHandlers(
       return result;
     },
   );
+
+  // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
+  // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
+  // session itself opened can be read.
+  const pullRequestEventRepo = new TaskEventReplayRepository(db);
+  const taskPullRequests = new TaskPullRequestIndex({
+    readToolEvents: (taskId, types, max) =>
+      pullRequestEventRepo.findByTaskIdAndTypes(taskId, types, max),
+    reader: new PullRequestStatusReader(),
+  });
+  // The id is used exactly as authorized: one with spaces around it is refused, not trimmed.
+  const pullRequestTaskId = (value: unknown): string => {
+    if (typeof value !== "string" || !value || value !== value.trim() || value.length > 200)
+      throw new Error("Invalid task ID");
+    return value;
+  };
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUESTS, async (_, taskId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUESTS);
+    return taskPullRequests.list(pullRequestTaskId(taskId));
+  });
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, async (_, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    return taskPullRequests.status(pullRequestTaskId(body.taskId), body.url, body.force === true);
+  });
 
   handleTaskRead(IPC_CHANNELS.TASK_LEARNING_PROGRESS, async (_, taskId: string) => {
     const events = taskEventRepo.findByTaskId(taskId);

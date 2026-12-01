@@ -2807,6 +2807,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getTaskPullRequests: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUESTS, taskId) as Promise<
+      import("../shared/pull-request-follow-up").PullRequestRef[]
+    >,
+  getPullRequestStatus: (taskId: string, url: string, force?: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, {
+      taskId,
+      url,
+      force: force === true,
+    }) as Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>,
 
   listTaskTraceRuns: (request?: import("../shared/types").ListTaskTraceRunsRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_TRACE_LIST, request) as Promise<TaskTraceRunSummary[]>,
@@ -6375,6 +6385,16 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** Pull requests this session opened (from its own tool results). */
+  getTaskPullRequests: (
+    taskId: string,
+  ) => Promise<import("../shared/pull-request-follow-up").PullRequestRef[]>;
+  /** Live status of a pull request this session opened, read from GitHub with `gh`. */
+  getPullRequestStatus: (
+    taskId: string,
+    url: string,
+    force?: boolean,
+  ) => Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>;
   getQueuedTaskInputs: (
     taskId: string,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput[]>;

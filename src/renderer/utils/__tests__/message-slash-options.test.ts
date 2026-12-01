@@ -60,6 +60,23 @@ describe("buildMessageSlashOptions", () => {
     expect(options.map((option) => option.commandName)).toEqual(["smart-files"]);
   });
 
+  it("offers /app only where the host can open the desktop builder", () => {
+    const input = {
+      query: "app",
+      includeOnboarding: false,
+      customSkills: [],
+      pluginSlashCommands: [],
+    };
+    expect(buildMessageSlashOptions(input).some((option) => option.commandName === "app")).toBe(
+      false,
+    );
+    expect(
+      buildMessageSlashOptions({ ...input, includePersonalApps: true }).some(
+        (option) => option.commandName === "app",
+      ),
+    ).toBe(true);
+  });
+
   it("shows /review from the built-in shortcut catalog", () => {
     const options = buildMessageSlashOptions({
       query: "review",

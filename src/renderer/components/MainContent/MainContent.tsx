@@ -662,6 +662,7 @@ interface MainContentProps {
   onSendInBackground?: (request: { taskId: string; message: string }) => Promise<boolean>;
   onStartOnboarding?: () => void;
   onStartFreshSession?: () => void;
+  onOpenPersonalAppBuilder?: (prompt: string) => void;
   onCreateTask?: (
     title: string,
     prompt: string,
@@ -961,6 +962,7 @@ function MainContentComponent({
   onSendInBackground,
   onStartOnboarding,
   onStartFreshSession,
+  onOpenPersonalAppBuilder,
   onCreateTask,
   onAskInbox,
   onChangeWorkspace,
@@ -5029,6 +5031,32 @@ function MainContentComponent({
       }
       return;
     }
+    const explicitAppRequest =
+      !task &&
+      !hasAttachments &&
+      !isBotConversation &&
+      displayedInteractionMode.mode !== "chat" &&
+      /^(?:build|make|create) (?:me )?(?:a |an )?personal app\b/i.test(trimmedInput);
+    if (
+      appSlashCommand.shortcut?.name === "app" ||
+      (explicitAppRequest && onOpenPersonalAppBuilder)
+    ) {
+      if (!onOpenPersonalAppBuilder || isBotConversation) {
+        setAttachmentError("Open My apps in the desktop app to build a personal app.");
+        return;
+      }
+      if (hasAttachments || selectedIntegrationMentions.length) {
+        setAttachmentError("Describe the app first. You can import records after installing it.");
+        return;
+      }
+      const request =
+        appSlashCommand.shortcut?.name === "app" ? appSlashCommand.args || "" : trimmedInput;
+      onOpenPersonalAppBuilder(request);
+      pendingProgrammaticResizeRef.current = true;
+      setInputValue("");
+      void onDraftAccepted?.(draftRevision);
+      return;
+    }
     if (onboardingSlashCommand.matched && !hasAttachments && onStartOnboarding) {
       pendingProgrammaticResizeRef.current = true;
       setInputValue("");
@@ -5918,8 +5946,17 @@ function MainContentComponent({
       customSkills,
       pluginSlashCommands,
       includeOnboarding: Boolean(onStartOnboarding),
+      includePersonalApps: Boolean(onOpenPersonalAppBuilder) && !isBotConversation,
     });
-  }, [slashOpen, slashQuery, customSkills, pluginSlashCommands, onStartOnboarding]);
+  }, [
+    slashOpen,
+    slashQuery,
+    customSkills,
+    pluginSlashCommands,
+    onStartOnboarding,
+    onOpenPersonalAppBuilder,
+    isBotConversation,
+  ]);
 
   const mentionMenuShown = mentionOpen && mentionOptions.length > 0;
   const slashMenuShown = slashOpen && slashOptions.length > 0;
@@ -10856,6 +10893,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onOpenBrowserWorkbenchSidebar === next.onOpenBrowserWorkbenchSidebar &&
     prev.onOpenWebLinkInSidebar === next.onOpenWebLinkInSidebar &&
     prev.onOpenSideChat === next.onOpenSideChat &&
+    prev.onOpenPersonalAppBuilder === next.onOpenPersonalAppBuilder &&
     prev.onOpenChildAgentSidebar === next.onOpenChildAgentSidebar
   );
 }

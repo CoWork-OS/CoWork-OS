@@ -1,0 +1,125 @@
+import {
+  calculatePersonalAppFormulas,
+  checkFieldValue,
+  personalAppCollections,
+  personalAppFieldChanges,
+  type PersonalAppCollection,
+  type PersonalAppDefinition,
+  type PersonalAppField,
+  type PersonalAppFieldChange,
+  type PersonalAppMigrationEffect,
+  type PersonalAppValue,
+  type PersonalAppValues,
+} from "../../shared/personal-apps";
+
+function fieldTransitionBlocker({ before, after }: PersonalAppFieldChange) {
+  if (!before || !after) return undefined;
+  if (before.targetCollectionId !== after.targetCollectionId)
+    return `Change the relation for ${before.label} by adding a new field.`;
+  if (before.currency !== after.currency)
+    return `Change the currency for ${before.label} by adding a new field.`;
+  if (before.type !== after.type && [before.type, after.type].includes("formula"))
+    return `Change between a formula and a stored field for ${before.label} by adding a new field.`;
+  return undefined;
+}
+
+export function migrationSchemaBlockers(
+  prior: PersonalAppDefinition,
+  next: PersonalAppDefinition,
+  mayHideCollections: boolean,
+) {
+  const blockers: string[] = [];
+  if (!mayHideCollections) {
+    const remaining = new Set(personalAppCollections(next).map(({ id }) => id));
+    for (const collection of personalAppCollections(prior)) {
+      if (!remaining.has(collection.id))
+        blockers.push(`Keep the ${collection.name} collection. This change cannot remove a collection.`);
+    }
+  }
+  for (const field of personalAppFieldChanges(prior, next)) {
+    const blocker = fieldTransitionBlocker(field);
+    if (blocker) blockers.push(blocker);
+  }
+  return blockers;
+}
+
+function isValid(field: PersonalAppField, value: PersonalAppValue) {
+  try {
+    checkFieldValue(field, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function decimalMagnitude(text: string) {
+  const [mantissa, exponent = "0"] = text.replace(/^[+-]/, "").split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  const significant = digits.replace(/0+$/, "");
+  const scale = Number(exponent) - fraction.length + digits.length - significant.length;
+  return significant ? significant + "e" + scale : "0";
+}
+
+function convert(field: PersonalAppField, value: PersonalAppValue): PersonalAppValue {
+  if (isValid(field, value)) return value;
+  if (value === null) return null;
+  switch (field.type) {
+    case "text":
+      return String(value);
+    case "number": {
+      if (typeof value !== "string" || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim()))
+        return null;
+      const number = Number(value);
+      // Avoid silently rounding large integers or dropping significant decimal digits.
+      return Number.isFinite(number) && decimalMagnitude(value.trim()) === decimalMagnitude(String(number))
+        ? number : null;
+    }
+    case "boolean":
+      if (typeof value !== "string") return null;
+      if (/^(true|yes)$/i.test(value.trim())) return true;
+      if (/^(false|no)$/i.test(value.trim())) return false;
+      return null;
+    default:
+      return null;
+  }
+}
+
+export function projectMigrationRow(
+  prior: PersonalAppCollection | undefined,
+  next: PersonalAppCollection | undefined,
+  stored: PersonalAppValues,
+) {
+  const values: PersonalAppValues = {};
+  const effects = new Map<string, PersonalAppMigrationEffect>();
+  const previous = new Map(prior?.fields.map((field) => [field.id, field]));
+  const nextIds = new Set(next?.fields.map((field) => field.id));
+  for (const id of previous.keys()) {
+    if (!nextIds.has(id) && Object.hasOwn(stored, id) && stored[id] != null) effects.set(id, "hidden");
+  }
+  for (const field of next?.fields ?? []) {
+    if (field.type === "formula") continue;
+    const id = field.id;
+    const saved = Object.hasOwn(stored, id) ? (stored[id] ?? null) : null;
+    const old = previous.get(id);
+    const candidate = old && old.type !== field.type ? convert(field, saved) : saved;
+    if (isValid(field, candidate) && (Object.hasOwn(stored, id) || field.default == null)) {
+      values[id] = candidate;
+      if (candidate !== saved) effects.set(id, candidate === null ? "cleared" : "converted");
+      else if (!old && candidate !== null) effects.set(id, "revealed");
+      continue;
+    }
+    // A changed default only fills existing blanks when the new schema requires a value.
+    const fallback = field.required || !Object.hasOwn(stored, id) ? (field.default ?? null) : null;
+    values[id] = fallback;
+    if (!isValid(field, fallback)) effects.set(id, "blocked");
+    else if (fallback !== null) effects.set(id, saved === null ? "defaulted" : "replaced");
+    else if (saved !== null) effects.set(id, "cleared");
+  }
+  for (const [id, value] of Object.entries(calculatePersonalAppFormulas(next?.fields ?? [], values))) {
+    values[id] = value;
+    if (value !== (Object.hasOwn(stored, id) ? (stored[id] ?? null) : null)) effects.set(id, "recalculated");
+    else if (!previous.has(id) && value !== null) effects.set(id, "revealed");
+  }
+  return { values, effects };
+}

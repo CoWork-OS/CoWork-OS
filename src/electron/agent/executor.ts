@@ -10132,6 +10132,7 @@ ${transcript}
         error: error?.message || String(error),
         userMessage: fallback,
         failureClass: this.classifyFailure(error),
+        ...this.providerErrorFacts(error),
       });
       logger.error(`${this.logTag} Chat-mode follow-up failed:`, error);
     }
@@ -11604,6 +11605,26 @@ ${transcript}
 
   private assessContinuationWindow(): ReturnType<typeof ProgressScoreEngine.assessWindow> {
     return ProgressScoreEngine.assessWindow(this.getWindowEventsSinceLastReset());
+  }
+
+  /**
+   * The provider error's reason and HTTP status, plus the provider in use, so the UI can say
+   * what went wrong and what to do. Never the message text or anything from the request.
+   */
+  private providerErrorFacts(error: unknown): Record<string, string | number> {
+    try {
+      const classification = classifyProviderError(error);
+      const providerType = this.task.agentConfig?.providerType;
+      return {
+        providerReason: classification.reason,
+        ...(typeof classification.status === "number"
+          ? { providerStatus: classification.status }
+          : {}),
+        ...(typeof providerType === "string" && providerType ? { providerType } : {}),
+      };
+    } catch {
+      return {};
+    }
   }
 
   private emitTerminalFailureOnce(payload: Record<string, unknown>): boolean {
@@ -33172,6 +33193,8 @@ ${this.formatGoalStatusMessage()}`;
         stack: error.stack,
         failureClass,
         budgetUsage: this.getBudgetUsage(),
+        // What the provider said, for the plain-language diagnosis shown under the error.
+        ...this.providerErrorFacts(error),
       };
       // Add actionHint for API key / provider config errors so the UI
       // can show a direct "Open Settings" button.

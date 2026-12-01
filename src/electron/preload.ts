@@ -2896,6 +2896,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getLifecycleHooks: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
+      import("../shared/lifecycle-hooks").LifecycleHooksStatus
+    >,
+  setLifecycleHookApproval: (workspaceId: string, fingerprint: string, approved: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, {
+      workspaceId,
+      fingerprint,
+      approved,
+    }) as Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>,
   getTaskPullRequests: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUESTS, taskId) as Promise<
       import("../shared/pull-request-follow-up").PullRequestRef[]
@@ -6501,6 +6511,16 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
+  getLifecycleHooks: (
+    workspaceId: string,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
+  /** Approve or revoke one lifecycle hook by its content fingerprint. */
+  setLifecycleHookApproval: (
+    workspaceId: string,
+    fingerprint: string,
+    approved: boolean,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
   /** Pull requests this session opened (from its own tool results). */
   getTaskPullRequests: (
     taskId: string,

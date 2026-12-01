@@ -1,5 +1,5 @@
 import React from "react";
-import { requestTaskDiagnostics } from "../../utils/task-diagnostics";
+import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
 import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
@@ -1130,6 +1130,10 @@ export function renderEventDetails(
     options?.task?.id === event.taskId
       ? options.task
       : (options?.childTasks?.find((t) => t.id === event.taskId) ?? options?.task);
+  // "Try again" under an error: only on this session's own errors while it isn't working.
+  const canRetryAfterError =
+    options?.task?.id === event.taskId &&
+    !["pending", "queued", "planning", "executing"].includes(options.task.status);
   const linkedAgentTaskId =
     typeof event.payload?.childTaskId === "string"
       ? event.payload.childTaskId
@@ -1323,13 +1327,11 @@ export function renderEventDetails(
     return (
       <div className="event-details event-details-failure">
         {message || "Timeline error"}
-        <button
-          type="button"
-          className="event-details-diagnostics-link"
-          onClick={requestTaskDiagnostics}
-        >
-          Diagnostics
-        </button>
+        <ErrorDiagnosisStrip
+          facts={{ message, ...errorFactsOf(event.payload) }}
+          taskId={event.taskId}
+          canRetry={canRetryAfterError}
+        />
       </div>
     );
   }
@@ -2078,16 +2080,34 @@ export function renderEventDetails(
             String(event.payload.error || event.payload.message || ""),
             { task: taskForEvent },
           )}
-          <button
-            type="button"
-            className="event-details-diagnostics-link"
-            onClick={requestTaskDiagnostics}
-          >
-            Diagnostics
-          </button>
+          <ErrorDiagnosisStrip
+            facts={{
+              message: String(event.payload.error || event.payload.message || ""),
+              ...errorFactsOf(event.payload),
+              providerType: event.payload?.providerType ?? taskForEvent?.agentConfig?.providerType,
+            }}
+            taskId={event.taskId}
+            canRetry={canRetryAfterError}
+          />
         </div>
       );
     default:
       return null;
   }
+}
+
+/** The facts the main process attached to an error event, for its diagnosis. */
+function errorFactsOf(payload: unknown): {
+  failureClass?: unknown;
+  providerReason?: unknown;
+  providerStatus?: unknown;
+  providerType?: unknown;
+} {
+  const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  return {
+    failureClass: record.failureClass,
+    providerReason: record.providerReason,
+    providerStatus: record.providerStatus,
+    providerType: record.providerType,
+  };
 }

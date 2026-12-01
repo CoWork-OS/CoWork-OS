@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { EventType, TaskEvent } from "../../../shared/types";
-import { ASSISTANT_APPROVAL_QUESTION_ID } from "../../../shared/approval-draft-presentation";
-import { deriveApprovalReceipts, getApprovalReceiptSignature } from "../approval-receipts";
+import {
+  ASSISTANT_APPROVAL_QUESTION_ID,
+  RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
+  isApprovalDecisionQuestionId,
+} from "../../../shared/approval-draft-presentation";
+import {
+  APPROVAL_CARD_QUESTION_IDS,
+  deriveApprovalReceipts,
+  getApprovalReceiptSignature,
+} from "../approval-receipts";
 
 let clock = 0;
 
@@ -276,6 +284,33 @@ describe("deriveApprovalReceipts", () => {
       subject: "npm test",
     });
     expect([...foldedEventIds].sort()).toEqual(["req-a-prompt", "req-b-prompt"]);
+  });
+});
+
+describe("APPROVAL_CARD_QUESTION_IDS", () => {
+  // The ids are repeated in the renderer to keep the shared module out of the lazy transcript
+  // chunk; this is what stops the copy from drifting.
+  it("is exactly the approval question ids the main process uses", () => {
+    expect([...APPROVAL_CARD_QUESTION_IDS].sort()).toEqual(
+      [ASSISTANT_APPROVAL_QUESTION_ID, RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID].sort(),
+    );
+    for (const id of APPROVAL_CARD_QUESTION_IDS) {
+      expect(isApprovalDecisionQuestionId(id)).toBe(true);
+    }
+  });
+
+  it("recognises a reviewed-write card as an approval too", () => {
+    const events = [
+      ...openCard("req-review", {
+        id: RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
+        question: "Write the reviewed summary to notes.md. Do you want CoWork to continue?",
+      }),
+      answer("req-review", "Allow once"),
+    ];
+    expect(deriveApprovalReceipts(events).receiptByEventId.get("req-review-answer")).toMatchObject({
+      outcome: "approved",
+      subject: "Write the reviewed summary to notes.md",
+    });
   });
 });
 

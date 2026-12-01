@@ -1,9 +1,5 @@
 import type { TaskEvent } from "../../shared/types";
 import {
-  ASSISTANT_APPROVAL_QUESTION_ID,
-  RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
-} from "../../shared/approval-draft-presentation";
-import {
   getApprovalCorrelationId,
   isApprovalRequestResolvedAtEmission,
 } from "./approval-event-state";
@@ -42,9 +38,17 @@ export interface ApprovalReceiptState {
 
 const SUBJECT_LIMIT = 140;
 const CONTINUE_SUFFIX = /\s*Do you want CoWork to continue\?\s*$/i;
-const APPROVAL_QUESTION_IDS: ReadonlySet<string> = new Set([
-  ASSISTANT_APPROVAL_QUESTION_ID,
-  RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
+/**
+ * The ids the main process gives an approval card's question: `ASSISTANT_APPROVAL_QUESTION_ID`
+ * and `RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID` in
+ * src/shared/approval-draft-presentation.ts. They are repeated here on purpose. This module
+ * loads with the lazy transcript, and importing that shared module from it makes the bundler
+ * fold dozens of chunks into the entry chunk, past the 500 kB limit the build enforces. A test
+ * keeps the two lists in step.
+ */
+export const APPROVAL_CARD_QUESTION_IDS: ReadonlySet<string> = new Set([
+  "approval_decision",
+  "responsibility_action_review_decision",
 ]);
 /** Grants the app made for the person; they are not decisions to keep a receipt for. */
 const AUTOMATIC_GRANT_REASONS: ReadonlySet<string> = new Set([
@@ -103,7 +107,7 @@ function readApprovalCard(event: TaskEvent): { requestId: string; card: Approval
   if (!requestId || !Array.isArray(request.questions)) return null;
   const question = request.questions
     .map(asRecord)
-    .find((candidate) => APPROVAL_QUESTION_IDS.has(text(candidate.id)));
+    .find((candidate) => APPROVAL_CARD_QUESTION_IDS.has(text(candidate.id)));
   // A change drawn as the thing itself (a calendar event) already keeps its own receipt.
   if (!question || question.actionCard) return null;
 

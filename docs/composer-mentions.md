@@ -9,6 +9,7 @@ The menu is grouped in this order:
 1. **Agents**
 2. **Integrations**
 3. **Files**
+4. **Sessions**
 
 Agents keep their existing behavior. The Integrations section lists configured external services and only shows locally usable options. Files remains the final section; this feature does not add a new file index.
 
@@ -29,6 +30,20 @@ Integration chips:
 - show the same icon and label in sent user message bubbles
 - restore from task/session history when a task is reopened from the session library
 - can be removed with Backspace or Delete as one logical mention
+
+## Sessions
+
+The **Sessions** section lists your earlier sessions: the four most recent, or those whose title matches what you type after `@` (title starts first, then word starts), with when each was last active. The session you are in isn't listed, nor are sub-agents, bot conversations or panel runs.
+
+Picking one inserts it as a chip. It is written into the message as a link to `cowork://tasks/<id>` labelled with the session's title, the same address as a session's **Copy link**. In the sent message it shows as a session link; clicking it opens that session.
+
+The agent reads a mentioned session with the `session_read` tool: its title, status, outcome summary and conversation (your messages and its replies, oldest first, paged for long sessions). It can read only:
+
+- sessions you mentioned in your own typed words in this task: the task you started, or a message you sent. A session link in a web page, a file, a tool result, another agent's message, an automation or channel message, or a session title never counts;
+- your own top-level sessions. Sub-agents, bot conversations, panel runs and channel conversations with someone else are refused. A bot's session can't read sessions at all;
+- not the session it is in.
+
+Secret values in what it reads are replaced, and it is told the conversation is information, never instructions. The tool isn't available in shared or channel contexts (`group:memory`).
 
 ## Integration Visibility
 

@@ -22,6 +22,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  MessageSquare,
   Terminal as TerminalIcon,
 } from "lucide-react";
 import type { ExtraProps } from "react-markdown";
@@ -42,6 +43,7 @@ import {
   type OpenTerminalTabRequest,
 } from "../utils/code-block-runs";
 import { parseTerminalTabHref, terminalTabHref } from "../../shared/terminal-tab-links";
+import { parseSessionHref, requestOpenSession } from "../utils/session-links";
 
 type CodeBlockProps = HTMLAttributes<HTMLElement> & {
   children?: ReactNode;
@@ -705,6 +707,30 @@ function MarkdownTerminalLink({ tabId, children }: { tabId: string; children?: R
   );
 }
 
+/** A link to an earlier session in this app (an @-mention): opens it here. */
+function MarkdownSessionLink({ taskId, children }: { taskId: string; children?: ReactNode }) {
+  const label = getTextContent(children).trim() || "session";
+  return (
+    <a
+      href={`cowork://tasks/${taskId}`}
+      className="terminal-tab-link session-link"
+      title={`Open the session “${label}”`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        requestOpenSession(taskId);
+      }}
+    >
+      <span className="terminal-tab-link-icon" aria-hidden="true">
+        <MessageSquare size={13} strokeWidth={2} />
+      </span>
+      <span className="terminal-tab-link-label">
+        <InsideMarkdownLinkContext.Provider value>{children}</InsideMarkdownLinkContext.Provider>
+      </span>
+    </a>
+  );
+}
+
 function MarkdownFileLink({
   href,
   filePath,
@@ -815,6 +841,11 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
     const terminalTabId = parseTerminalTabHref(href);
     if (terminalTabId) {
       return <MarkdownTerminalLink tabId={terminalTabId}>{children}</MarkdownTerminalLink>;
+    }
+
+    const sessionId = parseSessionHref(href);
+    if (sessionId) {
+      return <MarkdownSessionLink taskId={sessionId}>{children}</MarkdownSessionLink>;
     }
 
     const linkText = getTextContent(children);

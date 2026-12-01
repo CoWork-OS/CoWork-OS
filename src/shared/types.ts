@@ -1807,7 +1807,8 @@ export type ToolType =
   | "task_history"
   | "task_events"
   | "watchdog_status"
-  | "task_get";
+  | "task_get"
+  | "session_read";
 
 export type ApprovalType =
   | "delete_file"
@@ -2044,6 +2045,8 @@ export const TOOL_GROUPS = {
     "task_history",
     "task_events",
     "task_get",
+    // Reads an earlier session's conversation (only one the user mentioned)
+    "session_read",
     // Privacy-sensitive: exposes prior chat logs across chats
     "channel_list_chats",
     "channel_history",
@@ -2297,6 +2300,7 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   task_events: "read",
   watchdog_status: "read",
   task_get: "read",
+  session_read: "read",
 };
 
 /**

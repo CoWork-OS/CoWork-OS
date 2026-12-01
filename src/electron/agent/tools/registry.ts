@@ -218,6 +218,7 @@ import { AndroidPhoneTools, ANDROID_PHONE_TOOLS } from "./android-phone-tools";
 import { BatchImageTools } from "./batch-image-tools";
 import { ScratchpadTools } from "./scratchpad-tools";
 import { SpillTools } from "./spill-tools";
+import { readMentionedSession } from "./session-read";
 import { getTaskForRecall, withTaskGetHints } from "./task-get";
 import { TERMINAL_TAB_TOOL_NAMES, TerminalTabTools } from "./terminal-tab-tools";
 import { ComputerHandoffTools } from "./computer-handoff-tools";
@@ -1572,6 +1573,13 @@ export class ToolRegistry {
 
   private botWorksOnSource: (() => BotWorksOn | undefined) | null = null;
 
+  /** Sessions the user mentioned in their own words in this task; session_read reads only these. */
+  private mentionedSessionSource?: () => ReadonlySet<string>;
+
+  setMentionedSessionSource(source: () => ReadonlySet<string>): void {
+    this.mentionedSessionSource = source;
+  }
+
   setBotWorksOnSource(source: (() => BotWorksOn | undefined) | null): void {
     this.botWorksOnSource = source;
     this.invalidateToolCaches();
@@ -2114,6 +2122,7 @@ export class ToolRegistry {
           "task_list_list",
           "task_history",
           "task_get",
+          "session_read",
           "tool_result_read",
           "set_personality",
           "set_persona",
@@ -4299,6 +4308,7 @@ export class ToolRegistry {
       this.watchdogTools.watchdogStatus(request.input),
     );
     register("task_get", async ({ request }) => this.taskGet(request.input));
+    register("session_read", async ({ request }) => this.sessionRead(request.input));
     register("request_user_input", async ({ request }) => this.requestUserInput(request.input));
     register(
       "application_operation",
@@ -4851,6 +4861,29 @@ export class ToolRegistry {
    * Recall one task by ID with its linked task IDs inlined (parent, children, branch,
    * origin, related). Privacy-sensitive like task_history; blocked in shared gateway contexts.
    */
+  /** An earlier session the user mentioned in this task; see session-read.ts. */
+  private async sessionRead(input: {
+    sessionId?: unknown;
+    offset?: unknown;
+  }): Promise<Record<string, unknown>> {
+    // A bot works in its own space: it never reads the owner's other sessions, even linked.
+    const current = await this.daemon.getTaskById(this.taskId);
+    if (
+      current?.assignedAgentRoleId ||
+      current?.agentConfig?.botConversation === true ||
+      current?.agentConfig?.botContained === true
+    ) {
+      throw new Error("Sessions can't be read from a bot's session.");
+    }
+    return readMentionedSession(input, {
+      mentionedSessionIds: () => this.mentionedSessionSource?.() ?? new Set<string>(),
+      currentTaskId: this.taskId,
+      getTask: (id) => this.daemon.getTaskById(id),
+      getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
+      getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
+    });
+  }
+
   private async taskGet(input: { taskId?: string; task_id?: string; id?: string }): Promise<Any> {
     return getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
       getTask: (id) => this.daemon.getTaskById(id),
@@ -6224,6 +6257,7 @@ ${skillDescriptions}`;
     if (name === "task_get") {
       return this.taskGet(input);
     }
+    if (name === "session_read") return this.sessionRead(input);
     if (name === "request_user_input") {
       return await this.requestUserInput(input);
     }
@@ -15452,6 +15486,28 @@ ${skillDescriptions}`;
             },
           },
           required: ["taskId"],
+        },
+      },
+      {
+        name: "session_read",
+        description:
+          "Read the conversation of an earlier session the user mentioned in their message (an @-mention, shown as a link to cowork://tasks/<id>). " +
+          "Use it when the user points you to a past session to continue from, compare with, or build on. " +
+          "Returns its title, status and messages, oldest first; pass nextOffset to read further. " +
+          "Only sessions the user mentioned can be read.",
+        input_schema: {
+          type: "object",
+          properties: {
+            sessionId: {
+              type: "string",
+              description: "The id in the cowork://tasks/<id> link.",
+            },
+            offset: {
+              type: "number",
+              description: "Message offset for long sessions, from nextOffset. Default 0.",
+            },
+          },
+          required: ["sessionId"],
         },
       },
       {

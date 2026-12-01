@@ -2607,6 +2607,7 @@ export const MCPServerConfigSchema = z.object({
   toolApprovals: z
     .record(z.string().min(1).max(200), z.enum(["auto", "prompt", "writes", "approve"]))
     .optional(),
+  disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
 
   // Metadata
   version: z.string().max(100).optional(),
@@ -2924,6 +2925,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("every"),
       everyMs: z.number().int().min(1000).max(MAX_CRON_EVERY_MS),
       anchorMs: CronTimestampMsSchema.optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
   z
@@ -2931,6 +2933,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("cron"),
       expr: z.string().trim().min(1).max(120),
       tz: z.string().trim().max(100).optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
 ]);
@@ -2972,6 +2975,7 @@ export const CronJobCreateSchema = z
     shellAccess: z.boolean().optional(),
     allowUserInput: z.boolean().optional(),
     deleteAfterRun: z.boolean().optional(),
+    notify: z.enum(["all", "attention", "none"]).optional(),
     schedule: CronScheduleSchema,
     workspaceId: WorkspaceIdSchema,
     taskPrompt: z.string().min(1).max(MAX_PROMPT_LENGTH),

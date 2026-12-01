@@ -205,6 +205,8 @@ describeWithGit("MemoryRepoContext", () => {
         text: "Deploys go through staging first",
         path: "workspaces/billing-service.md",
         by: "agent",
+        // Sent back to correct or remove exactly this line from "Memory used".
+        hash: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
       { ref: "repo:MEMORY.md#L1", text: "", path: "MEMORY.md", by: null },
     ]);

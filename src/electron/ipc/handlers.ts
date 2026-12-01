@@ -11846,6 +11846,7 @@ function setupMCPHandlers(): void {
   rateLimiter.configure(IPC_CHANNELS.MCP_TEST_SERVER, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_REGISTRY_INSTALL, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_CONNECTOR_OAUTH_START, RATE_LIMIT_CONFIGS.expensive);
+  rateLimiter.configure(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, RATE_LIMIT_CONFIGS.expensive);
 
   // Initialize MCP settings manager
   MCPSettingsManager.initialize();
@@ -11894,6 +11895,8 @@ function setupMCPHandlers(): void {
 
   // Update a server
   ipcMain.handle(IPC_CHANNELS.MCP_UPDATE_SERVER, async (_, serverId: string, updates) => {
+    // A change can rebuild the tool catalog and notify every window; keep it from flooding.
+    checkRateLimit(IPC_CHANNELS.MCP_UPDATE_SERVER);
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
     const validatedUpdates = validateInput(
       MCPServerUpdateSchema,
@@ -11911,7 +11914,16 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
-    return MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    const updated = MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    // Turning a tool off or on takes effect at once: the catalog the agent sees is rebuilt.
+    if (validatedUpdates.disabledTools !== undefined) {
+      try {
+        MCPClientManager.getInstance().refreshToolCatalog();
+      } catch {
+        // Not running yet: the catalog is built with the setting when servers connect.
+      }
+    }
+    return updated;
   });
 
   // Remove a server
@@ -11958,6 +11970,13 @@ function setupMCPHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_TOOLS, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
     return MCPClientManager.getInstance().getServerTools(validatedId);
+  });
+
+  // Asks a connected server for its tool list again. Takes only the server id.
+  ipcMain.handle(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, async (_, serverId: string) => {
+    checkRateLimit(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS);
+    const validatedId = validateInput(UUIDSchema, serverId, "server ID");
+    return MCPClientManager.getInstance().refreshServerTools(validatedId);
   });
 
   // Get tools from all servers

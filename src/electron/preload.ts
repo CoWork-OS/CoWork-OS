@@ -906,6 +906,7 @@ interface CronJob {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   createdAtMs: number;
   updatedAtMs: number;
   schedule: CronSchedule;
@@ -927,6 +928,7 @@ interface CronJobCreate {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   schedule: CronSchedule;
   workspaceId: string;
   taskPrompt: string;
@@ -945,6 +947,7 @@ interface CronJobPatch {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   schedule?: CronSchedule;
   workspaceId?: string;
   taskPrompt?: string;
@@ -3742,6 +3745,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getMCPAllTools: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_ALL_TOOLS),
   getMCPServerTools: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SERVER_TOOLS, serverId),
+  refreshMCPServerTools: (serverId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, serverId),
   testMCPServer: (serverId: string) => ipcRenderer.invoke(IPC_CHANNELS.MCP_TEST_SERVER, serverId),
 
   // MCP Connector OAuth
@@ -7645,6 +7650,7 @@ export interface ElectronAPI {
   getMCPServerStatus: (serverId: string) => Promise<MCPServerStatus | null>;
   getMCPAllTools: () => Promise<MCPTool[]>;
   getMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
+  refreshMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
   testMCPServer: (
     serverId: string,
   ) => Promise<{ success: boolean; error?: string; tools?: number }>;
@@ -8975,6 +8981,8 @@ export interface VoiceSettingsData {
   language: string;
   /** The microphone to record from, by name; unset for the system default. */
   microphoneLabel?: string;
+  /** Words and names speech-to-text should get right. */
+  vocabulary?: string[];
   wakeWordEnabled: boolean;
   wakeWord?: string;
   silenceTimeout: number;

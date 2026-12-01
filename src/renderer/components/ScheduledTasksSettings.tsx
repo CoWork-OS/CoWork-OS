@@ -16,14 +16,15 @@ import {
   type AccessProfileDefinition,
   type AccessProfileId,
 } from "../../shared/access-profiles";
+import { endOfLocalDay, formatLocalDateInput } from "../utils/schedule-end-date";
 
 const logger = createRendererLogger("ScheduledTasks");
 
 // Types from preload (duplicated for renderer use)
 type CronSchedule =
   | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
+  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
 
 interface CronDeliveryConfig {
   enabled: boolean;
@@ -96,6 +97,7 @@ interface CronJob {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   createdAtMs: number;
   updatedAtMs: number;
   schedule: CronSchedule;
@@ -1919,6 +1921,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
   const [accessProfiles, setAccessProfiles] = useState<AccessProfileDefinition[]>([]);
   const [allowUserInput, setAllowUserInput] = useState(job?.allowUserInput ?? false);
   const [deleteAfterRun, setDeleteAfterRun] = useState(job?.deleteAfterRun ?? false);
+  const [notify, setNotify] = useState<"all" | "attention" | "none">(job?.notify ?? "all");
 
   // Delivery config
   const [deliveryEnabled, setDeliveryEnabled] = useState(job?.delivery?.enabled ?? false);
@@ -2006,6 +2009,12 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
   const initialAtDateTime =
     previousSchedule?.kind === "at" ? formatLocalDateTimeInput(previousSchedule.atMs) : "";
   const [atDateTime, setAtDateTime] = useState(initialAtDateTime);
+  // A repeating schedule's optional last day, as yyyy-mm-dd in local time.
+  const initialEndDate =
+    previousSchedule && previousSchedule.kind !== "at" && previousSchedule.endAtMs
+      ? formatLocalDateInput(previousSchedule.endAtMs)
+      : "";
+  const [endDate, setEndDate] = useState(initialEndDate);
 
   const [saving, setSaving] = useState(false);
 
@@ -2071,6 +2080,16 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
       }
       schedule = { kind: "at", atMs };
     }
+    // The end date applies to repeating schedules: no run starts after that day ends.
+    if (schedule.kind !== "at" && endDate !== initialEndDate) {
+      const endAtMs = endOfLocalDay(endDate);
+      if (endDate && (endAtMs === null || endAtMs < Date.now())) {
+        setError("Please choose an end date that hasn't passed");
+        return;
+      }
+      const { endAtMs: _previousEnd, ...rest } = schedule;
+      schedule = endAtMs === null ? rest : { ...rest, endAtMs };
+    }
 
     const delivery = deliveryEnabled
       ? {
@@ -2102,6 +2121,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             : { accessProfileId: accessProfileSelection }),
           allowUserInput,
           deleteAfterRun,
+          notify,
           // Sending an unchanged schedule would recalculate the next run.
           ...(schedule !== previousSchedule ? { schedule } : {}),
           delivery,
@@ -2123,6 +2143,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             : { accessProfileId: accessProfileSelection }),
           allowUserInput,
           deleteAfterRun,
+          notify,
           schedule,
           delivery,
         });
@@ -2456,6 +2477,30 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             </div>
           )}
 
+          {scheduleType !== "at" && (
+            <label className="scheduled-task-end">
+              <span>Ends on</span>
+              <input
+                type="date"
+                aria-label="Last day this schedule runs"
+                value={endDate}
+                min={formatLocalDateInput(Date.now())}
+                onChange={(e) => setEndDate(e.target.value)}
+              />
+              {endDate ? (
+                <button
+                  type="button"
+                  className="scheduled-task-end-clear"
+                  onClick={() => setEndDate("")}
+                >
+                  Never
+                </button>
+              ) : (
+                <span className="scheduled-task-end-hint">Never (optional)</span>
+              )}
+            </label>
+          )}
+
           {/* One-time Schedule */}
           {scheduleType === "at" && (
             <>
@@ -2516,6 +2561,18 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               onChange={(e) => setAllowUserInput(e.target.checked)}
             />
             Allow interactive pauses when the task needs extra approvals or input
+          </label>
+          <label className="scheduled-task-notify">
+            <span>Notify me</span>
+            <select
+              className="settings-select"
+              value={notify}
+              onChange={(e) => setNotify(e.target.value as "all" | "attention" | "none")}
+            >
+              <option value="all">After every run</option>
+              <option value="attention">Only when a run needs attention</option>
+              <option value="none">Never</option>
+            </select>
           </label>
           {scheduleType === "at" && (
             <label style={{ ...modalStyles.checkbox, marginTop: "8px" }}>

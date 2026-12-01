@@ -42,6 +42,8 @@ import { useMeetingRecorder } from "./hooks/useMeetingRecorder";
 import { useComposerDraft } from "./hooks/useComposerDraft";
 import { useThreadModelSelection } from "./hooks/useThreadModelSelection";
 import { useAttentionSnapshot } from "./hooks/useAttentionSnapshot";
+import { useInFlight } from "./hooks/useInFlight";
+import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
 import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
@@ -971,6 +973,8 @@ type SelectedTaskWorkspaceViewProps = {
     revision: number,
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
+  /** Everything in flight across sessions, for the right panel. */
+  inFlight: InFlightModel;
   rightPanelInput: {
     task: Task | undefined;
     workspace: Workspace | null;
@@ -1156,6 +1160,7 @@ const SelectedTaskWorkspaceView = memo(
     onSideChatDraftValueChange,
     onSideChatDraftAccepted,
     rightPanelInput,
+    inFlight,
     onSelectChildTask,
     onSelectBotConversation,
     onNewBotConversation,
@@ -2177,6 +2182,7 @@ const SelectedTaskWorkspaceView = memo(
                   onSubAgentsFocusConsumed={onSubAgentsFocusConsumed}
                   highlightOutputPath={rightPanelInput.highlightOutputPath}
                   onHighlightConsumed={onHighlightConsumed}
+                  inFlight={inFlight}
                 />
               </Suspense>
             ) : null}
@@ -2249,7 +2255,8 @@ const SelectedTaskWorkspaceView = memo(
     prev.sideChatDraftSnapshot === next.sideChatDraftSnapshot &&
     prev.onSideChatDraftValueChange === next.onSideChatDraftValueChange &&
     prev.onSideChatDraftAccepted === next.onSideChatDraftAccepted &&
-    prev.rightPanelInput === next.rightPanelInput,
+    prev.rightPanelInput === next.rightPanelInput &&
+    prev.inFlight === next.inFlight,
 );
 
 const MAX_RENDERER_CHILD_EVENTS = 300;
@@ -2577,6 +2584,8 @@ export function App() {
     if (!same) attentionWaitingRef.current = next;
     return attentionWaitingRef.current;
   }, [attentionSnapshot.items]);
+  // Everything running, waiting on the user or blocked, for the right panel's "In flight".
+  const inFlight = useInFlight(tasks, attentionSnapshot.items);
   // Browser sessions only: the tab title and favicon show how many sessions wait on you.
   useBrowserTabAttention({
     queueWaiting: attentionWaiting,
@@ -9610,6 +9619,7 @@ export function App() {
                   onSideChatDraftValueChange={handleSideChatDraftValueChange}
                   onSideChatDraftAccepted={handleSideChatDraftAccepted}
                   rightPanelInput={visibleRightPanelInput}
+                  inFlight={inFlight}
                   onSelectChildTask={handleSelectChildTaskFromMainContent}
                   onSelectBotConversation={handleSelectBotConversation}
                   onNewBotConversation={handleNewBotConversation}

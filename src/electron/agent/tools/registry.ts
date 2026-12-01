@@ -134,7 +134,20 @@ import {
   isMcpSignInError,
   listServersNeedingSignIn,
 } from "../../mcp/connect/connector-connect";
-import type { ConnectorConnectTarget } from "../../../shared/connector-connect";
+import {
+  NATIVE_CONNECT_INTEGRATIONS,
+  isNativeConnectIntegrationId,
+  type ConnectorConnectTarget,
+  type NativeConnectIntegrationId,
+} from "../../../shared/connector-connect";
+import {
+  connectTargetKey,
+  isNativeSignInError,
+  listNativeIntegrationsNeedingSignIn,
+  nativeConnectKey,
+  nativeIntegrationForTool,
+  nativeIntegrationTools,
+} from "../../mcp/connect/native-integration-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
 import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
@@ -761,6 +774,9 @@ function readToolAttempt(
 /** "Add a secret" cards one task may show; more is an agent that keeps asking. */
 const MAX_CREDENTIAL_CARDS_PER_TASK = 3;
 
+/** Connect cards one task may show for the same built-in integration. */
+const MAX_NATIVE_CONNECT_CARDS = 2;
+
 export class ToolRegistry {
   private static mermaidValidationInitialized = false;
   private fileTools: FileTools;
@@ -1023,6 +1039,8 @@ export class ToolRegistry {
       emailImap: Boolean(this.emailImapTools?.isAvailable?.()),
       channelHistory: Boolean(this.channelTools),
       swarm: this.swarmToolsAvailable,
+      // connect_integration is offered while one of these needs sign-in.
+      connectNeeded: this.connectNeededKeys(),
     };
     let mcpManagerVersion = 0;
     let mcpToolNames: string[] = [];
@@ -1783,6 +1801,11 @@ export class ToolRegistry {
     // xAI OAuth or API-key credentials are configured.
     if (XSearchTools.hasCredentials()) {
       allTools.push(...this.getXSearchToolDefinitions());
+    }
+
+    // Only add the Notion tool if the integration is enabled.
+    if (NotionTools.isEnabled()) {
+      allTools.push(...this.getNotionToolDefinitions());
     }
 
     if (BoxTools.isEnabled()) {
@@ -5631,6 +5654,16 @@ ${skillDescriptions}`;
   }
 
   async executeTool(name: string, input: Any, _runtime?: Record<string, unknown>): Promise<Any> {
+    // A built-in integration's call that fails on sign-in points the agent at
+    // connect_integration, as an MCP server's does. Checked once, around the whole call.
+    const nativeIntegration = nativeIntegrationForTool(name);
+    if (nativeIntegration && _runtime?.__nativeSignInChecked !== true) {
+      try {
+        return await this.executeTool(name, input, { ..._runtime, __nativeSignInChecked: true });
+      } catch (error) {
+        throw this.withNativeSignInHint(nativeIntegration, error);
+      }
+    }
     input = snapshotToolInput(input);
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
@@ -6851,6 +6884,44 @@ ${skillDescriptions}`;
     }
   }
 
+  /**
+   * A built-in integration's call failed: when it was on sign-in, remember it and, where someone
+   * can sign in, say to call connect_integration. Any other error passes through unchanged.
+   */
+  private withNativeSignInHint(id: NativeConnectIntegrationId, error: unknown): unknown {
+    if (!isNativeSignInError(error)) return error;
+    this.signInFailedNativeIds.add(id);
+    const task =
+      typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    const key = nativeConnectKey(id);
+    if ((this.nativeCardsShown.get(key) ?? 0) >= MAX_NATIVE_CONNECT_CARDS) {
+      this.declinedConnectServerIds.add(key);
+    }
+    if (!canAskPersonToConnect(task) || this.declinedConnectServerIds.has(key)) {
+      return error;
+    }
+    const message = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/, "");
+    const name = this.connectNameFor({ kind: "native", serverId: id });
+    const hinted = new Error(
+      `${message}. ${name} needs the user to sign in again: call connect_integration with integration "${name}", then retry this call.`,
+    );
+    const status = (error as { status?: unknown } | null)?.status;
+    if (status !== undefined) Object.assign(hinted, { status });
+    return hinted;
+  }
+
+  /** Connect cards shown in this task, per built-in integration. */
+  private nativeCardsShownMap?: Map<string, number>;
+  private get nativeCardsShown(): Map<string, number> {
+    return (this.nativeCardsShownMap ??= new Map());
+  }
+
+  /** Built-in integrations whose calls failed on sign-in in this task. */
+  private signInFailedNativeIdSet?: Set<string>;
+  private get signInFailedNativeIds(): Set<string> {
+    return (this.signInFailedNativeIdSet ??= new Set());
+  }
+
   /** Integrations the person declined to sign in to in this task; they are not asked again. */
   private declinedConnectIds?: Set<string>;
   /** Integrations whose calls failed on sign-in in this task, though still shown as connected. */
@@ -6966,23 +7037,69 @@ ${skillDescriptions}`;
     target: ConnectorConnectTarget,
     runtime?: Record<string, unknown>,
   ): Promise<"connected" | "declined" | "unavailable"> {
-    if (this.declinedConnectServerIds.has(target.serverId)) return "declined";
+    const key = connectTargetKey(target);
+    if (this.declinedConnectServerIds.has(key)) return "declined";
     if (typeof this.daemon.requestConnectorConnect !== "function") return "unavailable";
+    if (target.kind === "native") {
+      // A built-in integration that keeps failing after a sign-in isn't asked about forever.
+      const shown = this.nativeCardsShown.get(key) ?? 0;
+      if (shown >= MAX_NATIVE_CONNECT_CARDS) {
+        this.declinedConnectServerIds.add(key);
+        return "declined";
+      }
+      this.nativeCardsShown.set(key, shown + 1);
+    }
     const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
     const outcome = await this.daemon.requestConnectorConnect(this.taskId, target, signal);
-    if (outcome === "declined") this.declinedConnectServerIds.add(target.serverId);
+    if (outcome === "declined") this.declinedConnectServerIds.add(key);
     return outcome;
   }
 
-  /** Integrations that need sign-in, offered to connect_integration. */
+  /**
+   * The name connect_integration knows an integration by. A built-in one shares its name with an
+   * MCP server only by chance; then it is told apart as "(built-in)".
+   */
+  private connectNameFor(target: Pick<ConnectorConnectTarget, "kind" | "serverId">): string {
+    if (target.kind !== "native" || !isNativeConnectIntegrationId(target.serverId)) {
+      return target.serverId;
+    }
+    const name = NATIVE_CONNECT_INTEGRATIONS[target.serverId];
+    let servers: MCPServerConfig[] = [];
+    try {
+      servers = MCPSettingsManager.loadSettings().servers || [];
+    } catch {
+      servers = [];
+    }
+    return servers.some((server) => server.name.toLowerCase() === name.toLowerCase())
+      ? `${name} (built-in)`
+      : name;
+  }
+
+  /** The integrations connect_integration would offer now, for the tool catalog's version. */
+  private connectNeededKeys(): string[] {
+    try {
+      return this.serversNeedingSignIn()
+        .map((server) => connectTargetKey(server))
+        .filter((key) => !this.declinedConnectServerIds.has(key))
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  /** Integrations that need sign-in, offered to connect_integration: MCP servers, then built-in. */
   private serversNeedingSignIn(): Array<
-    Pick<ConnectorConnectTarget, "serverId" | "serverName" | "signIn">
+    Pick<ConnectorConnectTarget, "kind" | "serverId" | "serverName" | "signIn">
   > {
+    const native = listNativeIntegrationsNeedingSignIn(this.signInFailedNativeIds).map((entry) => ({
+      ...entry,
+      serverName: this.connectNameFor(entry),
+    }));
     let manager: MCPClientManager;
     try {
       manager = MCPClientManager.getInstance();
     } catch {
-      return [];
+      return native;
     }
     const settings = MCPSettingsManager.loadSettings();
     const servers = settings.servers || [];
@@ -7002,13 +7119,13 @@ ${skillDescriptions}`;
         });
       }
     }
-    return needing;
+    return [...needing, ...native];
   }
 
   private getConnectIntegrationToolDefinition(task: Task | undefined): LLMTool | null {
     if (!canAskPersonToConnect(task)) return null;
     const servers = this.serversNeedingSignIn().filter(
-      (server) => !this.declinedConnectServerIds.has(server.serverId),
+      (server) => !this.declinedConnectServerIds.has(connectTargetKey(server)),
     );
     if (servers.length === 0) return null;
     return {
@@ -7060,14 +7177,37 @@ ${skillDescriptions}`;
         error: `"${wanted}" is not an integration that needs sign-in right now.`,
       };
     }
+    const native = server.kind === "native" && isNativeConnectIntegrationId(server.serverId);
+    if (
+      native &&
+      (this.nativeCardsShown.get(connectTargetKey(server)) ?? 0) >= MAX_NATIVE_CONNECT_CARDS
+    ) {
+      return {
+        success: false,
+        error: `Signing in to ${server.serverName} again hasn't fixed it in this task. Tell the user what failed; they can check it in Settings > Integrations.`,
+      };
+    }
+    const failedSet = native ? this.signInFailedNativeIds : this.signInFailedServerIds;
     const outcome = await this.askToConnect(
       {
         ...server,
-        reason: this.signInFailedServerIds.has(server.serverId) ? "call_failed" : "requested",
+        // The card shows the integration's own name, never the "(built-in)" label.
+        serverName:
+          native && isNativeConnectIntegrationId(server.serverId)
+            ? NATIVE_CONNECT_INTEGRATIONS[server.serverId]
+            : server.serverName,
+        reason: failedSet.has(server.serverId) ? "call_failed" : "requested",
       },
       runtime,
     );
-    if (outcome === "connected") this.signInFailedServerIds.delete(server.serverId);
+    if (outcome === "connected") failedSet.delete(server.serverId);
+    if (outcome === "connected" && native && isNativeConnectIntegrationId(server.serverId)) {
+      return {
+        success: true,
+        message: `${server.serverName} is connected. Its tools are available now; use tool_search if you don't see them.`,
+        tools: [...nativeIntegrationTools(server.serverId)],
+      };
+    }
     if (outcome === "connected") {
       const manager = MCPClientManager.getInstance();
       const prefix = MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_";

@@ -52,6 +52,16 @@ When a session you started needs an MCP integration that is signed out (its cred
 
 For the agent this is the `connect_integration` tool. It is offered only while a configured integration is signed out (or a call to it just failed on sign-in), and it lists those integrations by name. A failed MCP call that needs sign-in tells the agent to call it and then retry the call.
 
+### Built-in integrations
+
+The same card covers CoWork's built-in integrations: Google Workspace (Drive, Gmail and Calendar), Notion, Box, OneDrive, Dropbox and SharePoint.
+
+- **When it appears:** a call to one of them fails because it needs sign-in (an expired or revoked token, an unauthorized key), or the agent needs one that is turned on in **Settings > Integrations** but has no sign-in saved.
+- **Signing in:** **Open settings** opens that integration's own page in **Settings > Integrations**; sign in there as usual.
+- **Closing:** the card closes by itself once a new sign-in is saved and the integration is on. CoWork checks every couple of seconds while the card is open. The task then retries the call.
+- **Not offered:** an integration you turned off is never offered; turning it off is your choice. When an MCP server has the same name, the agent sees the built-in one as, for example, "Notion (built-in)"; the card still says Notion.
+- **Where it appears, Not now, restarts:** the same as for MCP integrations above.
+
 ## Headless use
 
 Token renewal is plain Node and needs neither Electron nor a browser, so it runs in the desktop app, in `--headless` runs and in the daemon. An agent-key identity works entirely without a person. A delegate identity needs one sign-in in the desktop app; after that the stored refresh token keeps it working headless until the refresh token expires (24 hours for Workday unless it is used).

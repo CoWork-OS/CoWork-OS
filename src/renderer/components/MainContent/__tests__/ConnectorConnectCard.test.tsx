@@ -47,6 +47,32 @@ describe("ConnectorConnectCard", () => {
     expect(html).not.toContain(">Connected<");
   });
 
+  it("sends a built-in integration to its own page in Settings > Integrations", () => {
+    const html = renderToStaticMarkup(
+      createElement(ConnectorConnectCard, {
+        request: {
+          ...request("settings"),
+          questions: [
+            buildConnectorConnectQuestion({
+              kind: "native",
+              serverId: "googleworkspace",
+              serverName: "Google Workspace",
+              signIn: "settings",
+              reason: "call_failed",
+            }),
+          ],
+        } as InputRequest,
+        onDecline: () => {},
+      }),
+    );
+    expect(html).toContain("Google Workspace needs you to sign in again to continue.");
+    expect(html).toContain("Settings &gt; Integrations");
+    expect(html).not.toContain("MCP Servers");
+    // Its own Open settings, even with no MCP settings handler passed in.
+    expect(html).toContain("Open settings");
+    expect(html).not.toContain("Sign in</button>");
+  });
+
   it("renders nothing for a request that is not a connect card", () => {
     const html = renderToStaticMarkup(
       createElement(ConnectorConnectCard, {

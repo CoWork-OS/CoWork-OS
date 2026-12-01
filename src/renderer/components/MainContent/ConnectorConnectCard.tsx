@@ -1,6 +1,9 @@
 import { Plug } from "lucide-react";
 import { useCallback, useState } from "react";
-import { readConnectorConnectTarget } from "../../../shared/connector-connect";
+import {
+  isNativeConnectIntegrationId,
+  readConnectorConnectTarget,
+} from "../../../shared/connector-connect";
 import type { InputRequest } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
 
@@ -24,7 +27,19 @@ export function ConnectorConnectCard({
   const target = readConnectorConnectTarget(request);
   const [state, setState] = useState<"idle" | "signing_in" | "cancelled" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
-  const canSignInHere = target?.signIn === "oauth" && hasHostMethod("authorizeMCPServer");
+  const native = target?.kind === "native" && isNativeConnectIntegrationId(target.serverId);
+  const canSignInHere =
+    !native && target?.signIn === "oauth" && hasHostMethod("authorizeMCPServer");
+  // A built-in integration signs in on its own page in Settings > Integrations.
+  const openIntegrationSettings = useCallback(() => {
+    if (!native || !target) return;
+    window.dispatchEvent(
+      new CustomEvent("open-settings", {
+        detail: { tab: "connectors", connector: target.serverId },
+      }),
+    );
+  }, [native, target]);
+  const openSettings = native ? openIntegrationSettings : onOpenSettings;
 
   const signIn = useCallback(async () => {
     if (!target) return;
@@ -61,7 +76,9 @@ export function ConnectorConnectCard({
               ? "The sign-in was cancelled. You can try again."
               : canSignInHere
                 ? `Sign in on ${target.serverName}'s own page. CoWork never sees your password.`
-                : `Reconnect ${target.serverName} in Settings > MCP Servers. The task continues as soon as it is connected.`}
+                : native
+                  ? `Reconnect ${target.serverName} in Settings > Integrations. The task continues as soon as it is connected.`
+                  : `Reconnect ${target.serverName} in Settings > MCP Servers. The task continues as soon as it is connected.`}
         </div>
         {error && (
           <div className="input-request-hint connector-connect-error" role="alert">
@@ -72,11 +89,11 @@ export function ConnectorConnectCard({
           <button type="button" className="input-request-dismiss" onClick={onDecline}>
             Not now
           </button>
-          {onOpenSettings && (
+          {openSettings && (
             <button
               type="button"
               className={canSignInHere ? "input-request-dismiss" : "input-request-submit"}
-              onClick={onOpenSettings}
+              onClick={openSettings}
             >
               Open settings
             </button>

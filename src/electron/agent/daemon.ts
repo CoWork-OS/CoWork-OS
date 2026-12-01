@@ -440,10 +440,16 @@ import { OrchestrationGraphStore } from "./orchestration/OrchestrationGraphRepos
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { canAskPersonToConnect, mcpCredentialFingerprint } from "../mcp/connect/connector-connect";
 import {
+  NATIVE_CONNECT_CHECK_MS,
+  isNativeIntegrationReady,
+  nativeCredentialFingerprint,
+} from "../mcp/connect/native-integration-connect";
+import {
   CONNECTOR_CONNECT_CONNECTED_OPTION,
   CONNECTOR_CONNECT_QUESTION_ID,
   buildConnectorConnectQuestion,
   isConnectorConnectInputRequest,
+  isNativeConnectIntegrationId,
   type ConnectorConnectTarget,
 } from "../../shared/connector-connect";
 import {
@@ -9168,6 +9174,8 @@ export class AgentDaemon extends EventEmitter {
   ): Promise<"connected" | "declined" | "unavailable"> {
     if (signal?.aborted) return "declined";
     if (!canAskPersonToConnect(this.taskRepo.findById(taskId))) return "unavailable";
+    if (target.kind === "native")
+      return this.requestNativeIntegrationConnect(taskId, target, signal);
     let manager: MCPClientManager;
     try {
       manager = MCPClientManager.getInstance();
@@ -9226,6 +9234,63 @@ export class AgentDaemon extends EventEmitter {
       return (await answer) ? "connected" : "declined";
     } finally {
       manager.off("event", onEvent);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /**
+   * The connect card for a built-in integration (Google Workspace, Notion…). It signs in on its
+   * own page in Settings, which saves the sign-in; the card settles once a sign-in different from
+   * the one stored when it opened is saved and the integration is on. Settings has no event for
+   * that, so the stored sign-in is checked every couple of seconds while the card is open.
+   */
+  private async requestNativeIntegrationConnect(
+    taskId: string,
+    target: ConnectorConnectTarget,
+    signal?: AbortSignal,
+  ): Promise<"connected" | "declined" | "unavailable"> {
+    if (!isNativeConnectIntegrationId(target.serverId)) return "unavailable";
+    const id = target.serverId;
+    if (target.reason === "requested" && isNativeIntegrationReady(id)) return "connected";
+    if ((await this.inputRequestRepo.findPendingByTaskId(taskId)).length > 0) return "unavailable";
+
+    const request = await this.inputRequestRepo.create({
+      taskId,
+      questions: [buildConnectorConnectQuestion(target)],
+      requestedAt: Date.now(),
+      status: "pending",
+    });
+    this.updateTask(taskId, {
+      status: "paused",
+      terminalStatus: "needs_user_action",
+      failureClass: undefined,
+    });
+    this.logEvent(taskId, "input_request_created", { request });
+    this.logEvent(taskId, "task_paused", {
+      message: `Waiting for sign-in to ${target.serverName}.`,
+      reason: "input_request",
+      requestId: request.id,
+    });
+
+    const answer = new Promise<boolean>((resolve) => {
+      this.liveConnectorConnectWaits.set(request.id, resolve);
+    });
+    const credentialAtOpen = nativeCredentialFingerprint(id);
+    let settling = false;
+    const timer = setInterval(() => {
+      if (settling) return;
+      if (nativeCredentialFingerprint(id) !== credentialAtOpen && isNativeIntegrationReady(id)) {
+        settling = true;
+        void this.settleConnectorConnect(request.id, true);
+      }
+    }, NATIVE_CONNECT_CHECK_MS);
+    timer.unref?.();
+    const onAbort = () => void this.settleConnectorConnect(request.id, false);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return (await answer) ? "connected" : "declined";
+    } finally {
+      clearInterval(timer);
       signal?.removeEventListener("abort", onAbort);
     }
   }

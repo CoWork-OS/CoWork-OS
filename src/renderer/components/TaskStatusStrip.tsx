@@ -48,6 +48,9 @@ interface TaskStatusStripProps {
   livePlan?: LivePlanModel | null;
   /** Identifies the task, so a plan only folds away within the task that ran it. */
   livePlanScopeKey?: string;
+  /** Sub-agents working right now; the live plan lists them under the current step. */
+  workingSubAgents?: number;
+  onViewSubAgents?: () => void;
 }
 
 function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
@@ -102,6 +105,8 @@ export function TaskStatusStrip({
   actions,
   livePlan = null,
   livePlanScopeKey = "",
+  workingSubAgents = 0,
+  onViewSubAgents,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -185,6 +190,8 @@ export function TaskStatusStrip({
         markdownComponents={markdownComponents}
         getItemTarget={getLivePlanTarget}
         onSelectTarget={scrollToLivePlanTarget}
+        workingSubAgents={workingSubAgents}
+        onViewSubAgents={onViewSubAgents}
       />
       {model.state === "failed" && model.failureLabel && (
         <div className="task-status-blocking task-status-failure" role="alert">

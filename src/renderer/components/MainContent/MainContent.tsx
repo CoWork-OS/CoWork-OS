@@ -163,7 +163,7 @@ import {
 } from "../../utils/composer-draft-fencing";
 import { areIntegrationMentionOptionsEqual } from "../../utils/integration-mention-options";
 import { parseLegalWorkflowSlashPrompt } from "../../utils/legal-demand-intake";
-import { deriveLivePlan } from "../../utils/live-plan";
+import { countWorkingSubAgents, deriveLivePlan } from "../../utils/live-plan";
 import {
   MESSAGE_SHORTCUTS_UPDATED_EVENT,
   applySlashCommandSelection,
@@ -2503,6 +2503,8 @@ function MainContentComponent({
       ),
     [childTasks],
   );
+
+  const workingSubAgents = useMemo(() => countWorkingSubAgents(childTasks), [childTasks]);
 
   const isTaskWorking = useMemo(
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
@@ -10166,6 +10168,8 @@ function MainContentComponent({
               replay={isReplayMode}
               livePlan={livePlan}
               livePlanScopeKey={task.id}
+              workingSubAgents={workingSubAgents}
+              onViewSubAgents={onViewSubAgents}
               telemetryEnabled={rendererPerfLoggingEnabled}
               // RightPanel only renders its Files section when it has file rows, and it
               // never shows Impact, so only defer Outputs when those rows exist.

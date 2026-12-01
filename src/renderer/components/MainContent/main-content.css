@@ -14104,6 +14104,35 @@ button.live-plan-item-body:hover,
   font-size: 12px;
 }
 
+/* Sub-agents running under the current step: a quiet line on the step's text column. */
+.live-plan-subagents {
+  display: block;
+  margin: -2px 0 2px 23px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 12.5px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  animation: live-plan-glyph-in 200ms var(--ease-out);
+  transition: color 160ms ease;
+}
+
+button.live-plan-subagents {
+  cursor: pointer;
+}
+
+button.live-plan-subagents:hover {
+  color: var(--color-text);
+}
+
+button.live-plan-subagents:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
 /* Three small dots on the glyph column stand in for the folded rows. */
 .live-plan-fold-dots {
   width: 15px;
@@ -14116,6 +14145,7 @@ button.live-plan-item-body:hover,
 
 @media (prefers-reduced-motion: reduce) {
   .live-plan,
+  .live-plan-subagents,
   .live-plan-glyph-ring.is-turning,
   .live-plan-item.just-changed .live-plan-glyph,
   .live-plan-item.just-changed.is-done .live-plan-glyph-check {

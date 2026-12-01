@@ -19,6 +19,7 @@ import {
   HTML_FILE_EXT_RE,
   MODEL_FILE_EXT_RE,
 } from "./main-content-constants";
+import { estimateOutputStripHeight, getVisibleOutputStripItems } from "./output-strip-logic";
 
 export type GeneratedInlinePreviewKind =
   | "image"
@@ -29,10 +30,14 @@ export type GeneratedInlinePreviewKind =
   | "document"
   | "model";
 
+export type GeneratedVisualKind = "image" | "video";
+
 export interface GeneratedImageCard {
   path: string;
   eventId?: string;
   eventIndex: number;
+  /** Generated videos share the stack with images; a missing kind means an image. */
+  kind?: GeneratedVisualKind;
 }
 
 export interface GeneratedImageStack {
@@ -40,33 +45,39 @@ export interface GeneratedImageStack {
   images: GeneratedImageCard[];
 }
 
-const GENERATED_IMAGE_COLLAPSED_LIMIT = 5;
+/** Most generated outputs a task pins in the transcript (older ones stay in their steps). */
+const GENERATED_OUTPUT_TASK_LIMIT = 48;
 const GENERATED_IMAGE_CARD_ESTIMATED_HEIGHT = 300;
+const GENERATED_VIDEO_CARD_ESTIMATED_HEIGHT = 420;
 const GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT = 28;
-const GENERATED_IMAGE_SHOW_MORE_ESTIMATED_HEIGHT = 48;
 
+/**
+ * A stack of two or more outputs draws as a strip of labelled thumbnails, capped with a
+ * "+N more" tile; a single output keeps the large inline preview.
+ */
 export function getVisibleGeneratedImageCards(
   images: GeneratedImageCard[],
   expanded: boolean,
 ): { visibleImages: GeneratedImageCard[]; hiddenCount: number } {
-  if (expanded || images.length <= GENERATED_IMAGE_COLLAPSED_LIMIT) {
-    return { visibleImages: images, hiddenCount: 0 };
-  }
-  return {
-    visibleImages: images.slice(0, GENERATED_IMAGE_COLLAPSED_LIMIT),
-    hiddenCount: images.length - GENERATED_IMAGE_COLLAPSED_LIMIT,
-  };
+  const { visible, hiddenCount } = getVisibleOutputStripItems(images, expanded);
+  return { visibleImages: visible, hiddenCount };
 }
 
 export function estimateGeneratedImageStackHeight(
   images: GeneratedImageCard[],
   expanded: boolean,
 ): number {
-  const { visibleImages, hiddenCount } = getVisibleGeneratedImageCards(images, expanded);
+  if (images.length === 0) return 0;
+  if (images.length === 1) {
+    return (
+      GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT +
+      (images[0].kind === "video"
+        ? GENERATED_VIDEO_CARD_ESTIMATED_HEIGHT
+        : GENERATED_IMAGE_CARD_ESTIMATED_HEIGHT)
+    );
+  }
   return (
-    GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT +
-    visibleImages.length * GENERATED_IMAGE_CARD_ESTIMATED_HEIGHT +
-    (hiddenCount > 0 ? GENERATED_IMAGE_SHOW_MORE_ESTIMATED_HEIGHT : 0)
+    GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT + estimateOutputStripHeight(images, expanded)
   );
 }
 
@@ -172,6 +183,30 @@ export function getGeneratedImagePathForTaskEvent(event: TaskEvent): string | nu
   return kind === "image" ? filePath : null;
 }
 
+/**
+ * Image or video a task generated, for a file_created event: generated images as above, plus
+ * videos from the built-in video tools or saved from an MCP tool (both log type "video").
+ */
+export function getGeneratedVisualForTaskEvent(
+  event: TaskEvent,
+): { path: string; kind: GeneratedVisualKind } | null {
+  const imagePath = getGeneratedImagePathForTaskEvent(event);
+  if (imagePath) return { path: imagePath, kind: "image" };
+  if (getEffectiveTaskEventType(event) !== "file_created") return null;
+  const payload = event.payload;
+  if (!payload || typeof payload !== "object") return null;
+  const filePath = typeof payload.path === "string" ? payload.path.trim() : "";
+  if (!filePath) return null;
+  const fileType = typeof payload.type === "string" ? payload.type.toLowerCase() : "";
+  if (fileType !== "video") return null;
+  const kind = getInlinePreviewKindForGeneratedFile({
+    path: filePath,
+    mimeType: payload.mimeType,
+    type: "video",
+  });
+  return kind === "video" ? { path: filePath, kind: "video" } : null;
+}
+
 function getFileBaseNameKey(filePath: string): string {
   let value = filePath.trim().replace(/^<|>$/g, "");
   try {
@@ -185,8 +220,13 @@ function getFileBaseNameKey(filePath: string): string {
 
 // Matches ![alt](path) embeds and [text](path) links (links to images render a thumbnail).
 const MARKDOWN_IMAGE_EMBED_RE = /(!?)\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)/g;
+// Matches the path of a ::video{path="..."} directive, which plays the video inline.
+const VIDEO_DIRECTIVE_PATH_RE = /::video\{[^}\n]*\bpath\s*=\s*"((?:[^"\\\n]|\\.)*)"/g;
 
-/** Basenames of images an assistant answer already shows inline via ![alt](path) or a link. */
+/**
+ * Basenames of images and videos an assistant answer already shows inline via ![alt](path),
+ * a link, or a ::video directive.
+ */
 function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set<string> {
   const names = new Set<string>();
   for (const event of eventStream) {
@@ -197,7 +237,16 @@ function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set<string
         : effectiveType === "task_completed" && typeof event.payload?.resultSummary === "string"
           ? event.payload.resultSummary
           : "";
-    if (!text || !text.includes("](")) continue;
+    if (!text) continue;
+    if (text.includes("::video{")) {
+      VIDEO_DIRECTIVE_PATH_RE.lastIndex = 0;
+      let videoMatch: RegExpExecArray | null;
+      while ((videoMatch = VIDEO_DIRECTIVE_PATH_RE.exec(text))) {
+        const name = getFileBaseNameKey(videoMatch[1] || "");
+        if (name && VIDEO_FILE_EXT_RE.test(name)) names.add(name);
+      }
+    }
+    if (!text.includes("](")) continue;
     MARKDOWN_IMAGE_EMBED_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = MARKDOWN_IMAGE_EMBED_RE.exec(text))) {
@@ -214,41 +263,70 @@ function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set<string
   return names;
 }
 
+// Prose or a new turn between two outputs starts a new stack, so a stack never spans text.
+const GENERATED_STACK_BREAK_EVENT_TYPES = new Set([
+  "assistant_message",
+  "user_message",
+  "task_completed",
+  "follow_up_completed",
+]);
+
+function isReadableAssistantMessage(event: TaskEvent): boolean {
+  const payload = event.payload;
+  if (!payload || typeof payload !== "object" || payload.internal === true) return false;
+  return typeof payload.message === "string" && payload.message.trim().length > 0;
+}
+
 /**
- * Generated images surface as always-visible image cards anchored where they were
- * created, so they stay visible even when the step group holding the event is folded.
- * Images an assistant answer already embeds inline are skipped to avoid showing twice.
+ * Generated images and videos surface as always-visible cards anchored where the first of
+ * them was created, so they stay visible even when the step group holding the event is
+ * folded. Outputs created with no assistant text or new turn between them share one stack,
+ * which draws as a thumbnail strip once it holds two or more. Outputs an assistant answer
+ * already embeds inline are skipped to avoid showing twice.
  */
 export function collectGeneratedImageStacks(
   eventStream: TaskEvent[],
-  limit = 8,
+  limit = GENERATED_OUTPUT_TASK_LIMIT,
 ): GeneratedImageStack[] {
   if (!Array.isArray(eventStream) || eventStream.length === 0 || limit <= 0) return [];
-  const byName = new Map<string, GeneratedImageCard>();
+  const byName = new Map<string, { card: GeneratedImageCard; group: number }>();
+  let group = 0;
   eventStream.forEach((event, index) => {
-    const imagePath = getGeneratedImagePathForTaskEvent(event);
-    if (!imagePath) return;
-    const name = getFileBaseNameKey(imagePath);
-    // A regenerated image moves to its latest creation.
+    const eventType = getEffectiveTaskEventType(event);
+    if (GENERATED_STACK_BREAK_EVENT_TYPES.has(eventType)) {
+      // An assistant turn with nothing to read (internal, or only tool calls) is not prose.
+      if (eventType !== "assistant_message" || isReadableAssistantMessage(event)) group += 1;
+      return;
+    }
+    const visual = getGeneratedVisualForTaskEvent(event);
+    if (!visual) return;
+    const name = getFileBaseNameKey(visual.path);
+    // A regenerated output moves to its latest creation.
     byName.delete(name);
-    byName.set(name, { path: imagePath, eventId: event.id, eventIndex: index });
+    byName.set(name, {
+      card: { path: visual.path, eventId: event.id, eventIndex: index, kind: visual.kind },
+      group,
+    });
   });
   if (byName.size === 0) return [];
 
   const embedded = collectMarkdownEmbeddedImageNames(eventStream);
-  const images = Array.from(byName.entries())
+  const outputs = Array.from(byName.entries())
     .filter(([name]) => !embedded.has(name))
-    .map(([, card]) => card)
-    .sort((a, b) => a.eventIndex - b.eventIndex);
-  const kept = images.slice(Math.max(0, images.length - limit));
+    .map(([, entry]) => entry)
+    .sort((a, b) => a.card.eventIndex - b.card.eventIndex);
+  const kept = outputs.slice(Math.max(0, outputs.length - limit));
 
-  const byAnchor = new Map<number, GeneratedImageCard[]>();
-  for (const image of kept) {
-    const existing = byAnchor.get(image.eventIndex) || [];
-    existing.push(image);
-    byAnchor.set(image.eventIndex, existing);
+  const byGroup = new Map<number, GeneratedImageCard[]>();
+  for (const { card, group: cardGroup } of kept) {
+    const existing = byGroup.get(cardGroup) || [];
+    existing.push(card);
+    byGroup.set(cardGroup, existing);
   }
-  return Array.from(byAnchor.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([anchorEventIndex, stackImages]) => ({ anchorEventIndex, images: stackImages }));
+  return Array.from(byGroup.values())
+    .map((stackImages) => ({
+      anchorEventIndex: stackImages[0].eventIndex,
+      images: stackImages,
+    }))
+    .sort((a, b) => a.anchorEventIndex - b.anchorEventIndex);
 }

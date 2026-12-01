@@ -65,6 +65,46 @@ describe("OpenAIProvider structured errors", () => {
     });
   });
 
+  it("replays signed Pi state with the selected model and an unchanged history prefix", async () => {
+    const client = new OpenAIProvider({ ...makeConfig(), model: "gpt-5.3-codex-spark" });
+    const input = { ...makeRequest(), model: "gpt-5.5", reasoningEffort: "none" as const };
+    const calls = completeMock;
+    getModelsMock.mockReturnValue([
+      { id: "gpt-5.5", api: "openai-codex-responses", provider: "openai-codex" },
+      { id: "gpt-5.3-codex-spark", api: "openai-codex-responses", provider: "openai-codex" },
+    ]);
+    const cipher = { type: "thinking", thinking: "", thinkingSignature: "synthetic-signature" };
+    calls.mockResolvedValue({
+      model: input.model,
+      api: "openai-codex-responses",
+      provider: "openai-codex",
+      stopReason: "toolUse",
+      usage: { input: 3, output: 1 },
+      content: [cipher, { type: "toolCall", id: "t1", name: "lookup", arguments: {} }],
+    });
+    const first = await client.createMessage(input);
+    expect(calls.mock.calls[0][2].reasoningEffort).toBe("none");
+    const follow: LLMRequest["messages"] = [
+      ...input.messages,
+      { role: "assistant", content: first.content, reasoning: first.reasoning },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+    ];
+    for (const [model, messages, expected] of [
+      [input.model, follow, true],
+      ["gpt-5.3-codex-spark", follow, false],
+      [input.model, [{ role: "user", content: "edited" }, ...follow.slice(1)], false],
+    ] as const) {
+      await client.createMessage({ ...input, model, messages: [...messages] });
+      const assistant = calls.mock.calls
+        .at(-1)![1]
+        .messages.find((m: Any) => m.role === "assistant");
+      expect(
+        assistant.content.some((b: Any) => b.thinkingSignature === cipher.thinkingSignature),
+      ).toBe(expected);
+      expect(assistant.model).toBe(model);
+    }
+  });
+
   it.each(["gpt-5.5", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "round-trips a tool call and encrypted reasoning with %s",
     async (model) => {

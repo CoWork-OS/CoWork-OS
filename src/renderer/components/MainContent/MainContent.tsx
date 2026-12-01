@@ -195,6 +195,8 @@ import {
   type KeepFileCurrentContextValue,
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
+import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
 import { ContextMeter } from "./ContextMeter";
 import {
@@ -7256,6 +7258,8 @@ function MainContentComponent({
     workspace?.id,
     keepCurrentAvailable,
   );
+  // Pull requests this session opened, shown as chips beside the title.
+  const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
   useEffect(() => {
     setKeepCurrentPath(null);
@@ -9219,6 +9223,9 @@ function MainContentComponent({
               <div className="main-header-title" title={headerTooltip}>
                 {headerTitle}
               </div>
+            )}
+            {task && !isBotConversation && sessionPullRequests.length > 0 && (
+              <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
             )}
             {task && (
               <div className="main-header-task-menu-container" ref={taskHeaderMenuRef}>

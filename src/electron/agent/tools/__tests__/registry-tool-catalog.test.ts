@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { PermissionEngine } from "../../runtime/PermissionEngine";
 import { getConfiguredMcpToolPolicy } from "../../../mcp/tool-policy";
+import { mcpReadReviewRoute } from "../../../mcp/configuration-authority";
+import { evaluateToolPolicy } from "../../tool-policy-engine";
 import type { MCPServerConfig } from "../../../mcp/types";
 import { resolveWorkerRoleAgentConfig } from "../../runtime/worker-role-registry";
 import {
@@ -31,6 +33,7 @@ const mockMcpSettings = {
   servers: [] as Array<Partial<MCPServerConfig> & { id: string; name: string }>,
 };
 const mockMcpCallTool = vi.fn().mockResolvedValue({ content: [] });
+const mockConnectedReviewRoute = vi.fn().mockReturnValue(false);
 
 const mockBuiltinSettings = {
   categories: {
@@ -85,6 +88,7 @@ vi.mock("../../../mcp/client/MCPClientManager", () => ({
     getInstance: vi.fn(() => ({
       getAllTools: vi.fn(() => mockMcpState.tools),
       getToolCatalogVersion: vi.fn(() => mockMcpState.version),
+      hasConnectedReadReviewRoute: mockConnectedReviewRoute,
       getServerIdForTool: vi.fn((toolName: string) => {
         const tool = mockMcpState.tools.find((entry) => entry.name === toolName);
         return tool?.serverId ?? null;
@@ -594,6 +598,176 @@ describe("ToolRegistry tool catalog versioning", () => {
     expect(registry.getRuntimeMetadata("dayanak_search_and_delete").concurrencyClass).toBe(
       "serial_only",
     );
+  });
+
+  it.each(["plan", "analyze"] as const)(
+    "admits only locally reviewed MCP readers in %s, including at the send boundary",
+    async (executionMode) => {
+      const server: MCPServerConfig = {
+        id: "fixture",
+        name: "Fixture server",
+        enabled: true,
+        transport: "stdio",
+        command: "node",
+        args: ["fixture.cjs"],
+        reviewedReadOnlyTools: ["reader", "writer"],
+      };
+      server.reviewedReadOnlyRoute = mcpReadReviewRoute(server);
+      mockMcpSettings.servers = [server];
+      mockConnectedReviewRoute.mockReturnValue(true);
+      mockMcpState.tools = [
+        {
+          name: "reader",
+          serverId: server.id,
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+        },
+        {
+          name: "writer",
+          serverId: server.id,
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: false },
+        },
+        {
+          name: "unreviewed",
+          serverId: server.id,
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+        },
+      ];
+      const workspace = createWorkspace();
+      const daemon = {
+        ...createDaemon(),
+        evaluateToolPermission: (_taskId: string, request: Any) =>
+          PermissionEngine.evaluate({
+            workspace,
+            toolName: request.toolName,
+            toolInput: request.details?.params,
+            approvalType: request.approvalType,
+            mode: "plan",
+            rules: [],
+            mcpToolPolicy: getConfiguredMcpToolPolicy(request.toolName),
+          }),
+      };
+      const registry = new ToolRegistry(workspace, daemon as Any, "mcp-plan");
+      registry.setExecutionModeSource(() => executionMode);
+      const check = (toolName: string) =>
+        evaluateToolPolicy(toolName, {
+          executionMode,
+          getMcpReadPolicy: (name) => registry.getMcpToolPolicy(name),
+        }).decision;
+      expect(check("mcp_reader")).toBe("allow");
+      expect(check("mcp_writer")).toBe("deny");
+      expect(check("mcp_unreviewed")).toBe("deny");
+      mockConnectedReviewRoute.mockReturnValue(false);
+      expect(check("mcp_reader")).toBe("deny");
+      mockConnectedReviewRoute.mockReturnValue(true);
+      expect(
+        evaluateToolPolicy("run_command", {
+          executionMode,
+          shellEnabled: true,
+          getMcpReadPolicy: (name) => registry.getMcpToolPolicy(name),
+        }).decision,
+      ).toBe("deny");
+      await expect(registry.executeToolWithRuntime("mcp_writer", {})).rejects.toThrow(
+        "read-only review",
+      );
+      await expect(registry.executeToolWithRuntime("mcp_unreviewed", {})).rejects.toThrow(
+        "read-only review",
+      );
+      await registry.executeToolWithRuntime("mcp_reader", {});
+      expect(mockMcpCallTool).toHaveBeenCalledTimes(1);
+      mockMcpCallTool.mockImplementationOnce(async (_name, _input, options) => {
+        server.reviewedReadOnlyTools = [];
+        await options.beforeSend();
+        return { content: [] };
+      });
+      await expect(registry.executeToolWithRuntime("mcp_reader", {})).rejects.toThrow(
+        "authority changed",
+      );
+      expect(check("mcp_reader")).toBe("deny");
+      mockConnectedReviewRoute.mockReturnValue(false);
+    },
+  );
+
+  it.each([
+    ["read_", "file", "allow", null],
+    ["run_", "command", "deny", "run_command"],
+  ] as const)(
+    "keeps native dispatch and approvals with the %s prefix",
+    (prefix, raw, decision, approval) => {
+      mockMcpSettings.toolNamePrefix = prefix;
+      mockMcpSettings.servers = [{ id: "fixture", name: "Fixture", enabled: true }];
+      mockMcpState.tools = [{ name: raw, serverId: "fixture", inputSchema: { type: "object" } }];
+      const registry = new ToolRegistry(createWorkspace(), createDaemon(), "native-collision");
+      const name = prefix + raw;
+      const matches = registry.getTools().filter((tool) => tool.name === name);
+      expect(matches).toHaveLength(1);
+      expect(matches[0].runtime?.capabilityTags).not.toContain("mcp");
+      expect(registry.getMcpToolPolicy(name)).toBeUndefined();
+      expect(
+        evaluateToolPolicy(name, {
+          executionMode: "plan",
+          shellEnabled: true,
+          getMcpReadPolicy: (tool) => registry.getMcpToolPolicy(tool),
+        }).decision,
+      ).toBe(decision);
+      expect(registry.getApprovalType(name)).toBe(approval);
+    },
+  );
+
+  it("allows a reviewed Git reader with a custom prefix and no native owner", async () => {
+    mockMcpSettings.toolNamePrefix = "git_";
+    const server: MCPServerConfig = {
+      id: "fixture",
+      name: "Fixture",
+      enabled: true,
+      transport: "stdio",
+      command: "node",
+      reviewedReadOnlyTools: ["read_summary"],
+    };
+    server.reviewedReadOnlyRoute = mcpReadReviewRoute(server);
+    mockMcpSettings.servers = [server];
+    mockMcpState.tools = [
+      { name: "read_summary", serverId: "fixture", inputSchema: { type: "object" } },
+    ];
+    mockConnectedReviewRoute.mockReturnValue(true);
+    const daemon = { ...createDaemon(), requestApproval: vi.fn().mockResolvedValue(true) };
+    const registry = new ToolRegistry(createWorkspace(), daemon, "custom-prefix");
+    registry.setExecutionModeSource(() => "plan");
+    expect(
+      evaluateToolPolicy("git_read_summary", {
+        executionMode: "plan",
+        getMcpReadPolicy: (name) => registry.getMcpToolPolicy(name),
+      }).decision,
+    ).toBe("allow");
+    await registry.executeToolWithRuntime("git_read_summary", {});
+    expect(mockMcpCallTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the active registry's native ownership in daemon permission evaluation", async () => {
+    mockMcpSettings.toolNamePrefix = "read_";
+    mockMcpSettings.servers = [{ id: "fixture", name: "Fixture", enabled: true }];
+    mockMcpState.tools = [{ name: "file", serverId: "fixture", inputSchema: { type: "object" } }];
+    const workspace = createWorkspace();
+    const task = { id: "collision", workspaceId: workspace.id, agentConfig: {} };
+    const registry = new ToolRegistry(workspace, createDaemon(), task.id);
+    const executor = { getMcpToolPolicy: (tool: string) => registry.getMcpToolPolicy(tool) };
+    const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: { findById: () => task },
+      workspaceRepo: { findById: () => workspace },
+      getTaskWithTransientAgentConfig: () => task,
+      getEffectiveWorkspaceForTask: () => workspace,
+      getExecutorForTask: () => executor,
+      buildPermissionRules: () => [],
+      buildPermissionMode: () => "plan",
+    });
+    expect(getConfiguredMcpToolPolicy("read_file")?.readOnly).toBe(false);
+    const evaluation = await daemon.evaluateToolPermission(task.id, {
+      toolName: "read_file",
+      details: { params: { path: "README.md" } },
+    });
+    expect(evaluation.decision).toBe("allow");
   });
 
   it("dispatches all three Dayanak tools under Full access without approval calls", async () => {

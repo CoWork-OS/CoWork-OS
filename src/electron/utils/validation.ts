@@ -559,14 +559,16 @@ export const TaskConnectorOffSchema = z
   })
   .strict();
 
+const ProviderReasoningEffortSchema = z
+  .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
+  .optional();
+
 export const TaskModelSelectionSchema = z
   .object({
     taskId: z.string().uuid(),
     providerType: z.enum(LLM_PROVIDER_TYPES),
     modelKey: z.string().trim().min(1).max(200),
-    reasoningEffort: z
-      .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
-      .optional(),
+    reasoningEffort: ProviderReasoningEffortSchema,
   })
   .strict();
 
@@ -671,9 +673,7 @@ export const TaskProposalStartSchema = z
         worktreeMode: z.enum(["local", "worktree"]).optional(),
         providerType: z.enum(LLM_PROVIDER_TYPES).optional(),
         modelKey: z.string().trim().min(1).max(200).optional(),
-        reasoningEffort: z
-          .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
-          .optional(),
+        reasoningEffort: ProviderReasoningEffortSchema,
         accessProfileId: AccessProfileIdSchema.optional(),
       })
       .strict()
@@ -868,6 +868,7 @@ export const AnthropicSettingsSchema = z
 
 export const BedrockSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     region: z.string().max(100).optional(),
     accessKeyId: z.string().max(500).optional(),
     secretAccessKey: z.string().max(500).optional(),
@@ -898,6 +899,7 @@ export const GeminiSettingsSchema = z
 
 export const OpenRouterSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     apiKey: z.string().max(500).optional(),
     model: z.string().max(200).optional(),
     baseUrl: z.string().max(500).optional(),
@@ -1028,9 +1030,20 @@ export const KimiSettingsSchema = z
 
 export const OpenAICompatibleSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     apiKey: z.string().max(500).optional(),
     baseUrl: z.string().max(500).optional(),
     model: z.string().max(200).optional(),
+    ...ProviderRoutingSettingsSchema,
+  })
+  .optional();
+
+const PiSettingsSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(200).optional(),
+    apiKey: z.string().max(500).optional(),
+    model: z.string().max(200).optional(),
+    reasoningEffort: ProviderReasoningEffortSchema,
     ...ProviderRoutingSettingsSchema,
   })
   .optional();
@@ -1074,6 +1087,7 @@ export const CustomProviderConfigSchema = z.object({
   apiKey: z.string().max(500).optional(),
   model: z.string().max(200).optional(),
   baseUrl: z.string().max(500).optional(),
+  reasoningEffort: ProviderReasoningEffortSchema,
   cachedModels: z
     .array(
       z.object({
@@ -1200,6 +1214,7 @@ export const LLMSettingsSchema = z.object({
   groq: GroqSettingsSchema,
   xai: XAISettingsSchema,
   kimi: KimiSettingsSchema,
+  pi: PiSettingsSchema,
   openaiCompatible: OpenAICompatibleSettingsSchema,
   moa: MoaSettingsSchema,
   customProviders: CustomProvidersSchema,
@@ -2607,6 +2622,7 @@ export const MCPServerConfigSchema = z.object({
   toolApprovals: z
     .record(z.string().min(1).max(200), z.enum(["auto", "prompt", "writes", "approve"]))
     .optional(),
+  disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
 
   // Metadata
   version: z.string().max(100).optional(),
@@ -2620,7 +2636,14 @@ export const MCPServerUpdateSchema = MCPServerConfigSchema.partial()
   .omit({ id: true })
   // Create defaults must not silently re-enable a disabled server during an
   // unrelated update (including approval-policy edits).
-  .extend({ enabled: z.boolean().optional() });
+  .extend({
+    enabled: z.boolean().optional(),
+    reviewedReadOnlyTools: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+    expectedReadReviewVersion: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  });
 
 export const MCPSettingsSchema = z.object({
   servers: z.array(MCPServerConfigSchema).max(50),
@@ -2924,6 +2947,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("every"),
       everyMs: z.number().int().min(1000).max(MAX_CRON_EVERY_MS),
       anchorMs: CronTimestampMsSchema.optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
   z
@@ -2931,6 +2955,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("cron"),
       expr: z.string().trim().min(1).max(120),
       tz: z.string().trim().max(100).optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
 ]);
@@ -2972,6 +2997,7 @@ export const CronJobCreateSchema = z
     shellAccess: z.boolean().optional(),
     allowUserInput: z.boolean().optional(),
     deleteAfterRun: z.boolean().optional(),
+    notify: z.enum(["all", "attention", "none"]).optional(),
     schedule: CronScheduleSchema,
     workspaceId: WorkspaceIdSchema,
     taskPrompt: z.string().min(1).max(MAX_PROMPT_LENGTH),

@@ -1,3 +1,4 @@
+import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { randomUUID } from "crypto";
@@ -89,15 +90,6 @@ const OVERFLOW_RECOVERY_MIN_TARGET_RATIO = 0.05;
 // Clock skew tolerated on a workspace checkpoint's timestamp before it stops
 // counting as a freshness signal. Mirrors TranscriptStore's write-side guard.
 const CHECKPOINT_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
-
-interface WebEvidenceEntry {
-  tool: "web_search" | "web_fetch";
-  url: string;
-  title?: string;
-  sourceClass?: "reddit" | "x" | "tech_news";
-  publishDate?: string;
-  timestamp: number;
-}
 
 export interface SessionRuntimeTaskProjection {
   budgetUsage?: Task["budgetUsage"];
@@ -481,7 +473,7 @@ export interface SessionRuntimeDeps {
     providerType: string;
     modelId: string;
     modelKey: string;
-    llmProfileUsed: LlmProfile;
+    llmProfileUsed?: LlmProfile;
     resolvedModelKey: string;
   };
   getWebSearchMode: () => WebSearchMode;

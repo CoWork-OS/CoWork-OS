@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import { TaskExecutor } from "../executor";
+import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
 vi.mock("electron", () => ({
   app: {
@@ -108,6 +112,45 @@ function createPlanExecutor(response: Any): Any {
 }
 
 describe("planning prompt budget", () => {
+  it("uses the same project and design blocks for the dispatched plan", async () => {
+    const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-planning-guide-"));
+    try {
+      fs.mkdirSync(path.join(workspacePath, ".cowork"));
+      fs.writeFileSync(
+        path.join(workspacePath, "AGENTS.md"),
+        "# Project\nPlan fixture project rule.",
+      );
+      fs.writeFileSync(
+        path.join(workspacePath, ".cowork/DESIGN.md"),
+        "# Design\nPlan fixture design rule.",
+      );
+      const executor = createPlanExecutor({
+        content: [
+          {
+            type: "text",
+            text: '{"description":"Plan","steps":[{"id":"1","description":"Inspect the dashboard"}]}',
+          },
+        ],
+      });
+      executor.workspace.path = workspacePath;
+      executor.task.title = "Improve the dashboard UI";
+      executor.task.prompt = executor.task.rawPrompt = "Improve the dashboard UI.";
+      executor.resolveMemoryInjectionForPrompt = async () => resolveMemoryInjection({});
+      executor.canReadWorkspacePath = () => true;
+      await executor.createPlan();
+      const request = executor.createMessageWithTimeout.mock.calls[0][0];
+      expect(String(request.system).split("Plan fixture project rule.")).toHaveLength(2);
+      expect(String(request.system).split("Plan fixture design rule.")).toHaveLength(2);
+      expect(
+        executor.systemPromptBlocks.some((block: Any) =>
+          block.stableKey.startsWith("project_guidance:"),
+        ),
+      ).toBe(true);
+    } finally {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the planning rules and JSON contract with a large tool and skill catalog", async () => {
     const response = {
       usage: { inputTokens: 1, outputTokens: 2 },

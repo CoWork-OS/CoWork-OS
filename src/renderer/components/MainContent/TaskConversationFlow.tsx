@@ -2,6 +2,8 @@ import { createPortal } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
+import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
+import { useSessionCatchUp } from "../../hooks/useSessionCatchUp";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import {
   Fragment,
@@ -852,6 +854,33 @@ const TaskConversationRenderedRows = memo(
       revealRow: revealFindRow,
     });
     const [sessionFindHost, setSessionFindHost] = useState<HTMLElement | null>(null);
+    // "While you were away": replies that came in since this session was last on screen.
+    const catchUp = useSessionCatchUp(taskId, renderableFeedRows);
+    const [catchUpHost, setCatchUpHost] = useState<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+      setCatchUpHost(
+        catchUp.count > 0
+          ? (mainBodyRef.current?.querySelector<HTMLElement>("[data-session-find-host]") ?? null)
+          : null,
+      );
+    }, [mainBodyRef, catchUp.count, taskId]);
+    const jumpToCatchUp = useCallback(() => {
+      const key = catchUp.firstKey;
+      catchUp.dismiss();
+      if (!key) return;
+      const find = () =>
+        mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-task-feed-row="${CSS.escape(key)}"]`,
+        ) ?? null;
+      const row = find();
+      if (row) {
+        row.scrollIntoView({ block: "start" });
+        return;
+      }
+      // Not rendered yet (a long, virtualized feed): bring it in, then line it up.
+      if (revealFindRow(key))
+        requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
+    }, [catchUp, mainBodyRef, revealFindRow]);
     useLayoutEffect(() => {
       setSessionFindHost(
         sessionFind.open
@@ -873,6 +902,16 @@ const TaskConversationRenderedRows = memo(
 
     return (
       <div className="conversation-flow" ref={setConversationFlowNode}>
+        {catchUp.count > 0 &&
+          catchUpHost &&
+          createPortal(
+            <SessionCatchUpBanner
+              count={catchUp.count}
+              onJump={jumpToCatchUp}
+              onDismiss={catchUp.dismiss}
+            />,
+            catchUpHost,
+          )}
         {sessionFind.open &&
           sessionFindHost &&
           createPortal(

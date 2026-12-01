@@ -671,7 +671,7 @@ export class DockerSandbox implements ISandbox {
     const workspacePath = resolveAccessControlledPath(this.workspace.path, this.workspace.path);
     if (overlap(workspacePath) && !options.privateDocumentWorkspace) {
       throw new Error(
-        `Docker sandbox cannot protect current and future .git and .cowork/policy paths in a writable workspace mount: ${hostPath}. Use read-only access or guarded file tools.`,
+        `Docker sandbox cannot protect current and future .git and .cowork/policy paths in a writable workspace mount: ${hostPath}. The mount is refused before the command starts, including for read-only commands. Use guarded file tools or a profile that grants only read access to this directory.`,
       );
     }
   }

@@ -716,12 +716,14 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           ))}
         </select>
         <p className="settings-hint">
-          Command tools are governed by this access profile. Ask and Approve for me use the
-          workspace-write boundary; Full access also removes the local sandbox. Allowed work runs
-          without approval prompts; anything that still needs approval appears in the task as a Deny
-          / Allow once card, and runs with nobody to answer (scheduled, CLI, sub-agents) deny it.
-          Set COWORK_APPROVAL_PROMPTS=on before launch to restore the legacy approval queue for a
-          diagnostic run. Custom profiles can narrow the command-tool surface further.
+          Ask and Approve for me use the workspace-write sandbox. Full access can run commands
+          without a local sandbox when administrator policy and access restrictions permit it. Full
+          access blocks most actions that need separate consent. Visual file analysis and reading
+          your terminal tabs can still ask when you can answer in the app. In profiles that prompt
+          for approval, interactive tasks show a Deny / Allow once card. Unattended tasks deny
+          requests that need a person. Set COWORK_APPROVAL_PROMPTS=on before launch to restore the
+          legacy approval queue for a diagnostic run. Custom profiles can narrow the command-tool
+          surface further.
         </p>
       </div>
 

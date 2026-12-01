@@ -390,8 +390,18 @@ function commandWordIndex(words: ShellToken[]): number {
 }
 
 function pushDataSpan(spans: Array<[number, number]>, token: ShellToken | undefined): void {
-  // Command substitutions run even inside a pattern or message; keep them visible.
-  if (!token || /\$\(|`/.test(token.text)) return;
+  if (!token) return;
+  // POSIX single-quoted text is literal. With other quoting, keep possible
+  // substitutions visible, including when a pattern or git message contains one.
+  if (
+    /\$\(|`/.test(token.text) &&
+    !(
+      typeof process !== "undefined" &&
+      process.platform !== "win32" &&
+      /^'[^']*'$/.test(token.text)
+    )
+  )
+    return;
   spans.push([token.start, token.end]);
 }
 
@@ -493,7 +503,12 @@ function heredocBodyRanges(text: string): Array<[number, number]> {
 }
 
 /** Replace arguments that are only data (search patterns, git messages) with a placeholder. */
-function maskDataArguments(text: string, tokens: ShellToken[], segments: ShellSegment[]): string {
+function maskDataArguments(
+  text: string,
+  tokens: ShellToken[],
+  segments: ShellSegment[],
+  includeLiteralOutput = false,
+): string {
   if (mayRedefineCommands(tokens, segments)) return text;
   const spans: Array<[number, number]> = [];
   for (const segment of segments) {
@@ -504,6 +519,20 @@ function maskDataArguments(text: string, tokens: ShellToken[], segments: ShellSe
     const args = segment.words.slice(index + 1);
     if (SEARCH_TOOL_ARG_OPTIONS.has(name)) collectSearchPatterns(name, args, spans);
     else if (name === "git") collectGitDataArguments(args, spans);
+    else if (
+      includeLiteralOutput &&
+      segments.length === 1 &&
+      segment.redirects.length === 0 &&
+      index === 0 &&
+      /^(echo|printf)$/.test(segment.words[0].text)
+    ) {
+      // Only a standalone print to stdout: pipelines and redirects may feed an
+      // interpreter. Never mask a dynamic argument or a printf option/variable target.
+      if (args.some((arg) => unquote(arg.text).startsWith("-"))) continue;
+      for (const arg of args) {
+        if (/^'[^']*'$/.test(arg.text) || /^"[^"$`\\]*"$/.test(arg.text)) pushDataSpan(spans, arg);
+      }
+    }
   }
   const heredocBodies = heredocBodyRanges(text);
   let masked = text;
@@ -515,6 +544,21 @@ function maskDataArguments(text: string, tokens: ShellToken[], segments: ShellSe
   }
   return masked;
 }
+
+/** Mask only arguments the shell parser recognizes as data. Keep ambiguous input intact. */
+export function maskShellDataArguments(command: string): string {
+  // Single quotes and shell metacharacter escapes differ between cmd and PowerShell.
+  if ((typeof process === "undefined" || process.platform === "win32") && /['`^%!]/.test(command))
+    return command;
+  const tokens = tokenizeShell(command);
+  return tokens
+    ? maskDataArguments(command, tokens, splitSegments(tokens, command.length), true)
+    : command;
+}
+
+/** Match sensitive command words in executable text, including shell command substitutions. */
+export const SENSITIVE_SHELL_COMMAND_WORD =
+  /(?:^|[\s;&|()`'"])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
 
 /**
  * URLs count as network access unless their authority is a bare loopback host.

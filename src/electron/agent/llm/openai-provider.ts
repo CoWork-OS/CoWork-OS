@@ -1,6 +1,7 @@
 import {
   currentTurnStartIndex,
   piAiReplay,
+  prepareReasoningReplay,
   reasoningFromPiAiResponse,
   reasoningFromResponsesOutput,
   responsesReplayItems,
@@ -1079,8 +1080,10 @@ export class OpenAIProvider implements LLMProvider {
       const useStableCachePrefix = request.promptCache && request.promptCache.mode !== "disabled";
 
       // Convert messages to pi-ai format
+      const replay = prepareReasoningReplay(request, "openai-oauth:" + model.id, "pi-ai");
       const piAiMessages = this.convertMessagesToPiAi(
-        request.messages,
+        replay.messages,
+        model.id,
         Array.isArray((model as Any).input) && (model as Any).input.includes("image"),
       );
 
@@ -1120,9 +1123,7 @@ export class OpenAIProvider implements LLMProvider {
       const sessionId =
         cacheRetention === "none" ? undefined : request.promptCache?.cacheKey || undefined;
       sentCacheFields = sessionId ? { prompt_cache_key: sessionId } : {};
-      const configuredReasoningEffort = this.getOpenAIReasoningEffort(request);
-      const piAiReasoningEffort =
-        configuredReasoningEffort === "none" ? "medium" : configuredReasoningEffort;
+      const piAiReasoningEffort = this.getOpenAIReasoningEffort(request);
       const response = await piAiComplete(model, context, {
         apiKey,
         maxTokens: withReasoningOutputHeadroom(request.maxTokens, piAiReasoningEffort),
@@ -1170,7 +1171,7 @@ export class OpenAIProvider implements LLMProvider {
       }
 
       // Convert pi-ai response to our format
-      return this.convertPiAiResponse(response);
+      return replay.bind(this.convertPiAiResponse(response));
     } catch (error: Any) {
       // Handle abort errors gracefully
       if (error.name === "AbortError" || error.message?.includes("aborted")) {
@@ -1583,7 +1584,11 @@ export class OpenAIProvider implements LLMProvider {
   /**
    * Convert messages to pi-ai SDK format
    */
-  private convertMessagesToPiAi(messages: LLMMessage[], supportsImages = true): PiAiMessage[] {
+  private convertMessagesToPiAi(
+    messages: LLMMessage[],
+    modelId: string,
+    supportsImages = true,
+  ): PiAiMessage[] {
     const result: PiAiMessage[] = [];
     const now = Date.now();
 
@@ -1604,7 +1609,7 @@ export class OpenAIProvider implements LLMProvider {
             content: [{ type: "text", text: msg.content }],
             api: "openai-codex-responses",
             provider: "openai-codex",
-            model: this.model,
+            model: modelId,
             usage: {
               input: 0,
               output: 0,
@@ -1691,7 +1696,7 @@ export class OpenAIProvider implements LLMProvider {
               }
             }
 
-            const replay = msgIndex >= turnStart ? piAiReplay(msg, this.model) : null;
+            const replay = msgIndex >= turnStart ? piAiReplay(msg, modelId) : null;
             if (replay) content.unshift(...replay.blocks);
 
             if (content.length > 0) {
@@ -1700,7 +1705,7 @@ export class OpenAIProvider implements LLMProvider {
                 content,
                 api: (replay?.api as Any) || "openai-codex-responses",
                 provider: (replay?.provider as Any) || "openai-codex",
-                model: this.model,
+                model: modelId,
                 usage: {
                   input: 0,
                   output: 0,

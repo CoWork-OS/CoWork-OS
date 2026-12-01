@@ -126,6 +126,15 @@ export interface MCPServerConfig {
   // User-configured approval policy, separate from server-provided annotations.
   defaultToolsApprovalMode?: MCPToolApprovalMode;
   toolApprovals?: Record<string, MCPToolApprovalMode>;
+  /** Exact server tool names reviewed locally for use in Plan and Analyze. */
+  reviewedReadOnlyTools?: string[];
+  /** Host-generated binding to the reviewed launch configuration. */
+  reviewedReadOnlyRoute?: string;
+  /**
+   * Tools the person turned off, by the server's own tool name: never offered to the agent
+   * and refused if called. The server still lists them in Settings so they can be turned on.
+   */
+  disabledTools?: string[];
 
   // Metadata
   version?: string;

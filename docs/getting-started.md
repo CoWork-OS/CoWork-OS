@@ -413,6 +413,11 @@ Offers, such as a suggested hold, meeting prep or the offer to draft replies, us
 - **Find in session**: **Cmd/Ctrl+F** searches the session's messages and moves between matches. See [Keyboard shortcuts](keyboard-shortcuts.md#finding-text-in-a-session).
 - **Context meter**: after the first turn, a small ring next to the composer's buttons shows how full the session's context was on its latest turn (for example **42%**; hover for the token counts). CoWork summarizes older turns on its own near 90%. See [Context compaction](context-compaction.md#context-meter).
 - **Long pastes**: pasting more than about 5,000 characters or 100 lines adds it as a **Pasted text.txt** attachment instead of filling the message box. The agent reads it like any attached file. **Put it in the message instead** under the attachments puts it back in the message.
+- **While you were away**: when you open a session that got replies since you last had it on screen, a small banner says how many (**3 new replies since you were last here**) with **Jump to the first**. When you last saw each session is kept in this window only; a session you haven't opened before shows no banner.
+- **Memory used**: under a reply, **Memory used** lists the facts it used. Each fact has **Why** (where CoWork learned it), **Correct** (edit it in place) and **Delete** (asks once more, then CoWork forgets it for good).
+- **Diagrams**: a Mermaid diagram in a reply has **Source** (show the code instead), **Copy source** and **Save PNG**.
+- **Broken interactive answers**: when an interactive part of a reply can't be shown or stops working, **Ask to fix** sends the agent a short message asking it to fix it.
+- **Pull requests the session opened**: when the agent opens a GitHub pull request (with `gh pr create` or a GitHub connector), a chip beside the session title shows its number and status: **Checks failing**, **Changes requested**, **Has merge conflicts**, **Ready to merge**, **Merged** and so on. Click it for the checks, the review, the comment count and what stands between it and merging, with **Open on GitHub** and **Refresh**. **Repair** sends the agent a follow-up to **Fix failing checks**, **Address review comments** or **Update with the base branch**; the agent reads the details on GitHub itself. The status is read with your own `gh` sign-in (install the GitHub CLI and run `gh auth login`), when you open the session and then every minute while it's on screen.
 - **Session diagnostics**: for a session that failed or hit an error, **Diagnostics** under an error, **Session diagnostics…** in the **…** menu, or **Show session diagnostics** in the command menu opens a report of the app version, model, settings and errors. Your messages and files aren't included, and folder names, emails and anything that looks like a key are masked; error text appears as written and can quote parts of your work, so read it before sharing. **Copy** puts it on the clipboard; **Report an issue** copies it and opens a new GitHub issue to paste it into.
 
 ### Approvals
@@ -590,7 +595,7 @@ Don't use system folders like `/System` or `/Applications`.
 4. **Document Creation**: Create professional Excel, Word, PDF, or PowerPoint files
 5. **Goal Mode**: Define success criteria and let the agent auto-retry until verification passes
 6. **Custom Skills**: Create reusable workflows with custom prompts in **Settings > Skills > Custom Skills**
-7. **MCP Servers**: Connect to external tools via MCP in **Settings > MCP Servers**
+7. **MCP Servers**: Connect to external tools via MCP in **Settings > MCP Servers**. **View tools** on a server lists its tools with a switch each: turn one off and the agent never sees or calls it. **Refresh tools** asks the server for its list again.
 8. **Enterprise Connectors**: Install shipped connectors (Salesforce, Jira, HubSpot, Stripe, Tavily, Grafana, Rhino, Blender, ComfyUI, and more) via **Settings > Integrations > Connectors**
 9. **Cloud Storage/Productivity**: Connect Notion, Box, OneDrive, Google Workspace (Gmail/Calendar/Drive/Docs/Sheets/Slides/Tasks/Chat), Dropbox, or SharePoint — click their cards in Settings > Integrations
 10. **Parallel Tasks**: Run multiple tasks concurrently (configure in **Settings > Automations > Task Queue**)
@@ -608,3 +613,5 @@ Don't use system folders like `/System` or `/Applications`.
 - Review the task timeline for clues
 - Read error messages in the UI
 - Report issues at [GitHub Issues](https://github.com/CoWork-OS/CoWork-OS/issues)
+
+If CoWork OS helped you get something done, [star it on GitHub](https://github.com/CoWork-OS/CoWork-OS) so you can find it again.

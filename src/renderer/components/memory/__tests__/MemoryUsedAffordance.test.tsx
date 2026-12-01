@@ -5,6 +5,8 @@ import type { MemoryUsedForTask } from "../../../../shared/memory-used";
 import {
   MemoryUsedAffordance,
   MemoryUsedView,
+  describeMemoryWhy,
+  describeRepoLineWhy,
   resolveMemoryUsedEntries,
   type MemoryUsedEntry,
 } from "../MemoryUsedAffordance";
@@ -79,6 +81,41 @@ describe("MemoryUsedView", () => {
     onOpen: () => undefined,
   };
 
+  it("offers Why, Correct and Delete on a remembered fact, and nothing on gone or history ones", () => {
+    const actions = {
+      why: async () => "",
+      correct: async () => null,
+      remove: async () => null,
+    };
+    const html = renderToStaticMarkup(
+      <MemoryUsedView {...base} expanded entries={entries} actions={actions} />,
+    );
+    expect(html.match(/>Why</g)).toHaveLength(1);
+    expect(html.match(/>Correct</g)).toHaveLength(1);
+    expect(html.match(/>Delete</g)).toHaveLength(1);
+    // Without actions, only the Memory Hub link.
+    const plain = renderToStaticMarkup(<MemoryUsedView {...base} expanded entries={entries} />);
+    expect(plain).not.toContain(">Why<");
+  });
+
+  it("explains why a fact was remembered in plain words", () => {
+    expect(
+      describeMemoryWhy({
+        itemId: "item-1",
+        source: "user_stated",
+        summary: "You told CoWork this.",
+        store: "user_profile",
+        details: {},
+        mergedRecords: 0,
+        task: { id: "t1", title: "Plan the launch", available: true },
+        trust: 1,
+        confidence: 1,
+        reinforcedCount: 3,
+        lastUsedAt: null,
+      } as Any),
+    ).toBe('You told CoWork this. From the session "Plan the launch". Confirmed 3 times.');
+  });
+
   it("shows only the count while collapsed", () => {
     const html = renderToStaticMarkup(
       <MemoryUsedView {...base} expanded={false} entries={entries} />,
@@ -140,6 +177,34 @@ describe("resolveMemoryUsedEntries", () => {
       ["repo", "Memory folder", "Uses pnpm (saved by the agent)"],
       ["repo", "Memory folder", "me.md, line 9 in your memory folder."],
     ]);
+  });
+
+  it("keeps a memory folder line's ref and hash so it can be corrected or removed", async () => {
+    const entries = await resolveMemoryUsedEntries(["repo:MEMORY.md#L3", "repo:me.md#L9"], "ws-1", {
+      getMemoryItem: vi.fn(),
+      readMemoryRepoLines: vi.fn(async () => [
+        {
+          ref: "repo:MEMORY.md#L3",
+          text: "Prefers concise answers",
+          path: "MEMORY.md",
+          by: "user" as const,
+          hash: "h1",
+        },
+        { ref: "repo:me.md#L9", text: "", path: "me.md", by: null },
+      ]),
+    });
+    expect(entries[0].repoLine).toEqual({
+      ref: "repo:MEMORY.md#L3",
+      hash: "h1",
+      text: "Prefers concise answers",
+      path: "MEMORY.md",
+      by: "user",
+    });
+    // A line that is gone has nothing to act on.
+    expect(entries[1].repoLine).toBeUndefined();
+    expect(describeRepoLineWhy(entries[0].repoLine!)).toBe(
+      "Saved by you in your memory folder, MEMORY.md.",
+    );
   });
 
   it("shows repo refs without the readLines bridge", async () => {

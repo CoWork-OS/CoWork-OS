@@ -1012,6 +1012,7 @@ export function buildDisabledToolResult(opts: {
   toolName: string;
   toolUseId: string;
   lastError?: string;
+  scopeOnly?: boolean;
 }): LLMToolResult {
   const errorDetail =
     typeof opts.lastError === "string" && opts.lastError.trim() ? opts.lastError : "unknown error";
@@ -1019,8 +1020,10 @@ export function buildDisabledToolResult(opts: {
     type: "tool_result",
     tool_use_id: opts.toolUseId,
     content: JSON.stringify({
-      error: `Tool "${opts.toolName}" is temporarily unavailable due to: ${errorDetail}. Please try a different approach or wait and try again later.`,
-      disabled: true,
+      error: opts.scopeOnly
+        ? `This destination or account is temporarily unavailable for "${opts.toolName}": ${errorDetail}. Other destinations or accounts remain available.`
+        : `Tool "${opts.toolName}" is temporarily unavailable due to: ${errorDetail}. Please try a different approach or wait and try again later.`,
+      ...(opts.scopeOnly ? { disabledScope: "provider" } : { disabled: true }),
     }),
     is_error: true,
   };
@@ -1307,7 +1310,9 @@ export function recordToolFailureOutcome(opts: {
       failureCount: opts.persistentToolFailures.get(opts.toolName) || 0,
     };
   }
-  const shouldDisable = opts.recordFailure(opts.toolName, opts.failureReason);
+  const commandCompleted =
+    opts.toolName === "run_command" && isCompletedNonZeroExitCommandResult(opts.result);
+  const shouldDisable = !commandCompleted && opts.recordFailure(opts.toolName, opts.failureReason);
   const isHardFailure = opts.isHardToolFailure(opts.toolName, opts.result, opts.failureReason);
   const previousCount = opts.persistentToolFailures.get(opts.toolName) || 0;
   const failureCount =

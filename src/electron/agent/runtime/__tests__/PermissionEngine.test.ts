@@ -1168,27 +1168,59 @@ describe("PermissionEngine", () => {
       },
     });
 
-    it.each(["rm -rf ./build", "git reset --hard"])(
-      "retains explicit consent for destructive or privileged shell action %s",
-      (command) => {
-        expect(
-          evaluate({
-            workspace: namedWorkspace(),
-            toolName: "run_command",
-            command,
-            approvalType: "run_command",
-          }).decision,
-        ).toBe("ask");
-        expect(
-          evaluate({
-            workspace: namedWorkspace({ accessApprovalPolicy: "never" }),
-            toolName: "run_command",
-            command,
-            approvalType: "run_command",
-          }).decision,
-        ).toBe("deny");
-      },
-    );
+    it.each([
+      'git commit -m "Document shutdown, sudo, and git reset --hard in the guide"',
+      'git log --grep="Mention mkfs in the documentation"',
+      'rg "shutdown or reboot" README.md',
+      ...(process.platform !== "win32"
+        ? [
+            "git commit -m 'Document the literal $(shutdown) in examples'",
+            'printf "%s" "Document reboot and shutdown"',
+          ]
+        : []),
+      'git commit -m "Document shutdown in examples"',
+      'echo "Document reboot and shutdown"',
+    ])("allows quoted shell data under Full access: %s", (command) => {
+      const request = {
+        workspace: namedWorkspace({
+          accessSandboxMode: "danger-full-access",
+          accessApprovalPolicy: "never",
+          accessNetworkMode: "enabled",
+        }),
+        toolName: "run_command",
+        approvalType: "run_command" as const,
+        command,
+        mode: "bypass_permissions" as const,
+        rules: [],
+      };
+      expect(PermissionEngine.explicitConsentKinds(request)).not.toContain("dangerous_shell");
+      expect(evaluate(request).decision).toBe("allow");
+    });
+
+    it.each([
+      "rm -rf ./build",
+      "git reset --hard",
+      'git commit -m "revision $(rm scratch-note)"',
+      'git log --grep="report `rm scratch-note`"',
+      "git commit -m 'ordinary prose';rm scratch-note",
+    ])("retains explicit consent for destructive or privileged shell action %s", (command) => {
+      expect(
+        evaluate({
+          workspace: namedWorkspace(),
+          toolName: "run_command",
+          command,
+          approvalType: "run_command",
+        }).decision,
+      ).toBe("ask");
+      expect(
+        evaluate({
+          workspace: namedWorkspace({ accessApprovalPolicy: "never" }),
+          toolName: "run_command",
+          command,
+          approvalType: "run_command",
+        }).decision,
+      ).toBe("deny");
+    });
 
     it("does not mistake a Swift formatting call inside an OCR command for disk format", () => {
       const result = evaluate({

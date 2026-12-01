@@ -20,17 +20,43 @@ export interface DiagnosticsAppInfo {
   gitCommit?: string;
 }
 
+function redactEmailAddresses(text: string): string {
+  let redacted = "";
+  let copiedThrough = 0;
+  const wordBoundary = /\b/y;
+  // Start at @ so an invalid address never makes us retry every possible local part.
+  for (const domain of text.matchAll(/@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g)) {
+    let start = domain.index;
+    while (start > copiedThrough && /[\w.%+-]/.test(text[start - 1])) start -= 1;
+    while (start < domain.index) {
+      wordBoundary.lastIndex = start;
+      if (wordBoundary.test(text)) break;
+      start += 1;
+    }
+    if (start === domain.index) continue;
+    redacted += text.slice(copiedThrough, start) + "[email]";
+    copiedThrough = domain.index + domain[0].length;
+  }
+  return redacted + text.slice(copiedThrough);
+}
+
 /**
  * Masks folder names in paths, sign-ins in links, email addresses, and strings that look like
  * keys or tokens. Error text can still quote other parts of the work, which the dialog says.
  */
 export function redactDiagnosticsText(text: string): string {
+  // Start at each candidate scheme once, even when it contains many word boundaries.
+  const withoutLinkSignIns = text
+    .slice(0, MAX_REDACT_INPUT_CHARS)
+    .replace(
+      /(?<![a-z0-9+.-])([a-z0-9+.-]+:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi,
+      (match: string, scheme: string, offset: number, input: string) => {
+        const previous = offset === 0 ? "" : input[offset - 1];
+        return /\b[a-z]/i.test(previous + scheme) ? `${scheme}[redacted]@` : match;
+      },
+    );
   return (
-    text
-      .slice(0, MAX_REDACT_INPUT_CHARS)
-      // user:password@ in any link (https, postgres, redis…).
-      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[redacted]@")
-      .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email]")
+    redactEmailAddresses(withoutLinkSignIns)
       .replace(/\/(Users|home|Volumes)\/[^/\s"'`]+/g, "/$1/…")
       .replace(/\/private\/var\/folders\/[^\s"'`]+/g, "/private/var/folders/…")
       .replace(/([A-Za-z]:[\\/]Users[\\/])[^\\/\s"'`]+/g, "$1…")
@@ -50,8 +76,9 @@ export function redactDiagnosticsText(text: string): string {
       )
       // Long unbroken runs of letters and digits are usually keys or signed URLs.
       .replace(
-        /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{40,}\b/g,
-        "[redacted]",
+        /(?<![\w-])(-*)(\w[\w-]{38,}\w)\b/g,
+        (match: string, prefix: string, token: string) =>
+          /\d/.test(token) && /[a-z]/i.test(token) ? `${prefix}[redacted]` : match,
       )
   );
 }

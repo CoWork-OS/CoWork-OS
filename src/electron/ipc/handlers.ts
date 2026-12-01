@@ -51,9 +51,12 @@ import {
 } from "../agents/agent-repository-facades";
 import {
   BotMessageRepository,
+  TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
+import { PullRequestStatusReader } from "../git/pull-request-status";
+import { TaskPullRequestIndex } from "../git/task-pull-requests";
 import {
   ApprovalRepository,
   ArtifactRepository,
@@ -545,6 +548,7 @@ import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { MCPSettingsManager } from "../mcp/settings";
+import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
 import { assertMcpServerEnableAllowed, assertMcpServerNotBlocked } from "../mcp/connector-policy";
@@ -1246,6 +1250,8 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
@@ -6291,6 +6297,31 @@ export async function setupIpcHandlers(
     },
   );
 
+  // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
+  // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
+  // session itself opened can be read.
+  const pullRequestEventRepo = new TaskEventReplayRepository(db);
+  const taskPullRequests = new TaskPullRequestIndex({
+    readToolEvents: (taskId, types, max) =>
+      pullRequestEventRepo.findByTaskIdAndTypes(taskId, types, max),
+    reader: new PullRequestStatusReader(),
+  });
+  // The id is used exactly as authorized: one with spaces around it is refused, not trimmed.
+  const pullRequestTaskId = (value: unknown): string => {
+    if (typeof value !== "string" || !value || value !== value.trim() || value.length > 200)
+      throw new Error("Invalid task ID");
+    return value;
+  };
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUESTS, async (_, taskId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUESTS);
+    return taskPullRequests.list(pullRequestTaskId(taskId));
+  });
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, async (_, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    return taskPullRequests.status(pullRequestTaskId(body.taskId), body.url, body.force === true);
+  });
+
   handleTaskRead(IPC_CHANNELS.TASK_LEARNING_PROGRESS, async (_, taskId: string) => {
     const events = taskEventRepo.findByTaskId(taskId);
     const learningEvents = events
@@ -6351,6 +6382,7 @@ export async function setupIpcHandlers(
     const validated = validateInput(TaskMessageSchema, data, "task message");
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
+    let daemonOwnsImages = false;
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -6363,7 +6395,14 @@ export async function setupIpcHandlers(
           ...(validated.deliveryMode ? { deliveryMode: validated.deliveryMode } : {}),
           ...(validated.waitForTurn ? { waitForTurn: true } : {}),
           messageSource: "user" as const,
-          ...(validated.returnOnAccepted ? { returnOnAccepted: true } : {}),
+          ...(validated.returnOnAccepted
+            ? {
+                returnOnAccepted: true,
+                ...(validatedImages?.some((image) => image.tempFile)
+                  ? { onAcceptedTurnFinished: () => cleanupTaskImageTempFiles(validatedImages) }
+                  : {}),
+              }
+            : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
           ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
           ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
@@ -6383,11 +6422,9 @@ export async function setupIpcHandlers(
               : {}),
         },
       );
-      // If the message was queued for a running executor, the executor owns
-      // the image data now — skip temp file cleanup so it can read them later.
-      if (!result.queued || result.duplicate) {
-        await cleanupTaskImageTempFiles(validatedImages);
-      }
+      // Both queued turns and newly accepted background turns can read images after IPC returns.
+      daemonOwnsImages =
+        !result.duplicate && (result.queued || result.deliveryStatus === "accepted");
       await sessionMembershipService.recordTaskAction(
         validated.taskId,
         "contribute",
@@ -6397,9 +6434,8 @@ export async function setupIpcHandlers(
         authorization.actor.principalId,
       );
       return result;
-    } catch (err) {
-      await cleanupTaskImageTempFiles(validatedImages);
-      throw err;
+    } finally {
+      if (!daemonOwnsImages) await cleanupTaskImageTempFiles(validatedImages);
     }
   });
 
@@ -11867,6 +11903,7 @@ function setupMCPHandlers(): void {
   rateLimiter.configure(IPC_CHANNELS.MCP_TEST_SERVER, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_REGISTRY_INSTALL, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_CONNECTOR_OAUTH_START, RATE_LIMIT_CONFIGS.expensive);
+  rateLimiter.configure(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, RATE_LIMIT_CONFIGS.expensive);
 
   // Initialize MCP settings manager
   MCPSettingsManager.initialize();
@@ -11893,11 +11930,16 @@ function setupMCPHandlers(): void {
       MCPSettingsManager.loadSettings().servers.map((server) => [server.id, server]),
     );
     for (const server of validated.servers || []) {
-      assertMcpServerEnableAllowed(previousServers.get(server.id), server);
+      const previous = previousServers.get(server.id);
+      assertMcpServerEnableAllowed(previous, server);
       // The Workday admin connection is edited only through its own handlers; the
       // renderer sees its secret masked, so a whole-settings save keeps the stored one.
-      const workdayAdmin = previousServers.get(server.id)?.workdayAdmin;
+      const workdayAdmin = previous?.workdayAdmin;
       if (workdayAdmin) server.workdayAdmin = workdayAdmin;
+      if (previous?.reviewedReadOnlyRoute === mcpReadReviewRoute(server)) {
+        server.reviewedReadOnlyTools = previous.reviewedReadOnlyTools;
+        server.reviewedReadOnlyRoute = previous.reviewedReadOnlyRoute;
+      }
     }
     MCPSettingsManager.saveSettings(validated);
     MCPSettingsManager.clearCache();
@@ -11915,12 +11957,14 @@ function setupMCPHandlers(): void {
 
   // Update a server
   ipcMain.handle(IPC_CHANNELS.MCP_UPDATE_SERVER, async (_, serverId: string, updates) => {
+    // A change can rebuild the tool catalog and notify every window; keep it from flooding.
+    checkRateLimit(IPC_CHANNELS.MCP_UPDATE_SERVER);
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
-    const validatedUpdates = validateInput(
+    const { expectedReadReviewVersion, ...validatedUpdates } = validateInput(
       MCPServerUpdateSchema,
       updates,
       "server updates",
-    ) as Partial<MCPServerConfig>;
+    );
     const current = MCPSettingsManager.getServer(validatedId);
     if (current) {
       // registryId is the connector identity admin policy matches on; it is set at install.
@@ -11932,7 +11976,20 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
-    return MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    const updated = MCPSettingsManager.updateServer(
+      validatedId,
+      validatedUpdates,
+      expectedReadReviewVersion,
+    );
+    // Turning a tool off or on takes effect at once: the catalog the agent sees is rebuilt.
+    if (validatedUpdates.disabledTools !== undefined) {
+      try {
+        MCPClientManager.getInstance().refreshToolCatalog();
+      } catch {
+        // Not running yet: the catalog is built with the setting when servers connect.
+      }
+    }
+    return updated ? { ...updated, reviewedReadOnlyRoute: undefined } : null;
   });
 
   // Remove a server
@@ -11979,6 +12036,13 @@ function setupMCPHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_TOOLS, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
     return MCPClientManager.getInstance().getServerTools(validatedId);
+  });
+
+  // Asks a connected server for its tool list again. Takes only the server id.
+  ipcMain.handle(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, async (_, serverId: string) => {
+    checkRateLimit(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS);
+    const validatedId = validateInput(UUIDSchema, serverId, "server ID");
+    return MCPClientManager.getInstance().refreshServerTools(validatedId);
   });
 
   // Get tools from all servers

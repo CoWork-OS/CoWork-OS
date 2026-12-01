@@ -2233,6 +2233,7 @@ export function Settings({
         apiKey ||
         model ||
         baseUrl ||
+        value.reasoningEffort ||
         (cachedModels && cachedModels.length > 0) ||
         strongModelKey ||
         cheapModelKey ||
@@ -2246,6 +2247,7 @@ export function Settings({
           ...(apiKey ? { apiKey } : {}),
           ...(model ? { model } : {}),
           ...(baseUrl ? { baseUrl } : {}),
+          ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
           ...(cachedModels && cachedModels.length > 0 ? { cachedModels } : {}),
           ...(strongModelKey ? { strongModelKey } : {}),
           ...(cheapModelKey ? { cheapModelKey } : {}),
@@ -7608,6 +7610,7 @@ export function Settings({
                 value={piProvider}
                 onChange={(e) => {
                   setPiProvider(e.target.value);
+                  setPiApiKey("");
                   setPiModels([]);
                   setPiModel("");
                   loadPiModels(e.target.value);

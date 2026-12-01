@@ -89,6 +89,10 @@ vi.mock("../client/MCPServerConnection", () => {
         this.tls = tools;
         this.emit("tools_changed", tools);
       }
+
+      async refreshTools() {
+        this.refreshed = (this.refreshed ?? 0) + 1;
+      }
     },
   };
 });
@@ -370,6 +374,56 @@ describe("MCPClientManager startup optimizations", () => {
       (manager as Any).connections.get("server-2").setTools([]);
       expect(manager.getAllTools().map((tool) => tool.name)).toContain("search");
       expect(manager.getServerToolName("search")).toBe("search");
+    });
+
+    it("leaves tools the person turned off out of the catalog, and lists them for Settings", async () => {
+      await manager.initialize();
+      const server = mockServers.find((s: Any) => s.id === "server-1");
+      server.disabledTools = ["tool-server-1"];
+      try {
+        manager.refreshToolCatalog();
+        expect(manager.hasTool("tool-server-1")).toBe(false);
+        expect(manager.getAllTools().map((tool) => tool.name)).not.toContain("tool-server-1");
+        await expect(manager.callTool("tool-server-1")).rejects.toThrow(/not found/i);
+        expect(manager.getServerTools("server-1").map((tool: Any) => tool.name)).toContain(
+          "tool-server-1",
+        );
+        server.disabledTools = [];
+        manager.refreshToolCatalog();
+        expect(manager.hasTool("tool-server-1")).toBe(true);
+      } finally {
+        delete server.disabledTools;
+      }
+    });
+
+    it("refuses a turned-off tool to background callers too, and never renames another server's tool", async () => {
+      await manager.initialize();
+      const server = mockServers.find((s: Any) => s.id === "server-1");
+      const shared = (id: string) => [
+        { name: "search", description: `Search on ${id}`, inputSchema: { type: "object" } },
+      ];
+      (manager as Any).connections.get("server-1").setTools(shared("server-1"));
+      (manager as Any).connections.get("server-2").setTools(shared("server-2"));
+      server.disabledTools = ["search"];
+      try {
+        manager.refreshToolCatalog();
+        await expect(manager.callServerTool("server-1", "search")).rejects.toThrow(/turned off/);
+        const names = manager.getAllTools().map((tool) => tool.name);
+        // server-2's copy keeps its namespaced name; the plain name still reaches no one.
+        expect(names.filter((name) => name.endsWith("__search"))).toHaveLength(1);
+        expect(names).not.toContain("search");
+        await expect(manager.callTool("search")).rejects.toThrow();
+      } finally {
+        delete server.disabledTools;
+      }
+    });
+
+    it("asks a connected server for its tools again", async () => {
+      await manager.initialize();
+      const tools = await manager.refreshServerTools("server-2");
+      expect((manager as Any).connections.get("server-2").refreshed).toBe(1);
+      expect(tools.map((tool: Any) => tool.name)).toContain("tool-server-2");
+      await expect(manager.refreshServerTools("no-such-server")).rejects.toThrow(/isn't connected/);
     });
 
     it("removes disconnected tools from routing immediately", async () => {

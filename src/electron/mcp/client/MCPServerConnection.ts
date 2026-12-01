@@ -7,6 +7,7 @@ import { codexComputerUseAppConsent, isCodexComputerUseServer } from "../codex-c
  */
 
 import { EventEmitter } from "events";
+import { mcpReadReviewRoute } from "../configuration-authority";
 import {
   MCPServerConfig,
   MCPServerStatus,
@@ -105,6 +106,7 @@ export class MCPServerConnection extends EventEmitter {
   private transport: MCPTransport | null = null;
   /** `config` with vault references resolved, for the current connection only. */
   private transportConfig: MCPServerConfig | null = null;
+  private connectedReadReviewRoute?: string;
   private status: MCPConnectionStatus = "disconnected";
   private serverInfo: MCPServerInfo | null = null;
   private modernProtocol = false;
@@ -164,6 +166,10 @@ export class MCPServerConnection extends EventEmitter {
    */
   getTools(): MCPTool[] {
     return this.exposedTools;
+  }
+
+  hasReadReviewRoute(route?: string): boolean {
+    return this.status === "connected" && !!route && route === this.connectedReadReviewRoute;
   }
 
   /**
@@ -267,6 +273,7 @@ export class MCPServerConnection extends EventEmitter {
 
     try {
       // Vault references in env and headers are read here, for this connection only.
+      const readReviewRoute = mcpReadReviewRoute(this.config);
       this.transportConfig = await resolveMcpServerSecrets(this.config);
       // Create transport based on config
       this.transport = this.createTransport();
@@ -284,6 +291,7 @@ export class MCPServerConnection extends EventEmitter {
       await this.discoverCapabilities();
 
       // Mark as connected
+      this.connectedReadReviewRoute = readReviewRoute;
       this.connectedAt = Date.now();
       this.reconnectAttempts = 0;
       this.setStatus("connected");
@@ -789,9 +797,9 @@ export class MCPServerConnection extends EventEmitter {
   }
 
   /**
-   * Refresh tools list
+   * Refresh tools list (on the server's list-changed notice, or when the person asks).
    */
-  private async refreshTools(): Promise<void> {
+  async refreshTools(): Promise<void> {
     if (!this.transport || this.status !== "connected") return;
 
     try {

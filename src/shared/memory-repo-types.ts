@@ -84,6 +84,8 @@ export interface MemoryRepoLine {
   text: string;
   path: string;
   by: "user" | "agent" | null;
+  /** Hash of the entry text, sent back with an edit or removal (absent when the line is gone). */
+  hash?: string;
 }
 
 /** Most refs one `memoryRepo:readLines` request may name. */

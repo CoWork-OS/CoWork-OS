@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BedrockProvider } from "../bedrock-provider";
+import { OpenAICompatibleProvider } from "../openai-compatible-provider";
+import { OpenCodeProvider } from "../opencode-go-provider";
+import { PiProvider } from "../pi-provider";
 import { OPENROUTER_DEFAULT_MODEL } from "../openrouter-provider";
 import { LLMProviderFactory, type LLMSettings } from "../provider-factory";
-import { ANTHROPIC_HEALTHCHECK_MODEL_ID, DEFAULT_MODEL } from "../types";
+import {
+  ANTHROPIC_HEALTHCHECK_MODEL_ID,
+  DEFAULT_MODEL,
+  type LLMProvider,
+  type LLMRequest,
+} from "../types";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -1129,7 +1138,7 @@ describe("LLMProviderFactory provider failover chain", () => {
     expect(chain[0]?.modelKey).toBe("gpt-4o-mini");
   });
 
-  it("filters known text-only OpenRouter fallbacks for image-bearing requests", () => {
+  it("retains a cold Qwen3-VL fallback and filters known text-only OpenRouter models", () => {
     const settings: LLMSettings = {
       providerType: "openrouter",
       modelKey: "sonnet-5-5",
@@ -1142,6 +1151,9 @@ describe("LLMProviderFactory provider failover chain", () => {
       },
       fallbackProviders: [
         { providerType: "openrouter", modelKey: "minimax/minimax-m2.5:free" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-235b-a22b" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-coder:free" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-vl-235b-a22b-instruct" },
         { providerType: "anthropic", modelKey: "sonnet-5-5" },
       ],
     };
@@ -1152,12 +1164,13 @@ describe("LLMProviderFactory provider failover chain", () => {
       requiresImageInput: true,
     });
 
-    expect(chain.map((entry) => entry.modelId)).toEqual(
-      expect.not.arrayContaining(["minimax/minimax-m2.5:free"]),
-    );
+    expect(chain.map((entry) => entry.modelId)).not.toContain("minimax/minimax-m2.5:free");
+    expect(chain.map((entry) => entry.modelId)).not.toContain("qwen/qwen3-235b-a22b");
+    expect(chain.map((entry) => entry.modelId)).not.toContain("qwen/qwen3-coder:free");
     expect(chain).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ providerType: "openrouter", modelId: "openai/gpt-4o" }),
+        expect.objectContaining({ modelId: "qwen/qwen3-vl-235b-a22b-instruct" }),
         expect.objectContaining({
           providerType: "anthropic",
           modelId: "claude-sonnet-5-5",
@@ -1195,6 +1208,72 @@ describe("LLMProviderFactory provider failover chain", () => {
     expect(chain).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ modelId: "minimax/minimax-m2.5:free" })]),
     );
+  });
+});
+
+describe("provider reasoning effort", () => {
+  it.each([
+    ["bedrock", BedrockProvider, undefined, "low"],
+    ["pi", PiProvider, undefined, "low"],
+    ["opencode", OpenCodeProvider, undefined, "low"],
+    ["opencode-go", OpenCodeProvider, undefined, "low"],
+    ["openai-compatible", OpenCodeProvider, "https://opencode.ai/zen/v1", "low"],
+    ["openai-compatible", OpenAICompatibleProvider, "https://example.test/v1", undefined],
+  ] as const)("routes the saved effort through %s", async (type, Adapter, baseUrl, expected) => {
+    const model = "fixture-model";
+    const settings = LLMProviderFactory.applyReasoningEffortSelection(
+      {
+        providerType: "anthropic",
+        modelKey: "sonnet-5-5",
+        anthropic: { reasoningEffort: "high" },
+        pi: { provider: "anthropic", apiKey: "fixture" },
+        openaiCompatible: { apiKey: "fixture", baseUrl },
+        customProviders: { opencode: { apiKey: "fixture" }, "opencode-go": { apiKey: "fixture" } },
+      },
+      type,
+      "low",
+    );
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
+    const send = vi
+      .spyOn(Adapter.prototype as LLMProvider, "createMessage")
+      .mockResolvedValue({ content: [], stopReason: "end_turn" });
+    const provider = LLMProviderFactory.createProvider({ type, model });
+    await provider.createMessage({ model, maxTokens: 32, messages: [] });
+    expect(send.mock.calls[0][0].reasoningEffort).toBe(expected);
+  });
+
+  it("sends the selected effort to OpenRouter and honors provider and request overrides", async () => {
+    const model = "openai/gpt-6.2-sol";
+    const settings = LLMProviderFactory.applyReasoningEffortSelection(
+      { providerType: "openrouter", modelKey: model, openrouter: { model, apiKey: "fixture" } },
+      "openrouter",
+      "low",
+    );
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
+    const efforts: Array<string | undefined> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        efforts.push(JSON.parse(String(init.body)).reasoning?.effort);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Ok" } }] });
+      }),
+    );
+    const request: LLMRequest = {
+      model,
+      maxTokens: 32,
+      messages: [{ role: "user", content: "Hi" }],
+    };
+    const saved = LLMProviderFactory.createProvider();
+    const overridden = LLMProviderFactory.createProvider({
+      type: "openrouter",
+      reasoningEffort: "medium",
+    });
+    await saved.createMessage(request);
+    await overridden.createMessage(request);
+    await overridden.createMessage({ ...request, reasoningEffort: "high" });
+    await overridden.createMessage(request);
+    expect(efforts).toEqual(["low", "medium", "high", "medium"]);
+    expect(request.reasoningEffort).toBeUndefined();
   });
 });
 

@@ -10,6 +10,20 @@ import type { CronSchedule } from "./types";
  * Returns undefined if the schedule has no future runs
  */
 export function computeNextRunAtMs(schedule: CronSchedule, nowMs: number): number | undefined {
+  const next = computeScheduledRunAtMs(schedule, nowMs);
+  // A repeating schedule with an end date has no runs after it.
+  if (
+    next !== undefined &&
+    schedule.kind !== "at" &&
+    typeof schedule.endAtMs === "number" &&
+    next > schedule.endAtMs
+  ) {
+    return undefined;
+  }
+  return next;
+}
+
+function computeScheduledRunAtMs(schedule: CronSchedule, nowMs: number): number | undefined {
   switch (schedule.kind) {
     case "at":
       // One-shot: run at specific time, or undefined if already passed

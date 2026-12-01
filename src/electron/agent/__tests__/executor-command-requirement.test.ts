@@ -428,7 +428,7 @@ describe("TaskExecutor test-run requirement", () => {
     );
     const staleReason = executor.getUnmetTestRunRequirement();
     expect(staleReason).toContain("no test command completed successfully.");
-    expect(staleReason).toContain("Files changed after the last passing test run (src/sum.ts)");
+    expect(staleReason).toContain("Files changed after the last test run (src/sum.ts)");
     expect(executor.buildPreFinalizationReminder(undefined)).toContain(
       "A passing test run is still required before finishing.",
     );

@@ -6,6 +6,7 @@ import type {
   OAuthAuthInfo,
   OAuthCredentials,
   OAuthPrompt,
+  SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 
 type PiAiCompleteOptions = {
@@ -19,7 +20,7 @@ type PiAiCompleteOptions = {
     payload: unknown,
     model: Model<Any>,
   ) => unknown | undefined | Promise<unknown | undefined>;
-  reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   textVerbosity?: "low" | "medium" | "high";
 };
 
@@ -28,6 +29,11 @@ export type PiAiModule = {
     model: Model<Any>,
     context: Context,
     options?: PiAiCompleteOptions,
+  ) => Promise<AssistantMessage>;
+  completeSimple: (
+    model: Model<Any>,
+    context: Context,
+    options?: SimpleStreamOptions,
   ) => Promise<AssistantMessage>;
   getModels: (provider: string) => Array<Model<Any>>;
   getProviders: () => string[];

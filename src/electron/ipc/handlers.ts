@@ -645,6 +645,10 @@ import { setupAttentionHandlers } from "./attention-handlers";
 import { createAgentRoleAssignmentHandler } from "./agent-role-assignment-handlers";
 import { setupCalendarHandlers } from "./calendar-handlers";
 import { setupMailReplyDraftHandlers } from "./mail-reply-draft-handlers";
+import { setupTodayPrepHandlers } from "./today-prep-handlers";
+import { TodayPrepService, type TodayPrepStoredState } from "../today/TodayPrepService";
+import type { TodayPrepState } from "../../shared/today-prep";
+import { getReadOnlyExecutionToolRestrictions } from "../agent/runtime/worker-role-registry";
 import {
   MailReplyDraftsService,
   type MailReplyDraftsState,
@@ -11567,6 +11571,67 @@ export async function setupIpcHandlers(
       SecureSettingsRepository.getInstance().save("calendar-proposals", state),
   });
 
+  // Morning prep on Today (opt-in): a few suggestions run as read-only background tasks at
+  // the time the user picks, so their cards can open a finished result.
+  const todayPrep = new TodayPrepService({
+    loadState: () =>
+      SecureSettingsRepository.isInitialized()
+        ? SecureSettingsRepository.getInstance().load<TodayPrepStoredState>("today-prep")
+        : undefined,
+    updateState: (mutate) => {
+      if (!SecureSettingsRepository.isInitialized()) return false;
+      SecureSettingsRepository.getInstance().update<TodayPrepStoredState>("today-prep", (current) =>
+        mutate(current ?? { settings: { enabled: false, time: "07:00" }, prepared: [] }),
+      );
+      return true;
+    },
+    listCandidates: async () => {
+      const { ProactiveSuggestionsService } = await import("../agent/ProactiveSuggestionsService");
+      return listSuggestionsAcross(await workspaceRepo.findAll(), (id, opts, ids) =>
+        ProactiveSuggestionsService.listActive(id, opts, ids),
+      );
+    },
+    // Read-only by construction: the access resolver turns readOnlyExecution into a
+    // read-only profile (no writes, no shell, no approvals), and the tool denylist is the
+    // one read-only helpers use. It never pauses to ask the user anything.
+    startReadOnlyTask: ({ title, prompt, workspaceId }) =>
+      agentDaemon.createTask({
+        title,
+        prompt,
+        workspaceId,
+        source: "cron",
+        agentConfig: {
+          readOnlyExecution: true,
+          permissionMode: "plan",
+          shellAccess: false,
+          allowUserInput: false,
+          retainMemory: false,
+          toolRestrictions: getReadOnlyExecutionToolRestrictions(),
+        },
+      }),
+    getTaskState: async (taskId): Promise<TodayPrepState | null> => {
+      const task = await taskRepo.findById(taskId);
+      if (!task) return null;
+      if (task.status === "completed") return "ready";
+      if (
+        task.status === "failed" ||
+        task.status === "cancelled" ||
+        task.status === "interrupted"
+      ) {
+        return "failed";
+      }
+      return "running";
+    },
+    isSurfaceOn: () => AppearanceManager.loadSettings().todayFeedEnabled === true,
+    onChanged: () => notifyAttentionChanged(),
+    log: (message, error) => logger.warn(message, error),
+  });
+  if (!shouldDisableBackgroundAutostart()) {
+    const runTodayPrep = () => void todayPrep.runIfDue().catch(() => 0);
+    setTimeout(runTodayPrep, 3 * 60 * 1000).unref?.();
+    setInterval(runTodayPrep, 15 * 60 * 1000).unref?.();
+  }
+
   // Shared "needs you" queue: one snapshot of everything waiting on the user (approvals,
   // agent questions, paused sessions, flow steps, due commitments and suggestions), plus
   // commitments memory recently closed, which can still be undone.
@@ -11605,6 +11670,7 @@ export async function setupIpcHandlers(
       shouldOfferMailReplyDrafts: () => mailReplyDrafts.shouldOffer(),
       isCalendarConnected: () => calendarService.isConnected(),
       isMailChecked: () => mailReplyDrafts.isEnabled(),
+      listPreparedSuggestions: () => todayPrep.list(),
       listMemoryChanges: async () =>
         listMemoryChangesAcross(await workspaceRepo.findAll(), (id, since) =>
           memoryReviewService.recentSince(id, since),
@@ -11639,6 +11705,7 @@ export async function setupIpcHandlers(
     onChanged: attentionSignal.notifyChanged,
     assertTrustedSender: assertTrustedMailboxSender,
   });
+  setupTodayPrepHandlers({ prep: todayPrep, assertTrustedSender: assertTrustedMailboxSender });
 
   // Memory Hub "Review": automatic commitment expiries with undo.
   setupMemoryReviewHandlers({

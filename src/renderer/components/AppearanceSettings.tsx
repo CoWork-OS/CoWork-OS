@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TodayPrepSetting } from "./TodayPrepSetting";
 import { useComposerPredictionsEnabled } from "../hooks/useComposerPredictions";
 import {
   ThemeMode,
@@ -515,6 +516,7 @@ export function AppearanceSettings({
             rate suggestions
           </span>
         </label>
+        <TodayPrepSetting disabled={!todayFeedEnabled} />
       </div>
 
       <div className="appearance-section">

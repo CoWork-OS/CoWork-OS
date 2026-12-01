@@ -18525,23 +18525,27 @@ ${transcript}
           /* best-effort */
         }
 
-        // Generate proactive follow-up suggestions for the completed task.
+        // Generate proactive follow-up suggestions for the completed task. Read-only tasks
+        // (research helpers, morning prep) built nothing, so "write tests for what I just
+        // built" would be wrong for them.
         try {
-          const resultSummary = this.task.resultSummary || this.buildResultSummary() || "";
-          import("./ProactiveSuggestionsService")
-            .then(({ ProactiveSuggestionsService }) => {
-              return ProactiveSuggestionsService.generateFollowUpSuggestions(
-                this.workspace.id,
-                this.task.id,
-                this.task.title,
-                this.getExecutionTaskPrompt(),
-                toolsUsed,
-                resultSummary,
-              );
-            })
-            .catch(() => {
-              /* best-effort */
-            });
+          if (this.task.agentConfig?.readOnlyExecution !== true) {
+            const resultSummary = this.task.resultSummary || this.buildResultSummary() || "";
+            import("./ProactiveSuggestionsService")
+              .then(({ ProactiveSuggestionsService }) => {
+                return ProactiveSuggestionsService.generateFollowUpSuggestions(
+                  this.workspace.id,
+                  this.task.id,
+                  this.task.title,
+                  this.getExecutionTaskPrompt(),
+                  toolsUsed,
+                  resultSummary,
+                );
+              })
+              .catch(() => {
+                /* best-effort */
+              });
+          }
         } catch {
           /* best-effort */
         }

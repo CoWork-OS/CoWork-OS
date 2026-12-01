@@ -564,6 +564,21 @@ export function CalmHomeToday({
             <span>{card.why}</span>
           </p>
         )}
+        {card.prep && (
+          <p className={`calm-today-card-prep is-${card.prep.state}`}>
+            <span>{card.prep.text}</span>
+            {/* A finished prep's Open result is the card's main button already. */}
+            {card.prep.open && card.prep.state !== "ready" && (
+              <button
+                type="button"
+                className="calm-today-card-from-open"
+                onClick={() => void run(card, card.prep!.open!)}
+              >
+                {card.prep.open.label}
+              </button>
+            )}
+          </p>
+        )}
         {isEditing ? (
           <div className="calm-today-card-preview">
             <label className="calm-today-card-preview-label" htmlFor={`${titleId}-reply`}>

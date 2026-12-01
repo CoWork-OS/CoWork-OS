@@ -10,6 +10,7 @@ import {
 import { BrowserSettingsManager } from "../../settings/browser-settings-manager";
 import { AgentDaemon } from "../daemon";
 import { LLMTool } from "../llm/types";
+import { parseRetryAfterMs } from "../llm/provider-error-classifier";
 import type { NetworkPolicyDecision } from "../../security/network-policy";
 import {
   assertPolicyAllowsUrl,
@@ -183,7 +184,7 @@ export class WebFetchTools {
     init: RequestInit,
     toolName: string,
     followRedirects = true,
-  ): Promise<Response> {
+  ): Promise<{ response: Response; finalUrl: string }> {
     const identity = this.declaredIdentitySource();
     let lastIdentity: AgentRequestIdentity | undefined;
     const signedHops: AgentRequestIdentity[] = [];
@@ -230,7 +231,7 @@ export class WebFetchTools {
         signed: Boolean(lastIdentity?.signature),
       });
     }
-    return response;
+    return result;
   }
 
   /** Declared agent identity settings and key, or undefined when it is off (the default). */
@@ -456,6 +457,9 @@ export class WebFetchTools {
     truncated?: boolean;
     nextStartChar?: number;
     error?: string;
+    status?: number;
+    responseOrigin?: string;
+    retryAfterMs?: number;
   }> {
     const {
       url,
@@ -477,6 +481,7 @@ export class WebFetchTools {
         : 0;
     let credentialSecret: string | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let httpFailure: { status: number; responseOrigin: string; retryAfterMs?: number } | undefined;
 
     this.daemon.logEvent(this.taskId, "log", {
       message: `Fetching: ${url}`,
@@ -504,7 +509,7 @@ export class WebFetchTools {
       const controller = new AbortController();
       deadline = setTimeout(() => controller.abort(), 30000);
 
-      const response = await this.fetchWithPolicyCheckedRedirects(
+      const { response, finalUrl } = await this.fetchWithPolicyCheckedRedirects(
         url,
         {
           signal: controller.signal,
@@ -515,6 +520,11 @@ export class WebFetchTools {
       );
 
       if (!response.ok) {
+        httpFailure = {
+          status: response.status,
+          responseOrigin: new URL(finalUrl).origin,
+          retryAfterMs: parseRetryAfterMs(response.headers),
+        };
         await response.body?.cancel();
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
@@ -639,6 +649,7 @@ export class WebFetchTools {
         content: "",
         contentLength: 0,
         error: errorMessage,
+        ...httpFailure,
       };
     } finally {
       if (deadline !== undefined) clearTimeout(deadline);
@@ -664,6 +675,7 @@ export class WebFetchTools {
     url: string;
     status: number;
     statusText: string;
+    responseOrigin?: string;
     headers: Record<string, string>;
     body: string;
     contentLength: number;
@@ -724,7 +736,7 @@ export class WebFetchTools {
       this.applyProtectedCredentialHeader(requestHeaders, credential);
 
       // Make the request
-      const response = await this.fetchWithPolicyCheckedRedirects(
+      const { response, finalUrl } = await this.fetchWithPolicyCheckedRedirects(
         normalizedUrl,
         {
           method,
@@ -801,6 +813,7 @@ export class WebFetchTools {
       return {
         success: response.ok,
         url,
+        ...(!response.ok ? { responseOrigin: new URL(finalUrl).origin } : {}),
         status: response.status,
         statusText: redactSecret(response.statusText, credentialSecret),
         headers: responseHeaders,

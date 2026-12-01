@@ -79,6 +79,10 @@ export interface ToolPolicyContext {
    * task's swarm layer is on (not for verifiers): swarm_note may cross the plan gate.
    */
   swarmMember?: boolean;
+  /** Local review of the connector that owns dispatch. Returns undefined for native tools. */
+  getMcpReadPolicy?: (
+    toolName: string,
+  ) => { reviewedReadOnly?: boolean; enabled: boolean; blockedReason?: string } | undefined;
 }
 
 export interface ToolPolicyResult {
@@ -846,7 +850,9 @@ function applyModeGate(
 
   // Verified and debug modes allow mutations (like execute); debug adds runtime-evidence investigation.
   if (mode === "execute" || mode === "verified" || mode === "debug") return null;
-  if (!isMutatingTool(toolName)) return null;
+  const mcpPolicy = ctx.getMcpReadPolicy?.(toolName);
+  if (mcpPolicy?.reviewedReadOnly && mcpPolicy.enabled && !mcpPolicy.blockedReason) return null;
+  if (!mcpPolicy && !isMutatingTool(toolName)) return null;
 
   if (mode === "plan") {
     return `Tool "${toolName}" is blocked in plan mode because it may mutate state. Switch to execute mode to run it.`;

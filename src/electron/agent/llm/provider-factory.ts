@@ -29,7 +29,11 @@ import { loadAnthropicSdk } from "./sdk-loaders";
 import { BedrockProvider } from "./bedrock-provider";
 import { OllamaProvider } from "./ollama-provider";
 import { GeminiProvider } from "./gemini-provider";
-import { OPENROUTER_DEFAULT_MODEL, OpenRouterProvider } from "./openrouter-provider";
+import {
+  OPENROUTER_DEFAULT_MODEL,
+  OPENROUTER_PARETO_CODE_MODEL,
+  OpenRouterProvider,
+} from "./openrouter-provider";
 import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
 import { getClientIdentityHeaders } from "./client-identity";
 import { CHATGPT_SUBSCRIPTION_MODEL_IDS, OpenAIProvider } from "./openai-provider";
@@ -66,6 +70,7 @@ import {
   GPT_6_2_MODELS,
   isGpt62Model,
   KIMI_CODE_CHINA_BASE_URL,
+  OPENROUTER_FREE_MODEL_ID,
   type ProviderCatalogEntry,
 } from "../../../shared/llm-provider-catalog";
 import { withLlmModelSelectionMetadata } from "../../../shared/llm-model-selection";
@@ -104,6 +109,15 @@ const MASKED_VALUE = "***configured***";
 const ENCRYPTED_PREFIX = "encrypted:";
 let llmCallLogCounter = 0;
 const observedModelMaxTokens = new Map<string, number>();
+// Routing aliases can choose a different upstream model even with identical settings.
+const dynamicOutputLimitModels = new Set([
+  OPENROUTER_PARETO_CODE_MODEL,
+  OPENROUTER_FREE_MODEL_ID,
+  "openrouter/auto",
+  "openrouter/auto-code",
+  "openrouter/auto-beta",
+  "openrouter/fusion",
+]);
 const logger = createLogger("LLMProviderFactory");
 const OPENAI_OAUTH_DEFAULT_MODEL = "gpt-6-astra";
 
@@ -281,75 +295,134 @@ function summarizeLLMResponse(response: LLMResponse): Record<string, unknown> {
   };
 }
 
-function parseMaxTokensLimitFromError(error: Any): number | null {
-  const message = String(error?.message || "");
-  if (!message) return null;
-
-  const patterns = [
-    // Anthropic: "max_tokens: 70000 > 64000, which is the maximum allowed number of output tokens"
-    /max_tokens:\s*\d+\s*>\s*(\d+)/i,
-    // OpenAI: "This model supports at most 16384 completion tokens"
-    /supports at most\s+(\d+)\s+(?:completion|output)\s+tokens/i,
-    // Generic: "max_tokens (70000) exceeds the maximum of 64000"
-    /(?:max_tokens|max_output_tokens|max_completion_tokens|maxOutputTokens)\b[^\n]*?\b(?:exceeds?|greater than|larger than)\b[^0-9\n]*(\d+)/i,
-    /model limit of\s+(\d+)/i,
-    /lower than\s+(\d+)/i,
-    /max(?:imum)?\s+tokens(?:\s+value)?\s+(?:that is\s+)?lower than\s+(\d+)/i,
-    /maximum tokens[^0-9]*(\d+)/i,
-    // Bedrock Converse API: "must be less than or equal to N"
-    /less than or equal to\s+(\d+)/i,
-    // Bedrock Converse API: "maxTokens: value (N) ... must be ... N"
-    /maxTokens.*?(?:less than|at most|equal to)\s+(\d+)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = message.match(pattern);
-    if (!match) continue;
-    const parsed = Number(match[1]);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.floor(parsed);
-    }
-  }
-
-  return null;
-}
-
-function clampRequestToObservedModelLimit(request: LLMRequest): {
-  request: LLMRequest;
-  adjusted: boolean;
-  observedLimit: number | null;
-} {
-  const model = typeof request.model === "string" ? request.model : "";
-  if (!model) return { request, adjusted: false, observedLimit: null };
-
-  const observedLimit = observedModelMaxTokens.get(model) ?? null;
-  if (!observedLimit || !Number.isFinite(request.maxTokens) || request.maxTokens <= 0) {
-    return { request, adjusted: false, observedLimit };
-  }
-
-  const capped = Math.max(1, observedLimit - 1);
-  if (request.maxTokens <= capped) {
-    return { request, adjusted: false, observedLimit };
-  }
-
-  return {
-    request: { ...request, maxTokens: capped },
-    adjusted: true,
-    observedLimit,
+/** A limit confirmed by a retry is specific to the serving route and requested model. */
+function outputLimitRoute(config: LLMProviderConfig): string {
+  const routes: Partial<Record<LLMProviderType, unknown[]>> = {
+    azure: [config.azureEndpoint, config.azureDeployment, config.azureApiVersion],
+    "azure-anthropic": [
+      config.azureAnthropicEndpoint,
+      config.azureAnthropicDeployment,
+      config.azureAnthropicApiVersion,
+    ],
+    bedrock: [config.awsRegion || "us-east-1", config.awsProfile],
+    openai: [config.openaiBaseUrl, Boolean(config.openaiAccessToken), config.openaiSiwcClientId],
+    "openai-compatible": [config.openaiCompatibleBaseUrl],
+    ollama: [config.ollamaBaseUrl || PROVIDER_DEFAULT_BASE_URLS.ollama],
+    openrouter: [config.openrouterBaseUrl || PROVIDER_DEFAULT_BASE_URLS.openrouter],
+    deepseek: [config.deepseekBaseUrl || PROVIDER_DEFAULT_BASE_URLS.deepseek],
+    groq: [config.groqBaseUrl || PROVIDER_DEFAULT_BASE_URLS.groq],
+    xai: [config.xaiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.xai],
+    "xai-oauth": [config.xaiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.xai],
+    kimi: [config.kimiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.kimi],
+    pi: [config.piProvider],
   };
+  const route = routes[config.type] ?? [
+    config.providerBaseUrl || getCustomProviderEntry(config.type)?.baseUrl,
+  ];
+  return createHash("sha256")
+    .update(JSON.stringify([config.type, ...route]))
+    .digest("hex");
 }
 
-function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
+function parseMaxTokensLimitFromError(error: Any): number | null {
+  const status = error?.status ?? error?.$metadata?.httpStatusCode;
+  if (status != null && status !== 400 && status !== 422) return null;
+  const sdkError = error?.cause ?? error;
+  const detail = error?.errorData?.error ?? sdkError?.error?.error ?? sdkError?.error;
+  const parameter = detail?.param ?? sdkError?.param;
+  if (
+    parameter &&
+    !/^(?:inferenceConfig\.)?max_?(?:(?:completion|output)_?)?tokens$/i.test(parameter)
+  ) {
+    return null;
+  }
+
+  const message = String(detail?.message ?? error?.providerMessage ?? error?.message ?? "").trim();
+  if (
+    detail?.code === "context_length_exceeded" ||
+    /\b(?:remaining (?:context|tokens)|(?:input|prompt) (?:length|tokens)|context (?:window|length|limit|size|budget))\b/i.test(
+      message,
+    )
+  )
+    return null;
+  // Match a request-level field or the exact Bedrock Converse path. Arbitrary
+  // tool schemas can contain fields with the same name.
+  const fieldMessage = message.replace(
+    /^(?:\d+ validation errors? detected:\s*)?value ['"][^'"]+['"] at ['"](?=inferenceConfig\.maxTokens['"])/i,
+    "",
+  );
+  const named =
+    /^(?:invalid (?:value for |parameter:\s*)?)?['"`]?(?:inferenceConfig\.)?max_?(?:(?:completion|output)_?)?tokens\b/i.exec(
+      fieldMessage,
+    );
+  // OpenAI may state the model's completion limit without naming the field.
+  const explicit =
+    named || parameter || /^(?:(?:this|the) )?model supports\b/i.test(message)
+      ? message.match(
+          /\bmodel supports at most\s+([\d,]+)\s+(?:completion|output) tokens(?:, whereas you provided [\d,]+)?[.!]?$/i,
+        )
+      : null;
+  const tail = named ? fieldMessage.slice(named[0].length) : parameter ? message : "";
+  // Only accept a comparison attached to this field, not a second validation
+  // error elsewhere in the message or the available space left in this prompt.
+  const fieldValue = tail.replace(/^[\s'":]*/, "");
+  // Anthropic prints the rejected value on the left of the inequality.
+  const exceeded = fieldValue.match(
+    /^[\d,]+\s*>\s*([\d,]+)(?:, which is the maximum allowed number of (?:output|completion) tokens(?: for [\w./:-]+)?)?[.!]?$/i,
+  );
+  const constraint = fieldValue
+    .replace(/^(?:value\s*)?(?:\([\d,]+\)|[\d,]+)\s*/i, "")
+    .replace(/^failed to satisfy constraint:\s*member\s+/i, "")
+    .replace(/^(?:must|should)\s+(?:be|have (?:a )?value)\s+/i, "");
+  const comparison = constraint.match(
+    /^(less than or equal to|less than|lower than|at most|cannot (?:exceed|be greater than)|<=|<|exceeds? (?:the )?(?:maximum(?: of)?|model limit of))\s*([\d,]+)(?:\s+for (?:this|the) model)?[.!]?$/i,
+  );
+  const digits = explicit?.[1] ?? exceeded?.[1] ?? comparison?.[2];
+  if (!digits) return null;
+  const exclusive = comparison && !explicit && /^(?:less than|lower than|<)$/i.test(comparison[1]);
+  const limit = Number(digits.replace(/,/g, "")) - (exclusive ? 1 : 0);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+}
+
+function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfig): LLMProvider {
+  const defaultEffort =
+    adapter instanceof BedrockProvider ||
+    adapter instanceof OpenRouterProvider ||
+    adapter instanceof PiProvider ||
+    adapter instanceof OpenCodeProvider
+      ? config.reasoningEffort
+      : undefined;
+  const provider = wrapProviderWithLocalInferenceAdmission(
+    adapter,
+    resolveLocalInferenceResourceKey(config, resolveCustomProviderId(config.type)),
+  );
+  const route = outputLimitRoute(config);
   const alreadyWrapped = (provider as Any).__detailedLLMLoggingWrapped === true;
   if (alreadyWrapped) return provider;
 
   const wrapped: LLMProvider = {
     type: provider.type,
-    async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
+      const request =
+        defaultEffort && originalRequest.reasoningEffort === undefined
+          ? { ...originalRequest, reasoningEffort: defaultEffort }
+          : originalRequest;
       const callId = ++llmCallLogCounter;
       const startedAt = Date.now();
-      const preflight = clampRequestToObservedModelLimit(request);
-      const effectiveRequest = preflight.request;
+      const model = request.model || config.model;
+      // MoA delegates recovery to the concrete slot provider. Retrying the
+      // preset here would repeat the entire reference/aggregator workflow.
+      const singleRequest = Boolean(model) && config.type !== "moa";
+      const modelBase = model.trim().toLowerCase().split(":", 1)[0];
+      const limitKey =
+        singleRequest && !dynamicOutputLimitModels.has(modelBase)
+          ? JSON.stringify([route, model])
+          : null;
+      const observedLimit = limitKey ? observedModelMaxTokens.get(limitKey) : undefined;
+      const effectiveRequest =
+        observedLimit && Number.isFinite(request.maxTokens) && request.maxTokens > observedLimit
+          ? { ...request, maxTokens: observedLimit }
+          : request;
       // Tag side-channel calls (no tools, very short system, small maxTokens) to avoid
       // confusing them with main agentic loop calls in the logs.
       const isSideCall =
@@ -361,10 +434,10 @@ function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
         `[LLM:${provider.type}] #${callId}${tag} start`,
         summarizeLLMRequest(effectiveRequest),
       );
-      if (preflight.adjusted) {
+      if (effectiveRequest !== request) {
         console.log(`[LLM:${provider.type}] #${callId} using observed model token limit`, {
           model: effectiveRequest.model,
-          observedLimit: preflight.observedLimit,
+          observedLimit,
           requestedMaxTokens: request.maxTokens,
           adjustedMaxTokens: effectiveRequest.maxTokens,
         });
@@ -384,45 +457,36 @@ function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
         return response;
       } catch (error: Any) {
         let effectiveError = error;
-        const parsedLimit = parseMaxTokensLimitFromError(error);
+        const retryMaxTokens = singleRequest ? parseMaxTokensLimitFromError(error) : null;
         if (
-          parsedLimit &&
+          retryMaxTokens &&
           Number.isFinite(effectiveRequest.maxTokens) &&
-          effectiveRequest.maxTokens >= parsedLimit
+          effectiveRequest.maxTokens > retryMaxTokens
         ) {
-          const model = typeof effectiveRequest.model === "string" ? effectiveRequest.model : "";
-          if (model) {
-            observedModelMaxTokens.set(model, parsedLimit);
-          }
-          const retryMaxTokens = Math.max(1, parsedLimit - 1);
-          const shouldRetry = retryMaxTokens !== effectiveRequest.maxTokens;
-          if (shouldRetry) {
-            console.warn(`[LLM:${provider.type}] #${callId} retrying with provider token cap`, {
-              model: effectiveRequest.model,
-              parsedLimit,
-              previousMaxTokens: effectiveRequest.maxTokens,
-              retryMaxTokens,
-            });
-            const retriedRequest: LLMRequest = {
-              ...effectiveRequest,
-              maxTokens: retryMaxTokens,
-            };
-            try {
-              const response = normalizeResponseToolMetadata(
-                await provider.createMessage(retriedRequest),
-              );
-              console.log(
-                `[LLM:${provider.type}] #${callId}${tag} success in ${Date.now() - startedAt}ms`,
-                {
-                  ...summarizeLLMResponse(response),
-                  retriedWithMaxTokens: retryMaxTokens,
-                  learnedModelLimit: parsedLimit,
-                },
-              );
-              return response;
-            } catch (retryError: Any) {
-              effectiveError = retryError;
+          console.warn(`[LLM:${provider.type}] #${callId} retrying with provider token cap`, {
+            model,
+            previousMaxTokens: effectiveRequest.maxTokens,
+            retryMaxTokens,
+          });
+          try {
+            const response = normalizeResponseToolMetadata(
+              await provider.createMessage({ ...effectiveRequest, maxTokens: retryMaxTokens }),
+            );
+            if (limitKey) {
+              const priorLimit = observedModelMaxTokens.get(limitKey) ?? Infinity;
+              observedModelMaxTokens.set(limitKey, Math.min(priorLimit, retryMaxTokens));
             }
+            console.log(
+              `[LLM:${provider.type}] #${callId} success in ${Date.now() - startedAt}ms`,
+              {
+                ...summarizeLLMResponse(response),
+                retriedWithMaxTokens: retryMaxTokens,
+                ...(limitKey ? { learnedModelLimit: observedModelMaxTokens.get(limitKey) } : {}),
+              },
+            );
+            return response;
+          } catch (retryError: Any) {
+            effectiveError = retryError;
           }
         }
 
@@ -1838,6 +1902,51 @@ export class LLMProviderFactory {
     return modelKey;
   }
 
+  /** Only deliberate child choices are pins. Omitting stale task fields keeps global failover available. */
+  static resolveDelegatedModelConfig(
+    parent: AgentConfig | undefined,
+    requestedClaudeKey?: string,
+  ): Pick<AgentConfig, "providerType" | "modelKey" | "modelPinned"> {
+    if (!requestedClaudeKey && !parent?.modelPinned) return {};
+    const active = this.resolveTaskModelSelection(parent);
+    const inherited =
+      parent?.modelPinned && active.modelSource === "explicit_override"
+        ? { providerType: active.providerType, modelKey: active.modelKey, modelPinned: true }
+        : {};
+    if (!requestedClaudeKey) return inherited;
+    const providerType = active.providerType;
+    let modelKey = requestedClaudeKey;
+    if (providerType !== "anthropic" && providerType !== "bedrock") {
+      const routing = this.getProviderRoutingSettings(this.loadSettings(), providerType);
+      if (routing.strongModelKey === routing.cheapModelKey) return inherited;
+      const tier = requestedClaudeKey.startsWith("haiku-")
+        ? routing.cheapModelKey
+        : routing.strongModelKey;
+      if (!tier) return inherited;
+      modelKey = tier;
+    }
+    return { providerType, modelKey, modelPinned: true };
+  }
+
+  /** A profile label describes a model actually dispatched on this provider. */
+  static getEffectiveModelProfile(
+    settings: LLMSettings,
+    providerType: LLMProviderType,
+    modelKey: string,
+  ): LlmProfile | undefined {
+    const routing = this.getProviderRoutingSettings(settings, providerType);
+    const key = this.normalizeProviderModelKey(providerType, modelKey);
+    if (key && routing.strongModelKey !== routing.cheapModelKey) {
+      if (key === routing.strongModelKey) return "strong";
+      if (key === routing.cheapModelKey) return "cheap";
+    }
+    if ((providerType === "anthropic" || providerType === "bedrock") && key) {
+      if (/\bopus[-.]/i.test(key)) return "strong";
+      if (/\bhaiku[-.]/i.test(key)) return "cheap";
+    }
+    return undefined;
+  }
+
   static resolveTaskModelSelection(
     taskAgentConfig?: Pick<
       AgentConfig,
@@ -2425,9 +2534,16 @@ export class LLMProviderFactory {
             settings.bedrock?.model,
           );
 
+    const routingEffort = this.getProviderRoutingSettingsNode(
+      settings,
+      providerType,
+    )?.reasoningEffort;
     const config: LLMProviderConfig = {
       type: providerType,
       model: resolvedModel,
+      reasoningEffort:
+        overrideConfig?.reasoningEffort ??
+        (routingEffort === "extra_high" ? "xhigh" : routingEffort),
       // Anthropic config - from settings only
       anthropicApiKey:
         normalizeSecret(overrideConfig?.anthropicApiKey) ||
@@ -2554,12 +2670,7 @@ export class LLMProviderFactory {
     if (customEntry) {
       const resolvedType = resolveCustomProviderId(config.type);
       const provider = createCustomProvider(config, customEntry, resolvedType);
-      return wrapProviderWithDetailedLogging(
-        wrapProviderWithLocalInferenceAdmission(
-          provider,
-          resolveLocalInferenceResourceKey(config, resolvedType),
-        ),
-      );
+      return wrapProviderForInference(provider, config);
     }
 
     let provider: LLMProvider;
@@ -2632,12 +2743,7 @@ export class LLMProviderFactory {
         throw new Error(`Unknown provider type: ${config.type}`);
     }
 
-    return wrapProviderWithDetailedLogging(
-      wrapProviderWithLocalInferenceAdmission(
-        provider,
-        resolveLocalInferenceResourceKey(config, config.type),
-      ),
-    );
+    return wrapProviderForInference(provider, config);
   }
 
   /**
@@ -2982,7 +3088,7 @@ export class LLMProviderFactory {
         fallbackChain: [],
         fallbackOccurred: false,
         manualOverride: false,
-        profileHint: routingSettings.profileRoutingEnabled ? "cheap" : "strong",
+        profileHint: this.getEffectiveModelProfile(settings, settings.providerType, currentModel),
         updatedAt: Date.now(),
       },
     };

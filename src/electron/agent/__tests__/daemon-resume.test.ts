@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TranscriptStore } from "../../memory/TranscriptStore";
 import { AgentDaemon, orphanedTaskRecovery } from "../daemon";
 
 function createDaemonLike(overrides?: Partial<Any>) {
@@ -29,6 +30,68 @@ function createDaemonLike(overrides?: Partial<Any>) {
     ...overrides,
   } as Any;
 }
+
+describe("AgentDaemon bounded resume history", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["pruned", null, 18],
+    [
+      "retained before the DB snapshot",
+      { order: 12, timestamp: 1_700_000_000_012, id: "anchor" },
+      12,
+    ],
+    [
+      "retained after the DB snapshot",
+      { order: 20, timestamp: 1_700_000_000_020, id: "anchor" },
+      20,
+    ],
+  ] as const)(
+    "supplies the DB snapshot and pending turn when the checkpoint anchor is %s",
+    (_case, anchor, expectedOrder) => {
+      const snapshot = {
+        id: "compacted",
+        type: "conversation_snapshot",
+        seq: 18,
+        timestamp: 1_700_000_000_018,
+      };
+      const pending = {
+        id: "pending",
+        type: "user_message",
+        seq: 21,
+        timestamp: 1_700_000_000_021,
+        payload: { messageId: "follow-up", deliveryStatus: "queued" },
+      };
+      const readGuard = () => true;
+      const checkpointRead = vi.spyOn(TranscriptStore, "loadCheckpointSync").mockReturnValue({
+        sourceEventId: "anchor",
+        sourceTimestamp: anchor?.timestamp ?? 1_700_000_000_012,
+      });
+      const eventRepo = {
+        findLatestConversationSnapshot: () => snapshot,
+        findByTaskIdAndTypes: () => [],
+        findEventCursorById: () => anchor,
+        findReplayTailAfterCursor: vi.fn((_id, cursor) =>
+          [snapshot, pending].filter((event) => event.seq > cursor.order),
+        ),
+      };
+      const events = (AgentDaemon.prototype as Any).getTaskEventsForResume.call(
+        { eventRepo },
+        "task-1",
+        "/workspace",
+        readGuard,
+      );
+      expect(checkpointRead).toHaveBeenCalledWith("/workspace", "task-1", readGuard);
+      expect(eventRepo.findReplayTailAfterCursor).toHaveBeenCalledWith(
+        "task-1",
+        expect.objectContaining({ order: expectedOrder }),
+        expect.arrayContaining(["user_message"]),
+        200,
+      );
+      expect(events).toEqual([snapshot, pending]);
+    },
+  );
+});
 
 describe("AgentDaemon.resumeTask", () => {
   it.each(["interrupted", "paused"])(

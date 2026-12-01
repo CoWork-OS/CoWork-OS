@@ -545,6 +545,7 @@ import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { MCPSettingsManager } from "../mcp/settings";
+import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
 import { assertMcpServerEnableAllowed, assertMcpServerNotBlocked } from "../mcp/connector-policy";
@@ -11872,11 +11873,16 @@ function setupMCPHandlers(): void {
       MCPSettingsManager.loadSettings().servers.map((server) => [server.id, server]),
     );
     for (const server of validated.servers || []) {
-      assertMcpServerEnableAllowed(previousServers.get(server.id), server);
+      const previous = previousServers.get(server.id);
+      assertMcpServerEnableAllowed(previous, server);
       // The Workday admin connection is edited only through its own handlers; the
       // renderer sees its secret masked, so a whole-settings save keeps the stored one.
-      const workdayAdmin = previousServers.get(server.id)?.workdayAdmin;
+      const workdayAdmin = previous?.workdayAdmin;
       if (workdayAdmin) server.workdayAdmin = workdayAdmin;
+      if (previous?.reviewedReadOnlyRoute === mcpReadReviewRoute(server)) {
+        server.reviewedReadOnlyTools = previous.reviewedReadOnlyTools;
+        server.reviewedReadOnlyRoute = previous.reviewedReadOnlyRoute;
+      }
     }
     MCPSettingsManager.saveSettings(validated);
     MCPSettingsManager.clearCache();
@@ -11895,11 +11901,11 @@ function setupMCPHandlers(): void {
   // Update a server
   ipcMain.handle(IPC_CHANNELS.MCP_UPDATE_SERVER, async (_, serverId: string, updates) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
-    const validatedUpdates = validateInput(
+    const { expectedReadReviewVersion, ...validatedUpdates } = validateInput(
       MCPServerUpdateSchema,
       updates,
       "server updates",
-    ) as Partial<MCPServerConfig>;
+    );
     const current = MCPSettingsManager.getServer(validatedId);
     if (current) {
       // registryId is the connector identity admin policy matches on; it is set at install.
@@ -11911,7 +11917,12 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
-    return MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    const updated = MCPSettingsManager.updateServer(
+      validatedId,
+      validatedUpdates,
+      expectedReadReviewVersion,
+    );
+    return updated ? { ...updated, reviewedReadOnlyRoute: undefined } : null;
   });
 
   // Remove a server

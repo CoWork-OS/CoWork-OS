@@ -69,6 +69,8 @@ interface MCPServerConfig {
   requestTimeout?: number;
   defaultToolsApprovalMode?: MCPToolApprovalMode;
   toolApprovals?: Record<string, MCPToolApprovalMode>;
+  reviewedReadOnlyTools?: string[];
+  readReviewVersion?: string;
 }
 
 interface MCPTool {
@@ -270,6 +272,11 @@ export function MCPSettings({
   const [editServerArgs, setEditServerArgs] = useState("");
   const [editServerEnv, setEditServerEnv] = useState("");
   const [editApprovalMode, setEditApprovalMode] = useState<MCPToolApprovalMode>("auto");
+  const [editReviewedReadOnlyTools, setEditReviewedReadOnlyTools] = useState("");
+  const [readReviewBaseline, setReadReviewBaseline] = useState({
+    text: "",
+    version: undefined as string | undefined,
+  });
   const [editServerPaths, setEditServerPaths] = useState<string[]>([]);
 
   useEffect(() => {
@@ -690,6 +697,9 @@ export function MCPSettings({
       : "";
     setEditServerEnv(envString);
     setEditApprovalMode(config.defaultToolsApprovalMode || "auto");
+    const reviewedTools = config.reviewedReadOnlyTools?.join("\n") ?? "";
+    setEditReviewedReadOnlyTools(reviewedTools);
+    setReadReviewBaseline({ text: reviewedTools, version: config.readReviewVersion });
 
     setEditingServer(serverId);
   };
@@ -728,6 +738,15 @@ export function MCPSettings({
         args: args.length > 0 ? args : undefined,
         env: Object.keys(env).length > 0 ? env : undefined,
         defaultToolsApprovalMode: editApprovalMode,
+        ...(editReviewedReadOnlyTools !== readReviewBaseline.text
+          ? {
+              reviewedReadOnlyTools: editReviewedReadOnlyTools
+                .split("\n")
+                .map((tool) => tool.trim())
+                .filter(Boolean),
+              expectedReadReviewVersion: readReviewBaseline.version,
+            }
+          : {}),
       });
 
       setEditingServer(null);
@@ -2024,6 +2043,23 @@ export function MCPSettings({
                 <p className="settings-hint">
                   Automatic allows read-only tools and follows Full access for other calls.
                   Workspace rules and administrator restrictions still apply.
+                </p>
+              </div>
+              <div className="settings-field">
+                <label htmlFor="mcp-reviewed-read-only-tools">
+                  Reviewed tools for Plan and Analyze
+                </label>
+                <textarea
+                  id="mcp-reviewed-read-only-tools"
+                  className="settings-input"
+                  rows={3}
+                  value={editReviewedReadOnlyTools}
+                  onChange={(event) => setEditReviewedReadOnlyTools(event.target.value)}
+                />
+                <p className="settings-hint">
+                  Enter one exact server tool name per line after verifying that it only reads data.
+                  Existing tool approvals still apply. Changes to the server launch or destination
+                  clear this list, so review the tools again after saving those changes.
                 </p>
               </div>
               {/* Filesystem Server: Show Allowed Paths UI */}

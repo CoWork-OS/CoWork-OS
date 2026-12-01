@@ -6,7 +6,10 @@ import {
   isQwen4MaxModel,
   OPENROUTER_DEFAULT_MODEL_ID,
 } from "../../../shared/llm-provider-catalog";
-import { isFable52Model } from "../../../shared/anthropic-model-capabilities";
+import {
+  getAnthropicModelCapabilities,
+  isFable52Model,
+} from "../../../shared/anthropic-model-capabilities";
 import { AnthropicCompatibleProvider } from "./anthropic-compatible-provider";
 import {
   LLMProvider,
@@ -42,7 +45,7 @@ const logger = createLogger("OpenRouter");
 const SHARED_MODEL_IMAGE_SUPPORT = new Map<string, boolean>();
 const OPENROUTER_KNOWN_TEXT_ONLY_MODEL_PATTERNS = [
   /\bminimax\/minimax-m2\.5\b/i,
-  /\bqwen\/qwen3(?:[.-]|$)/i,
+  /^qwen\/qwen3-(?:\d+(?:\.\d+)?b|coder|next|max)(?:[-:]|$)/i,
   /\bnemotron\b/i,
 ];
 const MODEL_CATALOG_RETRY_COOLDOWN_MS = 5 * 60 * 1000;
@@ -131,7 +134,7 @@ export class OpenRouterProvider implements LLMProvider {
   private apiKey: string;
   private baseUrl: string;
   private defaultModel: string;
-  private fableProvider: AnthropicCompatibleProvider;
+  private claudeProvider: AnthropicCompatibleProvider;
   private paretoMinCodingScore?: number;
   private modelImageSupport = new Map<string, boolean>();
   private modelCatalogLoaded = false;
@@ -150,7 +153,7 @@ export class OpenRouterProvider implements LLMProvider {
     this.apiKey = apiKey;
     this.baseUrl = config.openrouterBaseUrl || "https://openrouter.ai/api/v1";
     this.defaultModel = config.model || OPENROUTER_DEFAULT_MODEL;
-    this.fableProvider = new AnthropicCompatibleProvider({
+    this.claudeProvider = new AnthropicCompatibleProvider({
       type: "openrouter",
       providerName: "OpenRouter",
       baseUrl: this.baseUrl,
@@ -173,8 +176,18 @@ export class OpenRouterProvider implements LLMProvider {
           ? undefined
           : request.promptCache;
     // Messages preserves Claude's signed thinking across tool rounds.
-    if (isFable52Model(model)) {
-      return this.fableProvider.createMessage({ ...request, model, promptCache });
+    const claude = model.startsWith("anthropic/claude-")
+      ? getAnthropicModelCapabilities(model)
+      : null;
+    const hasSignedHistory = request.messages.some((message) =>
+      message.reasoning?.some((item) => item.format === "anthropic" && item.model === model),
+    );
+    if (
+      isFable52Model(model) ||
+      (claude?.thinkingMode === "adaptive" &&
+        (claude.adaptiveDefaultOn || request.reasoningEffort || hasSignedHistory))
+    ) {
+      return this.claudeProvider.createMessage({ ...request, model, promptCache });
     }
     const tools = request.tools ? this.convertTools(request.tools) : undefined;
     const hasInlineImages = this.hasInlineImages(request.messages);
@@ -272,7 +285,7 @@ export class OpenRouterProvider implements LLMProvider {
   }
 
   async testConnection(): Promise<{ success: boolean; error?: string }> {
-    if (isFable52Model(this.defaultModel)) return this.fableProvider.testConnection();
+    if (isFable52Model(this.defaultModel)) return this.claudeProvider.testConnection();
     try {
       const response = await (this.diagnosticFetch ?? fetch)(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -392,61 +405,11 @@ export class OpenRouterProvider implements LLMProvider {
       }
     }
 
-    for (const msg of request.messages) {
-      if (typeof msg.content === "string") {
-        result.push({ role: msg.role, content: msg.content });
-      } else {
-        // Handle array content (tool results, mixed content, images)
-        const textParts: string[] = [];
-        const imageBlocks: Array<{ type: "image"; data: string; mimeType: string }> = [];
-        for (const item of msg.content) {
-          if (item.type === "tool_result") {
-            result.push({
-              role: "tool",
-              content: item.content,
-              tool_call_id: item.tool_use_id,
-            });
-          } else if (item.type === "tool_use") {
-            // Tool use from assistant - add as assistant message with tool_calls
-            result.push({
-              role: "assistant",
-              content: null,
-              tool_calls: [
-                {
-                  id: item.id,
-                  type: "function",
-                  function: {
-                    name: item.name,
-                    arguments: JSON.stringify(item.input),
-                  },
-                },
-              ],
-            } as Any);
-          } else if (item.type === "text") {
-            textParts.push(item.text);
-          } else if (item.type === "image") {
-            imageBlocks.push(item);
-          }
-        }
-
-        // Emit text + images as a single message with content array
-        if (imageBlocks.length > 0) {
-          const contentParts: Any[] = [];
-          if (textParts.length > 0) {
-            contentParts.push({ type: "text", text: textParts.join("\n") });
-          }
-          for (const img of imageBlocks) {
-            contentParts.push({
-              type: "image_url",
-              image_url: { url: `data:${img.mimeType};base64,${img.data}` },
-            });
-          }
-          result.push({ role: msg.role, content: contentParts });
-        } else if (textParts.length > 0) {
-          result.push({ role: msg.role, content: textParts.join("\n") });
-        }
-      }
-    }
+    // Keep the route's system-prefix and cache markers while serializing the
+    // conversation with the same parallel-call grammar as other Chat routes.
+    result.push(
+      ...toOpenAICompatibleMessages(request.messages, undefined, { supportsImages: true }),
+    );
 
     if (promptCache?.mode !== "anthropic_explicit") {
       return result;
@@ -640,9 +603,8 @@ export class OpenRouterProvider implements LLMProvider {
         for (const model of data.data || []) {
           const modelId = typeof model?.id === "string" ? model.id : "";
           if (!modelId) continue;
-          const inputModalities = Array.isArray(model?.architecture?.input_modalities)
-            ? model.architecture.input_modalities
-            : [];
+          const inputModalities = model.architecture?.input_modalities;
+          if (!Array.isArray(inputModalities)) continue;
           const supportsImageInput = inputModalities.includes("image");
           this.modelImageSupport.set(modelId, supportsImageInput);
           SHARED_MODEL_IMAGE_SUPPORT.set(modelId, supportsImageInput);

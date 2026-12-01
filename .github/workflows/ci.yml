@@ -58,16 +58,13 @@ jobs:
         run: |
           set -euo pipefail
           version="8.30.1"
-          # TODO(security): pin this download by sha256 before relying on it.
-          # GitHub permits deleting and re-uploading a release asset under the
-          # same name, so the version tag alone does not identify these bytes,
-          # and this binary is installed onto PATH and executed on every push
-          # to main. Fill in the digest from
-          #   https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_checksums.txt
-          # then add:  echo "${sha256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+          # Published in gitleaks_8.30.1_checksums.txt for the linux_x64 archive.
+          sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          sudo install "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
           gitleaks version
 
       - name: Resolve commit range

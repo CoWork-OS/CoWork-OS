@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContextManager } from "../context-manager";
 import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm";
+import type { LLMSettings } from "../llm/provider-factory";
 
 const route = {
   providerType: "openai-compatible",
@@ -49,6 +50,34 @@ const send = (executor: Any) =>
 describe("TaskExecutor provider connection refresh", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("uses a picker effort change on the next request of an existing task", async () => {
+    const model = "openai/gpt-6.2-sol";
+    let settings: LLMSettings = {
+      providerType: "openrouter",
+      modelKey: model,
+      openrouter: { model, apiKey: "fixture", reasoningEffort: "low" },
+    };
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockImplementation(() => settings);
+    const efforts: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        expect(body.model).toBe(model);
+        efforts.push(body.reasoning?.effort);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Ok" } }] });
+      }),
+    );
+    const executor = executorWith(undefined, "");
+    executor.applyResolvedProviderSelection(LLMProviderFactory.resolveTaskModelSelection());
+    const request = { model, maxTokens: 64, messages: [{ role: "user", content: "Hello" }] };
+    await executor.createMessageWithTimeout(request, 1_000, "Initial turn");
+    settings = LLMProviderFactory.applyReasoningEffortSelection(settings, "openrouter", "high");
+    await executor.createMessageWithTimeout(request, 1_000, "Follow-up");
+    expect(efforts).toEqual(["low", "high"]);
   });
 
   it("rebuilds the client when the saved key or base URL of the same provider changes", async () => {

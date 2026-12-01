@@ -153,6 +153,7 @@ vi.mock("../mention-tools", () => {
 });
 
 import { ToolRegistry } from "../registry";
+import { LLMProviderFactory } from "../../llm/provider-factory";
 import { buildCompletionContract } from "../../executor-completion-utils";
 import {
   promptRequestsDecision,
@@ -1680,12 +1681,19 @@ describe("ToolRegistry child task control tools", () => {
     let prevLimit: string | undefined;
     let prevPhaseC: string | undefined;
     beforeEach(() => {
+      vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+        providerType: "anthropic",
+        modelKey: "sonnet-5-5",
+        anthropic: { apiKey: "fixture" },
+        openai: { apiKey: "fixture", model: "gpt-4.1" },
+      });
       prevLimit = process.env.COWORK_SUBAGENT_MAX_ACTIVE_PER_PARENT;
       prevPhaseC = process.env.COWORK_GUARDRAIL_PHASE_C;
       process.env.COWORK_SUBAGENT_MAX_ACTIVE_PER_PARENT = "3";
       process.env.COWORK_GUARDRAIL_PHASE_C = "true";
     });
     afterEach(() => {
+      vi.restoreAllMocks();
       process.env.COWORK_SUBAGENT_MAX_ACTIVE_PER_PARENT = prevLimit;
       process.env.COWORK_GUARDRAIL_PHASE_C = prevPhaseC;
     });
@@ -1736,7 +1744,7 @@ describe("ToolRegistry child task control tools", () => {
     it("copies an explicit parent provider and model", async () => {
       const agentConfig = await spawnChild(
         { prompt: "Fix the failing date parser in src/utils" },
-        { providerType: "openai", modelKey: "gpt-5.2" },
+        { providerType: "openai", modelKey: "gpt-5.2", modelPinned: true },
       );
       expect(agentConfig.providerType).toBe("openai");
       expect(agentConfig.modelKey).toBe("gpt-5.2");
@@ -1766,7 +1774,8 @@ describe("ToolRegistry child task control tools", () => {
         { providerType: "openai", modelKey: "gpt-5.2" },
       );
       expect(extraction.modelKey).toBe("haiku-4-5");
-      expect(extraction.providerType).toBeUndefined();
+      expect(extraction.providerType).toBe("anthropic");
+      expect(extraction.modelPinned).toBe(true);
     });
 
     it("gives implementer children 40 turns and other roles 20", async () => {

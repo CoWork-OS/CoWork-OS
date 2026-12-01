@@ -786,25 +786,159 @@ describe("TaskExecutor read cache invalidation", () => {
 });
 
 describe("ToolFailureTracker browser HTTP status handling", () => {
-  it("treats browser HTTP status failures as input-dependent (no immediate disable)", () => {
+  it("keeps repeated browser HTTP status failures on the affected origin", () => {
     const tracker = new ToolFailureTracker();
+    const input = { url: "https://denied.example/page" };
 
     for (let i = 0; i < 9; i++) {
-      expect(tracker.recordFailure("browser_navigate", "Navigation failed with HTTP 403")).toBe(
-        false,
-      );
+      expect(
+        tracker.recordFailure("browser_navigate", "Navigation failed with HTTP 403", input),
+      ).toBe(false);
     }
     expect(tracker.isDisabled("browser_navigate")).toBe(false);
 
-    expect(tracker.recordFailure("browser_navigate", "Navigation failed with HTTP 403")).toBe(true);
-    expect(tracker.isDisabled("browser_navigate")).toBe(true);
+    tracker.recordFailure("browser_navigate", "Navigation failed with HTTP 403", input);
+    expect(tracker.isDisabled("browser_navigate", input)).toBe(true);
+    expect(tracker.isDisabled("browser_navigate")).toBe(false);
   });
 
-  it("still immediately disables non-browser non-retryable failures", () => {
+  it("keeps local paths and status-like text out of tool-wide quota tracking", () => {
     const tracker = new ToolFailureTracker();
+    for (const name of ["read_file", "edit_file"]) {
+      for (const error of [
+        new Error("Failed to read file: ENOENT: no such file or directory, open 'billing/429.txt'"),
+        Object.assign(new Error("billing: payment required"), { code: "ENOENT" }),
+      ]) {
+        expect(tracker.recordFailure(name, error.message, { path: "billing/429.txt" }, error)).toBe(
+          false,
+        );
+      }
+      expect(tracker.isDisabled(name, { path: "available.txt" })).toBe(false);
+    }
+    expect(
+      tracker.recordFailure("external_tool", "request_id=432-429; compare billing records"),
+    ).toBe(false);
+    expect(tracker.recordFailure("external_tool", "Quota exceeded in an example")).toBe(false);
+  });
 
-    expect(tracker.recordFailure("web_fetch", "HTTP 429 rate limit exceeded")).toBe(true);
-    expect(tracker.isDisabled("web_fetch")).toBe(true);
+  it.each(["web_fetch", "http_request"])(
+    "isolates %s HTTP cooldowns by origin and protected credential, and honors Retry-After",
+    (name) => {
+      vi.useFakeTimers();
+      try {
+        const tracker = new ToolFailureTracker();
+        const request = { url: "https://a.example:8080/one", credentialId: "account-a" };
+        const sameScope = { ...request, url: "https://a.example:8080/two" };
+        const result = { success: false, status: 429, headers: { "retry-after": "5" } };
+        tracker.recordFailure(name, "upstream temporarily unavailable", request, result);
+        expect(tracker.isDisabled(name, sameScope)).toBe(true);
+        expect(tracker.getLastError(name, sameScope)).toContain("upstream temporarily unavailable");
+        expect(tracker.isDisabled(name, { ...request, url: "https://b.example/one" })).toBe(false);
+        expect(tracker.isDisabled(name, { ...request, credentialId: "account-b" })).toBe(false);
+        expect(
+          tracker.isDisabled(name === "web_fetch" ? "http_request" : "web_fetch", sameScope),
+        ).toBe(true);
+        expect(tracker.getDisabledTools()).not.toContain(name);
+        expect(tracker.getDisabledToolNames()).not.toContain(name);
+        vi.advanceTimersByTime(4_999);
+        expect(tracker.isDisabled(name, sameScope)).toBe(true);
+        vi.advanceTimersByTime(1);
+        expect(tracker.isDisabled(name, sameScope)).toBe(false);
+        tracker.recordFailure(name, "HTTP 429 rate limit exceeded", request, { status: 404 });
+        expect(tracker.isDisabled(name, sameScope)).toBe(false);
+        tracker.recordFailure(name, "HTTP 429 rate limit exceeded");
+        expect(tracker.isDisabled(name)).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("uses the responding origin after redirects, and honors an HTTP-date retry header", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      const tracker = new ToolFailureTracker();
+      const request = {
+        url: "https://start.example/redirect",
+        headers: { Authorization: "input-only-token" },
+      };
+      const destination = { url: "https://end.example/data" };
+      tracker.recordFailure("http_request", "Too Many Requests", request, {
+        status: 429,
+        responseOrigin: "https://end.example",
+        headers: { "Retry-After": "Thu, 01 Jan 2026 00:03:00 GMT" },
+      });
+      expect(tracker.isDisabled("http_request", request)).toBe(true);
+      expect(
+        tracker.isDisabled("http_request", { ...request, url: "https://start.example/elsewhere" }),
+      ).toBe(false);
+      vi.advanceTimersByTime(179_999);
+      expect(tracker.isDisabled("http_request", destination)).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(tracker.isDisabled("http_request", destination)).toBe(false);
+      expect(tracker.isDisabled("http_request", request)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("honors explicit provider scope and a shared provider quota", () => {
+    const tracker = new ToolFailureTracker();
+    tracker.recordFailure(
+      "web_search",
+      "search unavailable",
+      { provider: "brave" },
+      {
+        failureClass: "provider_quota",
+        providerErrorScope: "provider",
+        failedProvider: "brave",
+      },
+    );
+    expect(tracker.isDisabled("web_search", { provider: "brave" })).toBe(true);
+    expect(tracker.isDisabled("web_search", { provider: "tavily" })).toBe(false);
+    expect(tracker.isDisabled("web_search")).toBe(false);
+    tracker.recordFailure(
+      "web_search",
+      "selected search providers exhausted",
+      {},
+      {
+        failureClass: "provider_quota",
+        providerErrorScope: "global",
+        failedProvider: "brave",
+      },
+    );
+    expect(tracker.isDisabled("web_search", { provider: "tavily" })).toBe(false);
+    expect(
+      tracker.recordFailure(
+        "account_usage",
+        "all requests share this account",
+        {},
+        {
+          code: "insufficient_quota",
+          providerErrorScope: "global",
+        },
+      ),
+    ).toBe(true);
+    expect(tracker.isDisabled("account_usage")).toBe(true);
+    expect(tracker.getDisabledTools()).toContain("account_usage");
+  });
+
+  it("keeps the shell available through five completed red tests and a green test", () => {
+    const tracker = new ToolFailureTracker();
+    const input = { command: "npm test" };
+    const result = {
+      success: false,
+      exitCode: 1,
+      terminationReason: "normal",
+      stdout: "billing suite: expected HTTP 429",
+    };
+    for (let i = 0; i < 5; i++) {
+      tracker.recordFailure("run_command", result.stdout, input, result);
+      expect(tracker.isDisabled("run_command", input)).toBe(false);
+    }
+    tracker.recordSuccess("run_command");
+    expect(tracker.isDisabled("run_command")).toBe(false);
   });
 
   it("does not globally disable web_search for provider-scoped quota failures", () => {

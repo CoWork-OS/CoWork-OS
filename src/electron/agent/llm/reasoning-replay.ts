@@ -1,4 +1,5 @@
-import type { LLMMessage, LLMReasoningItem } from "./types";
+import { createHash } from "node:crypto";
+import type { LLMMessage, LLMReasoningItem, LLMRequest, LLMResponse } from "./types";
 
 /**
  * Reasoning replay.
@@ -10,6 +11,59 @@ import type { LLMMessage, LLMReasoningItem } from "./types";
  * it, so it is replayed only to that model and only within the current turn (assistant
  * messages after the latest user text), which is all providers need.
  */
+
+/** Bind opaque state to the route and transcript that produced it. A checkpoint
+ * without a binding can still supply all its visible text and tool calls. */
+export function prepareReasoningReplay(
+  request: LLMRequest,
+  route: string,
+  format: LLMReasoningItem["format"],
+) {
+  const digest = (value: unknown) =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  let prefix: string | undefined;
+  let nextMessage = 0;
+  // Defer hashing long transcripts (including images) until the provider returns
+  // reasoning or a continuation actually needs to validate a signed item.
+  function through(end: number): string {
+    prefix ??= digest([
+      route,
+      request.systemBlocks?.length
+        ? request.systemBlocks.map((block) => block.text)
+        : request.system,
+      request.tools,
+    ]);
+    while (nextMessage < end) {
+      const { role, content } = request.messages[nextMessage++];
+      prefix = digest([prefix, role, content]);
+    }
+    return prefix;
+  }
+  const messages = request.messages.map((message, index) => {
+    if (!message.reasoning?.length) return message;
+    const visibleHash = through(index + 1);
+    const reasoning = message.reasoning.filter(
+      (item) => item.format === format && item.replayHash === digest([visibleHash, item.data]),
+    );
+    // Later signed items depend on this assistant's verified opaque state too.
+    if (reasoning.length) prefix = digest([visibleHash, reasoning.map((item) => item.replayHash)]);
+    return { ...message, reasoning };
+  });
+  return {
+    messages,
+    bind(response: LLMResponse): LLMResponse {
+      if (!response.reasoning?.length) return response;
+      const visibleHash = digest([through(request.messages.length), "assistant", response.content]);
+      return {
+        ...response,
+        reasoning: response.reasoning.map((item) => ({
+          ...item,
+          replayHash: digest([visibleHash, item.data]),
+        })),
+      };
+    },
+  };
+}
 
 function isUserTextMessage(message: LLMMessage): boolean {
   if (message.role !== "user") return false;
@@ -44,16 +98,22 @@ export function reasoningFromResponsesOutput(output: unknown, model: string): LL
 }
 
 /** Reasoning input items to send before this assistant message's other items. */
-export function responsesReplayItems(message: LLMMessage, model: string): Any[] {
-  return itemsFor(message, "openai-responses", model).map((item) => {
-    const data = item.data as Any;
-    return {
-      type: "reasoning",
-      ...(typeof data.id === "string" ? { id: data.id } : {}),
-      summary: Array.isArray(data.summary) ? data.summary : [],
-      encrypted_content: data.encrypted_content,
-    };
-  });
+export function responsesReplayItems(
+  message: LLMMessage,
+  model: string,
+  boundToRequest = false,
+): Any[] {
+  return itemsFor(message, "openai-responses", model)
+    .filter((item) => Boolean(item.replayHash) === boundToRequest)
+    .map((item) => {
+      const data = item.data as Any;
+      return {
+        type: "reasoning",
+        ...(typeof data.id === "string" ? { id: data.id } : {}),
+        summary: Array.isArray(data.summary) ? data.summary : [],
+        encrypted_content: data.encrypted_content,
+      };
+    });
 }
 
 // ---- pi-ai (Pi provider, ChatGPT sign-in) ---------------------------------------------

@@ -5,6 +5,7 @@ interface PredicateHandlerEntry {
   matches: (name: string) => boolean;
   handler: ToolExecutionHandler;
   schedulerSpecResolver?: RuntimeToolSchedulerSpecResolver;
+  fallback?: boolean;
 }
 
 interface DirectHandlerEntry {
@@ -39,8 +40,18 @@ export class ToolHandlerRegistry {
     matches: (name: string) => boolean,
     handler: ToolExecutionHandler,
     schedulerSpecResolver?: RuntimeToolSchedulerSpecResolver,
+    fallback = false,
   ): void {
-    this.predicateHandlers.push({ matches, handler, schedulerSpecResolver });
+    this.predicateHandlers.push({ matches, handler, schedulerSpecResolver, fallback });
+  }
+
+  /** Whether dispatch would select a handler before reaching the connector fallback. */
+  hasPrimaryHandler(name: string): boolean {
+    const normalized = name.trim();
+    return (
+      this.handlers.has(normalized) ||
+      this.predicateHandlers.some((entry) => !entry.fallback && entry.matches(normalized))
+    );
   }
 
   has(name: string): boolean {

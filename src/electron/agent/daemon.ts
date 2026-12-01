@@ -8399,7 +8399,8 @@ export class AgentDaemon extends EventEmitter {
         ? this.getEffectiveWorkspaceForTask(taskId) ||
           this.applyTaskWorkspaceOverrides(task, storedWorkspace)
         : storedWorkspace;
-    const runtime = this.getExecutorForTask(taskId)?.runtime || null;
+    const executor = this.getExecutorForTask(taskId);
+    const runtime = executor?.runtime || null;
     const toolName = this.inferPermissionToolName(type, details);
     const serverName =
       typeof details?.serverName === "string" && details.serverName.trim()
@@ -8408,8 +8409,15 @@ export class AgentDaemon extends EventEmitter {
     const permissionToolInput = authorizationToolInput(details || {});
     const mode = this.buildPermissionMode(taskId, task);
     const rules = await this.buildPermissionRules(taskId, task, workspace);
+    // A custom prefix can overlap a native tool. Only the active dispatcher knows its owner.
+    const mcpToolPolicy = executor?.getMcpToolPolicy
+      ? executor.getMcpToolPolicy(toolName)
+      : toolName.startsWith("mcp_") &&
+          (MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_") === "mcp_"
+        ? getConfiguredMcpToolPolicy(toolName)
+        : undefined;
     let trustedLocalComputerUse = false;
-    if (type === "external_service") {
+    if (mcpToolPolicy && type === "external_service") {
       try {
         const prefix = MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_";
         const rawName = toolName.startsWith(prefix) ? toolName.slice(prefix.length) : "";
@@ -8452,7 +8460,7 @@ export class AgentDaemon extends EventEmitter {
       command: typeof details?.command === "string" ? details.command : null,
       path: typeof details?.path === "string" ? details.path : null,
       serverName,
-      mcpToolPolicy: getConfiguredMcpToolPolicy(toolName),
+      mcpToolPolicy,
       allowPersistence,
       denyState: runtime
         ? runtime.getPermissionDenialState(
@@ -14969,7 +14977,9 @@ export class AgentDaemon extends EventEmitter {
   ): TaskEvent[] {
     const startedAt = Date.now();
     const checkpoint = TranscriptStore.loadCheckpointSync(workspacePath, taskId, readGuard);
-    const snapshot = checkpoint ? null : this.eventRepo.findLatestConversationSnapshot(taskId);
+    // The workspace checkpoint is written asynchronously. Let the runtime compare it
+    // with the latest database snapshot, including after the checkpoint source is pruned.
+    const snapshot = this.eventRepo.findLatestConversationSnapshot(taskId);
     const planDefinitionEvents = this.eventRepo.findByTaskIdAndTypes(
       taskId,
       [...RESUME_PLAN_DEFINITION_EVENT_TYPES],
@@ -14988,11 +14998,10 @@ export class AgentDaemon extends EventEmitter {
       boundaryCursor = sourceEventId
         ? this.eventRepo.findEventCursorById(taskId, sourceEventId)
         : null;
-      if (!boundaryCursor) {
-        const timestamp = Number(checkpoint.sourceTimestamp ?? checkpoint.timestamp ?? 0) || 0;
-        boundaryCursor = { order: timestamp, timestamp, id: "" };
-      }
-    } else if (snapshot) {
+    }
+    // A wall-clock checkpoint timestamp cannot serve as a database sequence cursor.
+    // With no surviving anchor, read after the snapshot or use the bounded legacy tail.
+    if (!boundaryCursor && snapshot) {
       boundaryCursor = {
         order: Number(snapshot.seq ?? snapshot.ts ?? snapshot.timestamp) || 0,
         timestamp: Number(snapshot.timestamp) || 0,

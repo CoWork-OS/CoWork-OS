@@ -109,6 +109,26 @@ const MUST_BLOCK = [
 ];
 
 describe("default blocked-command patterns", () => {
+  it("applies explicit custom rules to original data arguments and original whitespace", () => {
+    const defaults = GuardrailManager.loadSettings();
+    const settings = vi.spyOn(GuardrailManager, "loadSettings").mockReturnValue({
+      ...defaults,
+      customBlockedPatterns: ["release  embargo"],
+    });
+    try {
+      const command = "git commit -m 'release  embargo'";
+      expect(GuardrailManager.isCommandBlocked(command)).toEqual({
+        blocked: true,
+        pattern: "release  embargo",
+      });
+      expect(GuardrailManager.isCommandBlocked(command.replace(/\s+/g, " "), command).blocked).toBe(
+        true,
+      );
+    } finally {
+      settings.mockRestore();
+    }
+  });
+
   it.each(SHOULD_RUN)("does not block %s", (command) => {
     expect(GuardrailManager.isCommandBlocked(command)).toEqual({ blocked: false });
   });

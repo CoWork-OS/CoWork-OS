@@ -19,6 +19,7 @@ import { SecureSettingsRepository, type LoadStatus } from "../database/SecureSet
 import { getUserDataDir } from "../utils/user-data-dir";
 import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
+import { mcpReadReviewRoute, mcpReadReviewVersion } from "./configuration-authority";
 
 const LEGACY_SETTINGS_FILE = "mcp-settings.json";
 /** Stands in for a stored secret in anything the renderer sees. */
@@ -479,7 +480,11 @@ export class MCPSettingsManager {
   /**
    * Update an existing server configuration
    */
-  static updateServer(id: string, updates: Partial<MCPServerConfig>): MCPServerConfig | null {
+  static updateServer(
+    id: string,
+    updates: Partial<MCPServerConfig>,
+    expectedReadReviewVersion?: string,
+  ): MCPServerConfig | null {
     const settings = this.loadSettings();
     const index = settings.servers.findIndex((s) => s.id === id);
 
@@ -490,6 +495,15 @@ export class MCPSettingsManager {
 
     // Don't allow changing the ID
     const { id: _ignoredId, ...validUpdates } = updates;
+    const previous = settings.servers[index];
+    if (
+      validUpdates.reviewedReadOnlyTools !== undefined &&
+      expectedReadReviewVersion !== mcpReadReviewVersion(previous)
+    ) {
+      throw new Error(
+        "The server or its read-only review list changed. Reopen this editor before updating the list.",
+      );
+    }
     // The UI only ever sees masked secrets. A masked placeholder sent back
     // means "unchanged", never a new secret value.
     if (validUpdates.auth) {
@@ -515,10 +529,20 @@ export class MCPSettingsManager {
       validUpdates.workdayAdmin = admin;
     }
 
-    settings.servers[index] = {
-      ...settings.servers[index],
+    const updated = {
+      ...previous,
       ...validUpdates,
     };
+    const route = mcpReadReviewRoute(updated);
+    if (mcpReadReviewRoute(previous) !== route) {
+      // Changing what executes invalidates the review even when the editor sent its old list.
+      delete updated.reviewedReadOnlyTools;
+      delete updated.reviewedReadOnlyRoute;
+    } else if (validUpdates.reviewedReadOnlyTools !== undefined) {
+      updated.reviewedReadOnlyTools = [...new Set(validUpdates.reviewedReadOnlyTools)];
+      updated.reviewedReadOnlyRoute = route;
+    }
+    settings.servers[index] = updated;
 
     this.saveSettings(settings);
     return settings.servers[index];
@@ -603,7 +627,10 @@ export class MCPSettingsManager {
   /**
    * Get settings for UI display (masks sensitive data)
    */
-  static getSettingsForDisplay(): MCPSettings & { storageStatus: LoadStatus } {
+  static getSettingsForDisplay(): Omit<MCPSettings, "servers"> & {
+    servers: Array<MCPServerConfig & { readReviewVersion: string }>;
+    storageStatus: LoadStatus;
+  } {
     const settings = this.loadSettings();
     const storageStatus = SecureSettingsRepository.isInitialized()
       ? SecureSettingsRepository.getInstance().checkHealth("mcp", { logErrors: false })
@@ -614,6 +641,8 @@ export class MCPSettingsManager {
       storageStatus,
       servers: settings.servers.map((server) => ({
         ...server,
+        reviewedReadOnlyRoute: undefined,
+        readReviewVersion: mcpReadReviewVersion(server),
         auth: server.auth
           ? {
               ...server.auth,

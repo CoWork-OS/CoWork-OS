@@ -31,6 +31,7 @@ export interface LLMProviderConfig {
   diagnosticFetch?: ProviderDiagnosticFetch;
   type: LLMProviderType;
   model: string;
+  reasoningEffort?: LLMRequest["reasoningEffort"];
   // Anthropic-specific
   anthropicApiKey?: string;
   /** Saved reasoning effort; mapped to thinking/effort per model (anthropic-thinking.ts). */
@@ -355,6 +356,8 @@ export interface LLMReasoningItem {
     | "openrouter-reasoning-details";
   model: string;
   data: unknown;
+  /** Signature scope for stateless reasoning captured by a provider adapter. */
+  replayHash?: string;
 }
 
 /** Transport-only context that preceded an assistant response; never user content. */

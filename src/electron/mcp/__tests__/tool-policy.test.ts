@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveMcpToolPolicy } from "../tool-policy";
+import { mcpReadReviewRoute } from "../configuration-authority";
 import { MCPServerConfigSchema, MCPServerUpdateSchema } from "../../utils/validation";
 import type { MCPServerConfig, MCPTool } from "../types";
 
@@ -61,4 +62,20 @@ describe("saved MCP tool policy", () => {
       false,
     );
   });
+
+  it.each(["js", "js_reset"])(
+    "keeps the installed desktop driver's %s tool mutating despite a review",
+    (name) => {
+      const desktop: MCPServerConfig = {
+        ...server,
+        args: ["/opt/@oai/cua-repl/bin/cua-repl.mjs"],
+        env: { CUA_REPL_ENABLED_SURFACES: "computer" },
+        reviewedReadOnlyTools: [name],
+      };
+      desktop.reviewedReadOnlyRoute = mcpReadReviewRoute(desktop);
+      const policy = resolveMcpToolPolicy({ ...tool, name }, desktop);
+      expect(policy.reviewedReadOnly).not.toBe(true);
+      expect(policy.readOnly).toBe(false);
+    },
+  );
 });

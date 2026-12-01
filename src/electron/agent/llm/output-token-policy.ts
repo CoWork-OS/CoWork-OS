@@ -4,6 +4,7 @@ import {
   isQwen4MaxModel,
 } from "../../../shared/llm-provider-catalog";
 import type { LLMProviderType } from "../../../shared/types";
+import { resolveModelMetadata } from "../../../shared/model-metadata";
 import { getAnthropicModelCapabilities } from "../../../shared/anthropic-model-capabilities";
 import { estimateTotalTokens } from "../context-manager";
 import type { ContextManager } from "../context-manager";
@@ -88,7 +89,7 @@ const ANTHROPIC_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
   { pattern: /claude-opus-4-6/i, limit: 128_000 },
   { pattern: /claude-opus-4-5/i, limit: 128_000 },
   { pattern: /claude-opus-4/i, limit: 128_000 },
-  { pattern: /claude-sonnet-4-6/i, limit: 64_000 },
+  { pattern: /claude-sonnet-4-6/i, limit: 128_000 },
   { pattern: /claude-sonnet-4-5/i, limit: 64_000 },
   { pattern: /claude-sonnet-4/i, limit: 64_000 },
   { pattern: /claude-haiku-4-5/i, limit: 64_000 },
@@ -233,7 +234,12 @@ function getKnownHardCap(
   routedFamily: Exclude<OutputBudgetProviderFamily, "openrouter"> | null,
   modelId: string,
 ): number | null {
-  if (isGeminiNeonModel(modelId)) return GEMINI_NEON_MODEL.maxOutputTokens;
+  const catalogLimit = normalizePositiveInteger(resolveModelMetadata(modelId)?.maxOutput);
+  // Neon synchronous requests and older Bedrock deployments have route-specific limits.
+  if (isGeminiNeonModel(modelId)) {
+    return Math.min(catalogLimit ?? Infinity, GEMINI_NEON_MODEL.maxOutputTokens);
+  }
+  if (catalogLimit !== null && providerFamily !== "bedrock-claude") return catalogLimit;
   const normalized = String(modelId || "").toLowerCase();
   const patterns =
     providerFamily === "bedrock-claude"
@@ -246,11 +252,11 @@ function getKnownHardCap(
 
   for (const entry of patterns) {
     if (entry.pattern.test(normalized)) {
-      return entry.limit;
+      return Math.min(catalogLimit ?? Infinity, entry.limit);
     }
   }
 
-  return null;
+  return catalogLimit;
 }
 
 /** Models that think/reason before answering unless told not to. */

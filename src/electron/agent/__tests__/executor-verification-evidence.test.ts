@@ -10,7 +10,7 @@ import { SessionRuntime } from "../runtime/SessionRuntime";
 function harness(result = { success: true, exitCode: 0, stdout: "", stderr: "" }) {
   const entries: VerificationEvidenceEntry[] = [];
   const runtime = Object.create(SessionRuntime.prototype) as Any;
-  runtime.state = { verification: { verificationEvidenceEntries: entries } };
+  runtime.state = { verification: { verificationEvidenceEntries: entries }, worker: {} };
   const executor = Object.create(TaskExecutor.prototype) as Any;
   executor.task = { id: "task-verification" };
   executor.workspace = { path: os.tmpdir() };
@@ -42,6 +42,108 @@ describe("runtime verification evidence for memory", () => {
     for (const directory of temporaryDirectories.splice(0)) {
       fs.rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it("sends actual tool counts and distinguishes unverified, verified, and missing artifacts to JEV", async () => {
+    const { executor } = harness();
+    const decide = vi.fn().mockResolvedValue({ status: "unavailable" });
+    executor.getJevP2DecisionService = () => ({
+      getProvider: () => ({}),
+      getModel: () => "fixture",
+      decide,
+    });
+    executor.cachedLlmSettings = {
+      jev: { enabled: true, harnessEnabled: true, toolReviewMode: "active" },
+    };
+    executor.abortController = new AbortController();
+    executor.toolUsageCounts = new Map();
+    for (const name of ["read_file", "write_file", "read_file"]) executor.recordToolUsage(name);
+    const review = async () => {
+      executor.jevOutputGuardrailAttempts = 0;
+      await executor.evaluateJevOutputGuardrail({
+        output: "The report is ready.",
+        contextLabel: "step",
+      });
+      return decide.mock.lastCall?.[0].state.trusted.evidence;
+    };
+    expect(await review()).toMatchObject({ toolSuccesses: 3, verificationPassed: null });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-verified-report-"));
+    temporaryDirectories.push(dir);
+    executor.workspace.path = dir;
+    executor.task.successCriteria = { type: "file_exists", filePaths: ["report.md"] };
+    expect(await review()).toMatchObject({ toolSuccesses: 3, verificationPassed: false });
+    fs.writeFileSync(path.join(dir, "report.md"), "# Report");
+    expect(await review()).toMatchObject({ toolSuccesses: 3, verificationPassed: true });
+    expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+    delete executor.task.successCriteria;
+    await executor.runStepExternalVerification({ type: "file_exists", filePaths: ["report.md"] });
+    expect(await review()).toMatchObject({ verificationPassed: true });
+  });
+
+  it("uses the last exit status of the exact requested shell check and invalidates it on edits", () => {
+    const { executor } = harness();
+    const command = 'node check-report.js "my  report.md"';
+    executor.task.successCriteria = { type: "shell_command", command };
+    const run = (requested: string, exitCode: number) =>
+      executor.recordToolVerificationOutcome(
+        "run_command",
+        { command: requested },
+        { success: true, exitCode },
+        true,
+        "follow_up",
+      );
+    run(command.replace("my  report", "my report"), 0);
+    expect(executor.getJevVerificationResult()).toBeUndefined();
+    run(command, 2);
+    expect(executor.getJevVerificationResult()).toBe(false);
+    run(command, 0);
+    expect(executor.getJevVerificationResult()).toBe(true);
+    executor.recordToolVerificationOutcome(
+      "write_file",
+      { path: "report.md" },
+      { success: true },
+      true,
+      "step",
+    );
+    expect(executor.getJevVerificationResult()).toBeUndefined();
+  });
+
+  it("distinguishes a failed visual check from an unverified artifact", () => {
+    const { executor } = harness();
+    expect(executor.getJevVerificationResult()).toBeUndefined();
+    executor.recordQAExecution("qa_run", { success: false });
+    expect(executor.getJevVerificationResult()).toBe(false);
+    executor.recordQAExecution("qa_run", { success: true });
+    expect(executor.getJevVerificationResult()).toBe(true);
+  });
+
+  it("keeps running background tests and outdated test results unverified", () => {
+    const { executor } = harness();
+    const input = { command: "npm test" };
+    executor.recordCommandExecution("run_command", input, {
+      success: true,
+      background: true,
+      running: true,
+    });
+    expect(executor.getJevVerificationResult()).toBeUndefined();
+    executor.recordCommandExecution("run_command", input, { success: false, exitCode: 1 });
+    expect(executor.getJevVerificationResult()).toBe(false);
+    executor.invalidateTestRunAfterMutation("edit_file", "src/index.js");
+    expect(executor.getJevVerificationResult()).toBeUndefined();
+  });
+
+  it.each([
+    [1, true],
+    [2, false],
+  ] as const)("distinguishes absent text from a grep error (%s)", async (exitCode, passed) => {
+    const run = harness({
+      success: false,
+      exitCode,
+      stdout: "",
+      stderr: passed ? "" : "file unavailable",
+    });
+    await run.verify({ type: "grep_absent", grepPattern: "draft", grepTarget: "report.md" });
+    expect(run.executor.getJevVerificationResult()).toBe(passed);
   });
 
   it("keeps the complete successful command through the runtime recorder", async () => {
@@ -125,5 +227,19 @@ describe("runtime verification evidence for memory", () => {
       kind: "file_exists",
       detail: 'All required files exist (existence only): "report.md"',
     });
+  });
+
+  it("preserves a failed artifact check when an unrelated test command passed", async () => {
+    const run = harness();
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-missing-artifact-"));
+    temporaryDirectories.push(directory);
+    run.executor.workspace.path = directory;
+    await run.verify({ type: "file_exists", filePaths: ["report.md"] });
+    run.executor.recordCommandExecution(
+      "run_command",
+      { command: "npm test" },
+      { success: true, exitCode: 0 },
+    );
+    expect(run.executor.getJevVerificationResult()).toBe(false);
   });
 });

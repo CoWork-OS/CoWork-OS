@@ -74,7 +74,7 @@ describe("CsvReportEvidenceVerifier", () => {
     },
   );
 
-  it("blocks invented dates, currency, revenue, margins, and unrequested recommendations", () => {
+  it("blocks unsupported facts and permits an advice heading", () => {
     const verifier = createVerifier();
     const issues = verifier.validateMarkdownWrite({
       filePath: "daily-orders-summary.md",
@@ -88,12 +88,11 @@ describe("CsvReportEvidenceVerifier", () => {
       ].join("\n"),
     });
 
-    expect(issues).toHaveLength(5);
+    expect(issues).toHaveLength(4);
     expect(issues.join("\n")).toContain("no date column");
     expect(issues.join("\n")).toContain("do not specify a currency");
     expect(issues.join("\n")).toContain("generic amount field");
     expect(issues.join("\n")).toContain("no cost or profit fields");
-    expect(issues.join("\n")).toContain("not recommendations");
   });
 
   it("allows a source-bound aggregate that discloses missing date and currency fields", () => {
@@ -151,7 +150,7 @@ describe("CsvReportEvidenceVerifier", () => {
     expect(issues).toEqual([]);
   });
 
-  it("still requires a date limitation when daily grouping is explicitly requested", () => {
+  it("allows a correct overall count when the requested daily breakdown is unavailable", () => {
     const verifier = createVerifier();
     const issues = verifier.validateMarkdownWrite({
       filePath: "daily-orders-summary.md",
@@ -159,8 +158,7 @@ describe("CsvReportEvidenceVerifier", () => {
       content: "# Orders Summary\n- Total Orders: 3",
     });
 
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toContain("State that daily grouping is unavailable");
+    expect(issues).toEqual([]);
   });
 
   it("blocks incorrect source totals and grouped metrics before the report is written", () => {
@@ -287,6 +285,34 @@ describe("CsvReportEvidenceVerifier", () => {
     expect(issues[0]).toContain("The total row amount is 33");
   });
 
+  it.each([
+    [
+      "Use only write_file to report on orders.csv.",
+      "Total amount: 99",
+      "source total amount is 15",
+    ],
+    [
+      "Report on orders.csv, focusing on North only.",
+      "Total amount: 7",
+      "source total amount is 10",
+    ],
+    [
+      "Summarize orders.csv and refer to take_home as Profit.",
+      "Profit: 9",
+      "source total for take_home is 7",
+    ],
+  ])(
+    "rejects a contradicted amount for the requested scope or alias",
+    (requestText, content, expected) => {
+      const verifier = createVerifier(
+        "order_id,region,amount,take_home\n1,North,10,5\n2,South,5,2",
+      );
+      expect(
+        verifier.validateMarkdownWrite({ filePath: "report.md", requestText, content }).join("\n"),
+      ).toContain(expected);
+    },
+  );
+
   it("allows daily revenue when the source explicitly supplies date, revenue, and currency", () => {
     const verifier = createVerifier(
       ["date,region,revenue,currency,units", "2026-09-22,Lisbon,10.00,EUR,2"].join("\n"),
@@ -314,4 +340,112 @@ describe("CsvReportEvidenceVerifier", () => {
 
     expect(issues).toEqual([]);
   });
+
+  const linesCsv = [
+    "order_id,region,product,status,amount,take_home",
+    "A1,North,Widget,Paid,10,5",
+    "A1,North,Widget,Unpaid,20,8",
+    "A2,South,Widget,Paid,7,3",
+    "A3,West,Gizmo,Unpaid,9,4",
+  ].join("\n");
+
+  it.each([
+    [
+      "Summarize orders.csv by region for paid orders.",
+      "| Region | Amount |\n| North | 10 |\n| South | 7 |\n| Total | 17 |",
+    ],
+    [
+      "Summarize orders.csv by region where amount exceeds 10.",
+      "| Region | Amount |\n| North | 20 |",
+    ],
+    ["Summarize orders.csv by region.", "## Paid orders\n| Region | Amount |\n| North | 10 |"],
+    ["Summarize orders.csv for North by product.", "| Product | Amount |\n| Widget | 30 |"],
+    [
+      "Summarize orders.csv by region.",
+      "| Region | Orders | Records |\n| North | 1 | 2 |\n| South | 1 | 1 |\n| West | 1 | 1 |\n| Total | 3 | 4 |",
+    ],
+    [
+      "Summarize orders.csv and refer to take_home as Profit.",
+      "Order A1 on its first line has profit of 5.",
+    ],
+    [
+      "Summarize orders.csv and refer to take_home as Profit.",
+      "## First line of order A1\nProfit: 5",
+    ],
+    [
+      "Summarize orders.csv and refer to take_home as Profit.",
+      "## First line of order A1\nTotal profit: 5",
+    ],
+    ["Summarize orders.csv for North only. Mention South for comparison.", "Total amount: 30"],
+    ["Summarize orders.csv for all regions and give an example for North.", "Total amount: 46"],
+    ["Summarize orders.csv, focusing on East only.", "Total amount: 0"],
+    ["Compare North and South in a summary of orders.csv.", "Total amount: 37"],
+  ])("leaves an ambiguous or valid report writable: %s", (requestText, content) => {
+    expect(
+      createVerifier(linesCsv).validateMarkdownWrite({
+        filePath: "report.md",
+        requestText,
+        content,
+      }),
+    ).toEqual([]);
+  });
+
+  it("checks explicitly labeled source rows separately from distinct orders", () => {
+    const verifier = createVerifier(linesCsv);
+    const issues = verifier.validateMarkdownWrite({
+      filePath: "report.md",
+      requestText: "Summarize orders.csv by region.",
+      content: "| Region | Orders | Records |\n| North | 4 | 4 |",
+    });
+    expect(issues).toHaveLength(2);
+  });
+
+  it("checks a clear full-file total profit and a named group's subtotal", () => {
+    const verifier = createVerifier(linesCsv);
+    expect(
+      verifier
+        .validateMarkdownWrite({
+          filePath: "report.md",
+          requestText: "Summarize orders.csv and refer to take_home as Profit.",
+          content: "# Summary\nTotal profit: 999",
+        })
+        .join("\n"),
+    ).toContain("source total for take_home is 20");
+    expect(
+      verifier
+        .validateMarkdownWrite({
+          filePath: "report.md",
+          requestText: "Summarize orders.csv for North by product.",
+          content: "| Product | Amount |\n| Widget | 999 |",
+        })
+        .join("\n"),
+    ).toContain("Widget amount totals 30");
+  });
+
+  it("resolves exact quoted paths and declines an ambiguous basename", () => {
+    const verifier = createVerifier(linesCsv);
+    verifier.recordRead("archive/orders.csv", "id,amount\n1,200", false);
+    verifier.recordRead("May orders.csv", "id,amount\n1,45", false);
+    expect(verifier.getEvidenceSummary('Summarize "archive/orders.csv".')).toContain(
+      "sum(amount)=200",
+    );
+    expect(verifier.getEvidenceSummary("Summarize `May orders.csv`.")).toContain("sum(amount)=45");
+    expect(verifier.getEvidenceSummary("Summarize orders.csv.")).toBeNull();
+  });
+
+  it.each(["preorders.csv", "returns.csv", "archive/orders.csv", "orders.csv and returns.csv"])(
+    "uses no calculations from orders.csv for a different or combined source: %s",
+    (name) => {
+      const verifier = createVerifier(linesCsv);
+      const requestText = `Summarize ${name}.`;
+      expect(verifier.getEvidenceSummary(requestText)).toBeNull();
+      expect(
+        verifier.validateMarkdownWrite({
+          filePath: "report.md",
+          requestText,
+          content: "Total amount: 200.",
+        }),
+      ).toEqual([]);
+    },
+  );
 });

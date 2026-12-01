@@ -161,29 +161,100 @@ function isMarkdownSeparator(cells: string[]): boolean {
 const CLAIMED_VALUE =
   "[*_\\s]*(?:[:=|]|\\b(?:is|was|of)\\b)?[*_\\s$€£¥₹]*(-?\\d[\\d,]*(?:\\.\\d+)?)";
 
+const GROUP_COLUMN = /^(?:region|area|country|state|city|department|category|product)$/;
+const UNSPECIFIED_FILTER =
+  /\b(?:top|bottom)\s+(?:\d+|one|two|three|five|ten)\b|\b(?:where|filter(?:ed)?|excluding|except|highest|lowest|smallest|largest|best.sell(?:er|ing))\b|\b(?:above|below|over|under|greater than|less than|at least|at most|before|after|between|exceeds?)\s+[-$€£¥₹\d]|\b(?:first|last|single|individual)\s+(?:row|record|line|order)\b/i;
+
+function requestedRows(source: CsvSourceSchema, scope: string): string[][] | undefined {
+  if (UNSPECIFIED_FILTER.test(scope)) return undefined;
+  const text = " " + normalizeGroupValue(scope) + " ";
+  let selected: { index: number; value: string } | undefined;
+  for (const [index, column] of Array.from(source.columns).entries()) {
+    const values = new Set(source.rows.map((row) => normalizeGroupValue(row[index])));
+    const mentioned = [...values].filter(
+      (value) => /\p{L}/u.test(value) && text.includes(` ${value} `),
+    );
+    if (!mentioned.length) continue;
+    // A named value in another column (e.g. Paid), several dimensions, or a
+    // comparison of labels has no single unambiguous set of rows to sum.
+    if (
+      !GROUP_COLUMN.test(column) ||
+      selected ||
+      mentioned.length !== 1 ||
+      /\b(?:mention|examples?|compar(?:e|ison)|contrast|context)\b/i.test(scope)
+    )
+      return undefined;
+    const [value] = mentioned;
+    const scoped = [
+      ` focus on ${value} `,
+      ` focusing on ${value} `,
+      ` for ${value} `,
+      ` from ${value} `,
+      ` in ${value} `,
+      ` only ${value} `,
+      ` ${value} only `,
+      ` limited to ${value} `,
+      ` restricted to ${value} `,
+    ].some((phrase) => text.includes(phrase));
+    if (!scoped) return undefined;
+    selected = { index, value };
+  }
+  if (!selected) {
+    const unmatchedFilter =
+      /\b(?:focus(?:ing)? on|limited to|restricted to)|\b(?:for|only)\s+\w+\s+(?:orders?|rows?|records?)\b/i.test(
+        scope,
+      );
+    return unmatchedFilter ? undefined : source.rows;
+  }
+  const { index, value } = selected;
+  return source.rows.filter((row) => normalizeGroupValue(row[index]) === value);
+}
+
+function distinctOrders(rows: string[][], idIndex: number): number | undefined {
+  if (idIndex < 0 || rows.some((row) => !row[idIndex]?.trim())) return undefined;
+  return new Set(rows.map((row) => row[idIndex].trim())).size;
+}
+
+function profitColumnForRequest(columns: string[], request: string): number {
+  // Normalized column names contain only ASCII letters, numbers and underscores.
+  const unquoted = request.replace(/[`"']/g, "");
+  const mapped = columns.findIndex((column) =>
+    new RegExp(
+      `\\b(?:${column}\\s+(?:as|means|is)\\s+profit|profit\\s+(?:for|means|is|=)\\s+${column})\\b`,
+      "i",
+    ).test(unquoted),
+  );
+  return mapped >= 0
+    ? mapped
+    : columns.findIndex((column) => /^(?:net_profit|profit|net_earnings|net_income)$/.test(column));
+}
+
 function validateReportedCsvMetrics(
   source: CsvSourceSchema,
   report: string,
   request: string,
 ): string[] {
   const issues: string[] = [];
-  const rows = source.rows;
+  const scopedRows = requestedRows(source, request);
+  const rows = scopedRows ?? source.rows;
   if (rows.length === 0) return issues;
   const columns = Array.from(source.columns);
 
   const orderIdIndex = columns.findIndex((column) =>
     /^(?:order_id|order_number|order_no|order)$/.test(column),
   );
-  const expectedOrders =
-    orderIdIndex >= 0
-      ? new Set(rows.map((row) => (row[orderIdIndex] || "").trim())).size
-      : rows.length;
+  const expectedOrders = distinctOrders(rows, orderIdIndex);
   const orderCount = (
     report.match(
       new RegExp(`\\b(?:total orders|order count|number of orders)\\b${CLAIMED_VALUE}`, "i"),
     ) || []
   )[1];
-  if (orderCount && Number(orderCount.replace(/,/g, "")) !== expectedOrders) {
+  if (
+    scopedRows &&
+    expectedOrders !== undefined &&
+    orderCount &&
+    Number(orderCount.replace(/,/g, "")) !== expectedOrders
+  ) {
     issues.push(
       `The source has ${expectedOrders} orders, but the report claims ${orderCount}. Correct the total.`,
     );
@@ -199,6 +270,7 @@ function validateReportedCsvMetrics(
     ) || []
   )[1];
   if (
+    scopedRows &&
     reportedAmount &&
     expectedAmount !== null &&
     parseNumericCell(reportedAmount) !== null &&
@@ -217,6 +289,7 @@ function validateReportedCsvMetrics(
     report.match(new RegExp(`\\btotal units(?: sold)?\\b${CLAIMED_VALUE}`, "i")) || []
   )[1];
   if (
+    scopedRows &&
     reportedUnits &&
     expectedUnits !== null &&
     parseNumericCell(reportedUnits) !== null &&
@@ -227,24 +300,31 @@ function validateReportedCsvMetrics(
     );
   }
 
-  const buildGroups = (groupIndex: number) => {
-    const groups = new Map<string, { count: number; amounts: number[]; units: number[] }>();
-    for (const row of rows) {
-      const key = normalizeGroupValue(row[groupIndex] || "");
-      const stats = groups.get(key) || { count: 0, amounts: [], units: [] };
-      stats.count += 1;
-      if (amountIndex >= 0) {
-        const amount = parseNumericCell(row[amountIndex] || "");
-        if (amount !== null) stats.amounts.push(amount);
-      }
-      if (unitsIndex >= 0) {
-        const units = parseNumericCell(row[unitsIndex] || "");
-        if (units !== null) stats.units.push(units);
-      }
-      groups.set(key, stats);
+  const profitIndex = profitColumnForRequest(columns, request);
+  // An individual order may have a profit of X. A bare "Profit: X" is an
+  // aggregate only when it is the entire report and has no row/section qualifier.
+  const standaloneProfit = new RegExp(`^\\s*profit\\b${CLAIMED_VALUE}[*.!\\s]*$`, "i");
+  const totalProfit = new RegExp(
+    `^[ \\t]*(?:[-*+]\\s+)?[*_]*(?:(?:grand|overall)\\s+)?total profit\\b${CLAIMED_VALUE}[*.! \\t]*$`,
+    "im",
+  );
+  const profitMatch = report.match(standaloneProfit) ?? report.match(totalProfit);
+  const claimedProfit = profitMatch?.[1];
+  if (scopedRows && profitIndex >= 0 && claimedProfit) {
+    const heading = report
+      .slice(0, profitMatch?.index)
+      .split(/\r?\n/)
+      .filter((line) => /^\s*#/.test(line))
+      .at(-1);
+    const profitRows = heading ? requestedRows(source, request + "\n" + heading) : scopedRows;
+    const expected = profitRows ? sumColumn(profitRows, profitIndex) : null;
+    const claimed = parseNumericCell(claimedProfit);
+    if (expected !== null && claimed !== null && Math.abs(claimed - expected) > 0.005) {
+      issues.push(
+        `The source total for ${columns[profitIndex]} is ${expected}; the report claims ${claimedProfit}.`,
+      );
     }
-    return groups;
-  };
+  }
 
   const reportLines = report.split(/\r?\n/);
   for (let index = 0; index < reportLines.length; index += 1) {
@@ -258,16 +338,35 @@ function validateReportedCsvMetrics(
     // says nothing about the source's regions.
     const groupIndex = columns.indexOf(headers[reportGroupIndex]);
     if (groupIndex < 0) continue;
-    const groups = buildGroups(groupIndex);
-    // Top-N or filtered tables intentionally list a subset of groups.
-    const tableContext = [request, ...reportLines.slice(Math.max(0, index - 3), index)].join("\n");
-    const listsSubsetOfGroups =
-      /\b(?:top|bottom|highest|lowest|best|worst|largest|smallest|leading)\b(?:\s+\d+|\s+(?:one|two|three|four|five|ten))?|\bonly\b|\bexcluding\b|\bfiltered\b/i.test(
+    // Keep a section's filter even when explanatory prose separates its heading and table.
+    const heading = reportLines
+      .slice(0, index)
+      .filter((line) => /^\s*#/.test(line))
+      .at(-1);
+    const tableContext = [
+      request,
+      heading,
+      ...reportLines.slice(Math.max(0, index - 3), index),
+    ].join("\n");
+    const tableRows = requestedRows(source, tableContext);
+    if (
+      !tableRows ||
+      headers.filter((header) => GROUP_COLUMN.test(header)).length !== 1 ||
+      headers.some((header) => /(?:^|_)id$|^(?:date|status)$/.test(header))
+    )
+      continue;
+    const groups = new Map<string, string[][]>();
+    for (const row of tableRows) {
+      const key = normalizeGroupValue(row[groupIndex]);
+      const group = groups.get(key);
+      if (group) group.push(row);
+      else groups.set(key, [row]);
+    }
+    const exhaustive =
+      tableRows === source.rows &&
+      /\b(?:all|every|each)\s+(?:regions?|groups?|areas?|countries|states?|cities|departments?|categories|products?)\b/i.test(
         tableContext,
       );
-    const countIndex = headers.findIndex((header) =>
-      /^(?:orders?|total_orders|order_count|total_count|count|records?)$/.test(header),
-    );
     const reportAmountIndex = headers.findIndex((header) =>
       /^(?:amount|total_amount|combined_amount|value|revenue|sales|income)$/.test(header),
     );
@@ -292,39 +391,15 @@ function validateReportedCsvMetrics(
         continue;
       }
       reportedGroups.add(key);
-      const expected = groups.get(key);
-      if (
-        !expected &&
+      const totalRow =
+        !groups.has(key) &&
         ["total", "grand total", "overall", "overall total", "all groups", "all regions"].includes(
           key,
-        )
-      ) {
-        if (countIndex >= 0) {
-          const count = parseNumericCell(cells[countIndex] || "");
-          if (count !== rows.length) {
-            issues.push(
-              `The total row should contain ${rows.length} source rows; the report claims ${cells[countIndex] || "no count"}.`,
-            );
-          }
-        }
-        if (reportAmountIndex >= 0 && expectedAmount !== null) {
-          const amount = parseNumericCell(cells[reportAmountIndex] || "");
-          if (amount === null || Math.abs(amount - expectedAmount) > 0.005) {
-            issues.push(
-              `The total row amount is ${expectedAmount} in the source; the report claims ${cells[reportAmountIndex] || "no amount"}.`,
-            );
-          }
-        }
-        if (reportUnitsIndex >= 0 && expectedUnits !== null) {
-          const units = parseNumericCell(cells[reportUnitsIndex] || "");
-          if (units === null || Math.abs(units - expectedUnits) > 0.005) {
-            issues.push(
-              `The total row units are ${expectedUnits} in the source; the report claims ${cells[reportUnitsIndex] || "no units"}.`,
-            );
-          }
-        }
+        );
+      // A total under a partial table may legitimately cover just the displayed groups.
+      if (totalRow && !Array.from(groups.keys()).every((group) => reportedGroups.has(group)))
         continue;
-      }
+      const expected = totalRow ? tableRows : groups.get(key);
       if (!expected) {
         issues.push(
           `The report includes ${JSON.stringify(label)} in its grouped table, but that group is absent from the source.`,
@@ -332,38 +407,48 @@ function validateReportedCsvMetrics(
         continue;
       }
 
-      if (countIndex >= 0) {
+      const orders = distinctOrders(expected, orderIdIndex);
+      for (const [countIndex, header] of headers.entries()) {
+        const isOrders = /^(?:orders?|total_orders|order_count)$/.test(header);
+        const isRows = /^(?:rows?|row_count|total_rows|records?|record_count|total_records)$/.test(
+          header,
+        );
+        const isCount = /^(?:count|total_count)$/.test(header);
+        if (!isOrders && !isRows && !isCount) continue;
+        // An unlabeled Count could count line items or distinct order IDs.
+        if (isCount && orders !== expected.length) continue;
+        const expectedCount = isOrders ? orders : expected.length;
         const actual = parseNumericCell(cells[countIndex] || "");
-        if (actual !== expected.count) {
-          issues.push(
-            `${label} has ${expected.count} source rows; the report claims ${cells[countIndex] || "no count"}.`,
-          );
-        }
+        if (expectedCount === undefined || actual === null || actual === expectedCount) continue;
+        const metric = isOrders && orders !== expected.length ? "distinct orders" : "source rows";
+        issues.push(
+          `${totalRow ? "The total row" : label} has ${expectedCount} ${metric}; the report claims ${cells[countIndex]}.`,
+        );
       }
-      if (reportAmountIndex >= 0 && expected.amounts.length === expected.count) {
-        const amount = parseNumericCell(cells[reportAmountIndex] || "");
-        const total = expected.amounts.reduce((sum, value) => sum + value, 0);
-        if (amount === null || Math.abs(amount - total) > 0.005) {
-          issues.push(
-            `${label} amount totals ${total} in the source; the report claims ${cells[reportAmountIndex] || "no amount"}.`,
-          );
-        }
+      const amount = parseNumericCell(cells[reportAmountIndex] || "");
+      const expectedAmount = amountIndex >= 0 ? sumColumn(expected, amountIndex) : null;
+      if (amount !== null && expectedAmount !== null && Math.abs(amount - expectedAmount) > 0.005) {
+        issues.push(
+          totalRow
+            ? `The total row amount is ${expectedAmount} in the source; the report claims ${cells[reportAmountIndex]}.`
+            : `${label} amount totals ${expectedAmount} in the source; the report claims ${cells[reportAmountIndex]}.`,
+        );
       }
-      if (reportUnitsIndex >= 0 && expected.units.length === expected.count) {
-        const units = parseNumericCell(cells[reportUnitsIndex] || "");
-        const total = expected.units.reduce((sum, value) => sum + value, 0);
-        if (units === null || Math.abs(units - total) > 0.005) {
-          issues.push(
-            `${label} units total ${total} in the source; the report claims ${cells[reportUnitsIndex] || "no units"}.`,
-          );
-        }
+      const units = parseNumericCell(cells[reportUnitsIndex] || "");
+      const expectedUnits = unitsIndex >= 0 ? sumColumn(expected, unitsIndex) : null;
+      if (units !== null && expectedUnits !== null && Math.abs(units - expectedUnits) > 0.005) {
+        issues.push(
+          totalRow
+            ? `The total row units are ${expectedUnits} in the source; the report claims ${cells[reportUnitsIndex]}.`
+            : `${label} units total ${expectedUnits} in the source; the report claims ${cells[reportUnitsIndex]}.`,
+        );
       }
     }
     for (const [key, expected] of groups) {
-      if (!listsSubsetOfGroups && !reportedGroups.has(key)) {
+      if (exhaustive && !reportedGroups.has(key)) {
         const label = key === "__unspecified__" ? "Unspecified" : key;
         issues.push(
-          `The grouped table omits ${label}, which has ${expected.count} source rows. Include every source group.`,
+          `The grouped table omits ${label}, which has ${expected.length} source rows. Include every source group.`,
         );
       }
     }
@@ -506,10 +591,6 @@ export class CsvReportEvidenceVerifier {
     const hasDateColumn = Array.from(columns).some((column) =>
       /(?:^|_)(?:date|day|timestamp|datetime|time)(?:_|$)|_at$/.test(column),
     );
-    const requestsDailyGrouping =
-      /\b(?:daily\s+(?:orders?|summary|report|breakdown|totals?|revenue|metrics?|statistics?)|by\s+date|per[\s-]+day|day[\s-]+by[\s-]+day)\b/i.test(
-        request,
-      );
     const disclosesNoDate =
       /\bno date column\b|\bdoes not contain (?:a )?date\b|\bcannot (?:be )?group(?:ed)? by date\b|\bdaily grouping (?:is )?(?:unavailable|not possible)\b/i.test(
         report,
@@ -526,16 +607,14 @@ export class CsvReportEvidenceVerifier {
       issues.push(
         "The CSV has no date column, so do not create day numbers, daily averages, or daily breakdowns. Use an overall aggregate and state that date grouping is unavailable.",
       );
-    } else if (!hasDateColumn && requestsDailyGrouping && !disclosesNoDate) {
-      issues.push(
-        "The CSV has no date column. State that daily grouping is unavailable; do not imply that the report contains daily data.",
-      );
     }
 
-    const requestSpecifiesCurrency = new RegExp(
-      `\\b(?:use|in|currency\\s*(?:is|:|=)|format\\s+(?:as|in))\\s*(?:[$€£¥₹]|\\b(?:${CURRENCY_CODES})\\b|\\b(?:dollars?|euros?|pounds?|yen|rupees?)\\b)`,
-      "i",
-    ).test(request);
+    const requestSpecifiesCurrency =
+      hasCurrencyMarker(request) ||
+      new RegExp(
+        `\\b(?:use|in|currency\\s*(?:is|:|=)|format\\s+(?:as|in))\\s*(?:[$€£¥₹]|\\b(?:${CURRENCY_CODES})\\b|\\b(?:dollars?|euros?|pounds?|yen|rupees?)\\b)`,
+        "i",
+      ).test(request);
     if (!source.hasCurrencyMarker && !requestSpecifiesCurrency && hasCurrencyAnnotation(report)) {
       issues.push(
         "The source and request do not specify a currency. Remove currency symbols, codes, and names; label amounts as currency unspecified.",
@@ -563,6 +642,7 @@ export class CsvReportEvidenceVerifier {
     );
     if (
       !hasCostField &&
+      profitColumnForRequest(Array.from(columns), request) < 0 &&
       /\b(?:higher|lower|gross|net|improved|reduced)\s+margins?\b|\bprofit\s*(?:[:=]|of\s+[$€£¥₹]?\s*\d)/i.test(
         report,
       )
@@ -572,12 +652,11 @@ export class CsvReportEvidenceVerifier {
       );
     }
 
-    const userAskedForRecommendations =
-      /\b(?:recommendations?|suggestions?|what should|next steps?)\b/i.test(request);
-    if (!userAskedForRecommendations && /^[ \t]*#{1,6}[ \t]*recommendations?\b/im.test(report)) {
-      issues.push(
-        "The request asks for a summary, not recommendations. Remove the recommendations section unless it is explicitly requested and supported by the data.",
-      );
+    if (
+      /\b(?:no|without|omit|exclude)\s+recommendations?\b/i.test(request) &&
+      /^[ \t]*#{1,6}[ \t]*recommendations?\b/im.test(report)
+    ) {
+      issues.push("The request explicitly excludes recommendations. Remove that section.");
     }
 
     issues.push(...validateReportedCsvMetrics(source, report, request));
@@ -587,10 +666,26 @@ export class CsvReportEvidenceVerifier {
 
   private selectSource(requestText: string): CsvSourceSchema | null {
     const candidates = Array.from(this.sources.values());
-    const mentioned = candidates.filter((source) =>
-      requestText.toLowerCase().includes(source.basename),
+    const names = new Set(
+      Array.from(
+        requestText.matchAll(
+          /`([^`\r\n]+\.csv)`|"([^"\r\n]+\.csv)"|'([^'\r\n]+\.csv)'|([^\s`"'()[\]{},;=<>]+\.csv)(?=$|[\s`"'()[\]{},;.!?:<>])/gi,
+        ),
+        (match) => match[1] ?? match[2] ?? match[3] ?? match[4],
+      ),
     );
-    if (mentioned.length === 1) return mentioned[0];
-    return candidates.length === 1 ? candidates[0] : null;
+    if (!names.size) return candidates.length === 1 ? candidates[0] : null;
+    let selected: CsvSourceSchema | undefined;
+    for (const name of names) {
+      const portable = name.replace(/\\/g, "/");
+      const matches = portable.includes("/")
+        ? candidates.filter(
+            (source) => source.absolutePath === path.resolve(this.workspacePath, portable),
+          )
+        : candidates.filter((source) => source.basename === portable.toLowerCase());
+      if (matches.length !== 1 || (selected && selected !== matches[0])) return null;
+      selected = matches[0];
+    }
+    return selected ?? null;
   }
 }

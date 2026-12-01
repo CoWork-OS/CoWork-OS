@@ -3,8 +3,11 @@ import { PiProvider } from "../pi-provider";
 import type { LLMRequest } from "../types";
 
 const complete = vi.fn();
+const completeSimple = vi.fn();
 const getModels = vi.fn();
-vi.mock("../pi-ai-loader", () => ({ loadPiAiModule: async () => ({ complete, getModels }) }));
+vi.mock("../pi-ai-loader", () => ({
+  loadPiAiModule: async () => ({ complete, completeSimple, getModels }),
+}));
 
 const success = {
   model: "claude-sonnet-4-6",
@@ -36,6 +39,67 @@ describe("Pi provider prompt caching", () => {
     getModels.mockReturnValue([
       { id: "claude-sonnet-4-6", provider: "anthropic", api: "anthropic-messages" },
     ]);
+  });
+
+  it.each([
+    [true, "high", "high"],
+    [true, "ultra", "max"],
+    [true, "none", undefined],
+    [false, "high", undefined],
+  ] as const)(
+    "maps effort %s/%s through the SDK reasoning interface",
+    async (reasoning, effort, expected) => {
+      const input = request();
+      getModels.mockReturnValue([
+        { id: input.model, provider: "anthropic", api: "anthropic-messages", reasoning },
+      ]);
+      completeSimple.mockResolvedValue(success);
+      await provider().createMessage({ ...input, reasoningEffort: effort });
+      expect(completeSimple).toHaveBeenCalledTimes(reasoning ? 1 : 0);
+      expect(complete).toHaveBeenCalledTimes(reasoning ? 0 : 1);
+      const options = (reasoning ? completeSimple : complete).mock.calls[0][2];
+      expect(options.reasoning).toBe(expected);
+      expect(options.sessionId).toBe("pi-cache-fixture");
+    },
+  );
+
+  it("replays signed Pi state with the selected model and an unchanged history prefix", async () => {
+    const client = provider("anthropic", "default-model");
+    const input = request();
+    const calls = complete;
+    getModels.mockReturnValue([
+      { id: input.model, api: "anthropic-messages", provider: "anthropic" },
+      { id: "default-model", api: "anthropic-messages", provider: "anthropic" },
+    ]);
+    const cipher = { type: "thinking", thinking: "", thinkingSignature: "synthetic-signature" };
+    calls.mockResolvedValue({
+      model: input.model,
+      api: "anthropic-messages",
+      provider: "anthropic",
+      stopReason: "toolUse",
+      usage: { input: 3, output: 1 },
+      content: [cipher, { type: "toolCall", id: "t1", name: "lookup", arguments: {} }],
+    });
+    const first = await client.createMessage(input);
+    const follow: LLMRequest["messages"] = [
+      ...input.messages,
+      { role: "assistant", content: first.content, reasoning: first.reasoning },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+    ];
+    for (const [model, messages, expected] of [
+      [input.model, follow, true],
+      ["default-model", follow, false],
+      [input.model, [{ role: "user", content: "edited" }, ...follow.slice(1)], false],
+    ] as const) {
+      await client.createMessage({ ...input, model, messages: [...messages] });
+      const assistant = calls.mock.calls
+        .at(-1)![1]
+        .messages.find((m: Any) => m.role === "assistant");
+      expect(
+        assistant.content.some((b: Any) => b.thinkingSignature === cipher.thinkingSignature),
+      ).toBe(expected);
+      expect(assistant.model).toBe(model);
+    }
   });
 
   it.each(["absent", "disabled"] as const)(

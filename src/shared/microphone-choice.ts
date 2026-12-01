@@ -71,12 +71,18 @@ export function microphoneDeviceIdFor(
   return match?.deviceId;
 }
 
-interface MediaDevicesLike {
-  getUserMedia(constraints: { audio: Record<string, unknown> }): Promise<MediaStream>;
+/** The parts of a media stream used here (this module also builds where there is no DOM). */
+interface MicrophoneStreamLike {
+  getTracks(): { stop(): void }[];
+  getAudioTracks(): { label: string }[];
+}
+
+interface MediaDevicesLike<S extends MicrophoneStreamLike> {
+  getUserMedia(constraints: { audio: Record<string, unknown> }): Promise<S>;
   enumerateDevices(): Promise<MicrophoneDeviceInfo[]>;
 }
 
-function stopStream(stream: MediaStream): void {
+function stopStream(stream: MicrophoneStreamLike): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
@@ -85,11 +91,11 @@ function stopStream(stream: MediaStream): void {
  * connected. Names are hidden until a page is allowed the microphone, so when the picked one
  * can't be found yet this opens the default, looks again, and switches if it is there.
  */
-export async function openPreferredMicrophone(
-  mediaDevices: MediaDevicesLike,
+export async function openPreferredMicrophone<S extends MicrophoneStreamLike>(
+  mediaDevices: MediaDevicesLike<S>,
   audio: Record<string, unknown>,
   preferredLabel: string | undefined,
-): Promise<MediaStream> {
+): Promise<S> {
   const preferred = normalizeMicrophoneLabel(preferredLabel);
   const open = (deviceId?: string) =>
     mediaDevices.getUserMedia({

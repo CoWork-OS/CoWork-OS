@@ -28,17 +28,37 @@ export function withMcpCostLines(
   return { label: `Cost and ${preview.label.toLowerCase()}`, text: `${cost}\n\n${preview.text}` };
 }
 
+/** The person's own rules for the connector go first on the card, to check the call against. */
+export function withMcpRules(
+  preview: { label: string; text: string } | undefined,
+  rules: string | undefined,
+): { label: string; text: string } | undefined {
+  const lines = (rules ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return preview;
+  const text = `Your rules for this connector:\n${lines.map((line) => `- ${line}`).join("\n")}`;
+  if (!preview) return { label: "Your rules", text };
+  return {
+    label: `Your rules and ${preview.label.toLowerCase()}`,
+    text: `${text}\n\n${preview.text}`,
+  };
+}
+
 export function buildMcpApprovalPresentation(
   toolName: string,
   serverName: string,
   input: unknown,
   costLines: readonly string[] = [],
+  rules?: string,
 ): McpApprovalPresentation {
   const target = `Allow ${toolName} to call ${serverName}`;
+  const check = rules?.trim() ? " Check it against your rules for this connector." : "";
   if (!hasArguments(input)) {
-    const approvalPreview = withMcpCostLines(undefined, costLines);
+    const approvalPreview = withMcpRules(withMcpCostLines(undefined, costLines), rules);
     return {
-      description: `${target} with no arguments?`,
+      description: `${target} with no arguments?${check}`,
       ...(approvalPreview ? { approvalPreview } : {}),
     };
   }
@@ -49,7 +69,7 @@ export function buildMcpApprovalPresentation(
     text = String(input);
   }
   return {
-    description: `${target} with the arguments shown below?`,
-    approvalPreview: withMcpCostLines({ label: "Arguments", text }, costLines),
+    description: `${target} with the arguments shown below?${check}`,
+    approvalPreview: withMcpRules(withMcpCostLines({ label: "Arguments", text }, costLines), rules),
   };
 }

@@ -40,7 +40,9 @@ export interface GmailRequestOptions {
   body?: Any;
   timeoutMs?: number;
   signal?: AbortSignal;
-  beforeSend?: () => void | Promise<void>;
+  beforeSend?: (accessToken: string) => void | Promise<void>;
+  beforeRefresh?: () => void | Promise<void>;
+  redirect?: "follow" | "error" | "manual";
 }
 
 export interface GmailRequestResult {
@@ -91,7 +93,7 @@ export async function gmailRequest(
       headers["Content-Type"] = "application/json";
     }
 
-    await options.beforeSend?.();
+    await options.beforeSend?.(accessToken);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -101,6 +103,7 @@ export async function gmailRequest(
     try {
       const response = await fetch(url, {
         method: options.method,
+        ...(options.redirect ? { redirect: options.redirect } : {}),
         headers,
         body: options.body ? JSON.stringify(options.body) : undefined,
         signal: controller.signal,
@@ -141,11 +144,14 @@ export async function gmailRequest(
   };
 
   try {
-    const accessToken = await getGoogleWorkspaceAccessToken(settings);
+    const accessToken = options.beforeRefresh
+      ? await getGoogleWorkspaceAccessToken(settings, options.beforeRefresh)
+      : await getGoogleWorkspaceAccessToken(settings);
     return await requestOnce(accessToken);
   } catch (error: Any) {
     if (error?.status === 401 && settings.refreshToken) {
       try {
+        await options.beforeRefresh?.();
         const refreshedToken = await refreshGoogleWorkspaceAccessToken(settings);
         return await requestOnce(refreshedToken);
       } catch (refreshError) {

@@ -1,4 +1,5 @@
 import { requireSuccessfulGoalTaskOutcome, withGoalOutcomeSummary } from "./goal-evidence";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
 import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifactEvidenceInspector";
 import {
   isMissionBoardRoleEligible,
@@ -133,7 +134,10 @@ import {
   TaskSessionMetadataStore,
   ApprovalStore,
 } from "../database/repositories";
-import { SessionRetentionService } from "../sessions/SessionRetentionService";
+import {
+  SessionRetentionService,
+  type SessionRetentionFilters,
+} from "../sessions/SessionRetentionService";
 import { SessionProgressService } from "../sessions/SessionProgressService";
 import { WorkSessionProtocolService } from "../sessions/WorkSessionProtocolService";
 import { WorkSessionContractService } from "../sessions/WorkSessionContractService";
@@ -160,7 +164,11 @@ import { APPLICATION_DECISION_PREFIX, resolveApplicationInput } from "./tools/ap
 import { AnnotationResultService } from "../annotations/AnnotationResultService";
 import { RevisionSnapshotStore } from "../annotations/revision-snapshots";
 import { TurnChangeJournal, type TurnStart } from "../turn-changes/turn-change-journal";
-import type { TurnChangeSet, TurnChangesUndoResult } from "../../shared/turn-changes";
+import type {
+  TurnFileRevertResult,
+  TurnChangeSet,
+  TurnChangesUndoResult,
+} from "../../shared/turn-changes";
 import { getUserDataDir } from "../utils/user-data-dir";
 import {
   loadSessionRetentionSettings,
@@ -859,6 +867,7 @@ type DaemonFollowUpOptions = Pick<
   | "inReplyToMessageId"
   | "inReplyToTaskId"
   | "surfaceOrigin"
+  | "retryOfEventId"
   | "textProvenance"
   | "waitForTurn"
 > & {
@@ -1802,6 +1811,9 @@ export class AgentDaemon extends EventEmitter {
       }
       this.vacuumWhenIdle(500);
       await this.runSessionAutoPrune(repo);
+      await this.runSessionHousekeeping().catch((error) =>
+        log.warn("Session cleanup failed:", error),
+      );
       const prunedSnapshots = await this.getAnnotationResults().pruneSnapshots();
       if (prunedSnapshots > 0) {
         log.info(`DB maintenance: removed ${prunedSnapshots} kept revision copies`);
@@ -1896,47 +1908,10 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
-    const db = this.dbManager.getDatabase();
-    const sessionRetention = new SessionRetentionService(
-      new TaskStore(db),
-      taskEventRepo,
-      // The retention service is synchronous like the task repositories it gets (slice C).
-      new TaskSessionMetadataStore(db),
-      new WorkspaceStore(db),
-    );
-    const worktreesForCleanup = new Map<
-      string,
-      Awaited<ReturnType<WorktreeManager["getWorktreeInfo"]>>
-    >();
-    const result = await sessionRetention.pruneSessions(
-      {
-        olderThanMs,
-        includeArchived: autoPrune.includeArchived === true,
-      },
-      {
-        prepareTaskDeletion: async (task) => {
-          if (!task.worktreePath && !task.worktreeBranch) return;
-          worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
-        },
-        // Transcript files and Chronicle captures go with the task (SEC-15). Learned
-        // memory is left to memory retention.
-        onTaskDeleted: async (task) => {
-          const worktree = worktreesForCleanup.get(task.id);
-          if (worktree) {
-            try {
-              await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
-            } catch (error) {
-              log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
-            }
-          }
-          worktreesForCleanup.delete(task.id);
-          await MemoryWorkspacePurgeService.purgeTaskFiles({
-            taskId: task.id,
-            workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
-          });
-        },
-      },
-    );
+    const result = await this.pruneSessionsWithCleanup(taskEventRepo, {
+      olderThanMs,
+      includeArchived: autoPrune.includeArchived === true,
+    });
 
     if (autoPrune.vacuum === true) {
       this.vacuumWhenIdle(0);
@@ -1951,6 +1926,115 @@ export class AgentDaemon extends EventEmitter {
     if (result.sessionCount > 0) {
       log.info(
         `Session auto-prune deleted ${result.sessionCount} session(s) and ${result.taskCount} task(s)`,
+      );
+    }
+  }
+
+  private sessionRetentionService(taskEventRepo: TaskEventRepository): SessionRetentionService {
+    const db = this.dbManager.getDatabase();
+    return new SessionRetentionService(
+      new TaskStore(db),
+      taskEventRepo,
+      // The retention service is synchronous like the task repositories it gets (slice C).
+      new TaskSessionMetadataStore(db),
+      new WorkspaceStore(db),
+    );
+  }
+
+  /** Deletes the sessions a filter selects, with their worktrees and transcript files. */
+  private async pruneSessionsWithCleanup(
+    taskEventRepo: TaskEventRepository,
+    filters: SessionRetentionFilters,
+    dryRun = false,
+  ) {
+    const sessionRetention = this.sessionRetentionService(taskEventRepo);
+    const worktreesForCleanup = new Map<
+      string,
+      Awaited<ReturnType<WorktreeManager["getWorktreeInfo"]>>
+    >();
+    return sessionRetention.pruneSessions(filters, {
+      dryRun,
+      prepareTaskDeletion: async (task) => {
+        if (!task.worktreePath && !task.worktreeBranch) return;
+        worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
+      },
+      // Transcript files and Chronicle captures go with the task (SEC-15). Learned
+      // memory is left to memory retention.
+      onTaskDeleted: async (task) => {
+        const worktree = worktreesForCleanup.get(task.id);
+        if (worktree) {
+          try {
+            await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
+          } catch (error) {
+            log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
+          }
+        }
+        worktreesForCleanup.delete(task.id);
+        await MemoryWorkspacePurgeService.purgeTaskFiles({
+          taskId: task.id,
+          workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
+        });
+      },
+    });
+  }
+
+  /**
+   * Settings > Storage session cleanup: archive sessions idle for `archiveAfterDays`, delete
+   * sessions archived more than `deleteArchivedAfterDays` ago. With `dryRun`, only counts.
+   * Pinned and running sessions are never touched.
+   */
+  async runSessionCleanup(options: {
+    archiveAfterDays?: number;
+    deleteArchivedAfterDays?: number;
+    dryRun?: boolean;
+  }): Promise<{ archived: number; deleted: number }> {
+    const taskEventRepo = new TaskEventRepository(this.dbManager.getDatabase());
+    const day = 24 * 60 * 60 * 1000;
+    let archived = 0;
+    let deleted = 0;
+    if (options.archiveAfterDays && options.archiveAfterDays > 0) {
+      archived = this.sessionRetentionService(taskEventRepo).archiveInactiveSessions({
+        olderThanMs: options.archiveAfterDays * day,
+        dryRun: options.dryRun,
+      }).sessionCount;
+    }
+    if (options.deleteArchivedAfterDays && options.deleteArchivedAfterDays > 0) {
+      const result = await this.pruneSessionsWithCleanup(
+        taskEventRepo,
+        { includeArchived: true, archivedOlderThanMs: options.deleteArchivedAfterDays * day },
+        options.dryRun === true,
+      );
+      deleted = result.sessionCount;
+    }
+    return { archived, deleted };
+  }
+
+  /** The daily automatic part of session cleanup, as set in Settings > Storage. */
+  private async runSessionHousekeeping(): Promise<void> {
+    const settings = loadSessionRetentionSettings();
+    const archiveAfterDays =
+      settings.autoArchive?.enabled === true ? settings.autoArchive.afterDays : undefined;
+    let deleteArchivedAfterDays =
+      settings.archivedCleanup?.enabled === true ? settings.archivedCleanup.afterDays : undefined;
+    if (deleteArchivedAfterDays && deleteArchivedAfterDays > 0) {
+      // Deleting waits its own number of days after it was turned on, so an archive that was
+      // already there isn't wiped at the first daily run.
+      const armedAt = settings.archivedCleanup?.armedAt;
+      if (typeof armedAt !== "number" || !Number.isFinite(armedAt)) {
+        saveSessionRetentionSettings({
+          ...settings,
+          archivedCleanup: { ...settings.archivedCleanup, armedAt: Date.now() },
+        });
+        deleteArchivedAfterDays = undefined;
+      } else if (Date.now() - armedAt < deleteArchivedAfterDays * 24 * 60 * 60 * 1000) {
+        deleteArchivedAfterDays = undefined;
+      }
+    }
+    if (!archiveAfterDays && !deleteArchivedAfterDays) return;
+    const result = await this.runSessionCleanup({ archiveAfterDays, deleteArchivedAfterDays });
+    if (result.archived > 0 || result.deleted > 0) {
+      log.info(
+        `Session cleanup archived ${result.archived} session(s) and deleted ${result.deleted} archived session(s)`,
       );
     }
   }
@@ -3878,6 +3962,12 @@ export class AgentDaemon extends EventEmitter {
             path: worktreeInfo.worktreePath,
             baseBranch: worktreeInfo.baseBranch,
             message: `Working on branch "${worktreeInfo.branchName}" in isolated worktree.`,
+            ...(worktreeInfo.recipeCopy
+              ? {
+                  setupCopiedFiles: worktreeInfo.recipeCopy.copied,
+                  setupSkippedFiles: worktreeInfo.recipeCopy.skipped,
+                }
+              : {}),
           });
           console.log(
             `[AgentDaemon] Worktree created: branch=${worktreeInfo.branchName}, path=${worktreeInfo.worktreePath}`,
@@ -12003,6 +12093,7 @@ export class AgentDaemon extends EventEmitter {
       // Optional call: event logging also runs on partial daemon objects.
       this.settleAnnotationsSoon?.(taskId);
     }
+    if (type === "task_completed") this.runSessionEndHooksSoon?.(taskId);
     const payloadObj: Record<string, unknown> =
       payload && typeof payload === "object" && !Array.isArray(payload)
         ? ({ ...(payload as Record<string, unknown>) } as Record<string, unknown>)
@@ -18433,6 +18524,49 @@ export class AgentDaemon extends EventEmitter {
     return this.turnChangeJournal;
   }
 
+  /**
+   * The workspace's approved session_end hooks (.cowork/policy/hooks.json), after a session
+   * finishes. In the background; their runs show in the session's activity.
+   */
+  private runSessionEndHooksSoon(taskId: string): void {
+    const service = getLifecycleHooksService();
+    if (!service) return;
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const task = this.taskRepo.findById(taskId);
+          const workspace = task ? this.workspaceRepo.findById(task.workspaceId) : undefined;
+          if (!task || !workspace || task.agentConfig?.temporary === true) return;
+          // The session's own permissions (a task may have no shell even where the workspace does).
+          const effective =
+            this.getEffectiveWorkspaceForTask(taskId) ??
+            (task.worktreePath ? { ...workspace, path: task.worktreePath } : workspace);
+          if (service.hooksFor(effective, "session_end", {}).length === 0) return;
+          for (const run of await service.run(effective, "session_end", {})) {
+            this.logEvent(taskId, "log", {
+              message: `Workspace hook (session_end): ${
+                run.skipped
+                  ? `didn't run (${run.skipped})`
+                  : run.timedOut
+                    ? "timed out"
+                    : `exited with ${run.exitCode}`
+              }`,
+              lifecycleHook: {
+                event: "session_end",
+                command: run.hook.command.slice(0, 200),
+                exitCode: run.exitCode,
+                timedOut: run.timedOut,
+                ...(run.skipped ? { skipped: run.skipped } : {}),
+              },
+            });
+          }
+        } catch (error) {
+          console.warn("[LifecycleHooks] session_end hooks failed:", error);
+        }
+      })();
+    }, 0);
+  }
+
   /** The task's user messages, which open its turns after the first. */
   private turnStartsFor(taskId: string): TurnStart[] {
     return this.eventRepo
@@ -18489,30 +18623,103 @@ export class AgentDaemon extends EventEmitter {
     return result;
   }
 
+  private turnChangeBlockedByStatus(taskId: string): string | null {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) return "Session not found.";
+    // Paused and blocked sessions resume into the same turn and may write again.
+    if (["planning", "executing", "interrupted", "paused", "blocked"].includes(task.status)) {
+      return "Stop this session or let it finish before putting changes back.";
+    }
+    return null;
+  }
+
+  /** One file's versions before and after a turn, for the Review panel. */
+  async turnFileDiff(taskId: string, turnKey: string, filePath: string) {
+    if (!this.taskRepo.findById(taskId)) return null;
+    return this.getTurnChangeJournal().fileDiff(
+      taskId,
+      turnKey,
+      filePath,
+      this.turnStartsFor(taskId),
+      this.workspacePathForTask(taskId),
+    );
+  }
+
+  /**
+   * Put back one file a turn changed, or one change in it. Refused while the task works; the
+   * agent is told on its next turn.
+   */
+  async revertTurnFile(
+    taskId: string,
+    turnKey: string,
+    filePath: string,
+    hunk?: { index: number; key: string },
+  ): Promise<TurnFileRevertResult> {
+    const blocked = this.turnChangeBlockedByStatus(taskId);
+    if (blocked) return { ok: false, error: blocked };
+    const workspacePath = this.workspacePathForTask(taskId);
+    const result = await this.getTurnChangeJournal().revertFile(
+      taskId,
+      turnKey,
+      filePath,
+      this.turnStartsFor(taskId),
+      workspacePath,
+      hunk,
+    );
+    if (result.ok) {
+      this.logEvent(taskId, "turn_changes_undone", {
+        turnKey,
+        files: [workspacePath ? path.relative(workspacePath, filePath) || filePath : filePath],
+        complete: true,
+        part: hunk ? "change" : "file",
+      });
+    }
+    return result;
+  }
+
   /** A note for the agent's next message about files the user put back, and the undos it covers. */
   private async buildTurnUndoFollowUpNote(
     taskId: string,
   ): Promise<{ note: string; turnKeys: string[] }> {
-    let undos: Array<{ turnKey: string; paths: string[] }>;
+    let undos: Array<{ turnKey: string; paths: string[]; partial?: boolean }>;
     try {
       undos = await this.getTurnChangeJournal().untoldUndos(taskId);
     } catch {
       return { note: "", turnKeys: [] };
     }
     const workspacePath = this.workspacePathForTask(taskId);
-    const paths = [...new Set(undos.flatMap((undo) => undo.paths))];
-    if (paths.length === 0) return { note: "", turnKeys: [] };
+    const whole = [...new Set(undos.filter((u) => !u.partial).flatMap((undo) => undo.paths))];
+    const partial = [
+      ...new Set(undos.filter((u) => u.partial).flatMap((undo) => undo.paths)),
+    ].filter((filePath) => !whole.includes(filePath));
+    if (whole.length === 0 && partial.length === 0) return { note: "", turnKeys: [] };
     // File names are quoted, so a name with line breaks can't read as more of the note.
-    const shown = paths.slice(0, 40).map((filePath) => {
-      const relative = workspacePath ? path.relative(workspacePath, filePath) : "";
-      return `- ${JSON.stringify(relative && !relative.startsWith("..") ? relative : filePath)}`;
-    });
+    const list = (paths: string[]) => {
+      const shown = paths.slice(0, 40).map((filePath) => {
+        const relative = workspacePath ? path.relative(workspacePath, filePath) : "";
+        return `- ${JSON.stringify(relative && !relative.startsWith("..") ? relative : filePath)}`;
+      });
+      return [
+        ...shown,
+        ...(paths.length > shown.length ? [`- and ${paths.length - shown.length} more`] : []),
+      ];
+    };
     const note = [
       "## Files the user put back",
-      "",
-      "Since your last reply, the user undid the file changes from an earlier turn of this conversation. These files are back to how they were before that turn (files that turn created were moved to the Trash). Read them again before relying on their contents:",
-      ...shown,
-      ...(paths.length > shown.length ? [`- and ${paths.length - shown.length} more`] : []),
+      ...(whole.length
+        ? [
+            "",
+            "Since your last reply, the user undid your file changes from an earlier turn of this conversation. These files are back to how they were before that turn (files that turn created were moved to the Trash). Read them again before relying on their contents:",
+            ...list(whole),
+          ]
+        : []),
+      ...(partial.length
+        ? [
+            "",
+            "The user also put back some of your changes in these files and kept the rest. Read them again before relying on their contents, and don't redo the changes they removed unless asked:",
+            ...list(partial),
+          ]
+        : []),
     ].join("\n");
     return { note, turnKeys: undos.map((undo) => undo.turnKey) };
   }
@@ -19061,6 +19268,9 @@ export class AgentDaemon extends EventEmitter {
         ...(effectiveOptions?.surfaceOrigin
           ? { surfaceOrigin: effectiveOptions.surfaceOrigin }
           : {}),
+        ...(effectiveOptions?.retryOfEventId
+          ? { retryOfEventId: effectiveOptions.retryOfEventId }
+          : {}),
         ...(effectiveOptions?.queuedAttachmentRefs?.length
           ? { queuedAttachmentRefs: effectiveOptions.queuedAttachmentRefs }
           : {}),
@@ -19169,6 +19379,9 @@ export class AgentDaemon extends EventEmitter {
         ...(quotedAssistantMessage ? { quotedAssistantMessage } : {}),
         ...(effectiveOptions?.surfaceOrigin
           ? { surfaceOrigin: effectiveOptions.surfaceOrigin }
+          : {}),
+        ...(effectiveOptions?.retryOfEventId
+          ? { retryOfEventId: effectiveOptions.retryOfEventId }
           : {}),
         ...(effectiveOptions?.queuedAttachmentRefs?.length
           ? { queuedAttachmentRefs: effectiveOptions.queuedAttachmentRefs }
@@ -19327,6 +19540,7 @@ export class AgentDaemon extends EventEmitter {
           inReplyToMessageId: effectiveOptions?.inReplyToMessageId,
           inReplyToTaskId: effectiveOptions?.inReplyToTaskId,
           surfaceOrigin: effectiveOptions?.surfaceOrigin,
+          retryOfEventId: effectiveOptions?.retryOfEventId,
           textProvenance: effectiveOptions?.textProvenance,
           // Open annotations add the result text they point at, which the user did not type.
           typedText: message,

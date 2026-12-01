@@ -523,6 +523,7 @@ type TaskExecutorFollowUpOptions = Pick<
   | "inReplyToMessageId"
   | "inReplyToTaskId"
   | "surfaceOrigin"
+  | "retryOfEventId"
   | "textProvenance"
 > & {
   /**
@@ -10131,6 +10132,7 @@ ${transcript}
         error: error?.message || String(error),
         userMessage: fallback,
         failureClass: this.classifyFailure(error),
+        ...this.providerErrorFacts(error),
       });
       logger.error(`${this.logTag} Chat-mode follow-up failed:`, error);
     }
@@ -11603,6 +11605,26 @@ ${transcript}
 
   private assessContinuationWindow(): ReturnType<typeof ProgressScoreEngine.assessWindow> {
     return ProgressScoreEngine.assessWindow(this.getWindowEventsSinceLastReset());
+  }
+
+  /**
+   * The provider error's reason and HTTP status, plus the provider in use, so the UI can say
+   * what went wrong and what to do. Never the message text or anything from the request.
+   */
+  private providerErrorFacts(error: unknown): Record<string, string | number> {
+    try {
+      const classification = classifyProviderError(error);
+      const providerType = this.task.agentConfig?.providerType;
+      return {
+        providerReason: classification.reason,
+        ...(typeof classification.status === "number"
+          ? { providerStatus: classification.status }
+          : {}),
+        ...(typeof providerType === "string" && providerType ? { providerType } : {}),
+      };
+    } catch {
+      return {};
+    }
   }
 
   private emitTerminalFailureOnce(payload: Record<string, unknown>): boolean {
@@ -20039,6 +20061,20 @@ ${transcript}
     return [environment, gitLine].filter(Boolean).join("\n");
   }
 
+  /** The workspace's worktree setup command, from app settings (never from the repository). */
+  private worktreeSetupCommand(): string | undefined {
+    try {
+      const daemon = this.daemon as {
+        getWorktreeManager?: () => {
+          getSetupRecipe(workspaceId: string): { setupCommand?: string } | null;
+        };
+      };
+      return daemon.getWorktreeManager?.()?.getSetupRecipe(this.task.workspaceId)?.setupCommand;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Reads the workspace root's `.git` entry once per task. Plain file reads only:
    * running `git` here could execute repository-configured hooks or filters outside
@@ -20821,6 +20857,7 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
         EXECUTION_SYSTEM_PROMPT_TOTAL_BUDGET +
@@ -33156,6 +33193,8 @@ ${this.formatGoalStatusMessage()}`;
         stack: error.stack,
         failureClass,
         budgetUsage: this.getBudgetUsage(),
+        // What the provider said, for the plain-language diagnosis shown under the error.
+        ...this.providerErrorFacts(error),
       };
       // Add actionHint for API key / provider config errors so the UI
       // can show a direct "Open Settings" button.
@@ -42356,10 +42395,12 @@ Return ONLY a JSON object:
       | "inReplyToMessageId"
       | "inReplyToTaskId"
       | "surfaceOrigin"
+      | "retryOfEventId"
     >,
   ): Record<string, string> {
     return {
       ...(context?.surfaceOrigin ? { surfaceOrigin: context.surfaceOrigin } : {}),
+      ...(context?.retryOfEventId ? { retryOfEventId: context.retryOfEventId } : {}),
       ...(context?.notificationKind ? { notificationKind: context.notificationKind } : {}),
       ...(context?.messageSource ? { messageSource: context.messageSource } : {}),
       ...(context?.messageId ? { messageId: context.messageId } : {}),
@@ -43059,6 +43100,7 @@ Return ONLY a JSON object:
         | "inReplyToMessageId"
         | "inReplyToTaskId"
         | "surfaceOrigin"
+        | "retryOfEventId"
         | "textProvenance"
       > &
         Pick<TaskExecutorFollowUpOptions, "typedText">;

@@ -358,7 +358,10 @@ export class PermissionEngine {
     }
 
     const matchedRule = this.findBestRule(request.rules, facts);
-    if (matchedRule) {
+    // A connector with the person's own rules: a saved "allow" (say, an earlier Always allow)
+    // doesn't skip checking a call that can change something against those rules.
+    const connectorRulesCheck = this.connectorRulesNeedCheck(request, profile);
+    if (matchedRule && !(matchedRule.effect === "allow" && connectorRulesCheck)) {
       return this.withAccessProfileApprovalPolicy(request, facts, {
         decision: matchedRule.effect,
         reason: {
@@ -376,18 +379,29 @@ export class PermissionEngine {
     if (request.mcpToolPolicy) {
       const mcp = request.mcpToolPolicy;
       const fullAccess = profile?.sandbox === "danger-full-access" && profile.approval === "never";
+      // A connector with the person's own rules asks before any call that can change something,
+      // so the person checks the call against those rules; read-only calls are unaffected. Full
+      // access never asks, so there the agent alone keeps to the rules it is shown.
+      const rulesNeedCheck = connectorRulesCheck;
       const allowed =
-        mcp.approvalMode === "approve" ||
-        (mcp.approvalMode === "writes" && mcp.readOnly) ||
-        (mcp.approvalMode === "auto" && (mcp.readOnly || fullAccess));
+        !rulesNeedCheck &&
+        (mcp.approvalMode === "approve" ||
+          (mcp.approvalMode === "writes" && mcp.readOnly) ||
+          (mcp.approvalMode === "auto" && (mcp.readOnly || fullAccess)));
       return this.withAccessProfileApprovalPolicy(request, facts, {
         decision: allowed ? "allow" : "ask",
         reason: {
           type: "other",
           summary: allowed
             ? "The configured MCP tool is authorized by its tool policy and active access profile."
-            : "The configured MCP tool requires approval under its tool policy.",
-          metadata: { mcpApprovalMode: mcp.approvalMode, readOnly: mcp.readOnly },
+            : rulesNeedCheck
+              ? `Check this against your rules for "${mcp.serverName}": ${mcp.rules!.split("\n").join("; ")}`
+              : "The configured MCP tool requires approval under its tool policy.",
+          metadata: {
+            mcpApprovalMode: mcp.approvalMode,
+            readOnly: mcp.readOnly,
+            ...(rulesNeedCheck ? { connectorRules: true } : {}),
+          },
         },
       });
     }
@@ -1698,6 +1712,21 @@ export class PermissionEngine {
     return normalizePermissionPath(
       path.isAbsolute(trimmed) ? trimmed : path.join(workspacePath, trimmed),
     );
+  }
+
+  /**
+   * True when the call goes to a connector with the person's own rules and can change something.
+   * Only a locally reviewed read-only tool counts as read-only here: a server's own read-only
+   * hint is not enough to skip the person's rules. Full access never asks.
+   */
+  private static connectorRulesNeedCheck(
+    request: PermissionEngineRequest,
+    profile: { sandbox?: string; approval?: string } | undefined | null,
+  ): boolean {
+    const mcp = request.mcpToolPolicy;
+    if (!mcp?.rules) return false;
+    const fullAccess = profile?.sandbox === "danger-full-access" && profile.approval === "never";
+    return mcp.reviewedReadOnly !== true && !fullAccess;
   }
 
   private static findBestRule(

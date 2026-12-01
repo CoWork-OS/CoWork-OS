@@ -1379,3 +1379,18 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   flex-shrink: 0;
   color: var(--color-text-muted);
 }
+
+.sidebar-app-pins {
+  padding: 0 8px;
+  max-height: 20vh;
+  overflow-y: auto;
+}
+.sidebar-app-pins button {
+  width: 100%;
+  gap: 8px;
+}
+.sidebar-app-pins span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

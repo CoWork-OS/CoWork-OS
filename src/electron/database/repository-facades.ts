@@ -748,6 +748,7 @@ const TASK_METHODS = [
   "countByWorkspace",
   "findByCreatedAtRange",
   "searchByTerms",
+  "findTemporaryTaskIds",
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",

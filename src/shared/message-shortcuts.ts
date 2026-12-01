@@ -1,4 +1,5 @@
 export type MessageAppShortcutName =
+  | "app"
   | "schedule"
   | "clear"
   | "plan"
@@ -94,6 +95,12 @@ export const MESSAGE_APP_SHORTCUTS: MessageAppShortcut[] = [
     description: "Review local changes or a pull request in the current workspace.",
     icon: "🔍",
     action: "review",
+  },
+  {
+    name: "app",
+    description: "Build and install a personal app in this workspace.",
+    icon: "▦",
+    action: "insert",
   },
 ];
 

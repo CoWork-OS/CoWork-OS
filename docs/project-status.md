@@ -49,6 +49,9 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
 - [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
 - [x] Security findings workbench: triage an audit's findings.json, one-click fix or validation requests, decisions kept by the app, copied to triage.json for the next audit
+- [x] Session housekeeping: sidebar sections, automatic archiving and old archived cleanup with preview, @-mention open browser pages, turn bookmarks
+- [x] Lifecycle hooks (.cowork/policy/hooks.json, approved by exact content, sandboxed), per-site browser permissions for CoWork (browse/act/download/upload), guided error diagnosis with next steps
+- [x] Worth doing next: review a turn's changes and put back one file or one change, retry a reply with a change (versions), rules for each connector, setup for new worktrees (files to copy + setup command), temporary sessions
 - [x] Pull request follow-up: chips for the PRs a session opened, live status through `gh` (checks, review, comments, merge blockers), Repair follow-ups
 - [x] Quick wins: speech-to-text vocabulary, Why/Correct/Delete on memories used, connector tools on/off + refresh, per-schedule notify level and end date, while-you-were-away banner, Mermaid toolbar, Ask to fix on broken interactive answers
 - [x] Connect card for built-in integrations: Google Workspace, Notion, Box, OneDrive, Dropbox and SharePoint, from a sign-in failure or a signed-out integration, reconnected from its Settings page

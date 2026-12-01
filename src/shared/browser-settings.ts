@@ -25,6 +25,13 @@ export interface BrowserSettings {
   agentDownloads: BrowserAgentPermission;
   /** What CoWork may do when it uploads a workspace file to a page. */
   agentUploads: BrowserAgentPermission;
+  /**
+   * What CoWork may do on particular websites when it drives the browser: browse (open and
+   * read pages), act (click, type, submit), download and upload. A site covers its subdomains;
+   * anything not set falls back to the default (browse and act allowed, downloads and uploads
+   * as set above).
+   */
+  agentSites: AgentSiteRule[];
   /** Full DevTools access: Inspect element, and CoWork's page script, storage and trace tools. */
   developerMode: boolean;
   /** Experimental: native tab views that stay alive when the browser closes. */
@@ -65,6 +72,28 @@ export interface BrowserSettingsPolicy {
 /** Settings as returned to Settings > Browser, with the admin policy applied. */
 export type BrowserSettingsState = BrowserSettings & { policy?: BrowserSettingsPolicy };
 
+/** What CoWork does on a website when driving the browser. */
+export type AgentSiteCapability = "browse" | "act" | "download" | "upload";
+
+export const AGENT_SITE_CAPABILITIES: readonly AgentSiteCapability[] = [
+  "browse",
+  "act",
+  "download",
+  "upload",
+];
+
+/** A website and what CoWork may do there; a missing capability uses the default. */
+export interface AgentSiteRule {
+  /** A domain, such as `example.com`; it covers its subdomains. */
+  site: string;
+  browse?: BrowserAgentPermission;
+  act?: BrowserAgentPermission;
+  download?: BrowserAgentPermission;
+  upload?: BrowserAgentPermission;
+}
+
+export const MAX_AGENT_SITE_RULES = 200;
+
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   searchEngine: "google",
   downloadLocation: "system",
@@ -74,6 +103,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   historyEnabled: true,
   agentDownloads: "ask",
   agentUploads: "ask",
+  agentSites: [],
   developerMode: false,
   browserEngine: "native",
   declaredAgent: { enabled: false, signatureAgent: "", compatibleUserAgentDomains: [] },
@@ -105,6 +135,7 @@ export function normalizeBrowserSettings(value: unknown): BrowserSettings {
     historyEnabled: flag("historyEnabled"),
     agentDownloads: pick<BrowserAgentPermission>("agentDownloads", AGENT_PERMISSIONS),
     agentUploads: pick<BrowserAgentPermission>("agentUploads", AGENT_PERMISSIONS),
+    agentSites: normalizeAgentSiteRules(input.agentSites),
     developerMode: flag("developerMode"),
     browserEngine: pick<BrowserEngine>("browserEngine", BROWSER_ENGINES),
     declaredAgent: normalizeDeclaredAgentSettings(input.declaredAgent),
@@ -180,4 +211,127 @@ export interface BrowserSitePermissionEntry {
   origin: string;
   permission: string;
   decision: "allow" | "block";
+}
+
+/** A site entry as a bare domain (`https://www.Example.com/x` → `www.example.com`), or "". */
+export function normalizeAgentSite(value: unknown): string {
+  if (typeof value !== "string") return "";
+  let text = value.trim().toLowerCase();
+  if (!text) return "";
+  text = text.replace(/^\*\./, "");
+  // Read it as a URL's host, which also turns an international name into its ASCII form.
+  try {
+    text = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(text) ? text : `https://${text}`).hostname;
+  } catch {
+    return "";
+  }
+  text = text.replace(/\.$/, "");
+  if (text === "localhost" || /^\d{1,3}(\.\d{1,3}){3}$/.test(text)) return text;
+  return DOMAIN_PATTERN.test(text) || /^(?:[a-z0-9-]+\.)+xn--[a-z0-9-]+$/.test(text) ? text : "";
+}
+
+/** The site rules, cleaned: valid domains, each once (the last entry wins), at most 200. */
+export function normalizeAgentSiteRules(value: unknown): AgentSiteRule[] {
+  if (!Array.isArray(value)) return [];
+  const bySite = new Map<string, AgentSiteRule>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const site = normalizeAgentSite(record.site);
+    if (!site) continue;
+    const rule: AgentSiteRule = { site };
+    for (const capability of AGENT_SITE_CAPABILITIES) {
+      const permission = record[capability];
+      if (typeof permission === "string" && AGENT_PERMISSIONS.has(permission))
+        rule[capability] = permission as BrowserAgentPermission;
+    }
+    bySite.delete(site);
+    bySite.set(site, rule);
+  }
+  return [...bySite.values()].slice(-MAX_AGENT_SITE_RULES);
+}
+
+/** The most specific rule for a host: the longest site it is, or is a subdomain of. */
+export function agentSiteRuleFor(
+  host: string,
+  rules: readonly AgentSiteRule[],
+): AgentSiteRule | undefined {
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  let best: AgentSiteRule | undefined;
+  for (const rule of rules) {
+    if (normalized !== rule.site && !normalized.endsWith(`.${rule.site}`)) continue;
+    if (!best || rule.site.length > best.site.length) best = rule;
+  }
+  return best;
+}
+
+/**
+ * What CoWork may do on the site of `url` for one capability. Pages that aren't web pages
+ * (about:blank, data:) use the defaults.
+ */
+export function agentSitePermission(
+  url: string | undefined,
+  capability: AgentSiteCapability,
+  settings: Pick<BrowserSettings, "agentSites" | "agentDownloads" | "agentUploads">,
+): BrowserAgentPermission {
+  const fallback: BrowserAgentPermission =
+    capability === "download"
+      ? settings.agentDownloads
+      : capability === "upload"
+        ? settings.agentUploads
+        : "allow";
+  let host = "";
+  try {
+    const parsed = url ? new URL(url) : null;
+    if (parsed && (parsed.protocol === "https:" || parsed.protocol === "http:"))
+      host = parsed.hostname;
+  } catch {
+    host = "";
+  }
+  if (!host) return fallback;
+  return agentSiteRuleFor(host, settings.agentSites ?? [])?.[capability] ?? fallback;
+}
+
+/** Browser tools that only open or read pages. */
+const BROWSE_TOOLS = new Set([
+  "browser_console",
+  "browser_network",
+  "browser_history_search",
+  "browser_tabs",
+  "browser_wait",
+  "browser_navigate",
+  "browser_new_tab",
+  "browser_back",
+  "browser_forward",
+  "browser_reload",
+  "browser_switch_tab",
+  "browser_snapshot",
+  "browser_get_content",
+  "browser_get_text",
+  "browser_screenshot",
+  "browser_save_pdf",
+]);
+
+/** Browser tools that act on a page. */
+const ACT_TOOLS = new Set([
+  "browser_click",
+  "browser_hover",
+  "browser_drag",
+  "browser_fill",
+  "browser_type",
+  "browser_press",
+  "browser_select",
+  "browser_scroll",
+  "browser_handle_dialog",
+  "browser_act_batch",
+  "browser_evaluate",
+  "browser_storage",
+]);
+
+/** Which site capability a browser tool uses, or null for tools that don't touch a page. */
+export function browserToolCapability(toolName: string): AgentSiteCapability | null {
+  if (toolName === "browser_upload_file") return "upload";
+  if (ACT_TOOLS.has(toolName)) return "act";
+  if (BROWSE_TOOLS.has(toolName)) return "browse";
+  return null;
 }

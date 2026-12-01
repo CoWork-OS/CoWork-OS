@@ -2,6 +2,11 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import {
+  loadSessionRetentionSettings,
+  saveSessionRetentionSettings,
+} from "../sessions/session-retention-settings";
+import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
@@ -57,6 +62,8 @@ import {
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
 import { TaskPullRequestIndex } from "../git/task-pull-requests";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
+import { normalizeConnectorRules } from "../../shared/connector-rules";
 import {
   ApprovalRepository,
   ArtifactRepository,
@@ -661,6 +668,8 @@ import {
   toAttentionCommitment,
 } from "../attention/attention-sources";
 import { setupMemoryHealthHandlers } from "./memory-health-handlers";
+import { setupPersonalAppHandlers } from "../personal-apps/ipc";
+import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -1248,6 +1257,10 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
@@ -4930,6 +4943,10 @@ export async function setupIpcHandlers(
       ? {
           ...accessProfileAgentConfig,
           ...(accessProfileAgentConfig.autonomousMode ? { allowUserInput: false } : {}),
+          // A temporary session keeps nothing: no memory and no Chronicle, whatever else asked.
+          ...(accessProfileAgentConfig.temporary === true
+            ? { temporary: true, retainMemory: false, chronicleMode: "disabled" as const }
+            : {}),
         }
       : undefined;
 
@@ -6055,10 +6072,126 @@ export async function setupIpcHandlers(
     }
   };
 
+  // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
+  // and a preview or run of both now. The owner's decision; pinned and running sessions are
+  // never touched.
+  const sessionCleanupOwnerOnly = (event: IpcMainInvokeEvent) => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can change session cleanup.");
+  };
+  // Turning deleting on, or making it sooner, starts its waiting period again.
+  const archivedCleanupArmedAt = (
+    current: { enabled?: boolean; afterDays?: number; armedAt?: number } | undefined,
+    nextDays: number,
+  ): number | undefined => {
+    if (nextDays <= 0) return undefined;
+    const wasOn = current?.enabled === true && typeof current.armedAt === "number";
+    if (wasOn && typeof current?.afterDays === "number" && nextDays >= current.afterDays)
+      return current.armedAt;
+    return Date.now();
+  };
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
+    sessionCleanupOwnerOnly(event);
+    const settings = loadSessionRetentionSettings();
+    return normalizeSessionCleanupSettings({
+      archiveAfterDays: settings.autoArchive?.enabled ? settings.autoArchive.afterDays : 0,
+      deleteArchivedAfterDays: settings.archivedCleanup?.enabled
+        ? settings.archivedCleanup.afterDays
+        : 0,
+    });
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, async (event, value: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE);
+    sessionCleanupOwnerOnly(event);
+    const next = normalizeSessionCleanupSettings(value);
+    const current = loadSessionRetentionSettings();
+    saveSessionRetentionSettings({
+      ...current,
+      autoArchive: {
+        ...current.autoArchive,
+        enabled: next.archiveAfterDays > 0,
+        afterDays: next.archiveAfterDays || current.autoArchive?.afterDays,
+      },
+      archivedCleanup: {
+        ...current.archivedCleanup,
+        enabled: next.deleteArchivedAfterDays > 0,
+        afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+        armedAt: archivedCleanupArmedAt(current.archivedCleanup, next.deleteArchivedAfterDays),
+      },
+    });
+    return next;
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
+    sessionCleanupOwnerOnly(event);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const choice = normalizeSessionCleanupSettings(body);
+    const dryRun = body.dryRun !== false;
+    const result = await agentDaemon.runSessionCleanup({
+      archiveAfterDays: choice.archiveAfterDays,
+      deleteArchivedAfterDays: choice.deleteArchivedAfterDays,
+      dryRun,
+    });
+    return { ...result, dryRun };
+  });
+
+  // The session's open web pages, for @-mentioning one in the message box: title and address
+  // only (no page content), web pages only, for someone who may view the task.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, async (event, data: unknown) => {
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId)) return [];
+    await authorizeTaskForEvent(event, taskId, "view");
+    const tabs = getBrowserWorkbenchService().getTabs(taskId, "default");
+    return (Array.isArray(tabs) ? tabs : [])
+      .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
+      .slice(0, 50)
+      .map((tab) => ({
+        tabId: String(tab.tabId ?? "").slice(0, 100),
+        title: String(tab.title || "").slice(0, 200),
+        url: String(tab.url).slice(0, 2000),
+        active: tab.active === true,
+      }));
+  });
+
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");
     await deleteTaskCompletely(id);
   });
+
+  // Temporary sessions left over from the last run (the app quit before you left them) are
+  // deleted for good shortly after start; one that was resumed is stopped with it.
+  setTimeout(() => {
+    void (async () => {
+      try {
+        const ids = await taskRepo.findTemporaryTaskIds();
+        for (const id of ids) {
+          await deleteTaskCompletely(id).catch((error) =>
+            logger.warn(`[Temporary session] Could not delete ${id}:`, error),
+          );
+        }
+      } catch (error) {
+        logger.warn("[Temporary session] Startup cleanup failed:", error);
+      }
+    })();
+  }, 15_000).unref?.();
+
+  const personalAppFolders = setupPersonalAppHandlers(
+    db,
+    (event) => {
+      const win = getMainWindow();
+      if (
+        !win ||
+        win.webContents !== event.sender ||
+        !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      )
+        throw new Error("Personal apps are available in the main desktop window.");
+    },
+    (id) => workspaceRepo.findById(id),
+    withEffectiveAccessProfile,
+  );
 
   // Remove a workspace from CoWork: its sessions (each deleted like TASK_DELETE), its
   // memory in every store, then the workspace record. Files in the folder are never touched.
@@ -6084,6 +6217,7 @@ export async function setupIpcHandlers(
           : "This folder could not be removed.",
       );
     }
+    personalAppFolders.closeWorkspace(workspaceId);
     return { removed: true, tasks: tasks.length, memoryErrors: Object.keys(memory.errors) };
   });
 
@@ -6280,6 +6414,51 @@ export async function setupIpcHandlers(
     },
   );
 
+  /** True when `eventId` is one of the task's own replies (a message or completion summary). */
+  const replyEventRepo = new TaskEventReplayRepository(db);
+  const isTaskReplyEvent = async (taskId: string, eventId: string): Promise<boolean> => {
+    const replies = await replyEventRepo.findByTaskIdAndTypes(
+      taskId,
+      ["assistant_message", "task_completed"],
+      2000,
+    );
+    return replies.some((event) => event.id === eventId);
+  };
+
+  // Settings > Lifecycle hooks: the workspace's hooks file and approving each hook by its exact
+  // content. Approving re-reads the file in main, so only content shown can be approved.
+  const lifecycleHooksWorkspace = async (value: unknown) => {
+    const id = validateInput(WorkspaceIdSchema, value, "workspace id");
+    const workspace = await workspaceRepo.findById(id);
+    if (!workspace) throw new Error("This folder is no longer in CoWork.");
+    return workspace;
+  };
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, async (event, workspaceId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS);
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can review hooks.");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.status(await lifecycleHooksWorkspace(workspaceId));
+  });
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL);
+    // Approving a command to run is the owner's decision in the desktop window.
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can approve hooks.");
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint : "";
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error("Invalid hook fingerprint");
+    if (typeof body.approved !== "boolean") throw new Error("Invalid approval");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.setApproval(
+      await lifecycleHooksWorkspace(body.workspaceId),
+      fingerprint,
+      body.approved,
+    );
+  });
+
   // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
   // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
   // session itself opened can be read.
@@ -6403,6 +6582,11 @@ export async function setupIpcHandlers(
             : validated.surfaceOrigin
               ? { surfaceOrigin: validated.surfaceOrigin }
               : {}),
+          // Retry under a reply: kept only when it names one of this task's own replies.
+          ...(validated.retryOfEventId &&
+          (await isTaskReplyEvent(validated.taskId, validated.retryOfEventId))
+            ? { retryOfEventId: validated.retryOfEventId }
+            : {}),
         },
       );
       // Both queued turns and newly accepted background turns can read images after IPC returns.
@@ -11378,6 +11562,14 @@ export async function setupIpcHandlers(
 
   // Notification handlers
   setupNotificationHandlers();
+  if (notificationService) {
+    const stopReminders = startPersonalAppReminders(
+      db,
+      (id) => workspaceRepo.findById(id),
+      notificationService,
+    );
+    _app.once("will-quit", stopReminders);
+  }
 
   // Hooks (Webhooks & Gmail Pub/Sub) handlers
   await setupHooksHandlers(agentDaemon);
@@ -11955,13 +12147,16 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
+    if (validatedUpdates.rules !== undefined)
+      validatedUpdates.rules = normalizeConnectorRules(validatedUpdates.rules);
     const updated = MCPSettingsManager.updateServer(
       validatedId,
       validatedUpdates,
       expectedReadReviewVersion,
     );
-    // Turning a tool off or on takes effect at once: the catalog the agent sees is rebuilt.
-    if (validatedUpdates.disabledTools !== undefined) {
+    // Turning a tool off or on, or changing the connector's rules, takes effect at once: the
+    // catalog the agent sees is rebuilt.
+    if (validatedUpdates.disabledTools !== undefined || validatedUpdates.rules !== undefined) {
       try {
         MCPClientManager.getInstance().refreshToolCatalog();
       } catch {
@@ -12609,10 +12804,7 @@ function setupNotificationHandlers(): void {
   const nativeNotificationCenter = NativeNotificationCenter.getInstance();
 
   // Clicking a notification brings the main window to focus and opens the task.
-  const handleNotificationClick = (_notificationId: string, taskId?: string) => {
-    void notificationService
-      ?.markRead(_notificationId)
-      .catch((error) => console.warn("[Notifications] Could not mark notification read:", error));
+  const handleNotificationClick = (notificationId: string, taskId?: string) => {
     const mainWin = getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
       if (mainWin.isMinimized()) mainWin.restore();
@@ -12622,6 +12814,24 @@ function setupNotificationHandlers(): void {
         mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_TASK, taskId);
       }
     }
+    void notificationService
+      ?.markRead(notificationId)
+      .then((notification) => {
+        if (
+          mainWin?.isDestroyed() === false &&
+          notification?.openTarget === "personal_app_record" &&
+          notification.workspaceId &&
+          notification.personalAppId &&
+          notification.personalAppRowId
+        ) {
+          mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, {
+            workspaceId: notification.workspaceId,
+            appId: notification.personalAppId,
+            rowId: notification.personalAppRowId,
+          });
+        }
+      })
+      .catch((error) => console.warn("[Notifications] Could not open notification:", error));
   };
   nativeNotificationCenter.setOnClick(handleNotificationClick);
 

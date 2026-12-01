@@ -1,4 +1,17 @@
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
+import {
+  addSidebarSection,
+  assignSessionToSection,
+  moveSidebarSection,
+  normalizeSidebarSections,
+  removeSidebarSection,
+  renameSidebarSection,
+  sectionOfSession,
+  splitBySections,
+  toggleSidebarSectionCollapsed,
+  type SidebarSectionsState,
+} from "../utils/sidebar-sections";
 import {
   chooseBrowserHostFolderWorkspace,
   hasBrowserHostFolderPicker,
@@ -143,6 +156,8 @@ interface SidebarProps {
   headerAccessory?: React.ReactNode;
   /** The rail destination in view; drives Calm's Home / Build / Agents switch. */
   activeDestinationId?: SidebarDestinationId | null;
+  pinnedPersonalApps?: readonly { id: string; name: string }[];
+  onOpenPersonalApp?: (id: string) => void;
   onNavigate?: (id: SidebarDestinationId) => void;
   isLoadingSessions?: boolean;
   isLoadingMoreTasks?: boolean;
@@ -602,8 +617,11 @@ export type SidebarVirtualRow =
       id: string;
       label: string;
       action?: "add-workspace";
-      /** Sessions in the section, shown beside the label. */
+      /** A section the person made: its id and whether it's open. */
+      userSectionId?: string;
+      /** Sessions in the section, shown beside the label (their sections, and "Needs you"). */
       count?: number;
+      expanded?: boolean;
     }
   | {
       kind: "workspace-empty";
@@ -768,6 +786,10 @@ export interface SidebarWorkspaceSettings {
   /** List sessions by what needs you and by day, across projects, with result lines. */
   groupByActivity?: boolean;
   labels: Record<string, string>;
+  /** The person's own sections, the session each holds, and which are folded. */
+  sections?: SidebarSectionsState["sections"];
+  taskSections?: SidebarSectionsState["taskSections"];
+  collapsedSectionIds?: string[];
 }
 
 const SIDEBAR_WORKSPACE_SETTINGS_KEY = "cowork.sidebar.workspace-settings.v1";
@@ -812,6 +834,7 @@ function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
         ? parsed.collapsedRecentGroups.filter((value): value is string => typeof value === "string")
         : [],
       groupByActivity: parsed.groupByActivity === true,
+      ...normalizeSidebarSections(parsed),
       labels:
         parsed.labels && typeof parsed.labels === "object"
           ? Object.fromEntries(
@@ -905,6 +928,8 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.headerAccessory === next.headerAccessory &&
     prev.activeDestinationId === next.activeDestinationId &&
     prev.onNavigate === next.onNavigate &&
+    prev.pinnedPersonalApps === next.pinnedPersonalApps &&
+    prev.onOpenPersonalApp === next.onOpenPersonalApp &&
     prev.isDevicesActive === next.isDevicesActive &&
     prev.isLoadingSessions === next.isLoadingSessions &&
     prev.isLoadingMoreTasks === next.isLoadingMoreTasks &&
@@ -948,6 +973,8 @@ function SidebarComponent({
   botConversationProjections,
   activeTab = "sessions",
   headerAccessory,
+  pinnedPersonalApps,
+  onOpenPersonalApp,
   activeDestinationId = null,
   onNavigate,
   isLoadingSessions = false,
@@ -1724,10 +1751,28 @@ function SidebarComponent({
         .sort(compareTaskTreeNodes),
     [filteredAutomatedTaskTree, filteredTaskTree, needsYouGroupIds],
   );
-  const unpinnedTaskTree = useMemo(
+  // The person's own sections take their sessions out of the day and project lists. A session
+  // that needs you has already left for the group on top, and comes back to its section after.
+  const sidebarSections = useMemo(
+    () => normalizeSidebarSections(workspaceNavSettings),
+    [workspaceNavSettings],
+  );
+  const sectionSplit = useMemo(
     () =>
-      filteredTaskTree.filter((node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id)),
-    [filteredTaskTree, needsYouGroupIds],
+      splitBySections(
+        filteredTaskTree.filter((node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id)),
+        sidebarSections,
+      ),
+    [filteredTaskTree, needsYouGroupIds, sidebarSections],
+  );
+  const unpinnedTaskTree = sectionSplit.rest;
+  const updateSidebarSections = useCallback(
+    (update: (current: SidebarSectionsState) => SidebarSectionsState) =>
+      updateWorkspaceNavSettings((current) => ({
+        ...current,
+        ...update(normalizeSidebarSections(current)),
+      })),
+    [updateWorkspaceNavSettings],
   );
   const unpinnedAutomatedTaskTree = useMemo(
     () =>
@@ -1957,6 +2002,21 @@ function SidebarComponent({
       for (const group of pinnedWorkspaceGroups) appendWorkspaceGroup(group);
     }
 
+    // The person's own sections, in their order; an empty one still shows, to move sessions in.
+    for (const section of sidebarSections.sections) {
+      const nodes = [...(sectionSplit.bySection.get(section.id) ?? [])].sort(compareTaskTreeNodes);
+      const expanded = !sidebarSections.collapsedSectionIds.includes(section.id);
+      rows.push({
+        kind: "section-header",
+        id: `user-section:${section.id}`,
+        label: section.name,
+        userSectionId: section.id,
+        count: nodes.length,
+        expanded,
+      });
+      if (expanded) appendTaskRows(nodes, "user");
+    }
+
     // Group by activity: what needs you first, then every other session by day, across
     // projects. Projects and the Calm short list step aside; automated sessions keep their drawer.
     if (groupByActivity) {
@@ -2054,6 +2114,8 @@ function SidebarComponent({
     groupByActivity,
     isCompletionUnread,
     unpinnedTaskTree,
+    sidebarSections,
+    sectionSplit,
   ]);
 
   const useVirtualizedTaskRows = sidebarVirtualRows.length > SIDEBAR_VIRTUALIZATION_MIN_ROWS;
@@ -2652,6 +2714,27 @@ function SidebarComponent({
                 {task.pinned ? <PinOff size={16} /> : <Pin size={16} />}
                 <span>{task.pinned ? "Unpin" : "Pin"}</span>
               </button>
+              {!task.pinned && !task.parentTaskId && (
+                <SessionSectionMenuItems
+                  sections={sidebarSections.sections}
+                  currentSectionId={sectionOfSession(sidebarSections, task.id)}
+                  onMove={(sectionId) => {
+                    setMenuOpenTaskId(null);
+                    updateSidebarSections((current) =>
+                      assignSessionToSection(current, task.id, sectionId),
+                    );
+                  }}
+                  onCreate={(name) => {
+                    setMenuOpenTaskId(null);
+                    updateSidebarSections((current) => {
+                      const added = addSidebarSection(current, name);
+                      return added.id
+                        ? assignSessionToSection(added.state, task.id, added.id)
+                        : added.state;
+                    });
+                  }}
+                />
+              )}
               <div className="sidebar-workspace-menu-separator" role="separator" />
               <button
                 type="button"
@@ -2998,6 +3081,31 @@ function SidebarComponent({
         </button>
       );
     }
+    if (row.kind === "section-header" && row.userSectionId) {
+      const sectionId = row.userSectionId;
+      const index = sidebarSections.sections.findIndex((section) => section.id === sectionId);
+      return (
+        <SidebarSectionHeader
+          name={row.label}
+          count={row.count ?? 0}
+          expanded={row.expanded !== false}
+          first={index <= 0}
+          last={index === sidebarSections.sections.length - 1}
+          onToggle={() =>
+            updateSidebarSections((current) => toggleSidebarSectionCollapsed(current, sectionId))
+          }
+          onRename={(name) =>
+            updateSidebarSections((current) => renameSidebarSection(current, sectionId, name))
+          }
+          onMove={(delta) =>
+            updateSidebarSections((current) => moveSidebarSection(current, sectionId, delta))
+          }
+          onRemove={() =>
+            updateSidebarSections((current) => removeSidebarSection(current, sectionId))
+          }
+        />
+      );
+    }
     if (row.kind === "section-header") {
       return (
         <div
@@ -3338,6 +3446,21 @@ function SidebarComponent({
             </button>
           ))}
         </div>
+      )}
+      {Boolean(pinnedPersonalApps?.length) && (
+        <nav className="sidebar-app-pins" aria-label="Pinned personal apps">
+          {pinnedPersonalApps?.map((app) => (
+            <button
+              type="button"
+              className="sidebar-panel-row"
+              key={app.id}
+              onClick={() => onOpenPersonalApp?.(app.id)}
+            >
+              <AppWindow size={15} aria-hidden="true" />
+              <span>{app.name}</span>
+            </button>
+          ))}
+        </nav>
       )}
       <div className="sidebar-panel-primary">
         <button

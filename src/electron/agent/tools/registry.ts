@@ -1,4 +1,10 @@
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
+import {
+  beforeToolBlockReason,
+  getLifecycleHooksService,
+  type HookRun,
+} from "../../lifecycle-hooks/LifecycleHooksService";
+import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -778,6 +784,9 @@ const MAX_CREDENTIAL_CARDS_PER_TASK = 3;
 /** Connect cards one task may show for the same built-in integration. */
 const MAX_NATIVE_CONNECT_CARDS = 2;
 
+/** Tools that write a file, after which after_file_edit hooks run. */
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file", "copy_file", "rename_file"]);
+
 export class ToolRegistry {
   private static mermaidValidationInitialized = false;
   private fileTools: FileTools;
@@ -1090,6 +1099,7 @@ export class ToolRegistry {
               toolApprovals: server.toolApprovals,
               reviewedReadOnlyTools: server.reviewedReadOnlyTools,
               reviewedReadOnlyRoute: server.reviewedReadOnlyRoute,
+              rules: normalizeConnectorRules(server.rules),
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
           managerVersion: mcpManagerVersion,
@@ -3032,6 +3042,7 @@ export class ToolRegistry {
             serverName,
             context.request.input,
             mcpCostLines,
+            this.getMcpToolPolicy(context.request.name)?.rules,
           )
         : null;
       const skillWorkspaceTarget = this.getSkillManagementWorkspaceTarget(
@@ -4689,9 +4700,12 @@ export class ToolRegistry {
 
         return {
           name: `${prefix}${tool.name}`,
-          description: serverName
-            ? `${baseDescription} Provided by MCP server "${serverName}".`
-            : baseDescription,
+          // The server's description is its own text; the person's rules follow it, apart.
+          description:
+            (serverName
+              ? `${baseDescription} Provided by MCP server "${serverName}".`
+              : baseDescription) +
+            (server ? connectorRulesForModel(server.name, server.rules) : ""),
           input_schema: { ...tool.inputSchema, properties: tool.inputSchema.properties || {} },
           runtime: {
             ...getDefaultRuntimeToolMetadata(`${prefix}${tool.name}`),
@@ -5652,11 +5666,84 @@ ${skillDescriptions}`;
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
     await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(this, name, input, runtime);
-    if (this.handlerRegistry.has(name)) {
-      return await this.executeWithRegisteredHandler(name, input, runtime);
+    // Agent tool calls come through here: the workspace's approved lifecycle hooks run around
+    // both kinds of handler (the inner executeTool doesn't run them again).
+    const execute = async (
+      callRuntime: Record<string, unknown> | undefined,
+    ): Promise<{ result: Any; policyTrace?: Any }> => {
+      if (this.handlerRegistry.has(name)) {
+        return await this.executeWithRegisteredHandler(name, input, callRuntime);
+      }
+      return { result: await this.executeTool(name, input, callRuntime) };
+    };
+    if (runtime?.__lifecycleHooksWrapped === true || !getLifecycleHooksService())
+      return execute(runtime);
+    return this.runWithLifecycleHooks(
+      name,
+      input,
+      () => execute({ ...runtime, __lifecycleHooksWrapped: true }),
+      (execution) => execution?.result,
+    );
+  }
+
+  /**
+   * Runs a tool call inside the workspace's approved lifecycle hooks: a before_tool hook can
+   * stop it; after_tool and after_file_edit hooks run once it succeeded.
+   */
+  private async runWithLifecycleHooks<T>(
+    name: string,
+    input: Any,
+    run: () => Promise<T>,
+    resultOf: (value: T) => Any,
+  ): Promise<T> {
+    const lifecycleHooks = getLifecycleHooksService();
+    if (!lifecycleHooks) return run();
+    if (lifecycleHooks.hooksFor(this.workspace, "before_tool", { toolName: name }).length > 0) {
+      const runs = await lifecycleHooks.run(this.workspace, "before_tool", {
+        toolName: name,
+        toolInput: input,
+      });
+      this.logLifecycleHookRuns("before_tool", name, runs);
+      const reason = beforeToolBlockReason(runs);
+      if (reason) {
+        throw new Error(
+          `Tool "${name}" blocked: ${reason}. Don't try another way around it; tell the user.`,
+        );
+      }
     }
-    const result = await this.executeTool(name, input, runtime);
-    return { result };
+    const hasAfter =
+      lifecycleHooks.hooksFor(this.workspace, "after_tool", { toolName: name }).length > 0;
+    const editedFile = FILE_EDIT_TOOLS.has(name) ? this.editedFilePath(input) : "";
+    const value = await run();
+    if (!hasAfter && !editedFile) return value;
+    const result = resultOf(value);
+    if (result && typeof result === "object" && result.success === false) return value;
+    if (hasAfter) {
+      this.logLifecycleHookRuns(
+        "after_tool",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_tool", {
+          toolName: name,
+          toolInput: input,
+        }),
+      );
+    }
+    if (
+      editedFile &&
+      lifecycleHooks.hooksFor(this.workspace, "after_file_edit", { filePath: editedFile }).length >
+        0
+    ) {
+      this.logLifecycleHookRuns(
+        "after_file_edit",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_file_edit", {
+          toolName: name,
+          toolInput: input,
+          filePath: editedFile,
+        }),
+      );
+    }
+    return value;
   }
 
   private async assertResponsibilityPolicy(
@@ -5686,6 +5773,47 @@ ${skillDescriptions}`;
     }
   }
 
+  /** The absolute path a file-editing tool wrote, or "" when it can't be told. */
+  private editedFilePath(input: Any): string {
+    const raw =
+      typeof input?.path === "string"
+        ? input.path
+        : typeof input?.file_path === "string"
+          ? input.file_path
+          : typeof input?.destination === "string"
+            ? input.destination
+            : "";
+    if (!raw) return "";
+    return path.isAbsolute(raw) ? raw : path.join(this.workspace.path, raw);
+  }
+
+  /** Lifecycle hook runs show in the session's activity, without their full output. */
+  private logLifecycleHookRuns(event: string, toolName: string, runs: readonly HookRun[]): void {
+    for (const run of runs) {
+      try {
+        this.daemon.logEvent(this.taskId, "log", {
+          message: `Workspace hook (${event}${toolName ? `, ${toolName}` : ""}): ${
+            run.skipped
+              ? `didn't run (${run.skipped})`
+              : run.timedOut
+                ? "timed out"
+                : `exited with ${run.exitCode}`
+          }`,
+          lifecycleHook: {
+            event,
+            toolName,
+            command: run.hook.command.slice(0, 200),
+            exitCode: run.exitCode,
+            timedOut: run.timedOut,
+            ...(run.skipped ? { skipped: run.skipped } : {}),
+          },
+        });
+      } catch {
+        // Logging never fails the tool.
+      }
+    }
+  }
+
   async executeTool(name: string, input: Any, _runtime?: Record<string, unknown>): Promise<Any> {
     // A built-in integration's call that fails on sign-in points the agent at
     // connect_integration, as an MCP server's does. Checked once, around the whole call.
@@ -5707,6 +5835,15 @@ ${skillDescriptions}`;
       _runtime,
     );
     await this.assertResponsibilityPolicy(name, input);
+    // The workspace's approved lifecycle hooks (.cowork/policy/hooks.json) around the call.
+    if (_runtime?.__lifecycleHooksWrapped !== true && getLifecycleHooksService()) {
+      return this.runWithLifecycleHooks(
+        name,
+        input,
+        () => this.executeTool(name, input, { ..._runtime, __lifecycleHooksWrapped: true }),
+        (result) => result,
+      );
+    }
     if (this.handlerRegistry.has(name)) {
       const execution = await this.executeWithRegisteredHandler(name, input, _runtime);
       return execution?.result ?? execution;

@@ -22,6 +22,7 @@ import {
 import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
 import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
+import { ConnectorRulesField } from "./McpServerTools/ConnectorRulesField";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -74,6 +75,8 @@ interface MCPServerConfig {
   readReviewVersion?: string;
   /** Tools the person turned off (server tool names). */
   disabledTools?: string[];
+  /** The person's own rules for this connector. */
+  rules?: string;
 }
 
 interface MCPTool {
@@ -667,6 +670,25 @@ export function MCPSettings({
       setToolsNotice(mcpErrorMessage(error, "Could not change that tool."));
     } finally {
       setToolToggleBusy(null);
+    }
+  };
+
+  const handleSaveRules = async (serverId: string, rules: string) => {
+    setToolsNotice(null);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { rules });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, rules } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not save the rules."));
     }
   };
 
@@ -2005,6 +2027,14 @@ export function MCPSettings({
               </button>
             </div>
             <div className="mcp-modal-content">
+              <ConnectorRulesField
+                serverName={toolsDialog.server.name}
+                rules={
+                  settings?.servers.find((server) => server.id === toolsDialog.server.id)?.rules ??
+                  ""
+                }
+                onSave={(rules) => void handleSaveRules(toolsDialog.server.id, rules)}
+              />
               {toolsDialog.status === "loading" ? (
                 <p className="mcp-no-tools" role="status">
                   Loading tools…

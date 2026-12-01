@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import {
   ContactRound,
+  AppWindow,
   GitBranch,
   Hammer,
   House,
@@ -27,6 +28,7 @@ export type SidebarDestinationId =
   | "devices"
   | "missionControl"
   | "build"
+  | "personalApps"
   | "addTools";
 
 /** The two lists the sidebar panel switches between (Devices swaps in its own panel by view). */
@@ -145,6 +147,14 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "more",
     views: ["build"],
     isVisible: calmOnly,
+  },
+  {
+    id: "personalApps",
+    label: "My apps",
+    icon: AppWindow,
+    placement: "more",
+    views: ["personalApps"],
+    isVisible: ({ isBrowserHost }) => !isBrowserHost,
   },
   {
     id: "addTools",

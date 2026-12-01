@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { describeKeepCurrentEvery } from "../../../shared/keep-file-current";
 import {
@@ -6,6 +7,8 @@ import {
   type TurnChangeSet,
   type TurnChangesUndoResult,
   type TurnFileChange,
+  type TurnFileDiff,
+  type TurnFileRevertResult,
 } from "../../../shared/turn-changes";
 import { FileChipIcon } from "../markdown-components";
 import { useFileActionMenu } from "../FileActionMenu";
@@ -135,6 +138,8 @@ export function TurnOutputsRow({
   onViewAll,
   changeSet,
   onUndo,
+  onLoadFileDiff,
+  onRevertFile,
 }: {
   files: TurnOutputFile[];
   workspacePath: string;
@@ -143,6 +148,12 @@ export function TurnOutputsRow({
   /** What the turn changed through the file tools, when recorded; enables Undo. */
   changeSet?: TurnChangeSet;
   onUndo?: () => Promise<TurnChangesUndoResult>;
+  /** Review the turn's changes file by file and put back one file or one change. */
+  onLoadFileDiff?: (path: string) => Promise<TurnFileDiff | null>;
+  onRevertFile?: (
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<TurnFileRevertResult>;
 }) {
   const { openFileActionMenu, menu } = useFileActionMenu({
     workspacePath,
@@ -152,6 +163,9 @@ export function TurnOutputsRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  // The turn as it was when Review opened stays the frame if every change gets put back.
+  const [reviewTurnKey, setReviewTurnKey] = useState<string | null>(null);
   if (files.length === 0) return null;
   const lineChanges = changeSet ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
@@ -212,6 +226,27 @@ export function TurnOutputsRow({
         >
           View all
         </button>
+      )}
+      {changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile && (
+        <button
+          type="button"
+          className="turn-outputs-review"
+          title="See each change and put back one file or one change"
+          onClick={() => {
+            setReviewTurnKey(changeSet.turnKey);
+            setReviewing(true);
+          }}
+        >
+          Review
+        </button>
+      )}
+      {reviewing && reviewTurnKey && onLoadFileDiff && onRevertFile && (
+        <TurnChangesReview
+          changeSet={changeSet ?? { turnKey: reviewTurnKey, files: [], canUndo: false }}
+          loadFileDiff={onLoadFileDiff}
+          revertFile={onRevertFile}
+          onClose={() => setReviewing(false)}
+        />
       )}
       {changeSet?.undoneAt ? (
         <span className="turn-outputs-undone">Undone</span>

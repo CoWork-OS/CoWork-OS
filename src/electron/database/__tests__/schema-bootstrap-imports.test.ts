@@ -72,5 +72,8 @@ describe("schema bootstrap worker imports", () => {
     ).toEqual([]);
     expect(relative).toContain("electron/notifications/bot-notification-schema.ts");
     expect(relative).toContain("electron/automation/responsibility-schema.ts");
+    expect(relative.filter((file) => file.startsWith("electron/personal-apps/"))).toEqual([
+      "electron/personal-apps/personal-app-schema.ts",
+    ]);
   });
 });

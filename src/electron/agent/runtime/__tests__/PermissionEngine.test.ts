@@ -124,6 +124,80 @@ describe("PermissionEngine", () => {
       },
     );
 
+    describe("a connector with the person's own rules", () => {
+      const interactive = {
+        ...fullWorkspace,
+        permissions: {
+          ...fullWorkspace.permissions,
+          accessSandboxMode: "workspace-write" as const,
+          accessApprovalPolicy: "on-request" as const,
+          accessNetworkMode: "enabled" as const,
+        },
+      };
+      const rules = "Never delete tickets\nOnly post in #sales";
+
+      it("asks before a call that can change something, showing the rules", () => {
+        const result = evaluate({
+          ...mcpRequest,
+          workspace: interactive,
+          mcpToolPolicy: { ...mcpToolPolicy, approvalMode: "approve", readOnly: false, rules },
+        });
+        expect(result.decision).toBe("ask");
+        expect(result.reason.summary).toContain('your rules for "Dayanak Lens"');
+        expect(result.reason.summary).toContain("Never delete tickets; Only post in #sales");
+      });
+
+      it("lets locally reviewed read-only calls through", () => {
+        expect(
+          evaluate({
+            ...mcpRequest,
+            workspace: interactive,
+            mcpToolPolicy: { ...mcpToolPolicy, readOnly: true, reviewedReadOnly: true, rules },
+          }).decision,
+        ).toBe("allow");
+      });
+
+      it("doesn't take the server's own read-only hint as enough", () => {
+        expect(
+          evaluate({
+            ...mcpRequest,
+            workspace: interactive,
+            mcpToolPolicy: { ...mcpToolPolicy, readOnly: true, rules },
+          }).decision,
+        ).toBe("ask");
+      });
+
+      it("still asks when an earlier Always allow covers the tool", () => {
+        const allowRule = {
+          source: "session" as const,
+          effect: "allow" as const,
+          scope: { kind: "tool" as const, toolName: "mcp_search_yargitay" },
+        };
+        const call = (withRules: boolean) =>
+          evaluate({
+            ...mcpRequest,
+            workspace: interactive,
+            rules: [allowRule],
+            mcpToolPolicy: {
+              ...mcpToolPolicy,
+              readOnly: false,
+              ...(withRules ? { rules } : {}),
+            },
+          }).decision;
+        expect(call(false)).toBe("allow");
+        expect(call(true)).toBe("ask");
+      });
+
+      it("doesn't turn Full access calls into refusals", () => {
+        expect(
+          evaluate({
+            ...mcpRequest,
+            mcpToolPolicy: { ...mcpToolPolicy, readOnly: false, rules },
+          }).decision,
+        ).toBe("allow");
+      });
+    });
+
     it("allows annotated reads with on-request networking without blanket MCP consent", () => {
       expect(
         evaluate({

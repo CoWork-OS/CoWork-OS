@@ -202,6 +202,13 @@
       "owner": "database platform"
     },
     {
+      "pattern": "^src/electron/personal-apps/(store|query|gmail-store|reminder-store)\\.ts$",
+      "domain": "shared SQL",
+      "access": "Personal app installations, definition revisions, records, source receipts reviewed Gmail draft receipts, and record reminders execute as services-domain transaction units. Filtered and paged record queries run on the reporting reader when available. The host initializes the schema before opening the worker.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/answer-surfaces/answer-surface-state-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Saved control values of interactive answer surfaces: services-domain units behind the static AnswerSurfaceStateStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",

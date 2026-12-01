@@ -3,6 +3,17 @@ import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-sur
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { INITIAL_PROMPT_TURN_ID, JUMP_TO_TURN_EVENT } from "../../utils/turn-bookmarks";
+import { SESSION_FIND_PROMPT_KEY } from "../../utils/session-find";
+import {
+  ReplacedVersionNote,
+  ReplyVersionSwitcher,
+  RetryNote,
+  RetryReplyButton,
+} from "./ReplyVersions";
+import { buildReplyVersions, describeRetryMessage } from "../../utils/reply-versions";
 import { useSessionCatchUp } from "../../hooks/useSessionCatchUp";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import {
@@ -881,6 +892,65 @@ const TaskConversationRenderedRows = memo(
       if (revealFindRow(key))
         requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
     }, [catchUp, mainBodyRef, revealFindRow]);
+    // A bookmark picked from the session's "…" menu: scroll to that turn, loading older
+    // history first when it isn't loaded yet.
+    const [pendingJump, setPendingJump] = useState<string | null>(null);
+    useEffect(() => {
+      const onJump = (event: Event) => {
+        const detail = (event as CustomEvent<{ taskId?: string; eventId?: string }>).detail;
+        if (detail?.taskId === taskId && detail.eventId) setPendingJump(detail.eventId);
+      };
+      window.addEventListener(JUMP_TO_TURN_EVENT, onJump);
+      return () => window.removeEventListener(JUMP_TO_TURN_EVENT, onJump);
+    }, [taskId]);
+    useEffect(() => {
+      if (!pendingJump) return;
+      if (pendingJump === INITIAL_PROMPT_TURN_ID) {
+        // The session's first message sits above the whole history.
+        if (hasMoreTimelineHistory && onLoadMoreTimelineHistory) {
+          if (!isLoadingTimelineHistory) void onLoadMoreTimelineHistory({ loadAll: true });
+          return;
+        }
+        setPendingJump(null);
+        const prompt = mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-session-find-root="${CSS.escape(SESSION_FIND_PROMPT_KEY)}"]`,
+        );
+        if (prompt) prompt.scrollIntoView({ block: "start" });
+        else mainBodyRef.current?.scrollTo({ top: 0 });
+        return;
+      }
+      const row = renderableFeedRows.find(
+        (candidate) =>
+          candidate.kind === "timeline" &&
+          candidate.item.kind === "event" &&
+          candidate.item.event.id === pendingJump,
+      );
+      if (!row) {
+        if (hasMoreTimelineHistory && !isLoadingTimelineHistory && onLoadMoreTimelineHistory) {
+          void onLoadMoreTimelineHistory({ loadAll: true });
+        } else if (!hasMoreTimelineHistory) {
+          setPendingJump(null);
+        }
+        return;
+      }
+      setPendingJump(null);
+      const find = () =>
+        mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-task-feed-row="${CSS.escape(row.key)}"]`,
+        ) ?? null;
+      const element = find();
+      if (element) element.scrollIntoView({ block: "start" });
+      else if (revealFindRow(row.key))
+        requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
+    }, [
+      pendingJump,
+      renderableFeedRows,
+      hasMoreTimelineHistory,
+      isLoadingTimelineHistory,
+      onLoadMoreTimelineHistory,
+      mainBodyRef,
+      revealFindRow,
+    ]);
     useLayoutEffect(() => {
       setSessionFindHost(
         sessionFind.open
@@ -1178,6 +1248,28 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const defaultTranscriptMode = props.defaultTranscriptMode;
   const transcriptMode = props.transcriptMode;
   const lastAssistantMessage = props.lastAssistantMessage;
+  // Turns the person bookmarked, to jump back to from the session's "…" menu.
+  const turnBookmarks = useTurnBookmarks(props.task?.id);
+  // Replies redone from Retry: their versions, and which version each one shows.
+  const replyVersions = useMemo(() => buildReplyVersions(events), [events]);
+  const [shownReplyVersion, setShownReplyVersion] = useState<Record<string, number>>({});
+  const replyVersionSignature = (eventId: string | undefined): string => {
+    if (!eventId) return "-";
+    if (replyVersions.retryMessages.has(eventId)) return "retry";
+    const version = replyVersions.groupOf.get(eventId);
+    if (!version) return "-";
+    const count = replyVersions.groups.get(version.root)?.length ?? 0;
+    return `${version.root}/${version.version}/${count}/${shownReplyVersion[version.root] ?? -1}`;
+  };
+  /** The text a version shows: its last reply, a message or a completion summary. */
+  const replyVersionText = (ids: readonly string[]): string => {
+    const found = events.find((candidate) => candidate.id === ids[ids.length - 1]);
+    if (!found) return "";
+    const summary = getCompletionSummaryText(found);
+    if (summary) return summary;
+    const text = found.payload?.message;
+    return typeof text === "string" ? cleanAssistantMessageForDisplay(text) : "";
+  };
   const initialPromptEventId = props.initialPromptEventId;
   const trimmedPrompt = props.trimmedPrompt;
   const markdownComponents = props.markdownComponents;
@@ -1211,11 +1303,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const stepFeedbackText = props.stepFeedbackText;
   const suppressedParallelEventIds = props.suppressedParallelEventIds;
   const task = props.task;
-  const { changeSets: turnChangeSets, undoTurn } = useTurnChanges(
-    task?.id,
-    isTaskWorking,
-    events.length,
-  );
+  const {
+    changeSets: turnChangeSets,
+    undoTurn,
+    loadFileDiff: loadTurnFileDiff,
+    revertFile: revertTurnFile,
+  } = useTurnChanges(task?.id, isTaskWorking, events.length);
   const isBotConversation = task?.agentConfig?.botConversation === true;
   // Bot transcripts follow the teammate-conversation model: keep messages and
   // user-relevant outcomes in the flow, but keep internal execution activity
@@ -1899,6 +1992,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 // Bot messages show the bot's name and character, which load after the rows.
                 botName ?? "",
                 botMascot ?? "",
+                // A redone reply: its version, how many there are, and the one picked to show.
+                replyVersionSignature(event.id),
+                event.id && turnBookmarks.isBookmarked(event.id) ? "bookmarked" : "",
               ].join(":");
             };
 
@@ -1929,6 +2025,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     onOpenFile={openFileInPanel}
                     changeSet={getTurnChangeSet(row.changeKey)}
                     onUndo={() => undoTurn(row.changeKey)}
+                    onLoadFileDiff={(filePath) => loadTurnFileDiff(row.changeKey, filePath)}
+                    onRevertFile={(filePath, hunk) => revertTurnFile(row.changeKey, filePath, hunk)}
                     onViewAll={
                       task && onViewTaskOutputs
                         ? (primaryPath) => onViewTaskOutputs(task.id, primaryPath)
@@ -2717,6 +2815,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   );
                 }
                 const rawMessage = event.payload?.message || "User message";
+                // A message sent from Retry shows as a short line, not a message.
+                if (event.id && replyVersions.retryMessages.has(event.id)) {
+                  return (
+                    <Fragment key={event.id}>
+                      <RetryNote
+                        label={describeRetryMessage(
+                          typeof rawMessage === "string" ? rawMessage : "",
+                        )}
+                      />
+                    </Fragment>
+                  );
+                }
                 const messageText =
                   typeof rawMessage === "string"
                     ? normalizeInitialPromptText(approvalReplyDisplayText(rawMessage))
@@ -2851,6 +2961,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         </CollapsibleUserBubble>
                       )}
                       <MessageCopyButton text={messageText} />
+                      {event.id && task?.id && !isBotConversation && (
+                        <TurnBookmarkButton
+                          active={turnBookmarks.isBookmarked(event.id)}
+                          onToggle={() => turnBookmarks.toggle(event.id, messageText)}
+                        />
+                      )}
                     </div>
                     {renderCommandOutputs(commandOutputsAfterEvent)}
                   </Fragment>
@@ -2890,7 +3006,37 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     </Fragment>
                   );
                 }
-                const cleanedMessageText = cleanAssistantMessageForDisplay(messageText);
+                // A redone reply: earlier versions fold into a line, and the newest shows the
+                // version you picked with the switcher.
+                const versionOf = event.id ? replyVersions.groupOf.get(event.id) : undefined;
+                const versionRoot = versionOf?.root;
+                const versions = versionRoot ? (replyVersions.groups.get(versionRoot) ?? []) : [];
+                const isLastOfItsVersion =
+                  !!versionOf && versions[versionOf.version]?.at(-1) === event.id;
+                const isNewestVersion =
+                  versions.length > 1 &&
+                  !!versionOf &&
+                  versionOf.version === versions.length - 1 &&
+                  isLastOfItsVersion;
+                if (versions.length > 1 && !isNewestVersion) {
+                  // An earlier version folds to one line; its turn's other replies don't show.
+                  return (
+                    <Fragment key={event.id}>
+                      {isLastOfItsVersion && <ReplacedVersionNote />}
+                    </Fragment>
+                  );
+                }
+                const shownVersion =
+                  isNewestVersion && versionRoot
+                    ? Math.min(
+                        shownReplyVersion[versionRoot] ?? versions.length - 1,
+                        versions.length - 1,
+                      )
+                    : -1;
+                const cleanedMessageText =
+                  shownVersion >= 0 && shownVersion !== versions.length - 1
+                    ? replyVersionText(versions[shownVersion])
+                    : cleanAssistantMessageForDisplay(messageText);
                 const inlineFrames = getTaskEventInlineFrames(event);
                 const sourceUserMessage = getPreviousUserMessageText(events, item.eventIndex);
                 const isLastAssistant = isLastAssistantMessageEvent(event, lastAssistantMessage);
@@ -3013,8 +3159,27 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           {/* Icon-only actions; reply to a passage by selecting it (SelectionReplyPopover). */}
                           {!isStepMessage && (
                             <div className="message-actions">
+                              {isNewestVersion && versionRoot && (
+                                <ReplyVersionSwitcher
+                                  index={shownVersion}
+                                  count={versions.length}
+                                  onChange={(index) =>
+                                    setShownReplyVersion((current) => ({
+                                      ...current,
+                                      [versionRoot]: index,
+                                    }))
+                                  }
+                                />
+                              )}
                               <MessageCopyButton text={cleanedMessageText} />
                               <MessageSpeakButton text={messageText} voiceEnabled={voiceEnabled} />
+                              {event.id &&
+                                event.taskId &&
+                                isLastAssistant &&
+                                !isTaskWorking &&
+                                !isBotConversation && (
+                                  <RetryReplyButton taskId={event.taskId} eventId={event.id} />
+                                )}
                               {event.id &&
                                 onForkTaskSessionFromEvent &&
                                 !isBotConversation &&

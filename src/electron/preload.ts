@@ -1564,7 +1564,80 @@ async function invokeTaskIpcWithRendererTiming<T>(channel: string, ...args: unkn
 }
 
 // Expose protected methods that allow the renderer process to use ipcRenderer
+const personalApps: import("../shared/personal-apps").PersonalAppsAPI = {
+  previewMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "previewMigration", input),
+  applyMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applyMigration", input),
+  listAttachments: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listAttachments", input),
+  addAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "addAttachment", input),
+  getAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getAttachment", input),
+  removeAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "removeAttachment", input),
+  linkedRecords: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "linkedRecords", input),
+  relationOptions: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "relationOptions", input),
+  inspectSourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "inspectSourceRefresh", input),
+  applySourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applySourceRefresh", input),
+  getRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getRow", input),
+  listReminders: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listReminders", input),
+  saveReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveReminder", input),
+  cancelReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "cancelReminder", input),
+  chooseImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "chooseImportFolder", input),
+  readImportFile: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "readImportFile", input),
+  closeImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "closeImportFolder", input),
+  discardGmailReview: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "discardGmailReview", input),
+  latestGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "latestGmailReceipt", input),
+  resolveGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "resolveGmailReceipt", input),
+  gmailAccounts: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "gmailAccounts", input),
+  prepareGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "prepareGmailDraft", input),
+  createGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "createGmailDraft", input),
+  list: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "list", input),
+  get: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "get", input),
+  history: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "history", input),
+  restore: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "restore", input),
+  save: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "save", input),
+  generate: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "generate", input),
+  extract: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extract", input),
+  extractImportSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extractImportSource", input),
+  importDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "importDefinition", input),
+  setArchived: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setArchived", input),
+  exportData: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportData", input),
+  exportDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportDefinition", input),
+  queryRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "queryRows", input),
+  listRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listRows", input),
+  findImportedSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "findImportedSource", input),
+  saveRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveRow", input),
+  deleteRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "deleteRow", input),
+  setPinned: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setPinned", input),
+};
+
 contextBridge.exposeInMainWorld("electronAPI", {
+  personalApps,
   // Dialog APIs
   selectFolder: (defaultPath?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER, defaultPath),
@@ -2253,6 +2326,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     limit?: number;
     force?: boolean;
   }) => ipcRenderer.invoke(IPC_CHANNELS.YOUTUBE_ASK_VIDEO, data),
+  getTurnFileDiff: (taskId: string, turnKey: string, path: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, { taskId, turnKey, path }) as Promise<
+      import("../shared/turn-changes").TurnFileDiff | null
+    >,
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, {
+      taskId,
+      turnKey,
+      path,
+      ...(hunk ? { hunk } : {}),
+    }) as Promise<import("../shared/turn-changes").TurnFileRevertResult>,
   getLlmWikiVaultSummary: (data: { workspacePath: string; vaultPath?: string }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.LLM_WIKI_GET_VAULT_SUMMARY,
@@ -2807,6 +2896,38 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getSessionCleanupSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, settings) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_RUN, request) as Promise<
+      import("../shared/session-cleanup").SessionCleanupResult
+    >,
+  listBrowserTabs: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, { taskId }) as Promise<
+      Array<{ tabId: string; title: string; url: string; active: boolean }>
+    >,
+  getLifecycleHooks: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
+      import("../shared/lifecycle-hooks").LifecycleHooksStatus
+    >,
+  setLifecycleHookApproval: (workspaceId: string, fingerprint: string, approved: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, {
+      workspaceId,
+      fingerprint,
+      approved,
+    }) as Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>,
   getTaskPullRequests: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUESTS, taskId) as Promise<
       import("../shared/pull-request-follow-up").PullRequestRef[]
@@ -2852,6 +2973,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      retryOfEventId?: string;
     },
   ) => {
     const validatedImages = validateSendMessageAttachments(images);
@@ -2873,6 +2995,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
         ? { integrationMentions: options.integrationMentions ?? [] }
         : {}),
       ...(options?.surfaceOrigin ? { surfaceOrigin: options.surfaceOrigin } : {}),
+      ...(options?.retryOfEventId ? { retryOfEventId: options.retryOfEventId } : {}),
     });
   },
 
@@ -4048,6 +4171,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     const subscription = (_: Any, taskId: string) => callback(taskId);
     ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
+  },
+  onNavigateToPersonalAppRecord: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => {
+    const subscription = (
+      _: Any,
+      scope: import("../shared/personal-apps").PersonalAppRecordScope,
+    ) => callback(scope);
+    ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
+    return () =>
+      ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
   },
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
@@ -5568,6 +5702,7 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
   ) => Promise<import("./file-hub/types").UnifiedFile[]>;
@@ -5933,6 +6068,19 @@ export interface ElectronAPI {
   listTurnChanges: (taskId: string) => Promise<TurnChangeSet[]>;
   /** Put back the files one turn changed, as they were before it. */
   undoTurnChanges: (taskId: string, turnKey: string) => Promise<TurnChangesUndoResult>;
+  /** One file's versions before and after a turn, for reviewing it. */
+  getTurnFileDiff: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+  ) => Promise<import("../shared/turn-changes").TurnFileDiff | null>;
+  /** Put back one file a turn changed, or one change in it. */
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<import("../shared/turn-changes").TurnFileRevertResult>;
   onBrowserWorkbenchOpenRequest: (
     callback: (request: BrowserWorkbenchOpenRequest) => void,
   ) => () => void;
@@ -6385,6 +6533,33 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** Settings > Storage: automatic archiving and deleting old archived sessions. */
+  getSessionCleanupSettings: () => Promise<
+    import("../shared/session-cleanup").SessionCleanupSettings
+  >;
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;
+  /** Preview (dryRun) or run session cleanup now with these day counts. */
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) => Promise<import("../shared/session-cleanup").SessionCleanupResult>;
+  /** The session's open web pages in the in-app browser (title and address). */
+  listBrowserTabs: (
+    taskId: string,
+  ) => Promise<Array<{ tabId: string; title: string; url: string; active: boolean }>>;
+  /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
+  getLifecycleHooks: (
+    workspaceId: string,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
+  /** Approve or revoke one lifecycle hook by its content fingerprint. */
+  setLifecycleHookApproval: (
+    workspaceId: string,
+    fingerprint: string,
+    approved: boolean,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
   /** Pull requests this session opened (from its own tool results). */
   getTaskPullRequests: (
     taskId: string,
@@ -6417,6 +6592,8 @@ export interface ElectronAPI {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      /** This message asks to redo that reply: shown as a new version of it. */
+      retryOfEventId?: string;
     },
   ) => Promise<{
     queued: boolean;
@@ -7947,6 +8124,9 @@ export interface ElectronAPI {
   deleteAllNotifications: () => Promise<void>;
   onNotificationEvent: (callback: (event: NotificationEvent) => void) => () => void;
   onNavigateToTask: (callback: (taskId: string) => void) => () => void;
+  onNavigateToPersonalAppRecord?: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => () => void;
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
   ) => () => void;

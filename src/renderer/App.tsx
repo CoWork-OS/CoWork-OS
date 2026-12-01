@@ -1,4 +1,5 @@
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
+import { useTemporarySessionCleanup } from "./hooks/useTemporarySessionCleanup";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
@@ -116,6 +117,7 @@ import {
 } from "./components/BrowserWorkbench/BrowserApprovalCard";
 import { ApproveAllSessionWarningDialog } from "./components/ApproveAllSessionWarningDialog";
 
+import type { InstalledPersonalApp, PersonalAppRecordScope } from "../shared/personal-apps";
 import type { BuildCheckoutOptions, RecentBuild } from "./components/calm/BuildPanel";
 import { isBuildPrompt, isBuildTask } from "./components/calm/build-task";
 import {
@@ -307,6 +309,9 @@ const Onboarding = preloadableLazy(() =>
 );
 const LibraryPanel = preloadableLazy(() =>
   import("./components/calm/LibraryPanel").then((module) => module.LibraryPanel),
+);
+const PersonalAppsPanel = preloadableLazy(() =>
+  import("./components/PersonalAppsPanel").then((module) => module.PersonalAppsPanel),
 );
 const BuildPanel = preloadableLazy(() =>
   import("./components/calm/BuildPanel").then((module) => module.BuildPanel),
@@ -861,7 +866,8 @@ type AppView =
   | "missionControl"
   | "library"
   | "git"
-  | "build";
+  | "build"
+  | "personalApps";
 /** Views rendered inside the rail and sidebar panel shell. */
 const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "main",
@@ -876,6 +882,7 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "library",
   "git",
   "build",
+  "personalApps",
 ]);
 /** Views that show the rail: the shell views, plus Settings without the panel. */
 const RAIL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([...SIDEBAR_SHELL_VIEWS, "settings"]);
@@ -1015,6 +1022,7 @@ type SelectedTaskWorkspaceViewProps = {
   onOpenSideChatFullThread: (taskId: string) => void | Promise<void>;
   onStartOnboarding: () => void;
   onStartFreshSession?: () => void;
+  onOpenPersonalAppBuilder?: (prompt: string) => void;
   onCreateTask: (
     title: string,
     prompt: string,
@@ -1168,6 +1176,7 @@ const SelectedTaskWorkspaceView = memo(
     onOpenSideChatFullThread,
     onStartOnboarding,
     onStartFreshSession,
+    onOpenPersonalAppBuilder,
     onCreateTask,
     onAskInbox,
     onChangeWorkspace,
@@ -1975,6 +1984,7 @@ const SelectedTaskWorkspaceView = memo(
                 onSendMessage={onSendMessage}
                 onStartOnboarding={onStartOnboarding}
                 onStartFreshSession={onStartFreshSession}
+                onOpenPersonalAppBuilder={onOpenPersonalAppBuilder}
                 onCreateTask={onCreateTask}
                 onAskInbox={onAskInbox}
                 onChangeWorkspace={onChangeWorkspace}
@@ -2491,6 +2501,60 @@ export function App() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [remoteTaskView, setRemoteTaskView] = useState<RemoteTaskView | null>(null);
   const [currentView, setCurrentView] = useState<AppView>("main");
+  const [personalAppNavigation, setPersonalAppNavigation] = useState(0);
+  const [personalAppPrompt, setPersonalAppPrompt] = useState<string>();
+  const [personalAppSelection, setPersonalAppSelection] = useState<string | null>(null);
+  const [personalAppRecord, setPersonalAppRecord] = useState<PersonalAppRecordScope | null>(null);
+  const [appListGeneration, setAppListGeneration] = useState(0);
+  const [workspaceApps, setWorkspaceApps] = useState<InstalledPersonalApp[]>([]);
+  const appWorkspaceId =
+    currentWorkspace && !currentWorkspace.isTemp && !isTempWorkspaceId(currentWorkspace.id)
+      ? currentWorkspace.id
+      : undefined;
+  const refreshPersonalApps = useCallback(() => setAppListGeneration((count) => count + 1), []);
+  useEffect(() => {
+    let active = true;
+    const api = window.electronAPI?.personalApps;
+    if (appWorkspaceId && api) {
+      void api
+        .list({ workspaceId: appWorkspaceId })
+        .then((apps) => {
+          if (active) setWorkspaceApps(apps);
+        })
+        .catch(() => {
+          if (active) setWorkspaceApps([]);
+        });
+    } else setWorkspaceApps([]);
+    return () => {
+      active = false;
+    };
+  }, [appWorkspaceId, appListGeneration]);
+  const currentWorkspaceApps = useMemo(
+    () => workspaceApps.filter((app) => app.workspaceId === appWorkspaceId),
+    [workspaceApps, appWorkspaceId],
+  );
+  const pinnedPersonalApps = useMemo(
+    () =>
+      currentWorkspaceApps
+        .filter((app) => app.pinned)
+        .map((app) => ({ id: app.id, name: app.definition.name })),
+    [currentWorkspaceApps],
+  );
+  const openPersonalAppBuilder = useCallback((prompt: string) => {
+    setPersonalAppRecord(null);
+    setPersonalAppSelection(null);
+    setPersonalAppNavigation((count) => count + 1);
+    setPersonalAppPrompt(prompt);
+    setCurrentView("personalApps");
+  }, []);
+  const openPersonalApp = useCallback((appId: string) => {
+    setPersonalAppRecord(null);
+    setPersonalAppNavigation((count) => count + 1);
+    setPersonalAppPrompt(undefined);
+    setPersonalAppSelection(appId);
+    setCurrentView("personalApps");
+  }, []);
+
   const [inboxAgentAskRequest, setInboxAgentAskRequest] = useState<{
     id: number;
     query: string;
@@ -2739,6 +2803,14 @@ export function App() {
     window.addEventListener(OPEN_TERMINAL_TAB_EVENT, openTab);
     return () => window.removeEventListener(OPEN_TERMINAL_TAB_EVENT, openTab);
   }, []);
+
+  // A temporary session is deleted for good once you leave it (or when it finishes, if it was
+  // still working).
+  const removeDeletedTemporarySession = useCallback(
+    (taskId: string) => setTasks((prev) => prev.filter((task) => task.id !== taskId)),
+    [],
+  );
+  useTemporarySessionCleanup(selectedTaskId, tasks, removeDeletedTemporarySession);
 
   // Ref to track current tasks for use in event handlers (avoids stale closure)
   const tasksRef = useRef<Task[]>([]);
@@ -3809,7 +3881,11 @@ export function App() {
             ? "integrations"
             : tab === "search"
               ? "search"
-              : "llm",
+              : tab === "system"
+                ? "system"
+                : tab === "browser"
+                  ? "browser"
+                  : "llm",
       );
       setCurrentView("settings");
     };
@@ -8168,6 +8244,13 @@ export function App() {
         case "build":
           setCurrentView("build");
           return;
+        case "personalApps":
+          setPersonalAppRecord(null);
+          setPersonalAppNavigation((count) => count + 1);
+          setPersonalAppPrompt(undefined);
+          setPersonalAppSelection(null);
+          setCurrentView("personalApps");
+          return;
         case "addTools":
           setSettingsTab("addtools");
           setCurrentView("settings");
@@ -8354,6 +8437,12 @@ export function App() {
         shortcut: isMac ? "⌘," : undefined,
         action: { type: "open-settings" },
       },
+      ...currentWorkspaceApps.map((app) => ({
+        id: `open-personal-app-${app.id}`,
+        title: `Open ${app.definition.name}`,
+        keywords: ["my apps", "personal app"],
+        action: { type: "open-personal-app" as const, appId: app.id },
+      })),
       ...SIDEBAR_DESTINATIONS.filter(
         (destination) =>
           (destination.isVisible?.(sidebarDestinationContext) ?? true) &&
@@ -8417,6 +8506,7 @@ export function App() {
   }, [
     currentView,
     meetingRecorderState,
+    currentWorkspaceApps,
     selectedTaskId,
     sessionCommands,
     sidebarDestinationContext,
@@ -8461,6 +8551,7 @@ export function App() {
   const handleCommandMenuAction = useCallback(
     (action: CommandMenuAction) => {
       if (action.type === "new-session") void handleNewSessionRef.current();
+      else if (action.type === "open-personal-app") openPersonalApp(action.appId);
       else if (action.type === "open-settings") setCurrentView("settings");
       else if (action.type === "next-attention-session") goToNextAttentionSession();
       else if (action.type === "mark-all-read") setUnseenCompletedTaskIds([]);
@@ -8490,7 +8581,7 @@ export function App() {
         queueMicrotask(() => runSessionCommand(action.id));
       else handleSidebarNavigate(action.destination as SidebarDestinationId);
     },
-    [goToNextAttentionSession, handleSidebarNavigate, openCommandMenu],
+    [goToNextAttentionSession, handleSidebarNavigate, openCommandMenu, openPersonalApp],
   );
   const handleCommandMenuOpenSettingsTab = useCallback((tab: string) => {
     setSettingsTab(tab as SettingsTab);
@@ -8737,8 +8828,41 @@ export function App() {
     handleClearTaskView();
   };
 
+  const openPersonalAppRecord = useCallback((scope: PersonalAppRecordScope) => {
+    void window.electronAPI
+      .listWorkspaces()
+      .then((workspaces) => {
+        const workspace = workspaces.find((item) => item.id === scope.workspaceId);
+        setPersonalAppPrompt(undefined);
+        setPersonalAppSelection(null);
+        setPersonalAppRecord(scope);
+        setPersonalAppNavigation((count) => count + 1);
+        setCurrentWorkspace(workspace ?? null);
+        setCurrentView("personalApps");
+      })
+      .catch((error) => console.warn("Could not open reminder record", error));
+  }, []);
+
+  useEffect(
+    () => window.electronAPI?.onNavigateToPersonalAppRecord?.(openPersonalAppRecord),
+    [openPersonalAppRecord],
+  );
+
   const handleNotificationClick = useCallback(
     (notification: NotificationPanelNotification) => {
+      if (
+        notification.openTarget === "personal_app_record" &&
+        notification.workspaceId &&
+        notification.personalAppId &&
+        notification.personalAppRowId
+      ) {
+        openPersonalAppRecord({
+          workspaceId: notification.workspaceId,
+          appId: notification.personalAppId,
+          rowId: notification.personalAppRowId,
+        });
+        return;
+      }
       // Prioritize taskId to show the completed task result
       if (notification.taskId) {
         void openTaskById(notification.taskId);
@@ -8778,7 +8902,7 @@ export function App() {
         setCurrentView("settings");
       }
     },
-    [openTaskById],
+    [openTaskById, openPersonalAppRecord],
   );
   // Browser sessions only: opt-in system notifications that open what the bell would.
   useBrowserNotifications(handleNotificationClick);
@@ -9241,6 +9365,8 @@ export function App() {
                   sidebarDestinationContext,
                 )}
                 onNavigate={handleSidebarNavigate}
+                pinnedPersonalApps={pinnedPersonalApps}
+                onOpenPersonalApp={openPersonalApp}
                 isDevicesActive={currentView === "devices"}
                 isLoadingSessions={isInitialTaskListLoading}
                 isLoadingMoreTasks={isLoadingMoreTasks}
@@ -9502,8 +9628,29 @@ export function App() {
                 <LibraryPanel workspaceId={currentWorkspace?.id} />
               ) : currentView === "git" ? (
                 <GitChangesPanel workspace={currentWorkspace} />
+              ) : currentView === "personalApps" ? (
+                <PersonalAppsPanel
+                  key={`${appWorkspaceId ?? "pick-workspace"}-${personalAppNavigation}`}
+                  initialPrompt={personalAppPrompt}
+                  workspace={appWorkspaceId ? currentWorkspace : null}
+                  initialRowId={
+                    personalAppRecord?.workspaceId === appWorkspaceId
+                      ? personalAppRecord?.rowId
+                      : null
+                  }
+                  initialAppId={
+                    personalAppRecord?.workspaceId === appWorkspaceId && personalAppRecord
+                      ? personalAppRecord.appId
+                      : currentWorkspaceApps.some((app) => app.id === personalAppSelection)
+                        ? personalAppSelection
+                        : null
+                  }
+                  onPickWorkspace={handlePickBuildFolder}
+                  onPinsChanged={refreshPersonalApps}
+                />
               ) : currentView === "build" ? (
                 <BuildPanel
+                  onOpenPersonalApps={isBrowserHost ? undefined : openPersonalAppBuilder}
                   onStart={handleCreateTaskFromPrompt}
                   workspace={currentWorkspace}
                   onSelectWorkspace={(workspace) => void selectBuildWorkspace(workspace)}
@@ -9624,6 +9771,9 @@ export function App() {
                   onOpenSideChatFullThread={handleOpenSideChatFullThread}
                   onStartOnboarding={handleShowOnboarding}
                   onStartFreshSession={handleClearTaskView}
+                  onOpenPersonalAppBuilder={
+                    isBrowserHost || remoteTaskView ? undefined : openPersonalAppBuilder
+                  }
                   onCreateTask={handleCreateTask}
                   onAskInbox={handleAskInboxFromComposer}
                   onChangeWorkspace={handleChangeWorkspace}

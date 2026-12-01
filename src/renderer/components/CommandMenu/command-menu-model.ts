@@ -24,6 +24,7 @@ export const COMMAND_MENU_SCOPES: ReadonlyArray<{ id: CommandMenuScope; label: s
 export type CommandMenuAction =
   | { type: "new-session" }
   | { type: "open-settings" }
+  | { type: "open-personal-app"; appId: string }
   | { type: "navigate"; destination: string }
   | { type: "show-shortcuts" }
   | { type: "next-attention-session" }
@@ -220,7 +221,10 @@ export function buildSessionItems(
   query: string,
   limit: number,
 ): CommandMenuItem[] {
-  const recentFirst = [...tasks].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  // Temporary sessions aren't searched: they are deleted once you leave them.
+  const recentFirst = tasks
+    .filter((task) => task.agentConfig?.temporary !== true)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   return rankByScore(
     recentFirst.map((task) => ({
       item: {

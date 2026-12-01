@@ -135,6 +135,11 @@ import { RecurringApprovalService } from "./security/recurring-approval-reposito
 import { ProactiveSuggestionsService } from "./agent/ProactiveSuggestionsService";
 import { AgentDaemon } from "./agent/daemon";
 import { setActiveTurnChangeJournal } from "./turn-changes/turn-change-journal";
+import { createSandbox } from "./agent/sandbox/sandbox-factory";
+import {
+  LifecycleHooksService,
+  setLifecycleHooksService,
+} from "./lifecycle-hooks/LifecycleHooksService";
 import { approvalPromptsDisabled } from "./agent/approval-policy";
 import { composerFollowUpProvenance } from "./agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "./agent/task-prompt-provenance";
@@ -2952,6 +2957,26 @@ if (isMacSafeStorageMigrationWorker) {
       agentDaemon = new AgentDaemon(dbManager, { recurringApprovalService });
       // File tools record what each turn changes, so the user can undo a turn.
       setActiveTurnChangeJournal(agentDaemon.getTurnChangeJournal());
+      // Workspace lifecycle hooks (.cowork/policy/hooks.json): only hooks the person approved
+      // run, inside the OS sandbox.
+      setLifecycleHooksService(
+        new LifecycleHooksService({
+          loadApprovals: () =>
+            (SecureSettingsRepository.isInitialized()
+              ? SecureSettingsRepository.getInstance().load<{
+                  approvals?: Record<string, string[]>;
+                }>("lifecycle-hooks")?.approvals
+              : undefined) ?? {},
+          saveApprovals: (approvals) => {
+            if (!SecureSettingsRepository.isInitialized())
+              throw new Error("Settings storage isn't ready yet.");
+            SecureSettingsRepository.getInstance().save("lifecycle-hooks", { approvals });
+          },
+          createSandbox: (workspace) =>
+            createSandbox(workspace, workspace.permissions?.sandboxType || "auto"),
+          log: (message, error) => console.warn(`[LifecycleHooks] ${message}`, error),
+        }),
+      );
       automationRuntime.registerRecovery(
         new BotWorkControlRecovery(
           dbManager.getDatabase(),
@@ -6303,6 +6328,42 @@ if (isMacSafeStorageMigrationWorker) {
       return await agentDaemon.undoTurnChanges(
         turnChangeId(data?.taskId, "task id"),
         turnChangeId(data?.turnKey, "turn key"),
+      );
+    });
+
+    // One file of a turn: its two versions for review, and putting back the file or one change.
+    // The path must be one the turn itself changed; the journal refuses any other.
+    const turnChangePath = (value: unknown): string => {
+      if (typeof value !== "string" || !value || value.length > 4096 || !path.isAbsolute(value))
+        throw new Error("A valid file path is required");
+      return value;
+    };
+    const turnChangeHunk = (value: unknown): { index: number; key: string } | undefined => {
+      if (value === undefined || value === null) return undefined;
+      const hunk = value as { index?: unknown; key?: unknown };
+      if (
+        !Number.isInteger(hunk.index) ||
+        (hunk.index as number) < 0 ||
+        (hunk.index as number) > 100_000 ||
+        typeof hunk.key !== "string" ||
+        !/^[0-9a-f-]{1,100}$/.test(hunk.key)
+      )
+        throw new Error("A valid change is required");
+      return { index: hunk.index as number, key: hunk.key };
+    };
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, async (_event, data: Any) => {
+      return await agentDaemon.turnFileDiff(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+      );
+    });
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, async (_event, data: Any) => {
+      return await agentDaemon.revertTurnFile(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+        turnChangeHunk(data?.hunk),
       );
     });
 

@@ -26,6 +26,7 @@ const failing = summarizePullRequest(
     statusCheckRollup: [
       { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" },
       { __typename: "CheckRun", name: "unit tests", status: "COMPLETED", conclusion: "FAILURE" },
+      { __typename: "CheckRun", name: "integration", status: "COMPLETED", conclusion: "CANCELLED" },
     ],
   },
   PR,
@@ -48,12 +49,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("pull request chips", () => {
   it("describes checks briefly", () => {
-    expect(describeChecks({ passed: 3, failed: 1, pending: 2, failingNames: [] })).toBe(
-      "3 passed, 1 failing, 2 running",
+    const empty = {
+      passed: 0,
+      failed: 0,
+      cancelled: 0,
+      pending: 0,
+      failingNames: [],
+      cancelledNames: [],
+    };
+    expect(describeChecks({ ...empty, passed: 3, failed: 1, cancelled: 1, pending: 2 })).toBe(
+      "3 passed, 1 failing, 1 cancelled, 2 running",
     );
-    expect(describeChecks({ passed: 0, failed: 0, pending: 0, failingNames: [] })).toBe(
-      "No checks",
-    );
+    expect(describeChecks(empty)).toBe("No checks");
   });
 
   it("merges the session's list with live ones, each once", () => {
@@ -67,11 +74,13 @@ describe("pull request chips", () => {
     const html = render({ ok: true, status: failing });
     expect(html).toContain("Add widgets");
     expect(html).toContain("feat/widgets → main");
-    expect(html).toContain("1 passed, 1 failing");
-    expect(html).toContain("Failing: unit tests");
+    expect(html).toContain("1 passed, 1 failing, 1 cancelled");
+    expect(html).toContain("Failing: unit tests</span>");
+    expect(html).toContain("Cancelled: integration</span>");
     expect(html).toContain("Changes requested");
     expect(html).toContain("Has merge conflicts");
     expect(html).toContain("Fix failing checks");
+    expect(html).toContain("Retry cancelled checks");
     expect(html).toContain("Address review comments");
     expect(html).toContain("Update with the base branch");
     expect(html).toContain("Open on GitHub");
@@ -80,6 +89,7 @@ describe("pull request chips", () => {
   it("hides Repair where messages can't be sent, and explains a status it couldn't read", () => {
     vi.stubGlobal("window", { electronAPI: {} });
     expect(render({ ok: true, status: failing })).not.toContain("Fix failing checks");
+    expect(render({ ok: true, status: failing })).not.toContain("Retry cancelled checks");
     const html = render({
       ok: false,
       reason: "gh_signed_out",

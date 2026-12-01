@@ -64,12 +64,16 @@ describe("getSidebarRailLayout", () => {
   it("shows calm-only destinations only in the Calm theme", () => {
     const desktop = getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, []);
     expect(ids(desktop.rail)).toEqual(["home", "inbox", "agents", "automations"]);
-    expect(ids(desktop.more)).toEqual(["devices", "missionControl", "addTools"]);
+    expect(ids(desktop.more)).toEqual(["devices", "missionControl", "personalApps", "addTools"]);
 
     const calm = getSidebarRailLayout({ isCalm: true, isBrowserHost: false }, []);
     expect(ids(calm.rail).slice(0, 3)).toEqual(["home", "work", "team"]);
     expect(ids(calm.rail)).toContain("library");
     expect(ids(calm.more)).toContain("build");
+    expect(ids(calm.more)).toContain("personalApps");
+    expect(ids(getSidebarRailLayout({ isCalm: true, isBrowserHost: true }, []).more)).not.toContain(
+      "personalApps",
+    );
     // Calm folds Devices into Team; Bots stays its own destination.
     expect(ids(calm.more)).not.toContain("devices");
     expect(ids(calm.rail)).toContain("agents");

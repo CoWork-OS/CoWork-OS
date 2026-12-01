@@ -1776,6 +1776,18 @@ export class TaskStore {
     );
   }
 
+  /** Ids of temporary sessions (agent config `temporary: true`), oldest first, at most 500. */
+  findTemporaryTaskIds(): string[] {
+    return this.selectTasks(
+      `SELECT * FROM tasks
+       WHERE agent_config IS NOT NULL AND json_valid(agent_config)
+         AND json_extract(agent_config, '$.temporary') = 1
+       ORDER BY created_at ASC
+       LIMIT 500`,
+      [],
+    ).map((task) => task.id);
+  }
+
   /** Guard retention deletion and lineage state under the same SQLite write lock. */
   deleteIfSessionPrunable(
     id: string,

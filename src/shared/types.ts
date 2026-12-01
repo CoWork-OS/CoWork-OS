@@ -9004,6 +9004,7 @@ export const IPC_CHANNELS = {
   NOTIFICATION_DELETE_ALL: "notification:deleteAll",
   NOTIFICATION_EVENT: "notification:event",
   NAVIGATE_TO_TASK: "navigate-to-task",
+  NAVIGATE_TO_PERSONAL_APP_RECORD: "navigate-to-personal-app-record",
   NAVIGATE_TO_BOT_CONVERSATION: "navigate-to-bot-conversation",
 
   // Hooks (Webhooks & Gmail Pub/Sub)
@@ -9185,6 +9186,7 @@ export const IPC_CHANNELS = {
   MEMORY_HUB_HEALTH: "memoryHub:health",
 
   // Interactive answer surfaces: saved control values and host-fetched photos
+  PERSONAL_APPS_REQUEST: "personalApps:request",
   ANSWER_SURFACE_GET_STATE: "answerSurfaces:getState",
   ANSWER_SURFACE_SAVE_STATE: "answerSurfaces:saveState",
   ANSWER_SURFACE_RESOLVE_IMAGES: "answerSurfaces:resolveImages",
@@ -11525,6 +11527,8 @@ export interface AppNotification {
   cronJobId?: string;
   // Optional: workspace context
   workspaceId?: string;
+  personalAppId?: string;
+  personalAppRowId?: string;
   suggestionId?: string;
   recommendedDelivery?: "briefing" | "inbox" | "nudge";
   companionStyle?: "email" | "note";
@@ -11532,7 +11536,7 @@ export interface AppNotification {
   openTarget?: NotificationOpenTarget;
 }
 
-export type NotificationOpenTarget = "memory_review";
+export type NotificationOpenTarget = "memory_review" | "personal_app_record";
 
 export interface NotificationStoreFile {
   version: 1;

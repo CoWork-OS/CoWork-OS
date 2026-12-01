@@ -137,6 +137,8 @@ interface SidebarProps {
   headerAccessory?: React.ReactNode;
   /** The rail destination in view; drives Calm's Home / Build / Agents switch. */
   activeDestinationId?: SidebarDestinationId | null;
+  pinnedPersonalApps?: readonly { id: string; name: string }[];
+  onOpenPersonalApp?: (id: string) => void;
   onNavigate?: (id: SidebarDestinationId) => void;
   isLoadingSessions?: boolean;
   isLoadingMoreTasks?: boolean;
@@ -897,6 +899,8 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.headerAccessory === next.headerAccessory &&
     prev.activeDestinationId === next.activeDestinationId &&
     prev.onNavigate === next.onNavigate &&
+    prev.pinnedPersonalApps === next.pinnedPersonalApps &&
+    prev.onOpenPersonalApp === next.onOpenPersonalApp &&
     prev.isDevicesActive === next.isDevicesActive &&
     prev.isLoadingSessions === next.isLoadingSessions &&
     prev.isLoadingMoreTasks === next.isLoadingMoreTasks &&
@@ -940,6 +944,8 @@ function SidebarComponent({
   botConversationProjections,
   activeTab = "sessions",
   headerAccessory,
+  pinnedPersonalApps,
+  onOpenPersonalApp,
   activeDestinationId = null,
   onNavigate,
   isLoadingSessions = false,
@@ -3268,6 +3274,21 @@ function SidebarComponent({
             </button>
           ))}
         </div>
+      )}
+      {Boolean(pinnedPersonalApps?.length) && (
+        <nav className="sidebar-app-pins" aria-label="Pinned personal apps">
+          {pinnedPersonalApps?.map((app) => (
+            <button
+              type="button"
+              className="sidebar-panel-row"
+              key={app.id}
+              onClick={() => onOpenPersonalApp?.(app.id)}
+            >
+              <AppWindow size={15} aria-hidden="true" />
+              <span>{app.name}</span>
+            </button>
+          ))}
+        </nav>
       )}
       <div className="sidebar-panel-primary">
         <button

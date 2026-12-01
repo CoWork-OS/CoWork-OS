@@ -8,6 +8,7 @@ import {
   upgradeResponsibilityStateSchema,
 } from "../automation/responsibility-schema";
 import { SCHEDULER_LEASE_SCHEMA } from "../automation/scheduler-lease-store";
+import { PERSONAL_APP_SCHEMA } from "../personal-apps/personal-app-schema";
 import { ANSWER_SURFACE_STATE_SCHEMA } from "../answer-surfaces/answer-surface-state-sql";
 import { ANSWER_TOOL_DATA_SCHEMA } from "../answer-surfaces/tool-data-sql";
 import { TASK_PROPOSAL_SCHEMA } from "../task-proposals/task-proposal-sql";
@@ -891,6 +892,7 @@ export class DatabaseManager {
 
       ${DISPATCH_BUDGET_SCHEMA}
       ${SCHEDULER_LEASE_SCHEMA}
+      ${PERSONAL_APP_SCHEMA}
       ${ANSWER_SURFACE_STATE_SCHEMA}
       ${ANSWER_TOOL_DATA_SCHEMA}
       ${TASK_PROPOSAL_SCHEMA}

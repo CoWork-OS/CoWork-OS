@@ -7,6 +7,7 @@ import { getWorkflowOperation } from "./catalog";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { GoogleWorkspaceSettingsManager } from "../../settings/google-workspace-manager";
 import { gmailRequest } from "../../utils/gmail-api";
+import { buildRawEmail, createGmailDraft } from "../../utils/gmail-compose";
 import { googleDriveRequest, googleDriveUpload } from "../../utils/google-workspace-api";
 import { googleCalendarRequest } from "../../utils/google-calendar-api";
 import {
@@ -345,13 +346,7 @@ async function executeGmailAction(
       return { messageId: result.data?.id, threadId: result.data?.threadId };
     }
     case "gmail.draft_email": {
-      const raw = buildRawEmail(input);
-      const result = await gmailRequest(settings, {
-        method: "POST",
-        path: "/users/me/drafts",
-        body: { message: { raw } },
-        signal,
-      });
+      const result = await createGmailDraft(settings, input, { signal });
       return {
         draftId: result.data?.id,
         messageId: result.data?.message?.id,
@@ -845,31 +840,6 @@ function normalizeGoogleResource(value: string, collection: string): string {
   return normalized.startsWith(`${collection}/`) ? normalized : `${collection}/${normalized}`;
 }
 
-function buildRawEmail(input: Record<string, unknown>): string {
-  const headers: string[] = [];
-  const to = stringOrCsv(input.to);
-  const cc = stringOrCsv(input.cc);
-  const bcc = stringOrCsv(input.bcc);
-  if (to) headers.push(`To: ${to}`);
-  if (cc) headers.push(`Cc: ${cc}`);
-  if (bcc) headers.push(`Bcc: ${bcc}`);
-  if (typeof input.subject === "string" && input.subject) headers.push(`Subject: ${input.subject}`);
-  headers.push(
-    "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-  );
-  const encodedBody = Buffer.from(String(input.body || ""), "utf8")
-    .toString("base64")
-    .replace(/.{1,76}/g, "$&\r\n")
-    .trimEnd();
-  return Buffer.from(`${headers.join("\r\n")}\r\n\r\n${encodedBody}`)
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
 async function resolveGmailLabelIds(
   settings: Any,
   names: string[],
@@ -905,11 +875,6 @@ function collectAttachmentParts(
 function decodeBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   return Buffer.from(normalized, "base64");
-}
-
-function stringOrCsv(value: unknown): string {
-  if (Array.isArray(value)) return value.filter((item) => typeof item === "string").join(", ");
-  return typeof value === "string" ? value : "";
 }
 
 function requireString(value: unknown, field: string): string {

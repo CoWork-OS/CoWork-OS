@@ -18,6 +18,7 @@ import { PACT_UNITS } from "../pact/pact-units";
 import { FILE_HUB_UNITS } from "../file-hub/file-hub-units";
 import { BRIEFING_UNITS } from "../briefing/briefing-units";
 import { YOUTUBE_UNITS } from "../youtube/youtube-units";
+import { PERSONAL_APP_UNITS } from "../personal-apps/units";
 import { ANSWER_SURFACE_UNITS } from "../answer-surfaces/answer-surface-units";
 import { TASK_PROPOSAL_UNITS } from "../task-proposals/task-proposal-units";
 import { USAGE_TELEMETRY_UNITS } from "../agent/llm/usage-telemetry-units";
@@ -69,6 +70,7 @@ export const SERVICE_UNITS = {
   ...BRIEFING_UNITS,
   ...YOUTUBE_UNITS,
   ...ANSWER_SURFACE_UNITS,
+  ...PERSONAL_APP_UNITS,
   ...TASK_PROPOSAL_UNITS,
   ...USAGE_TELEMETRY_UNITS,
   ...CHANNEL_HISTORY_UNITS,

@@ -176,6 +176,14 @@ export class NotificationService {
     await this.initialized;
     return this.inbox ? this.inbox.contains(id) : this.notifications.some((item) => item.id === id);
   }
+  /** Publish an inbox entry committed atomically with the operation that produced it. */
+  publishCommittedNotification(notification: AppNotification): Promise<void> {
+    return this.serialize(async () => {
+      await this.refresh();
+      const current = this.notifications.find((item) => item.id === notification.id);
+      if (current && !current.read) this.emit({ type: "added", notification: current });
+    });
+  }
   add(params: AddNotificationParams): Promise<AppNotification> {
     return this.serialize(async () => {
       const result = await this.addPersisted(params);

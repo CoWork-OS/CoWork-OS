@@ -7,6 +7,7 @@ export interface GroupableNotification {
   message: string;
   read: boolean;
   createdAt: number;
+  openTarget?: string;
 }
 
 export type NotificationTone = "success" | "failure" | "warning" | "request" | "info";
@@ -181,7 +182,10 @@ export function groupNotifications<T extends GroupableNotification>(
       continue;
     }
     const sectionId = getDaySection(notification.createdAt, now);
-    const collapseKey = `${notification.type}:${cleanNotificationTitle(notification.title).title}`;
+    const collapseKey =
+      notification.openTarget === "personal_app_record"
+        ? `personal-app-record:${notification.id}`
+        : `${notification.type}:${cleanNotificationTitle(notification.title).title}`;
     const section = buckets.get(sectionId) ?? new Map<string, T[]>();
     section.set(collapseKey, [...(section.get(collapseKey) ?? []), notification]);
     buckets.set(sectionId, section);

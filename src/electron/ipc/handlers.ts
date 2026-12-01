@@ -662,6 +662,8 @@ import {
   toAttentionCommitment,
 } from "../attention/attention-sources";
 import { setupMemoryHealthHandlers } from "./memory-health-handlers";
+import { setupPersonalAppHandlers } from "../personal-apps/ipc";
+import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -6082,6 +6084,23 @@ export async function setupIpcHandlers(
     })();
   }, 15_000).unref?.();
 
+  const personalAppFolders = setupPersonalAppHandlers(
+    db,
+    (event) => {
+      const win = getMainWindow();
+      if (
+        !win ||
+        win.webContents !== event.sender ||
+        !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      )
+        throw new Error("Personal apps are available in the main desktop window.");
+    },
+    (id) => workspaceRepo.findById(id),
+    withEffectiveAccessProfile,
+  );
+
   // Remove a workspace from CoWork: its sessions (each deleted like TASK_DELETE), its
   // memory in every store, then the workspace record. Files in the folder are never touched.
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_REMOVE, async (_, rawId: unknown) => {
@@ -6106,6 +6125,7 @@ export async function setupIpcHandlers(
           : "This folder could not be removed.",
       );
     }
+    personalAppFolders.closeWorkspace(workspaceId);
     return { removed: true, tasks: tasks.length, memoryErrors: Object.keys(memory.errors) };
   });
 
@@ -11416,6 +11436,14 @@ export async function setupIpcHandlers(
 
   // Notification handlers
   setupNotificationHandlers();
+  if (notificationService) {
+    const stopReminders = startPersonalAppReminders(
+      db,
+      (id) => workspaceRepo.findById(id),
+      notificationService,
+    );
+    _app.once("will-quit", stopReminders);
+  }
 
   // Hooks (Webhooks & Gmail Pub/Sub) handlers
   await setupHooksHandlers(agentDaemon);
@@ -12650,10 +12678,7 @@ function setupNotificationHandlers(): void {
   const nativeNotificationCenter = NativeNotificationCenter.getInstance();
 
   // Clicking a notification brings the main window to focus and opens the task.
-  const handleNotificationClick = (_notificationId: string, taskId?: string) => {
-    void notificationService
-      ?.markRead(_notificationId)
-      .catch((error) => console.warn("[Notifications] Could not mark notification read:", error));
+  const handleNotificationClick = (notificationId: string, taskId?: string) => {
     const mainWin = getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
       if (mainWin.isMinimized()) mainWin.restore();
@@ -12663,6 +12688,24 @@ function setupNotificationHandlers(): void {
         mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_TASK, taskId);
       }
     }
+    void notificationService
+      ?.markRead(notificationId)
+      .then((notification) => {
+        if (
+          mainWin?.isDestroyed() === false &&
+          notification?.openTarget === "personal_app_record" &&
+          notification.workspaceId &&
+          notification.personalAppId &&
+          notification.personalAppRowId
+        ) {
+          mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, {
+            workspaceId: notification.workspaceId,
+            appId: notification.personalAppId,
+            rowId: notification.personalAppRowId,
+          });
+        }
+      })
+      .catch((error) => console.warn("[Notifications] Could not open notification:", error));
   };
   nativeNotificationCenter.setOnClick(handleNotificationClick);
 

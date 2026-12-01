@@ -268,6 +268,7 @@ function AppWorkspace({
   const [announcement, setAnnouncement] = useState("");
   const { busy, error, run } = useAppOperation();
   const fileInput = useRef<HTMLInputElement>(null);
+  const updateFileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let current = true;
@@ -329,11 +330,11 @@ function AppWorkspace({
       onPinsChanged?.();
     });
 
-  async function importFile(file: File) {
+  async function importFile(file: File, appId?: string) {
     if (file.size > PERSONAL_APP_TEMPLATE_MAX_BYTES)
       throw new Error("Choose an app template smaller than 512 KB.");
     const definition = parsePersonalAppDefinition(JSON.parse(await file.text()));
-    navigate({ kind: "author", template: definition });
+    navigate({ kind: "author", template: definition, appId });
   }
 
   return (
@@ -499,16 +500,20 @@ function AppWorkspace({
             </section>
           </div>
         ) : page.kind === "author" ? (
-          <AppAuthor
-            key={page.appId ?? page.template?.name ?? "new"}
-            workspaceId={workspace.id}
-            api={api}
-            app={app}
-            template={page.template}
-            initialPrompt={page.prompt}
-            onInstalled={installed}
-            onCancel={() => (app ? navigate({ kind: "app", appId: app.id }) : back())}
-          />
+          page.appId && !app ? (
+            <p>This app is unavailable. Reopen it from My apps to try again.</p>
+          ) : (
+            <AppAuthor
+              key={page.appId ?? page.template?.name ?? "new"}
+              workspaceId={workspace.id}
+              api={api}
+              app={app}
+              template={page.template}
+              initialPrompt={page.prompt}
+              onInstalled={installed}
+              onCancel={() => (app ? navigate({ kind: "app", appId: app.id }) : back())}
+            />
+          )
         ) : !loaded ? (
           !loadError && <p>Loading app…</p>
         ) : !app ? (
@@ -554,6 +559,22 @@ function AppWorkspace({
               </div>
               {manageOpen && (
                 <div className="pa-actions pa-manage" aria-label="App management">
+                  <button disabled={busy} onClick={() => updateFileInput.current?.click()}>
+                    <Upload size={15} />
+                    Update from template
+                  </button>
+                  <input
+                    type="file"
+                    ref={updateFileInput}
+                    hidden
+                    aria-label="Choose template update file"
+                    accept=".json,application/json"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) void run(() => importFile(file, app.id));
+                    }}
+                  />
                   <button
                     onClick={() => {
                       setHistoryOpen(!historyOpen);

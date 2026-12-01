@@ -56,7 +56,8 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
       <p role="status">
         {preview.recordsScanned.toLocaleString()}{" "}
         {preview.recordsScanned === 1 ? "record" : "records"} checked.
-        {!preview.blockers.length && ` ${preview.recordsAffected.toLocaleString()} affected.`}
+        {(!preview.blockers.length || preview.recordsAffected > 0) &&
+          ` ${preview.recordsAffected.toLocaleString()} affected.`}
       </p>
       {preview.blockers.length > 0 && (
         <ul className="pa-error">

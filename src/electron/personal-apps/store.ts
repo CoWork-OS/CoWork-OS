@@ -4,6 +4,7 @@ import {
   migrationOriginals,
   migrationSchemaBlockers,
   projectMigrationRow,
+  templateChangesGmailDrafts,
   type MigrationRowRecovery,
 } from "./migration";
 import {
@@ -24,6 +25,7 @@ import {
   PRIMARY_PERSONAL_APP_COLLECTION,
   PERSONAL_APP_ATTACHMENT_MAX_BYTES,
   PERSONAL_APP_ATTACHMENT_MAX_PER_RECORD,
+  PERSONAL_APP_TEMPLATE_MAX_BYTES,
   parsePersonalAppDefinition,
   validatePersonalAppValues,
   type InstalledPersonalApp,
@@ -326,10 +328,15 @@ export class PersonalAppStore {
   private migrationTarget(input: Input<"previewMigration">) {
     const current = this.get(input);
     this.expectRevision(current.revision, input.expectedRevision);
-    const definition =
+    let definition =
       input.restoreRevision === undefined
         ? parsePersonalAppDefinition(input.definition)
         : this.revisionDefinition(current.id, input.restoreRevision);
+    if (input.templateUpdate) {
+      if (Buffer.byteLength(JSON.stringify(definition), "utf8") > PERSONAL_APP_TEMPLATE_MAX_BYTES)
+        throw new Error("Choose an app template smaller than 512 KB.");
+      definition = { ...definition, name: current.definition.name };
+    }
     const recoveryRevision =
       input.restoreRevision === undefined
         ? undefined
@@ -339,7 +346,34 @@ export class PersonalAppStore {
       definition,
       recoveryRevision,
       recover: input.skipRecovery ? undefined : recoveryRevision,
+      templateUpdate: input.templateUpdate === true,
     };
+  }
+
+  private templateUpdateBlockers(current: InstalledPersonalApp, definition: PersonalAppDefinition) {
+    if (current.archived) return ["Restore the archived app before updating it."];
+    if (
+      !current.definition.fields.some(({ id }) =>
+        definition.fields.some((field) => field.id === id),
+      )
+    )
+      return [
+        "This template shares no field IDs with the installed app’s primary collection. Choose a newer template for this app.",
+      ];
+    const installedDefinition = (candidate: PersonalAppDefinition) =>
+      JSON.stringify({ ...parsePersonalAppDefinition(candidate), name: current.definition.name });
+    const incoming = installedDefinition(definition);
+    if (incoming === installedDefinition(current.definition))
+      return ["This template is already installed. No update is needed."];
+    if (
+      this.history({ workspaceId: current.workspaceId, appId: current.id }).some(
+        ({ definition: previous }) => installedDefinition(previous) === incoming,
+      )
+    )
+      return [
+        "This template matches an earlier installed version. Open History to restore that version.",
+      ];
+    return [];
   }
 
   private recoveryRevision(current: InstalledPersonalApp, sourceRevision: number) {
@@ -379,6 +413,8 @@ export class PersonalAppStore {
       throw new Error("Records or the proposed changes changed. Review the migration again.");
     if (preview.blockers.length || preview.recordsBlocked || preview.recordsConflicted)
       throw new Error("Resolve the issues in the migration preview before applying.");
+    if (preview.requiresGmailReview && !input.approveGmailChanges)
+      throw new Error("Review and approve the Gmail draft changes before applying this update.");
     if (
       !mayDelete &&
       preview.fields.some(({ after, counts }) => !after || counts.cleared || counts.replaced)
@@ -393,11 +429,19 @@ export class PersonalAppStore {
       definition,
       recover,
       recoveryRevision,
+      templateUpdate,
     }: ReturnType<PersonalAppStore["migrationTarget"]>,
     restoreRevision?: number,
   ): PersonalAppMigrationPreview {
     const hash = createHash("sha256").update(
-      JSON.stringify([current.id, current.revision, restoreRevision, recover, definition]),
+      JSON.stringify([
+        current.id,
+        current.revision,
+        restoreRevision,
+        recover,
+        templateUpdate,
+        definition,
+      ]),
     );
     const recovery = this.recoveryRows(current.id, recover);
     const prior = new Map(
@@ -407,6 +451,7 @@ export class PersonalAppStore {
     const blockers = [
       ...this.hiddenFieldBlockers(current, definition),
       ...migrationSchemaBlockers(current.definition, definition, restoreRevision !== undefined),
+      ...(templateUpdate ? this.templateUpdateBlockers(current, definition) : []),
     ];
     const fields = new Map<string, PersonalAppMigrationPreview["fields"][number]>();
     for (const change of personalAppFieldChanges(current.definition, definition)) {
@@ -473,6 +518,13 @@ export class PersonalAppStore {
         });
       }
     }
+    if (
+      templateUpdate &&
+      [...fields.values()].some(({ counts }) => counts.cleared || counts.replaced)
+    )
+      blockers.push(
+        "This update would clear or replace existing values. Correct the affected records or choose a compatible template.",
+      );
     return {
       fingerprint: hash.digest("hex"),
       recordsScanned,
@@ -480,6 +532,9 @@ export class PersonalAppStore {
       recordsBlocked,
       recordsConflicted,
       recoveryAvailable: recoveryRevision !== undefined,
+      ...(templateUpdate
+        ? { requiresGmailReview: templateChangesGmailDrafts(current.definition, definition) }
+        : {}),
       blockers,
       fields: [...fields.values()],
     };

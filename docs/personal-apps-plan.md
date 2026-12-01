@@ -2,7 +2,7 @@
 
 Proposed product and implementation plan · December 1, 2026
 
-The desktop implementation now covers prompt-to-app generation, local records, receipt extraction, revision previews, rollback, and template sharing. Apps can create reviewed Gmail drafts, import records from a folder, schedule one-time record reminders, and refresh a record from a user-selected source after a field-by-field review. Richer apps can use related collections, boards, calendars, grouped charts, numeric formulas, and local record attachments. [Desktop user guide](personal-apps.md)
+The desktop implementation now covers prompt-to-app generation, local records, receipt extraction, revision previews, rollback, and template sharing. Apps can create reviewed Gmail drafts, import records from a folder, schedule one-time record reminders, and refresh a record from a user-selected source after a field-by-field review. Richer apps can use related collections, boards, calendars, grouped charts, numeric formulas, and local record attachments. Installed apps can apply a template update after reviewing saved record impact and authorizing changed Gmail draft behavior. [Desktop user guide](personal-apps.md)
 
 ## What users should be able to do
 
@@ -87,7 +87,7 @@ These are timeboxes and proposed cut lines for December 1, Lisbon time. Staffing
 
 1. **Connected apps.** Start with Gmail drafts and user-selected folder imports. Then add reminders, bounded source refresh and further reviewed actions as individual catalog entries. Make missing accounts, revocation and partial failures visible on the affected action.
 2. **Richer applications.** Add related collections, board and calendar views, charts, formulas and attachments based on the first apps people try to build. Introduce data migration preview before destructive schema edits. Use the existing workflow engine for schedules when apps need to run in the background.
-3. **Portable apps.** Add template updates with a human-readable change list and explicit reauthorization. Validate local export/import first, then consider a template library once installation, upgrades and independent data ownership are reliable.
+3. **Portable apps.** Validate local template updates through the record migration and view/action previews, with explicit approval for affected Gmail actions. Consider a template library once installation, upgrades and independent data ownership are reliable.
 4. **Custom interfaces.** When declarative components demonstrably block useful apps, qualify an isolated custom view with a narrow, instance-bound host protocol. Continue to route data and actions through the same contracts. Port the app service to the browser host with explicit capability checks.
 
 Measure whether apps become useful by watching a small opt-in pilot build an app without developer help, reopen it on a different day, and change it with real records present. Record time to first useful action, unsupported requests, edits that preserve data, and how often the author needs to return to chat for ordinary use. Use consensual sessions or local diagnostics consistent with CoWork's local-first model.

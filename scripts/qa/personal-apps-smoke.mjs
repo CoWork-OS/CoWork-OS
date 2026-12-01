@@ -28,6 +28,7 @@ const richViews = process.argv.includes("--rich-views");
 const calculatedViews = process.argv.includes("--charts-formulas-attachments");
 const schemaMigration = process.argv.includes("--schema-migration");
 const revisionDiff = process.argv.includes("--revision-diff");
+const templateUpdate = process.argv.includes("--template-update");
 const executablePath = process.env.COWORK_QA_DESKTOP_EXECUTABLE;
 const visualTheme = process.argv.find((arg) => arg.startsWith("--theme="))?.slice(8) ?? "warm";
 assert(["warm", "calm"].includes(visualTheme), "Use --theme=warm or --theme=calm.");
@@ -53,7 +54,7 @@ const downloads = path.join(output, "downloads");
 await Promise.all([workspace, recipient, downloads].map((dir) => mkdir(dir)));
 const profile = path.join(output, "profile");
 const report = {
-  mode: revisionDiff ? "revision-diff" : schemaMigration ? "schema-migration" : calculatedViews
+  mode: templateUpdate ? "template-update" : revisionDiff ? "revision-diff" : schemaMigration ? "schema-migration" : calculatedViews
     ? live
       ? "charts-formulas-live-local"
       : "charts-formulas-attachments"
@@ -1705,6 +1706,90 @@ async function checkRevisionDiff() {
   step("With the model server stopped, a saved record could still be edited and reopened after restart.");
 }
 
+async function checkTemplateUpdate() {
+  await library(workspace);
+  const scope = await page.evaluate(async ({ folder, definition }) => {
+    const electron = window.electronAPI;
+    const { id: workspaceId } = (await electron.listWorkspaces()).find((item) => item.path === folder);
+    const { id: appId } = await electron.personalApps.importDefinition({ workspaceId, definition });
+    const target = { workspaceId, appId };
+    const row = await electron.personalApps.saveRow({
+      ...target, values: { title: "Existing template record", status: "Open", email: "saved@example.test" },
+    });
+    return { ...target, rowId: row.id };
+  }, { folder: workspace, definition: diffTracker });
+
+  const published = {
+    ...changedDiffTracker,
+    name: "Template author’s review tracker",
+    description: "Track the priority of reviews.",
+    fields: [...changedDiffTracker.fields, { id: "priority", label: "Priority", type: "text", default: "Normal" }],
+    views: changedDiffTracker.views.map((view) => ({
+      ...view, fields: [...view.fields, "priority"],
+    })),
+  };
+  const file = path.join(workspace, "review-tracker-update.cowork-app.json");
+  await writeFile(file, JSON.stringify(published));
+  const openApp = () => page.locator(".pa-card").getByRole("button", { name: diffTracker.name, exact: true }).click();
+  const selectUpdate = async () => {
+    await button("Manage app").click();
+    await button("Update from template").waitFor();
+    await page.getByLabel("Choose template update file", { exact: true }).setInputFiles(file);
+    await page.getByRole("heading", { name: "Update from template" }).waitFor();
+  };
+  await page.reload();
+  await library(workspace);
+  await openApp();
+  await selectUpdate();
+  const diff = page.getByRole("region", { name: "View and action changes" });
+  await page.getByRole("region", { name: "Template app details changes" })
+    .getByText(published.description, { exact: true }).waitFor();
+  await diff.getByText("Added · Records · Review board", { exact: true }).waitFor();
+  await diff.getByText("Changed · Records · Draft reply", { exact: true }).waitFor();
+  assert.equal(await button("Apply template update").count(), 0);
+  assert.equal((await installedData())[0].revision, 1);
+  await button("Cancel").click();
+  await page.getByText("Existing template record", { exact: true }).waitFor();
+  assert.equal((await installedData())[0].revision, 1);
+  step("Selecting a template showed the affected views and actions. Cancelling preserved the installed revision.");
+
+  await selectUpdate();
+  await button("Review record changes").click();
+  const preview = page.getByRole("region", { name: "Schema migration preview" });
+  await preview.getByRole("status").filter({ hasText: "1 record checked. 1 affected." }).waitFor();
+  await preview.getByText("Filled with the default (1)", { exact: true }).waitFor();
+  assert.equal(await button("Apply template update").isEnabled(), false);
+  await page.getByRole("checkbox", { name: /I reviewed and approve the Gmail draft changes/ }).check();
+  await preview.scrollIntoViewIfNeeded();
+  await snapshot("template-update-review");
+  await button("Apply template update").click();
+  await page.getByText("Version 2", { exact: true }).waitFor();
+  const [applied] = await installedData();
+  assert.equal(applied.id, scope.appId);
+  assert.equal(applied.revision, 2);
+  assert.equal(applied.definition.name, diffTracker.name);
+  assert.deepEqual(applied.definition.actions, published.actions);
+  assert.deepEqual(applied.rows.map(({ id, values }) => ({ id, values })), [{
+    id: scope.rowId,
+    values: { title: "Existing template record", status: "Open", email: "saved@example.test", backup: null, priority: "Normal" },
+  }]);
+  step("The record preview showed the added default. Applying the reviewed Gmail mapping kept the original app and record identities.");
+
+  await stop();
+  await launch();
+  await library(workspace);
+  await openApp();
+  await page.getByText("Existing template record", { exact: true }).waitFor();
+  await page.getByText("Normal", { exact: true }).waitFor();
+  await button("Manage app").click();
+  await button("History").click();
+  await page.getByLabel("Version", { exact: true }).selectOption("1");
+  await page.getByRole("region", { name: "View and action changes" })
+    .getByText("Removed · Records · Review board", { exact: true }).waitFor();
+  assert.deepEqual(calls, []);
+  step("The updated record and previous revision were available after restart. The update used no model calls or Gmail connection.");
+}
+
 async function runSmoke() {
   if (!live) server = await fixtureProvider();
   const baseUrl = live ? localURL.origin : `http://127.0.0.1:${server.address().port}/v1`;
@@ -1723,6 +1808,10 @@ async function runSmoke() {
     { model, baseUrl, live, visualTheme },
   );
   await page.reload();
+  if (templateUpdate) {
+    await checkTemplateUpdate();
+    return;
+  }
   if (revisionDiff) {
     await checkRevisionDiff();
     return;

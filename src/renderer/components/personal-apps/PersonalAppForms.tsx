@@ -171,15 +171,31 @@ export function AppAuthor({
 }) {
   const [prompt, setPrompt] = useState(initialPrompt ?? "");
   const [proposal, setProposal] = useState(template);
-  const [installName, setInstallName] = useState(template?.name ?? "");
+  const updatingTemplate = !!(app && template);
+  const descriptionChanged =
+    updatingTemplate && app.definition.description !== template.description;
+  const renamedCollections = updatingTemplate
+    ? personalAppCollections(app.definition).flatMap(({ id, name }) => {
+        const next = personalAppCollections(template).find((collection) => collection.id === id);
+        return next && next.name !== name ? [{ id, before: name, after: next.name }] : [];
+      })
+    : [];
+  const [installName, setInstallName] = useState(
+    updatingTemplate ? app.definition.name : (template?.name ?? ""),
+  );
   const { busy, error, run } = useAppOperation();
   const baseRevision = useRef(app?.revision);
   const [phase, setPhase] = useState<"generate" | "review" | "save">("generate");
   const [migration, setMigration] = useState<PersonalAppMigrationPreview>();
+  const [approveGmailChanges, setApproveGmailChanges] = useState(false);
   const requiresReview = !!(
     app &&
     proposal &&
-    personalAppFieldChanges(app.definition, proposal).length
+    (updatingTemplate || personalAppFieldChanges(app.definition, proposal).length)
+  );
+  const migrationBlocked = !!(
+    migration &&
+    (migration.blockers.length || migration.recordsBlocked || migration.recordsConflicted)
   );
   let canTryPreview = true;
   if (app && proposal && requiresReview) {
@@ -193,13 +209,20 @@ export function AppAuthor({
   const definition = proposal && { ...proposal, name: installName.trim() };
   const migrationTarget =
     app && definition && baseRevision.current !== undefined
-      ? { workspaceId, appId: app.id, expectedRevision: baseRevision.current, definition }
+      ? {
+          workspaceId,
+          appId: app.id,
+          expectedRevision: baseRevision.current,
+          definition,
+          ...(updatingTemplate ? { templateUpdate: true as const } : {}),
+        }
       : undefined;
   const review = () =>
     run(async () => {
       if (!migrationTarget) return;
       setPhase("review");
       setMigration(undefined);
+      setApproveGmailChanges(false);
       setMigration(await api.previewMigration(migrationTarget));
     });
 
@@ -222,11 +245,20 @@ export function AppAuthor({
       if (!definition) return;
       setPhase("save");
       if (requiresReview) {
-        if (!migrationTarget || !migration || migration.blockers.length || migration.recordsBlocked)
+        if (
+          !migrationTarget ||
+          !migration ||
+          migrationBlocked ||
+          (migration.requiresGmailReview && !approveGmailChanges)
+        )
           return;
         try {
           onInstalled(
-            await api.applyMigration({ ...migrationTarget, fingerprint: migration.fingerprint }),
+            await api.applyMigration({
+              ...migrationTarget,
+              fingerprint: migration.fingerprint,
+              ...(migration.requiresGmailReview ? { approveGmailChanges } : {}),
+            }),
           );
         } catch (cause) {
           setMigration(undefined);
@@ -248,7 +280,15 @@ export function AppAuthor({
   return (
     <div className="pa-page pa-author">
       <header>
-        <h2>{app ? "Change your app" : template ? "Install template" : "Create an app"}</h2>
+        <h2>
+          {updatingTemplate
+            ? "Update from template"
+            : app
+              ? "Change your app"
+              : template
+                ? "Install template"
+                : "Create an app"}
+        </h2>
         <p>
           {app
             ? app.definition.name + " · Version " + baseRevision.current
@@ -256,6 +296,12 @@ export function AppAuthor({
               ? "Installs a new app with empty records in this workspace."
               : "Describe what you want to keep track of and what the app should do."}
         </p>
+        {updatingTemplate && (
+          <p>
+            Apply the definition from {template.name} to this app. Your saved records stay in this
+            workspace.
+          </p>
+        )}
       </header>
       {!template && (
         <form
@@ -305,22 +351,53 @@ export function AppAuthor({
       {proposal && (
         <>
           <DefinitionPreview definition={proposal} />
+          {updatingTemplate && (descriptionChanged || renamedCollections.length > 0) && (
+            <section className="pa-box pa-stack" aria-label="Template app details changes">
+              <h3>App details changes</h3>
+              {descriptionChanged && (
+                <dl>
+                  <dt>Current description</dt>
+                  <dd>{app.definition.description || "No description"}</dd>
+                  <dt>New description</dt>
+                  <dd>{template.description || "No description"}</dd>
+                </dl>
+              )}
+              {renamedCollections.map(({ id, before, after }) => (
+                <p key={id}>
+                  Collection renamed from {before} to {after}.
+                </p>
+              ))}
+            </section>
+          )}
           {app && <PersonalAppRevisionDiff before={app.definition} after={proposal} />}
           {canTryPreview && <PersonalAppPreview definition={proposal} app={app} api={api} />}
-          <label className="pa-label">
-            App name
-            <input
-              value={installName}
-              required
-              maxLength={120}
-              disabled={busy}
-              onChange={(event) => {
-                setInstallName(event.target.value);
-                setMigration(undefined);
-              }}
-            />
-          </label>
+          {!updatingTemplate && (
+            <label className="pa-label">
+              App name
+              <input
+                value={installName}
+                required
+                maxLength={120}
+                disabled={busy}
+                onChange={(event) => {
+                  setInstallName(event.target.value);
+                  setMigration(undefined);
+                }}
+              />
+            </label>
+          )}
           {migration && <PersonalAppMigration preview={migration} />}
+          {migration?.requiresGmailReview && !migrationBlocked && (
+            <label>
+              <input
+                type="checkbox"
+                checked={approveGmailChanges}
+                disabled={busy}
+                onChange={(event) => setApproveGmailChanges(event.target.checked)}
+              />{" "}
+              I reviewed and approve the Gmail draft changes. Each draft still needs its own review.
+            </label>
+          )}
           <div className="pa-actions">
             {requiresReview && (
               <button
@@ -341,18 +418,21 @@ export function AppAuthor({
                 disabled={
                   busy ||
                   !installName.trim() ||
-                  !!(migration && (migration.blockers.length || migration.recordsBlocked))
+                  migrationBlocked ||
+                  (migration?.requiresGmailReview && !approveGmailChanges)
                 }
                 onClick={() => void save()}
               >
                 <Check size={16} />
                 {busy && phase === "save"
                   ? "Saving…"
-                  : requiresReview
-                    ? "Apply migration"
-                    : app
-                      ? "Apply revision"
-                      : "Install app"}
+                  : updatingTemplate
+                    ? "Apply template update"
+                    : requiresReview
+                      ? "Apply migration"
+                      : app
+                        ? "Apply revision"
+                        : "Install app"}
               </button>
             )}
           </div>

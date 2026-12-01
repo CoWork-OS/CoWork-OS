@@ -17,6 +17,32 @@ export type MigrationRowRecovery = Record<
   { original: PersonalAppValue; saved: PersonalAppValue }
 >;
 
+export function templateChangesGmailDrafts(
+  prior: PersonalAppDefinition,
+  next: PersonalAppDefinition,
+): boolean {
+  const collections = new Map(
+    personalAppCollections(prior).map((collection) => [collection.id, collection]),
+  );
+  const changedFields = personalAppFieldChanges(prior, next);
+  return personalAppCollections(next).some((collection) =>
+    collection.actions.some((action) => {
+      if (action.type !== "gmail_draft") return false;
+      const previous = collections.get(collection.id)?.actions.find(({ id }) => id === action.id);
+      if (JSON.stringify(previous) !== JSON.stringify(action)) return true;
+      const ids = new Set(
+        [action.template, action.subjectTemplate].flatMap((template) =>
+          [...template.matchAll(/\{\{([A-Za-z][A-Za-z0-9_]*)\}\}/g)].map((match) => match[1]),
+        ),
+      );
+      if (action.toFieldId) ids.add(action.toFieldId);
+      return changedFields.some(
+        ({ collectionId, after }) => collectionId === collection.id && after && ids.has(after.id),
+      );
+    }),
+  );
+}
+
 const overwritten = new Set<PersonalAppMigrationEffect>([
   "converted",
   "cleared",

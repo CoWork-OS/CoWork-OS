@@ -28,7 +28,10 @@ const collectionId = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/);
 const common = z.strictObject({ workspaceId });
 const definitionInput = z.unknown().transform(parsePersonalAppDefinition);
 const migrationScope = scope.extend({ expectedRevision: revision });
-const proposedMigration = migrationScope.extend({ definition: definitionInput });
+const proposedMigration = migrationScope.extend({
+  definition: definitionInput,
+  templateUpdate: z.literal(true).optional(),
+});
 const restoreMigration = migrationScope.extend({
   restoreRevision: revision,
   skipRecovery: z.boolean().optional(),
@@ -344,7 +347,7 @@ export function setupPersonalAppHandlers(
         if (method === "previewMigration")
           return sql.unit("personalApp_previewMigration", [target.parse(raw)]);
         return sql.unit("personalApp_applyMigration", [
-          target.extend({ fingerprint }).parse(raw),
+          target.extend({ fingerprint, approveGmailChanges: z.boolean().optional() }).parse(raw),
           workspace.permissions.delete && effective.delete,
         ]);
       }

@@ -1,0 +1,20 @@
+{
+  "id": "browser-vault-cli-detection-regression",
+  "title": "Browser Vault detects Bitwarden on the same CLI search path as Settings",
+  "source": {
+    "issue": 962,
+    "reportedVersion": "0.5.63"
+  },
+  "prompt": "Unlock Bitwarden and list saved logins for the current browser page.",
+  "assertions": {
+    "usesSettingsCliSearchPath": true,
+    "retainsBitwardenConfigDirectory": true,
+    "distinguishesMissingCliFromFailedProbe": true,
+    "exposesOnlySafeProbeDiagnostics": true,
+    "executableTest": "src/electron/browser/credentials/__tests__/password-managers.test.ts",
+    "executableTestNames": [
+      "uses the Settings CLI search path for Bitwarden detection and unlock",
+      "distinguishes a missing CLI from a failing CLI without forwarding its output"
+    ]
+  }
+}

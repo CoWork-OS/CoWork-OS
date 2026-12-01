@@ -1,6 +1,12 @@
 /** Public metadata only. Secret answers travel over the private IPC response, never task events. */
 export type BrowserVaultKind = "login" | "payment" | "address";
 export type BrowserVaultSource = "local" | "onepassword" | "bitwarden";
+export interface BrowserVaultManagerStatus {
+  source: Exclude<BrowserVaultSource, "local">;
+  installed: boolean;
+  unlocked: boolean;
+  detectionError?: "permission_denied" | "timed_out" | "cli_failed";
+}
 export type BrowserVaultFields = Record<string, string>;
 export interface BrowserVaultItem {
   id: string;

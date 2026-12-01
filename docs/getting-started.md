@@ -608,3 +608,5 @@ Don't use system folders like `/System` or `/Applications`.
 - Review the task timeline for clues
 - Read error messages in the UI
 - Report issues at [GitHub Issues](https://github.com/CoWork-OS/CoWork-OS/issues)
+
+If CoWork OS helped you get something done, [star it on GitHub](https://github.com/CoWork-OS/CoWork-OS) so you can find it again.

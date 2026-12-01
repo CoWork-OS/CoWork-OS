@@ -7,6 +7,11 @@ import { SidebarNotices } from "./sidebar/SidebarNotices";
 import { SidebarArchivedSessions } from "./sidebar/SidebarArchivedSessions";
 import { groupSessionsByActivity, sidebarResultSnippet } from "./sidebar/sidebar-activity";
 import {
+  NEEDS_YOU_GROUP_LABEL,
+  splitNeedsYouSessions,
+  trackWaitingSince,
+} from "./sidebar/sidebar-needs-you";
+import {
   SESSION_ARCHIVED_EVENT,
   type SessionArchivedDetail,
 } from "../utils/session-archive-events";
@@ -64,6 +69,7 @@ import {
   countSidebarSessionStates,
   filterSidebarSessionsByState,
   getSidebarSessionRowHeight,
+  sidebarSessionNeedsYou,
   withAttentionOverlay,
   type SidebarSessionFilter,
 } from "../utils/sidebar-session-state";
@@ -596,6 +602,8 @@ export type SidebarVirtualRow =
       id: string;
       label: string;
       action?: "add-workspace";
+      /** Sessions in the section, shown beside the label. */
+      count?: number;
     }
   | {
       kind: "workspace-empty";
@@ -1635,6 +1643,49 @@ function SidebarComponent({
     [searchedAutomatedTaskTree, sessionStateFilter, activityOf],
   );
 
+  // What lifts a session into the "Needs you" group: the rule behind the Needs you count.
+  const needsYouForGroup = useCallback(
+    (node: TaskTreeNode) => sidebarSessionNeedsYou(node, activityOf),
+    [activityOf],
+  );
+  // When each session started waiting, tracked over every session (not just the ones a search
+  // shows), so the group keeps its order while the person reads it.
+  const waitingSinceRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const waitingSince = useMemo(() => {
+    const next = trackWaitingSince(
+      waitingSinceRef.current,
+      taskTree.filter(needsYouForGroup).map((node) => node.task.id),
+      Date.now(),
+    );
+    waitingSinceRef.current = next;
+    return next;
+  }, [taskTree, needsYouForGroup]);
+  // Sessions that need you rise into one group above Pinned, out of pinned items, projects,
+  // recents and the automated drawer, so each is listed once. Only for the full list: the Needs
+  // you filter already lists just them, and the Running filter is about something else. The
+  // "Group by activity" view keeps its own Needs you group, which it can collapse.
+  const needsYouSplit = useMemo(
+    () =>
+      sessionStateFilter === "all" && !groupByActivity
+        ? splitNeedsYouSessions([...filteredTaskTree, ...filteredAutomatedTaskTree], {
+            needsYou: needsYouForGroup,
+            waitingSince: (taskId) => waitingSince.get(taskId),
+          })
+        : null,
+    [
+      filteredAutomatedTaskTree,
+      filteredTaskTree,
+      groupByActivity,
+      needsYouForGroup,
+      sessionStateFilter,
+      waitingSince,
+    ],
+  );
+  const needsYouGroupIds = useMemo(
+    () => new Set(needsYouSplit?.group.map((node) => node.task.id) ?? []),
+    [needsYouSplit],
+  );
+
   const effectiveCollapsedTasks = useMemo(
     () => (hasSessionSearch || hasSessionStateFilter ? new Set<string>() : collapsedTasks),
     [collapsedTasks, hasSessionSearch, hasSessionStateFilter],
@@ -1669,17 +1720,21 @@ function SidebarComponent({
   const pinnedTaskTree = useMemo(
     () =>
       [...filteredTaskTree, ...filteredAutomatedTaskTree]
-        .filter((node) => node.task.pinned)
+        .filter((node) => node.task.pinned && !needsYouGroupIds.has(node.task.id))
         .sort(compareTaskTreeNodes),
-    [filteredAutomatedTaskTree, filteredTaskTree],
+    [filteredAutomatedTaskTree, filteredTaskTree, needsYouGroupIds],
   );
   const unpinnedTaskTree = useMemo(
-    () => filteredTaskTree.filter((node) => !node.task.pinned),
-    [filteredTaskTree],
+    () =>
+      filteredTaskTree.filter((node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id)),
+    [filteredTaskTree, needsYouGroupIds],
   );
   const unpinnedAutomatedTaskTree = useMemo(
-    () => filteredAutomatedTaskTree.filter((node) => !node.task.pinned),
-    [filteredAutomatedTaskTree],
+    () =>
+      filteredAutomatedTaskTree.filter(
+        (node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id),
+      ),
+    [filteredAutomatedTaskTree, needsYouGroupIds],
   );
   const automatedStateCounts = useMemo(
     () => countSidebarSessionStates(unpinnedAutomatedTaskTree, activityOf),
@@ -1885,6 +1940,17 @@ function SidebarComponent({
       }
     };
 
+    // What needs you sits above everything else, with its count. No header when it's empty.
+    if (needsYouSplit && needsYouSplit.group.length > 0) {
+      rows.push({
+        kind: "section-header",
+        id: "section:needs-you",
+        label: NEEDS_YOU_GROUP_LABEL,
+        count: needsYouSplit.group.length,
+      });
+      appendTaskRows(needsYouSplit.group, "user");
+    }
+
     if (pinnedTaskTree.length > 0 || pinnedWorkspaceGroups.length > 0) {
       rows.push({ kind: "section-header", id: "section:pinned", label: "Pinned" });
       appendTaskRows(pinnedTaskTree, "user");
@@ -1975,6 +2041,7 @@ function SidebarComponent({
     hasSessionStateFilter,
     isLoadingMoreTasks,
     isWorkspaceExpanded,
+    needsYouSplit,
     pinnedTaskTree,
     pinnedWorkspaceGroups,
     regularWorkspaceGroups,
@@ -2938,6 +3005,9 @@ function SidebarComponent({
           className="sidebar-navigation-section-header"
         >
           <span>{row.label}</span>
+          {row.count !== undefined && (
+            <span className="sidebar-navigation-section-count">{row.count}</span>
+          )}
           {row.action === "add-workspace" && (
             <>
               <button

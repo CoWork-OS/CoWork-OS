@@ -246,11 +246,12 @@ export interface PersonalAppGmailReview {
   resolution?: "found" | "not_found";
 }
 export type PersonalAppMigrationTarget = PersonalAppScope & { expectedRevision: number } &
-  ({ definition: PersonalAppDefinition; restoreRevision?: never } |
-   { restoreRevision: number; definition?: never });
+  ({ definition: PersonalAppDefinition; restoreRevision?: never; skipRecovery?: never } |
+   { restoreRevision: number; definition?: never; skipRecovery?: boolean });
 
 export type PersonalAppMigrationEffect =
-  "hidden" | "revealed" | "converted" | "cleared" | "defaulted" | "replaced" | "recalculated" | "blocked";
+  "hidden" | "revealed" | "converted" | "cleared" | "defaulted" | "replaced" | "recalculated" |
+  "recovered" | "conflict" | "blocked";
 
 export interface PersonalAppFieldChange {
   collectionId: string;
@@ -264,6 +265,8 @@ export interface PersonalAppMigrationPreview {
   recordsScanned: number;
   recordsAffected: number;
   recordsBlocked: number;
+  recordsConflicted: number;
+  recoveryAvailable: boolean;
   blockers: string[];
   fields: (PersonalAppFieldChange & {
     counts: Partial<Record<PersonalAppMigrationEffect, number>>;

@@ -13,6 +13,8 @@ const effectLabels: Record<PersonalAppMigrationEffect, string> = {
   defaulted: "Filled with the default",
   replaced: "Replaced with the default",
   recalculated: "Recalculated",
+  recovered: "Original values recovered",
+  conflict: "Edited since the migration",
   blocked: "Needs a valid value",
 };
 
@@ -60,7 +62,13 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
         </p>
       )}
       {hidden && <p>Removed fields leave the active app. Their saved values are kept for version history.</p>}
-      {overwrites && <p>Conversions, replacements, and clearing overwrite existing values. Export app data first if you need a copy of the original values.</p>}
+      {preview.recordsConflicted > 0 && (
+        <p className="pa-error">
+          {preview.recordsConflicted.toLocaleString()} {preview.recordsConflicted === 1 ? "record has" : "records have"} later edits to values this restore would replace.
+          Choose Review schema only to see how the earlier schema would use today's values.
+        </p>
+      )}
+      {overwrites && <p>Conversions, replacements, and clearing overwrite existing values. CoWork keeps the prior values locally for recovery in History.</p>}
       {preview.fields.map((field) => {
         const { collectionId, collectionName, before, after, counts, examples } = field;
         const description = fieldDescription(field);
@@ -85,7 +93,8 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
                       <tr key={effect}>
                         <th scope="row">{record}</th>
                         <td>{effect === "revealed" ? "Field absent" : showValue(before)}</td>
-                        <td>{effect === "hidden" ? "Field removed" : effect === "blocked" ? "Needs a value" : showValue(after)}</td>
+                        <td>{effect === "hidden" ? "Field removed" : effect === "blocked" ? "Needs a value" :
+                          effect === "conflict" ? `Blocked · original value ${showValue(after)}` : showValue(after)}</td>
                       </tr>
                     ))}
                   </tbody>

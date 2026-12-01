@@ -1572,16 +1572,35 @@ async function checkSchemaMigration() {
   await button("Manage app").click();
   await button("History").click();
   await page.getByLabel("Version", { exact: true }).selectOption("1");
+  const setGreenScore = (score) => page.evaluate(async ({ scope, score }) => {
+    const api = window.electronAPI.personalApps;
+    const row = (await api.listRows(scope)).find(({ values }) => values.title === "Green entry");
+    await api.saveRow({ ...scope, rowId: row.id, expectedRevision: row.revision, values: { ...row.values, score } });
+  }, { scope, score });
+  await setGreenScore(13);
   await button("Review record changes").click();
+  await preview().getByText("Edited since the migration (1)", { exact: true }).waitFor();
+  assert.equal(await button("Restore this version").isEnabled(), false);
+  await button("Review schema only").click();
+  await button("Restore schema only").waitFor();
+  await preview().getByText("Converted to the new type (2)", { exact: true }).waitFor();
+  assert.equal((await installedData())[0].rows.find(({ values }) => values.title === "Green entry").values.score, 13);
+  assert.equal((await installedData())[0].revision, 2);
+  step("History blocked recovery over a later edit and offered a separate preview using today's value.");
+  await setGreenScore(12);
+  await button("Review with original values").click();
   await preview().getByText("Restored to the current app (1)", { exact: true }).waitFor();
+  await preview().getByText("Original values recovered (3)", { exact: true }).waitFor();
   await snapshot("02-version-restore-preview");
   await button("Restore this version").click();
   await button("Add record").waitFor();
   const [restored] = await installedData();
   assert.equal(restored.revision, 3);
   assert.equal(restored.rows.find(({ values }) => values.title === "Green entry").values.note, "QA hidden memo");
+  assert.equal(restored.rows.find(({ values }) => values.title === "Green entry").values.score, "00012");
+  assert.equal(restored.rows.find(({ values }) => values.title === "Blue entry").values.score, "QA awaiting score");
   assert.deepEqual(calls, ["required", "optional"]);
-  step("After restart, Version history previewed and restored the removed field with its saved value.");
+  step("After restart, Version history recovered the removed field and the exact values overwritten by conversion and clearing.");
 }
 
 async function runSmoke() {

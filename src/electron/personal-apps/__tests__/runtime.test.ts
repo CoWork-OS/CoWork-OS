@@ -142,15 +142,63 @@ describe("personal apps on the profile database", () => {
       id: first.id, values: { title: "First", score: 1.5, state: null, double: 3 },
     });
     expect((await invoke("getRow", { ...scope, rowId: first.id })).values).not.toHaveProperty("note");
+    db.close();
+    open();
     const restore = { ...scope, expectedRevision: applied.revision, restoreRevision: app.revision };
     const back = await invoke("previewMigration", restore);
+    expect(back).toMatchObject({ recoveryAvailable: true, recordsConflicted: 0 });
+    expect(back.fields.find(({ after }) => after?.id === "score")?.counts).toEqual({ recovered: 2 });
     expect(back.fields.find(({ after }) => after?.id === "note")).toMatchObject({
       counts: { revealed: 1 }, examples: [{ record: "First", effect: "revealed", before: null, after: "Keep me" }],
     });
     await invoke("applyMigration", { ...restore, fingerprint: back.fingerprint });
     expect((await invoke("getRow", { ...scope, rowId: first.id })).values).toMatchObject({
-      note: "Keep me", score: "1.5", state: null,
+      note: "Keep me", score: "001.50", state: "Closed",
     });
+  });
+
+  it("preserves later edits and requires a separate schema-only review when recovery conflicts", async () => {
+    const app = await invoke("save", { workspaceId: space, definition: migrationDefinition });
+    const scope = { workspaceId: space, appId: app.id };
+    const row = await invoke("saveRow", { ...scope, values: { title: "Entry", score: "021" } });
+    const second = await invoke("saveRow", { ...scope, values: { title: "Second", score: "022" } });
+    const target = { ...scope, expectedRevision: 1, definition: revisedMigrationDefinition() };
+    const preview = await invoke("previewMigration", target);
+    const migrated = await invoke("applyMigration", { ...target, fingerprint: preview.fingerprint });
+    const withView = await invoke("save", {
+      ...scope, expectedRevision: migrated.revision,
+      definition: { ...migrated.definition,
+        views: migrated.definition.views.map((view) => ({ ...view, name: "All scores" })) },
+    });
+    const restore = { ...scope, expectedRevision: withView.revision, restoreRevision: 1 };
+    const review = await invoke("previewMigration", restore);
+    expect(review.recoveryAvailable).toBe(true);
+    const edited = await invoke("saveRow", { ...scope, rowId: row.id, expectedRevision: row.revision + 1,
+      values: { title: "New title", score: 30 } });
+    const otherEdit = await invoke("saveRow", { ...scope, rowId: second.id, expectedRevision: second.revision + 1,
+      values: { title: "Second edited", score: 22 } });
+    await expect(invoke("applyMigration", { ...restore, fingerprint: review.fingerprint }))
+      .rejects.toThrow("Review the migration again");
+    const conflicts = await invoke("previewMigration", restore);
+    expect(conflicts.recordsConflicted).toBe(1);
+    expect(conflicts.fields.find(({ after }) => after?.id === "score")).toMatchObject({
+      counts: { conflict: 1, recovered: 1 },
+      examples: expect.arrayContaining([{
+        record: "New title", before: 30, after: "021", effect: "conflict",
+      }]),
+    });
+    await expect(invoke("applyMigration", { ...restore, fingerprint: conflicts.fingerprint }))
+      .rejects.toThrow("Resolve the issues");
+    expect(await invoke("getRow", { ...scope, rowId: row.id })).toEqual(edited);
+    expect(await invoke("getRow", { ...scope, rowId: second.id })).toEqual(otherEdit);
+    const schemaOnly = { ...restore, skipRecovery: true };
+    await expect(invoke("applyMigration", { ...schemaOnly, fingerprint: conflicts.fingerprint }))
+      .rejects.toThrow("Review the migration again");
+    const fresh = await invoke("previewMigration", schemaOnly);
+    expect(fresh).toMatchObject({ recoveryAvailable: true, recordsConflicted: 0 });
+    await invoke("applyMigration", { ...schemaOnly, fingerprint: fresh.fingerprint });
+    expect((await invoke("getRow", { ...scope, rowId: row.id })).values)
+      .toMatchObject({ title: "New title", score: "30" });
   });
 
   it("blocks invalid required values and rejects stale previews after record and proposal changes", async () => {
@@ -192,9 +240,28 @@ describe("personal apps on the profile database", () => {
       .rejects.toThrow("test migration failure");
     expect(await invoke("get", scope)).toEqual(app);
     expect(await invoke("getRow", { ...scope, rowId: row.id })).toEqual(row);
+    expect(db.prepare("SELECT COUNT(*) AS count FROM personal_app_migration_recovery").get())
+      .toEqual({ count: 0 });
     db.exec("DROP TRIGGER migration_test_failure");
     await invoke("applyMigration", { ...target, fingerprint: preview.fingerprint });
     expect((await invoke("getRow", { ...scope, rowId: row.id })).values.score).toBe(21);
+  });
+
+  it("adds recovery storage to an existing profile and removes snapshots when a record is deleted", async () => {
+    const app = await invoke("save", { workspaceId: space, definition: migrationDefinition });
+    const scope = { workspaceId: space, appId: app.id };
+    const row = await invoke("saveRow", { ...scope, values: { title: "Existing", score: "0008" } });
+    db.exec("DROP TABLE personal_app_migration_recovery");
+    db.close();
+    open();
+    expect(await invoke("getRow", { ...scope, rowId: row.id })).toEqual(row);
+    const target = { ...scope, expectedRevision: app.revision, definition: revisedMigrationDefinition() };
+    const preview = await invoke("previewMigration", target);
+    const migrated = await invoke("applyMigration", { ...target, fingerprint: preview.fingerprint });
+    const restore = { ...scope, expectedRevision: migrated.revision, restoreRevision: app.revision };
+    expect((await invoke("previewMigration", restore)).recoveryAvailable).toBe(true);
+    await invoke("deleteRow", { ...scope, rowId: row.id, expectedRevision: row.revision + 1 });
+    expect((await invoke("previewMigration", restore)).recoveryAvailable).toBe(false);
   });
 
   it("converts small decimals without changing fields with the same ID in other collections", async () => {

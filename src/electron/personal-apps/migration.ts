@@ -12,6 +12,25 @@ import {
   type PersonalAppValues,
 } from "../../shared/personal-apps";
 
+export type MigrationRowRecovery = Record<string, { original: PersonalAppValue; saved: PersonalAppValue }>;
+
+const overwritten = new Set<PersonalAppMigrationEffect>(["converted", "cleared", "defaulted", "replaced", "recovered"]);
+
+export function migrationOriginals(
+  prior: PersonalAppCollection | undefined,
+  stored: PersonalAppValues,
+  values: PersonalAppValues,
+  effects: ReadonlyMap<string, PersonalAppMigrationEffect>,
+): MigrationRowRecovery {
+  const originals: MigrationRowRecovery = {};
+  for (const { id } of prior?.fields ?? []) {
+    const effect = effects.get(id);
+    if (effect && overwritten.has(effect) && (stored[id] ?? null) !== values[id])
+      originals[id] = { original: stored[id] ?? null, saved: values[id] };
+  }
+  return originals;
+}
+
 function fieldTransitionBlocker({ before, after }: PersonalAppFieldChange) {
   if (!before || !after) return undefined;
   if (before.targetCollectionId !== after.targetCollectionId)
@@ -89,6 +108,7 @@ export function projectMigrationRow(
   prior: PersonalAppCollection | undefined,
   next: PersonalAppCollection | undefined,
   stored: PersonalAppValues,
+  recovery?: MigrationRowRecovery,
 ) {
   const values: PersonalAppValues = {};
   const effects = new Map<string, PersonalAppMigrationEffect>();
@@ -102,6 +122,17 @@ export function projectMigrationRow(
     const id = field.id;
     const saved = Object.hasOwn(stored, id) ? (stored[id] ?? null) : null;
     const old = previous.get(id);
+    const original = recovery?.[id];
+    if (original) {
+      if (saved !== original.saved || !isValid(field, original.original)) {
+        effects.set(id, "conflict");
+        values[id] = saved;
+      } else {
+        effects.set(id, "recovered");
+        values[id] = original.original;
+      }
+      continue;
+    }
     const candidate = old && old.type !== field.type ? convert(field, saved) : saved;
     if (isValid(field, candidate) && (Object.hasOwn(stored, id) || field.default == null)) {
       values[id] = candidate;

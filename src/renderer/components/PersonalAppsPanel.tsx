@@ -99,6 +99,7 @@ function AppHistory({
   const [selected, setSelected] = useState(app.revision);
   const [loadError, setLoadError] = useState("");
   const [migration, setMigration] = useState<PersonalAppMigrationPreview>();
+  const [skipRecovery, setSkipRecovery] = useState(false);
   const { busy, error, run, clearError } = useAppOperation();
   useEffect(() => {
     let current = true;
@@ -120,15 +121,16 @@ function AppHistory({
     workspaceId: app.workspaceId, appId: app.id, expectedRevision: app.revision,
     restoreRevision: selected,
   };
-  const reviewRestore = () => run(async () => {
+  const reviewRestore = (schemaOnly = skipRecovery) => run(async () => {
+    setSkipRecovery(schemaOnly);
     setMigration(undefined);
-    setMigration(await api.previewMigration(target));
+    setMigration(await api.previewMigration({ ...target, skipRecovery: schemaOnly }));
   });
   const restore = () => run(async () => {
     if (reviewRequired) {
-      if (!migration || migration.blockers.length || migration.recordsBlocked) return;
+      if (!migration || migration.blockers.length || migration.recordsBlocked || migration.recordsConflicted) return;
       try {
-        onRestored(await api.applyMigration({ ...target, fingerprint: migration.fingerprint }));
+        onRestored(await api.applyMigration({ ...target, skipRecovery, fingerprint: migration.fingerprint }));
       } catch (cause) {
         setMigration(undefined);
         throw cause;
@@ -156,6 +158,7 @@ function AppHistory({
             disabled={busy}
             onChange={(event) => {
               setSelected(Number(event.target.value));
+              setSkipRecovery(false);
               setMigration(undefined);
               clearError();
             }}
@@ -180,13 +183,20 @@ function AppHistory({
               {migration ? "Refresh migration preview" : "Review record changes"}
             </button>
           )}
+          {migration?.recoveryAvailable && (
+            <button disabled={busy} onClick={() => void reviewRestore(!skipRecovery)}>
+              {skipRecovery ? "Review with original values" : "Review schema only"}
+            </button>
+          )}
           {(!reviewRequired || migration) && (
             <button
-              disabled={busy || !!(migration && (migration.blockers.length || migration.recordsBlocked))}
+              disabled={busy || !!(migration &&
+                (migration.blockers.length || migration.recordsBlocked || migration.recordsConflicted))}
               onClick={() => void restore()}
             >
               <History size={15} />
-              {busy ? "Restoring…" : "Restore this version"}
+              {busy ? "Restoring…" :
+                skipRecovery && migration?.recoveryAvailable ? "Restore schema only" : "Restore this version"}
             </button>
           )}
         </div>

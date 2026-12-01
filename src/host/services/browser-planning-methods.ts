@@ -268,6 +268,15 @@ export function createBrowserPlanningDefinitions(options: {
     true,
   );
   add(
+    "rateSuggestion",
+    z.tuple([id, id, z.enum(["up", "down"]).nullable()]),
+    async ([workspaceId, suggestionId, rating]) => {
+      await requireWorkspace(workspaceId, true);
+      return { success: await ProactiveSuggestionsService.rate(workspaceId, suggestionId, rating) };
+    },
+    true,
+  );
+  add(
     "actOnSuggestion",
     z.tuple([id, id]),
     async ([workspaceId, suggestionId]) => {

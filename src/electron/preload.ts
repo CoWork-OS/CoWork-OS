@@ -5083,6 +5083,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_SNOOZE, workspaceId, suggestionId, snoozedUntil),
   editSuggestion: (workspaceId: string, suggestionId: string, editedPrompt: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_EDIT, workspaceId, suggestionId, editedPrompt),
+  rateSuggestion: (workspaceId: string, suggestionId: string, rating: "up" | "down" | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_RATE, workspaceId, suggestionId, rating),
   addSuggestionAsCommitment: (workspaceId: string, suggestionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_ADD_COMMITMENT, workspaceId, suggestionId),
   // Today's calendar cards
@@ -7494,6 +7496,7 @@ export interface ElectronAPI {
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
     subAgentStatsEnabled?: boolean;
+    todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;
     onboardingCompletedAt?: string;
@@ -7529,6 +7532,7 @@ export interface ElectronAPI {
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
     subAgentStatsEnabled?: boolean;
+    todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;
     onboardingCompletedAt?: string;
@@ -9051,6 +9055,12 @@ export interface ElectronAPI {
     workspaceId: string,
     suggestionId: string,
     editedPrompt: string,
+  ) => Promise<{ success: boolean }>;
+  /** Thumbs on a Today suggestion card; null takes the rating back. */
+  rateSuggestion: (
+    workspaceId: string,
+    suggestionId: string,
+    rating: "up" | "down" | null,
   ) => Promise<{ success: boolean }>;
   actOnSuggestion: (
     workspaceId: string,

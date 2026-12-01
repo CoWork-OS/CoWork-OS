@@ -54,4 +54,8 @@ export interface CreateTaskOptions {
   videoGenerationMode?: boolean;
   agentConfig?: AgentConfig;
   integrationMentions?: IntegrationMentionSelection[];
+  /** False keeps the current view (the task runs in the background); default opens it. */
+  openAfterCreate?: boolean;
+  /** Called with the new task's id once it is created. */
+  onCreated?: (taskId: string) => void;
 }

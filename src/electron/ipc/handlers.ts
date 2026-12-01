@@ -1291,6 +1291,7 @@ rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_REFRESH_FOR_WORKSPACES, RATE_LIMI
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_DISMISS, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_SNOOZE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_EDIT, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_RATE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_ACT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_ADD_COMMITMENT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.LLM_SAVE_SETTINGS, RATE_LIMIT_CONFIGS.limited);
@@ -11128,6 +11129,28 @@ export async function setupIpcHandlers(
     },
   );
 
+  // Thumbs on a Today suggestion card; null takes the rating back.
+  ipcMain.handle(
+    IPC_CHANNELS.SUGGESTIONS_RATE,
+    async (_, workspaceId: string, suggestionId: string, rating: unknown) => {
+      checkRateLimit(IPC_CHANNELS.SUGGESTIONS_RATE);
+      const validatedWorkspaceId = validateInput(WorkspaceIdSchema, workspaceId, "workspace ID");
+      const validatedSuggestionId = validateInput(UUIDSchema, suggestionId, "suggestion ID");
+      const validatedRating = validateInput(
+        z.enum(["up", "down"]).nullable(),
+        rating,
+        "suggestion rating",
+      );
+      const { ProactiveSuggestionsService } = await import("../agent/ProactiveSuggestionsService");
+      const success = await ProactiveSuggestionsService.rate(
+        validatedWorkspaceId,
+        validatedSuggestionId,
+        validatedRating,
+      );
+      return { success };
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.SUGGESTIONS_ACT,
     async (_, workspaceId: string, suggestionId: string) => {
@@ -11580,6 +11603,8 @@ export async function setupIpcHandlers(
       findCalendarHold: () => calendarProposals.suggestedHold(),
       listMailReplyDrafts: () => mailReplyDrafts.list(),
       shouldOfferMailReplyDrafts: () => mailReplyDrafts.shouldOffer(),
+      isCalendarConnected: () => calendarService.isConnected(),
+      isMailChecked: () => mailReplyDrafts.isEnabled(),
       listMemoryChanges: async () =>
         listMemoryChangesAcross(await workspaceRepo.findAll(), (id, since) =>
           memoryReviewService.recentSince(id, since),

@@ -949,6 +949,7 @@ type SelectedTaskWorkspaceViewProps = {
   uiDensity: UiDensity;
   homeResearchVaultEnabled: boolean;
   homeNextActionsEnabled: boolean;
+  todayFeedEnabled: boolean;
   costReceiptEnabled: boolean;
   subAgentStatsEnabled: boolean;
   autoOpenTurnOutput: boolean;
@@ -1138,6 +1139,7 @@ const SelectedTaskWorkspaceView = memo(
     uiDensity,
     homeResearchVaultEnabled,
     homeNextActionsEnabled,
+    todayFeedEnabled,
     costReceiptEnabled,
     subAgentStatsEnabled,
     autoOpenTurnOutput,
@@ -2012,6 +2014,7 @@ const SelectedTaskWorkspaceView = memo(
                 uiDensity={uiDensity}
                 homeResearchVaultEnabled={homeResearchVaultEnabled}
                 homeNextActionsEnabled={homeNextActionsEnabled}
+                todayFeedEnabled={todayFeedEnabled}
                 rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                 taskSwitchId={taskSwitchId}
                 hasMoreTimelineHistory={hasMoreTimelineHistory}
@@ -2241,6 +2244,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.uiDensity === next.uiDensity &&
     prev.homeResearchVaultEnabled === next.homeResearchVaultEnabled &&
     prev.homeNextActionsEnabled === next.homeNextActionsEnabled &&
+    prev.todayFeedEnabled === next.todayFeedEnabled &&
     prev.costReceiptEnabled === next.costReceiptEnabled &&
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&
     prev.autoOpenTurnOutput === next.autoOpenTurnOutput &&
@@ -2733,6 +2737,7 @@ export function App() {
   });
   const [homeResearchVaultEnabled, setHomeResearchVaultEnabled] = useState(false);
   const [homeNextActionsEnabled, setHomeNextActionsEnabled] = useState(false);
+  const [todayFeedEnabled, setTodayFeedEnabled] = useState(false);
   const [costReceiptEnabled, setCostReceiptEnabled] = useState(false);
   const [subAgentStatsEnabled, setSubAgentStatsEnabled] = useState(false);
   const [autoOpenTurnOutput, setAutoOpenTurnOutput] = useState(false);
@@ -3927,6 +3932,7 @@ export function App() {
         setDevRunLoggingEnabled(settings.devRunLoggingEnabled === true);
         setHomeResearchVaultEnabled(settings.homeResearchVaultEnabled === true);
         setHomeNextActionsEnabled(settings.homeNextActionsEnabled === true);
+        setTodayFeedEnabled(settings.todayFeedEnabled === true);
         setCostReceiptEnabled(settings.costReceiptEnabled === true);
         setSubAgentStatsEnabled(settings.subAgentStatsEnabled === true);
         setAutoOpenTurnOutput(settings.autoOpenTurnOutput === true);
@@ -6646,6 +6652,9 @@ export function App() {
       llmProfileForced?: boolean;
       agentConfig?: AgentConfig;
       integrationMentions?: IntegrationMentionSelection[];
+      /** False keeps the current view (the task runs in the background); default opens it. */
+      openAfterCreate?: boolean;
+      onCreated?: (taskId: string) => void;
     },
     images?: ImageAttachment[],
     workspaceOverride?: Workspace,
@@ -6846,8 +6855,11 @@ export function App() {
           console.warn("Failed to reconcile task state after creation:", error);
         });
 
-      await selectTaskAfterDraftFlush(task.id);
-      setCurrentView("main");
+      options?.onCreated?.(task.id);
+      if (options?.openAfterCreate !== false) {
+        await selectTaskAfterDraftFlush(task.id);
+        setCurrentView("main");
+      }
       return true;
     } catch (error: unknown) {
       console.error("Failed to create task:", error);
@@ -7792,6 +7804,11 @@ export function App() {
     void window.electronAPI?.saveAppearanceSettings?.({
       homeNextActionsEnabled: enabled,
     });
+  };
+
+  const handleTodayFeedEnabledChange = (enabled: boolean) => {
+    setTodayFeedEnabled(enabled);
+    void window.electronAPI?.saveAppearanceSettings?.({ todayFeedEnabled: enabled });
   };
 
   const handleCostReceiptEnabledChange = (enabled: boolean) => {
@@ -9727,6 +9744,7 @@ export function App() {
                   uiDensity={uiDensity}
                   homeResearchVaultEnabled={homeResearchVaultEnabled}
                   homeNextActionsEnabled={homeNextActionsEnabled}
+                  todayFeedEnabled={todayFeedEnabled}
                   costReceiptEnabled={costReceiptEnabled}
                   subAgentStatsEnabled={subAgentStatsEnabled}
                   autoOpenTurnOutput={autoOpenTurnOutput}
@@ -9892,6 +9910,8 @@ export function App() {
               homeNextActionsEnabled={homeNextActionsEnabled}
               onHomeResearchVaultEnabledChange={handleHomeResearchVaultEnabledChange}
               onHomeNextActionsEnabledChange={handleHomeNextActionsEnabledChange}
+              todayFeedEnabled={todayFeedEnabled}
+              onTodayFeedEnabledChange={handleTodayFeedEnabledChange}
               costReceiptEnabled={costReceiptEnabled}
               onCostReceiptEnabledChange={handleCostReceiptEnabledChange}
               subAgentStatsEnabled={subAgentStatsEnabled}

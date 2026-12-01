@@ -30,6 +30,10 @@ export interface AttentionSnapshotState {
   items: AttentionItem[];
   /** Sources the last load could not read; their items are missing, not resolved. */
   failedSources: AttentionSourceName[];
+  /** Sources the last load read (calendar and mail only when connected). */
+  checkedSources: AttentionSourceName[];
+  /** When the last load was read, or null before the first one. */
+  checkedAt: number | null;
   /**
    * Whether the items came from the shared queue. Hosts without it (the browser host, for
    * now) get suggestions and commitments only, so surfaces that would replace their own
@@ -38,7 +42,31 @@ export interface AttentionSnapshotState {
   fromQueue: boolean;
 }
 
-const EMPTY: AttentionSnapshotState = { items: [], failedSources: [], fromQueue: false };
+const EMPTY: AttentionSnapshotState = {
+  items: [],
+  failedSources: [],
+  checkedSources: [],
+  checkedAt: null,
+  fromQueue: false,
+};
+
+const SOURCE_NAMES: ReadonlySet<string> = new Set<AttentionSourceName>([
+  "approvals",
+  "questions",
+  "sessions",
+  "flows",
+  "commitments",
+  "suggestions",
+  "memory",
+  "calendar",
+  "mail",
+]);
+
+function sourceNames(value: unknown): AttentionSourceName[] {
+  return Array.isArray(value)
+    ? value.filter((name): name is AttentionSourceName => SOURCE_NAMES.has(name))
+    : [];
+}
 
 /**
  * Hosts without the shared queue (the browser host, for now) still get suggestions and
@@ -80,6 +108,10 @@ async function loadWithoutQueue(): Promise<AttentionSnapshotState> {
   return {
     items: rankAttention([...suggestions, ...commitments]),
     failedSources,
+    checkedSources: (["suggestions", "commitments"] as const).filter(
+      (name) => !failedSources.includes(name),
+    ),
+    checkedAt: now,
     fromQueue: false,
   };
 }
@@ -94,6 +126,8 @@ async function loadAttention(): Promise<AttentionSnapshotState> {
     fromQueue: true,
     items: Array.isArray(snapshot?.items) ? snapshot.items : [],
     failedSources: Array.isArray(snapshot?.failedSources) ? snapshot.failedSources : [],
+    checkedSources: sourceNames(snapshot?.checkedSources),
+    checkedAt: typeof snapshot?.generatedAt === "number" ? snapshot.generatedAt : null,
   };
 }
 

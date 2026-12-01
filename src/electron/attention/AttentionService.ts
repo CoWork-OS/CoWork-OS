@@ -55,6 +55,10 @@ export interface AttentionSources {
   listMailReplyDrafts?: () => Promise<MailReplyDraftCard[]>;
   /** Whether to offer drafting replies (it's off, and some mail needs a reply). */
   shouldOfferMailReplyDrafts?: () => Promise<boolean>;
+  /** Whether a calendar is connected, so reading it counts as having checked it. */
+  isCalendarConnected?: () => boolean;
+  /** Whether reply drafts are on: the only time the queue reads mail threads. */
+  isMailChecked?: () => boolean;
   /** What this machine is called in the UI, e.g. "This Mac". */
   localLabel: string;
   now?: () => number;
@@ -235,8 +239,9 @@ export class AttentionService {
       ...(offerMailDrafts ? [attentionMailReplyOffer(now, context)] : []),
     ];
     await this.offerCalendarHold(items);
+    const named = withBasedOnTitles(items, recentTasks);
 
-    const ranked = rankAttention(items).slice(0, LIMITS.total);
+    const ranked = rankAttention(named).slice(0, LIMITS.total);
     const owners = await this.ownersFor(
       tasks,
       ranked.flatMap((item) => (item.taskId ? [item.taskId] : [])),
@@ -248,7 +253,31 @@ export class AttentionService {
         return ownerAgentRoleIds ? { ...item, ownerAgentRoleIds } : item;
       }),
       failedSources,
+      checkedSources: this.checkedSources(failedSources),
     };
+  }
+
+  /** The sources read this time; calendar and mail only when there was something to read. */
+  private checkedSources(failed: readonly AttentionSourceName[]): AttentionSourceName[] {
+    const connected = (check: (() => boolean) | undefined) => {
+      try {
+        return check?.() === true;
+      } catch {
+        return false;
+      }
+    };
+    const all: AttentionSourceName[] = [
+      "approvals",
+      "questions",
+      "sessions",
+      "flows",
+      "commitments",
+      "suggestions",
+      "memory",
+      ...(connected(this.sources.isCalendarConnected) ? (["calendar"] as const) : []),
+      ...(connected(this.sources.isMailChecked) ? (["mail"] as const) : []),
+    ];
+    return all.filter((name) => !failed.includes(name));
   }
 
   /**
@@ -358,4 +387,22 @@ export function createDebouncedSignal(
       timer = null;
     },
   };
+}
+
+/**
+ * Names the session each suggestion came out of, from the sessions already read. A session
+ * not among them stays unnamed (no extra lookups), and the surface shows no link for it.
+ */
+function withBasedOnTitles(items: AttentionItem[], recentTasks: readonly Task[]): AttentionItem[] {
+  if (!items.some((item) => item.basedOn)) return items;
+  const titles = new Map(recentTasks.map((task) => [task.id, task.title?.trim() ?? ""]));
+  return items.map((item) => {
+    if (!item.basedOn) return item;
+    const title = titles.get(item.basedOn.taskId);
+    if (!title) {
+      const { basedOn: _dropped, ...rest } = item;
+      return rest;
+    }
+    return { ...item, basedOn: { taskId: item.basedOn.taskId, title: title.slice(0, 120) } };
+  });
 }

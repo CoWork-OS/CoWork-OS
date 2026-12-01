@@ -132,6 +132,7 @@ function appearance(themeMode: ThemeMode): AppearanceSettings {
     homeNextActionsEnabled: false,
     costReceiptEnabled: false,
     subAgentStatsEnabled: false,
+    todayFeedEnabled: false,
     autoOpenTurnOutput: false,
     runningSendMode: "steer",
   };

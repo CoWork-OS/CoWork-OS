@@ -38,6 +38,7 @@ const DEFAULT_SETTINGS: AppearanceSettings = {
   homeNextActionsEnabled: false,
   costReceiptEnabled: false,
   subAgentStatsEnabled: false,
+  todayFeedEnabled: false,
   autoOpenTurnOutput: false,
   runningSendMode: "steer",
   disclaimerAccepted: false,
@@ -161,6 +162,7 @@ export class AppearanceManager {
             typeof stored.homeNextActionsEnabled !== "boolean" ||
             typeof stored.costReceiptEnabled !== "boolean" ||
             typeof stored.subAgentStatsEnabled !== "boolean" ||
+            typeof stored.todayFeedEnabled !== "boolean" ||
             typeof stored.autoOpenTurnOutput !== "boolean" ||
             !isValidRunningSendMode(stored.runningSendMode)
           ) {
@@ -219,6 +221,10 @@ export class AppearanceManager {
         settings.subAgentStatsEnabled = DEFAULT_SETTINGS.subAgentStatsEnabled;
         needsWrite = true;
       }
+      if (typeof settings.todayFeedEnabled !== "boolean") {
+        settings.todayFeedEnabled = DEFAULT_SETTINGS.todayFeedEnabled;
+        needsWrite = true;
+      }
       if (typeof settings.autoOpenTurnOutput !== "boolean") {
         settings.autoOpenTurnOutput = DEFAULT_SETTINGS.autoOpenTurnOutput;
         needsWrite = true;
@@ -251,6 +257,7 @@ export class AppearanceManager {
             homeNextActionsEnabled: settings.homeNextActionsEnabled,
             costReceiptEnabled: settings.costReceiptEnabled,
             subAgentStatsEnabled: settings.subAgentStatsEnabled,
+            todayFeedEnabled: settings.todayFeedEnabled,
             autoOpenTurnOutput: settings.autoOpenTurnOutput,
             runningSendMode: settings.runningSendMode,
           }),
@@ -375,6 +382,10 @@ export class AppearanceManager {
           typeof settings.subAgentStatsEnabled === "boolean"
             ? settings.subAgentStatsEnabled
             : existingSettings.subAgentStatsEnabled,
+        todayFeedEnabled:
+          typeof settings.todayFeedEnabled === "boolean"
+            ? settings.todayFeedEnabled
+            : existingSettings.todayFeedEnabled,
         autoOpenTurnOutput:
           typeof settings.autoOpenTurnOutput === "boolean"
             ? settings.autoOpenTurnOutput

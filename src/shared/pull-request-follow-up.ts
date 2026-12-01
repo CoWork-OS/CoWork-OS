@@ -17,6 +17,7 @@ export type PullRequestReview = "approved" | "changes_requested" | "review_requi
 export type PullRequestBlocker =
   | "conflicts"
   | "failing_checks"
+  | "cancelled_checks"
   | "pending_checks"
   | "changes_requested"
   | "review_required"
@@ -26,9 +27,12 @@ export type PullRequestBlocker =
 export interface PullRequestChecks {
   passed: number;
   failed: number;
+  cancelled: number;
   pending: number;
-  /** Names of failing checks, at most {@link MAX_FAILING_CHECK_NAMES}. */
+  /** Names of failing checks, at most {@link MAX_CHECK_NAMES}. */
   failingNames: string[];
+  /** Names of cancelled checks, at most {@link MAX_CHECK_NAMES}. */
+  cancelledNames: string[];
 }
 
 export interface PullRequestStatus extends PullRequestRef {
@@ -49,11 +53,15 @@ export type PullRequestStatusResult =
   | { ok: true; status: PullRequestStatus }
   | { ok: false; reason: "gh_missing" | "gh_signed_out" | "not_found" | "failed"; message: string };
 
-export type PullRequestRepairKind = "failing_checks" | "review_comments" | "conflicts";
+export type PullRequestRepairKind =
+  | "failing_checks"
+  | "cancelled_checks"
+  | "review_comments"
+  | "conflicts";
 
 /** How many pull requests one session lists. */
 export const MAX_SESSION_PULL_REQUESTS = 10;
-export const MAX_FAILING_CHECK_NAMES = 8;
+const MAX_CHECK_NAMES = 8;
 const MAX_TITLE_CHARS = 200;
 const MAX_BRANCH_CHARS = 200;
 const MAX_CHECK_NAME_CHARS = 80;
@@ -205,13 +213,20 @@ function upper(value: unknown): string {
 }
 
 function summarizeChecks(rollup: unknown): PullRequestChecks {
-  const checks: PullRequestChecks = { passed: 0, failed: 0, pending: 0, failingNames: [] };
+  const checks: PullRequestChecks = {
+    passed: 0,
+    failed: 0,
+    cancelled: 0,
+    pending: 0,
+    failingNames: [],
+    cancelledNames: [],
+  };
   if (!Array.isArray(rollup)) return checks;
   for (const item of rollup.slice(0, 500)) {
     if (!item || typeof item !== "object") continue;
     const entry = item as Record<string, unknown>;
     const isStatusContext = upper(entry.__typename) === "STATUSCONTEXT" || "context" in entry;
-    let outcome: "passed" | "failed" | "pending";
+    let outcome: "passed" | "failed" | "cancelled" | "pending";
     if (isStatusContext) {
       const state = upper(entry.state);
       outcome =
@@ -224,16 +239,16 @@ function summarizeChecks(rollup: unknown): PullRequestChecks {
       outcome = "pending";
     } else {
       const conclusion = upper(entry.conclusion);
-      outcome = ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(conclusion)
-        ? "passed"
-        : conclusion === ""
-          ? "pending"
-          : "failed";
+      if (conclusion === "CANCELLED") outcome = "cancelled";
+      else if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(conclusion)) outcome = "passed";
+      else outcome = conclusion === "" ? "pending" : "failed";
     }
     checks[outcome] += 1;
-    if (outcome === "failed" && checks.failingNames.length < MAX_FAILING_CHECK_NAMES) {
+    if (outcome === "failed" || outcome === "cancelled") {
+      const names = outcome === "failed" ? checks.failingNames : checks.cancelledNames;
+      if (names.length >= MAX_CHECK_NAMES) continue;
       const name = str(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
-      if (name && !checks.failingNames.includes(name)) checks.failingNames.push(name);
+      if (name && !names.includes(name)) names.push(name);
     }
   }
   return checks;
@@ -290,6 +305,7 @@ export function summarizePullRequest(
     if (upper(data.mergeable) === "CONFLICTING" || mergeState === "DIRTY")
       blockers.push("conflicts");
     if (checks.failed > 0) blockers.push("failing_checks");
+    if (checks.cancelled > 0) blockers.push("cancelled_checks");
     if (review === "changes_requested") blockers.push("changes_requested");
     if (mergeState === "BEHIND") blockers.push("behind");
     if (checks.failed === 0 && checks.pending > 0) blockers.push("pending_checks");
@@ -314,6 +330,7 @@ export function summarizePullRequest(
 const BLOCKER_TEXT: Record<PullRequestBlocker, string> = {
   conflicts: "Has merge conflicts",
   failing_checks: "Checks failing",
+  cancelled_checks: "Checks cancelled",
   pending_checks: "Checks running",
   changes_requested: "Changes requested",
   review_required: "Waiting for review",
@@ -354,6 +371,7 @@ export function repairChoices(status: PullRequestStatus): PullRequestRepairKind[
   if (status.state === "merged" || status.state === "closed") return [];
   const out: PullRequestRepairKind[] = [];
   if (status.checks.failed > 0) out.push("failing_checks");
+  if (status.checks.cancelled > 0) out.push("cancelled_checks");
   if (status.review === "changes_requested" || status.comments > 0) out.push("review_comments");
   if (status.blockers.includes("conflicts") || status.blockers.includes("behind"))
     out.push("conflicts");
@@ -362,6 +380,7 @@ export function repairChoices(status: PullRequestStatus): PullRequestRepairKind[
 
 export const REPAIR_LABELS: Record<PullRequestRepairKind, string> = {
   failing_checks: "Fix failing checks",
+  cancelled_checks: "Retry cancelled checks",
   review_comments: "Address review comments",
   conflicts: "Update with the base branch",
 };
@@ -376,6 +395,8 @@ export function repairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): 
   switch (kind) {
     case "failing_checks":
       return `Checks are failing on ${which}. Look at the failing checks and their logs (for example with \`gh pr checks ${pr.number}\` and \`gh run view --log-failed\`), fix the cause, and push the fix to the same branch.`;
+    case "cancelled_checks":
+      return `Checks were cancelled on ${which}. Verify the current head commit and latest check results, then retry only the GitHub Actions jobs that are still cancelled on that commit. Report the retry links or explain why a retry was unavailable.`;
     case "review_comments":
       return `Pull request #${pr.number} (${pr.url}) has review comments. Read them (for example with \`gh pr view ${pr.number} --comments\` and the review threads), make the changes they ask for where they're right, push to the same branch, and tell me what you changed and anything you disagreed with.`;
     case "conflicts":
@@ -384,5 +405,5 @@ export function repairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): 
 }
 
 export function isPullRequestRepairKind(value: unknown): value is PullRequestRepairKind {
-  return value === "failing_checks" || value === "review_comments" || value === "conflicts";
+  return typeof value === "string" && Object.hasOwn(REPAIR_LABELS, value);
 }

@@ -148,10 +148,17 @@
   min-width: 0;
 }
 
-.prfu-failing {
+.prfu-check-names {
   display: block;
-  color: var(--color-error);
   overflow-wrap: anywhere;
+}
+
+.prfu-failing {
+  color: var(--color-error);
+}
+
+.prfu-cancelled {
+  color: var(--color-warning);
 }
 
 .prfu-section-label {

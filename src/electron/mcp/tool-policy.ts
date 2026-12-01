@@ -5,6 +5,7 @@ import { mcpReadReviewRoute } from "./configuration-authority";
 import { supportsWritePreview } from "./write-preview";
 import { isCodexComputerUseServer } from "./codex-computer-use";
 import type { MCPServerConfig, MCPTool, MCPToolApprovalMode } from "./types";
+import { normalizeConnectorRules } from "../../shared/connector-rules";
 
 export interface MCPToolPolicy {
   serverName: string;
@@ -15,6 +16,8 @@ export interface MCPToolPolicy {
   endpoint?: string;
   /** Set when admin policy `connectors.blocked` blocks the server; a hard deny. */
   blockedReason?: string;
+  /** The person's own rules for this connector; a call that can change something then asks. */
+  rules?: string;
 }
 
 export function resolveMcpToolPolicy(tool: MCPTool, server: MCPServerConfig): MCPToolPolicy {
@@ -33,6 +36,7 @@ export function resolveMcpToolPolicy(tool: MCPTool, server: MCPServerConfig): MC
     tool.annotations?.readOnlyHint !== false &&
     tool.annotations?.destructiveHint !== true &&
     !supportsWritePreview(tool);
+  const rules = normalizeConnectorRules(server.rules);
   return {
     serverName: server.name,
     approvalMode: mode === "prompt" || mode === "writes" || mode === "approve" ? mode : "auto",
@@ -42,6 +46,7 @@ export function resolveMcpToolPolicy(tool: MCPTool, server: MCPServerConfig): MC
     ...(reviewedReadOnly ? { reviewedReadOnly: true } : {}),
     enabled,
     ...(server.url ? { endpoint: server.url } : {}),
+    ...(rules ? { rules } : {}),
   };
 }
 

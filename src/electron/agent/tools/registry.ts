@@ -1,4 +1,5 @@
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
+import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -1090,6 +1091,7 @@ export class ToolRegistry {
               toolApprovals: server.toolApprovals,
               reviewedReadOnlyTools: server.reviewedReadOnlyTools,
               reviewedReadOnlyRoute: server.reviewedReadOnlyRoute,
+              rules: normalizeConnectorRules(server.rules),
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
           managerVersion: mcpManagerVersion,
@@ -3032,6 +3034,7 @@ export class ToolRegistry {
             serverName,
             context.request.input,
             mcpCostLines,
+            this.getMcpToolPolicy(context.request.name)?.rules,
           )
         : null;
       const skillWorkspaceTarget = this.getSkillManagementWorkspaceTarget(
@@ -4689,9 +4692,12 @@ export class ToolRegistry {
 
         return {
           name: `${prefix}${tool.name}`,
-          description: serverName
-            ? `${baseDescription} Provided by MCP server "${serverName}".`
-            : baseDescription,
+          // The server's description is its own text; the person's rules follow it, apart.
+          description:
+            (serverName
+              ? `${baseDescription} Provided by MCP server "${serverName}".`
+              : baseDescription) +
+            (server ? connectorRulesForModel(server.name, server.rules) : ""),
           input_schema: { ...tool.inputSchema, properties: tool.inputSchema.properties || {} },
           runtime: {
             ...getDefaultRuntimeToolMetadata(`${prefix}${tool.name}`),

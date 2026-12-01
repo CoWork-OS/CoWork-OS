@@ -2687,6 +2687,11 @@ export interface AgentConfig {
   /** Whether to retain memory/context after completion (default: false for sub-agents) */
   retainMemory?: boolean;
   /**
+   * A temporary session: it doesn't use or add to memory, learning or Chronicle, and it is
+   * deleted for good once you leave it (or when the app next starts).
+   */
+  temporary?: boolean;
+  /**
    * Whether to bypass the global task queue concurrency limit.
    * Default behavior: sub-agents (tasks with parentTaskId) bypass to avoid deadlock.
    * Set this to false to force queueing even for sub-agents.
@@ -3278,6 +3283,8 @@ export interface WorktreeSettings {
   autoCleanOnMerge: boolean; // Remove worktree after successful merge (default: true)
   branchPrefix: string; // Default: "cowork/"
   commitMessagePrefix: string; // Default: "[cowork] "
+  /** Setup for each workspace's new task worktrees, by workspace id. */
+  setupRecipes?: Record<string, import("./worktree-recipe").WorktreeSetupRecipe>;
 }
 
 export const DEFAULT_WORKTREE_SETTINGS: WorktreeSettings = {
@@ -3527,6 +3534,11 @@ export interface TaskFollowUpInput {
    * paths.
    */
   surfaceOrigin?: MessageSurfaceOrigin;
+  /**
+   * The person asked to redo this earlier reply (Retry under it). The app checked it is one of
+   * this task's replies; the conversation shows the new reply as another version of it.
+   */
+  retryOfEventId?: string;
   /**
    * "user_typed" only when a person typed `message` into this task's own conversation: the
    * desktop composer (local, or a remote device's view over the control plane), Web Access,
@@ -8337,6 +8349,8 @@ export const IPC_CHANNELS = {
   // The files each turn changed, and putting a turn's files back
   TURN_CHANGES_LIST: "turnChanges:list",
   TURN_CHANGES_UNDO: "turnChanges:undo",
+  TURN_CHANGES_FILE_DIFF: "turnChanges:fileDiff",
+  TURN_CHANGES_REVERT_FILE: "turnChanges:revertFile",
   YOUTUBE_ASK_VIDEO: "youtube:askVideo",
   LLM_WIKI_GET_VAULT_SUMMARY: "llmWiki:getVaultSummary",
   FILE_IMPORT_TO_WORKSPACE: "file:importToWorkspace",

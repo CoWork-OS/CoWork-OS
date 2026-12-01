@@ -26,6 +26,8 @@ export function sessionMentionCandidates(
         task.id !== options.currentTaskId &&
         task.source !== "managed_agent_panel" &&
         task.agentConfig?.botConversation !== true &&
+        // A temporary session keeps nothing, so nothing points back at it.
+        task.agentConfig?.temporary !== true &&
         !task.targetNodeId,
     )
     .map((task) => ({

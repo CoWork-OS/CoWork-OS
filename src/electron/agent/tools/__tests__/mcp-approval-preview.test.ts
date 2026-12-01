@@ -80,3 +80,25 @@ describe("costed MCP calls", () => {
     expect(withMcpCostLines(preview, [])).toBe(preview);
   });
 });
+
+describe("connector rules on the approval card", () => {
+  it("puts the person's rules first and asks to check the call against them", () => {
+    const card = buildMcpApprovalPresentation(
+      "mcp_delete_ticket",
+      "Tickets",
+      { id: "T-1" },
+      [],
+      "Never delete tickets\nOnly project T",
+    );
+    expect(card.description).toContain("Check it against your rules for this connector.");
+    expect(card.approvalPreview?.label).toBe("Your rules and arguments");
+    expect(card.approvalPreview?.text).toMatch(
+      /^Your rules for this connector:\n- Never delete tickets\n- Only project T\n\n\{/,
+    );
+  });
+
+  it("is unchanged without rules", () => {
+    const card = buildMcpApprovalPresentation("mcp_x", "S", {}, [], "  ");
+    expect(card.description).toBe("Allow mcp_x to call S with no arguments?");
+  });
+});

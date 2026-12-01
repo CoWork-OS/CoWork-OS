@@ -1,4 +1,7 @@
 import { WorktreeInfoRepository } from "../database/repository-facades";
+import { execFile } from "child_process";
+import { copyRecipeFiles, type RecipeCopyResult } from "./worktree-recipe-files";
+import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
 import * as path from "path";
 import * as fs from "fs";
 import type Database from "better-sqlite3";
@@ -147,7 +150,7 @@ export class WorktreeManager {
     startingBranch?: string,
     /** Exact commit to start from (Build Compare pins every variant to one commit). */
     pinnedBaseCommit?: string,
-  ): Promise<WorktreeInfo> {
+  ): Promise<WorktreeInfo & { recipeCopy?: RecipeCopyResult }> {
     const existing = await this.worktreeInfoRepo.findByTaskId(taskId);
     if (existing && existing.status !== "cleaned") {
       if (existing.workspaceId !== workspaceId) {
@@ -217,7 +220,23 @@ export class WorktreeManager {
     };
 
     await this.worktreeInfoRepo.create(info);
-    return info;
+
+    // The workspace's setup recipe: copy its untracked files (such as `.env`) from the main
+    // checkout. Only for a worktree made just now, never one a follow-up reuses.
+    const recipe = this.getSetupRecipe(workspaceId);
+    let recipeCopy: RecipeCopyResult | undefined;
+    if (recipe?.copyFiles?.length) {
+      const ignored = await ignoredPaths(worktreePath, recipe.copyFiles);
+      recipeCopy = copyRecipeFiles(repoPath, worktreePath, recipe.copyFiles, (relative) =>
+        ignored.has(relative),
+      );
+    }
+    return recipeCopy ? { ...info, recipeCopy } : info;
+  }
+
+  /** The workspace's setup for new task worktrees, cleaned, or null when it has none. */
+  getSetupRecipe(workspaceId: string): WorktreeSetupRecipe | null {
+    return normalizeRecipe(this.getSettings().setupRecipes?.[workspaceId]);
   }
 
   /**
@@ -475,4 +494,28 @@ export class WorktreeManager {
       return path.resolve(info.worktreePath, "..", "..");
     }
   }
+}
+
+/**
+ * The paths git ignores in a checkout (`git check-ignore`), so copied files such as `.env` are
+ * never picked up by an automatic commit. None when git can't say.
+ */
+function ignoredPaths(checkout: string, paths: readonly string[]): Promise<Set<string>> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["check-ignore", "--", ...paths],
+      { cwd: checkout, timeout: 10_000, maxBuffer: 1024 * 1024 },
+      (_error, stdout) => {
+        resolve(
+          new Set(
+            String(stdout || "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean),
+          ),
+        );
+      },
+    );
+  });
 }

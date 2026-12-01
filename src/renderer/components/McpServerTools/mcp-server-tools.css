@@ -34,3 +34,28 @@
   font-size: 12px;
   color: var(--color-text-secondary);
 }
+
+/* The person's own rules for a connector, above its tools (ConnectorRulesField). */
+.mcp-connector-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.mcp-connector-rules-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.mcp-connector-rules-field {
+  width: 100%;
+  resize: vertical;
+}
+
+.mcp-connector-rules-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}

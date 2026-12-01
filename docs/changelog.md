@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Review an agent's changes and put back one file or one change**: **Review** at the end of a turn lists each file's changes; **Revert** puts back a single change, **Revert file** a single file, and the rest stays. The agent is told what you put back. See [Getting Started](getting-started.md#task-view-right).
+- **Retry a reply with a change**: **Retry** under the last reply redoes it as is, shorter, more detailed or with a change you type, and keeps every version to flip between. See [Getting Started](getting-started.md#task-view-right).
+- **Rules for each connector**: write your own rules for an MCP server ("Never delete tickets"); the agent sees them with each of its tools, and calls that can change something ask you first, showing them. See [Getting Started](getting-started.md).
+- **Setup for new worktrees**: per workspace, files to copy into each new task worktree (such as `.env`) and a setup command the agent runs there first. See [Build in a Git worktree](worktrees.md#setup-for-new-worktrees).
+- **Temporary session**: a session that keeps no memory and is deleted for good once you leave it. See [Getting Started](getting-started.md#task-view-right).
 - Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](personal-apps.md)
 - Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](personal-apps.md#import-a-folder-of-receipts-or-notes)
 - Schedule, edit, or cancel one-time reminders on a personal app record. Open the record from the notification, even after restarting CoWork. [Record reminders](personal-apps.md#set-a-reminder-on-a-record)

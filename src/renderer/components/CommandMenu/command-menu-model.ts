@@ -221,7 +221,10 @@ export function buildSessionItems(
   query: string,
   limit: number,
 ): CommandMenuItem[] {
-  const recentFirst = [...tasks].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  // Temporary sessions aren't searched: they are deleted once you leave them.
+  const recentFirst = tasks
+    .filter((task) => task.agentConfig?.temporary !== true)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   return rankByScore(
     recentFirst.map((task) => ({
       item: {

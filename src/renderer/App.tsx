@@ -1,4 +1,5 @@
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
+import { useTemporarySessionCleanup } from "./hooks/useTemporarySessionCleanup";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
@@ -2802,6 +2803,14 @@ export function App() {
     window.addEventListener(OPEN_TERMINAL_TAB_EVENT, openTab);
     return () => window.removeEventListener(OPEN_TERMINAL_TAB_EVENT, openTab);
   }, []);
+
+  // A temporary session is deleted for good once you leave it (or when it finishes, if it was
+  // still working).
+  const removeDeletedTemporarySession = useCallback(
+    (taskId: string) => setTasks((prev) => prev.filter((task) => task.id !== taskId)),
+    [],
+  );
+  useTemporarySessionCleanup(selectedTaskId, tasks, removeDeletedTemporarySession);
 
   // Ref to track current tasks for use in event handlers (avoids stale closure)
   const tasksRef = useRef<Task[]>([]);

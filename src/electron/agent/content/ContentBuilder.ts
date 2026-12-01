@@ -6,6 +6,7 @@ import {
   resolvePromptSections,
   type PromptSection,
 } from "../executor-prompt-sections";
+import { worktreeSetupPromptNote } from "../../../shared/worktree-recipe";
 import type { LLMSystemBlock } from "../llm";
 import type { ExecutionMode, TaskDomain } from "../../../shared/types";
 import {
@@ -62,6 +63,8 @@ export interface BuildExecutionPromptParams {
   taskDomain: TaskDomain;
   webSearchModeContract: string;
   worktreeBranch?: string;
+  /** The workspace's worktree setup command, which the agent runs first in a new worktree. */
+  worktreeSetupCommand?: string;
   totalBudgetTokens: number;
   sectionCache?: Map<string, string | null>;
 }
@@ -176,8 +179,11 @@ export class ContentBuilder {
     const modeDomainContract =
       params.modeDomainContractPrompt ||
       buildModeDomainContract(params.executionMode, params.taskDomain);
+    const setupNote = params.worktreeBranch
+      ? worktreeSetupPromptNote(params.worktreeSetupCommand)
+      : "";
     const worktreeContext = params.worktreeBranch
-      ? `GIT WORKTREE CONTEXT:\n- Active branch: "${params.worktreeBranch}".\n- Changes stay isolated until explicitly merged.`
+      ? `GIT WORKTREE CONTEXT:\n- Active branch: "${params.worktreeBranch}".\n- Changes stay isolated until explicitly merged.${setupNote ? `\n${setupNote}` : ""}`
       : "";
 
     const useLegacyContract =

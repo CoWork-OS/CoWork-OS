@@ -179,7 +179,14 @@ describe("summarizePullRequest", () => {
   it("summarizes a clean PR as ready to merge", () => {
     const status = summarizePullRequest(base, PR, 1)!;
     expect(status.state).toBe("open");
-    expect(status.checks).toEqual({ passed: 2, failed: 0, pending: 0, failingNames: [] });
+    expect(status.checks).toEqual({
+      passed: 2,
+      failed: 0,
+      cancelled: 0,
+      pending: 0,
+      failingNames: [],
+      cancelledNames: [],
+    });
     expect(status.blockers).toEqual([]);
     expect(pullRequestHeadline(status)).toBe("Ready to merge");
     expect(pullRequestTone(status)).toBe("good");
@@ -197,6 +204,7 @@ describe("summarizePullRequest", () => {
         reviews: [{ body: "please rename" }, { body: "" }],
         statusCheckRollup: [
           { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+          { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "CANCELLED" },
           { __typename: "StatusContext", context: "ci/lint", state: "ERROR" },
           { __typename: "CheckRun", name: "e2e", status: "IN_PROGRESS", conclusion: "" },
         ],
@@ -207,14 +215,42 @@ describe("summarizePullRequest", () => {
     expect(status.checks).toEqual({
       passed: 0,
       failed: 2,
+      cancelled: 1,
       pending: 1,
       failingNames: ["test", "ci/lint"],
+      cancelledNames: ["build"],
     });
-    expect(status.blockers).toEqual(["conflicts", "failing_checks", "changes_requested"]);
+    expect(status.blockers).toEqual([
+      "conflicts",
+      "failing_checks",
+      "cancelled_checks",
+      "changes_requested",
+    ]);
     expect(status.comments).toBe(2);
     expect(pullRequestHeadline(status)).toBe("Has merge conflicts");
     expect(pullRequestTone(status)).toBe("bad");
-    expect(repairChoices(status)).toEqual(["failing_checks", "review_comments", "conflicts"]);
+    expect(repairChoices(status)).toEqual([
+      "failing_checks",
+      "cancelled_checks",
+      "review_comments",
+      "conflicts",
+    ]);
+  });
+
+  it("offers a retry for cancelled checks without reporting a failure", () => {
+    const status = summarizePullRequest(
+      {
+        ...base,
+        statusCheckRollup: [{ name: "build", status: "completed", conclusion: "cancelled" }],
+      },
+      PR,
+      1,
+    )!;
+    expect(status.blockers).toEqual(["cancelled_checks"]);
+    expect(pullRequestHeadline(status)).toBe("Checks cancelled");
+    expect(pullRequestTone(status)).toBe("waiting");
+    expect(repairChoices(status)).toEqual(["cancelled_checks"]);
+    expect(repairChoices({ ...status, state: "merged" })).toEqual([]);
   });
 
   it("shows running checks, review needed and drafts as waiting", () => {
@@ -270,10 +306,21 @@ describe("summarizePullRequest", () => {
 
 describe("repairMessage", () => {
   it("is fixed text naming only the PR", () => {
-    for (const kind of ["failing_checks", "review_comments", "conflicts"] as const) {
+    for (const kind of [
+      "failing_checks",
+      "cancelled_checks",
+      "review_comments",
+      "conflicts",
+    ] as const) {
       const message = repairMessage(kind, PR);
       expect(message).toContain("#42");
       expect(message).toContain(PR.url);
     }
+  });
+
+  it("directs the retry to still-cancelled jobs on the current head", () => {
+    expect(repairMessage("cancelled_checks", PR)).toContain(
+      "retry only the GitHub Actions jobs that are still cancelled on that commit",
+    );
   });
 });

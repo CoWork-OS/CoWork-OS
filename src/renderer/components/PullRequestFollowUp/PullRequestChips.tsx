@@ -21,11 +21,12 @@ const REVIEW_TEXT: Record<NonNullable<PullRequestStatus["review"]>, string> = {
   review_required: "Waiting for review",
 };
 
-/** "3 passed, 1 failing, 2 running", or "No checks". */
+/** "3 passed, 1 failing, 1 cancelled, 2 running", or "No checks". */
 export function describeChecks(checks: PullRequestStatus["checks"]): string {
   const parts: string[] = [];
   if (checks.passed) parts.push(`${checks.passed} passed`);
   if (checks.failed) parts.push(`${checks.failed} failing`);
+  if (checks.cancelled) parts.push(`${checks.cancelled} cancelled`);
   if (checks.pending) parts.push(`${checks.pending} running`);
   return parts.length ? parts.join(", ") : "No checks";
 }
@@ -102,7 +103,14 @@ export function PullRequestDetails({
           <dd>
             {describeChecks(status.checks)}
             {status.checks.failingNames.length > 0 && (
-              <span className="prfu-failing">Failing: {status.checks.failingNames.join(", ")}</span>
+              <span className="prfu-check-names prfu-failing">
+                Failing: {status.checks.failingNames.join(", ")}
+              </span>
+            )}
+            {status.checks.cancelledNames.length > 0 && (
+              <span className="prfu-check-names prfu-cancelled">
+                Cancelled: {status.checks.cancelledNames.join(", ")}
+              </span>
             )}
           </dd>
           <dt>Review</dt>

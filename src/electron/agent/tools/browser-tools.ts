@@ -2976,6 +2976,7 @@ export class BrowserTools {
           tabId: "active",
           url: content.url,
           title: content.title,
+          publicationLabel: content.publicationLabel,
           nodes:
             interactive.length > 0
               ? interactive

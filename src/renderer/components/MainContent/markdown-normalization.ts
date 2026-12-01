@@ -85,7 +85,6 @@ export const looksLikeLocalFilePath = (value: string): boolean => {
 };
 
 const GLOB_TOKEN_REGEX = /(?<![`\\])\*\*\/\*[^\s,;()]+/g;
-const FENCED_CODE_BLOCK_REGEX = /(```[\s\S]*?```)/g;
 const JSON_PATH_PAYLOAD_LINE_REGEX = /^(\s*)\{\s*"path"\s*:\s*"((?:\\.|[^"\\])*)"\s*\}(\s*)$/;
 const SOURCES_HEADING_REGEX = /(^|\n)(?:#{1,6}\s*)?sources\b[^\n]*(?:\n|$)/i;
 const SOURCE_ENTRY_INLINE_SPLIT_REGEX = /\s+(\[\d+\]\s*(?:(?:\[[^\]]+\]\([^)]+\))|https?:\/\/))/gi;
@@ -100,16 +99,6 @@ function protectGlobTokens(text: string): string {
   return text.replace(GLOB_TOKEN_REGEX, (token) => `\`${token}\``);
 }
 
-function transformOutsideFencedCodeBlocks(
-  text: string,
-  transform: (segment: string) => string,
-): string {
-  return text
-    .split(FENCED_CODE_BLOCK_REGEX)
-    .map((segment, index) => (index % 2 === 1 ? segment : transform(segment)))
-    .join("");
-}
-
 function escapeMarkdownLinkText(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
 }
@@ -119,27 +108,29 @@ function escapeMarkdownHref(href: string): string {
 }
 
 export function autolinkJsonPathPayloadLines(text: string): string {
-  return transformOutsideFencedCodeBlocks(text, (segment) =>
-    segment
-      .split("\n")
-      .map((line) => {
-        const match = line.match(JSON_PATH_PAYLOAD_LINE_REGEX);
-        if (!match) return line;
+  return transformOutsideFencedCode(text, linkJsonPathLines);
+}
 
-        const [, leadingWhitespace, encodedPath, trailingWhitespace] = match;
-        let pathValue: string;
-        try {
-          pathValue = JSON.parse(`"${encodedPath}"`);
-        } catch {
-          return line;
-        }
-        const normalizedPath = pathValue.trim();
-        if (!normalizedPath || !looksLikeLocalFilePath(normalizedPath)) return line;
+function linkJsonPathLines(segment: string): string {
+  return segment
+    .split("\n")
+    .map((line) => {
+      const match = line.match(JSON_PATH_PAYLOAD_LINE_REGEX);
+      if (!match) return line;
 
-        return `${leadingWhitespace}[${escapeMarkdownLinkText(normalizedPath)}](${escapeMarkdownHref(normalizedPath)})${trailingWhitespace}`;
-      })
-      .join("\n"),
-  );
+      const [, leadingWhitespace, encodedPath, trailingWhitespace] = match;
+      let pathValue: string;
+      try {
+        pathValue = JSON.parse(`"${encodedPath}"`);
+      } catch {
+        return line;
+      }
+      const normalizedPath = pathValue.trim();
+      if (!normalizedPath || !looksLikeLocalFilePath(normalizedPath)) return line;
+
+      return `${leadingWhitespace}[${escapeMarkdownLinkText(normalizedPath)}](${escapeMarkdownHref(normalizedPath)})${trailingWhitespace}`;
+    })
+    .join("\n");
 }
 
 /**
@@ -192,12 +183,11 @@ export function normalizeSourcesSection(text: string): string {
 
 export function normalizeMarkdownForDisplay(text: string): string {
   const sanitized = sanitizeToolCallTextFromAssistant(text).text;
-  const protected_ = protectGlobTokens(sanitized);
-  const withJsonPaths = autolinkJsonPathPayloadLines(protected_);
-  const withBareUrls = transformOutsideFencedCodeBlocks(withJsonPaths, (seg) =>
-    autolinkUrlsInBrackets(autolinkBareDomains(autolinkBareUrls(seg))),
-  );
-  return normalizeSourcesSection(withBareUrls);
+  return transformOutsideFencedCode(sanitized, (prose) => {
+    const withPaths = linkJsonPathLines(protectGlobTokens(prose));
+    const withUrls = autolinkUrlsInBrackets(autolinkBareDomains(autolinkBareUrls(withPaths)));
+    return normalizeSourcesSection(withUrls);
+  });
 }
 
 export function normalizeTimelineTitleMarkdownForDisplay(text: string): string {
@@ -226,11 +216,9 @@ export function hasDisplayableAssistantText(message: string): boolean {
 }
 
 function cleanAssistantTextForDisplay(message: string): string {
-  const sanitized = String(message || "")
-    .replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1")
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
-    .replace(/<tool_result>[\s\S]*?<\/tool_result>/gi, "")
-    .trim();
+  const sanitized = transformOutsideFencedCode(String(message || ""), (prose) =>
+    prose.replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1"),
+  ).trim();
   return normalizeMarkdownForDisplay(normalizeInlineLists(unwrapMarkdownCodeBlocks(sanitized)));
 }
 

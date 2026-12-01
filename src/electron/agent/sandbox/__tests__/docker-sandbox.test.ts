@@ -178,8 +178,10 @@ describe("DockerSandbox access-profile enforcement", () => {
       if (existing) fs.mkdirSync(path.join(workspace.path, ".git"));
       const sandbox = new DockerSandbox(workspace);
       Object.assign(sandbox, { initialized: true });
-      const result = await sandbox.execute("mkdir", ["nested/.git"]);
+      const result = await sandbox.execute("ls", ["-a"]);
       expect(result.stderr).toContain("cannot protect current and future .git");
+      expect(result.stderr).toContain("before the command starts");
+      expect(result.stderr).toContain("read-only commands");
       expect(spawnMock).not.toHaveBeenCalled();
     },
   );

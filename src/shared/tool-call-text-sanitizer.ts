@@ -1,51 +1,25 @@
+import { splitMarkdownFences, transformOutsideFencedCode } from "./markdown-fences";
+
 export interface ToolCallTextSanitizationResult {
   text: string;
   hadToolCallText: boolean;
   removedSegments: number;
 }
 
+const PAIRED_TOOL_FRAME =
+  /<((?:[a-z0-9_-]+:)?(?:tool_call|tool_use|tool_result|tool|function_call))\b[^>]*>[\s\S]*?<\/\1\s*>|<function=[a-z_][\w.-]*>[\s\S]*?<\/function>|\[(TOOL_CALL|TOOL_RESULT)\][\s\S]*?\[\/\2\]/gi;
+
 const XML_TOOL_PATTERNS: RegExp[] = [
-  /<tool_call\b[\s\S]*?<\/tool_call>/gi,
-  /<tool_use\b[\s\S]*?<\/tool_use>/gi,
-  /<tool_result\b[\s\S]*?<\/tool_result>/gi,
-  /<tool\b[^>]*>[\s\S]*?<\/tool>/gi,
-  /<function_call\b[\s\S]*?<\/function_call>/gi,
+  PAIRED_TOOL_FRAME,
   /<\/?(?:tool_call|tool_use|tool_result|tool|function_call)\b[^>]*>/gi,
   /<\/?[a-z0-9_-]+:(?:tool_call|tool_use|tool_result|tool|function_call)\b[^>]*>/gi,
   /<tool_name>\s*[^<]+<\/tool_name>\s*<parameters>\s*[\s\S]*?<\/parameters>/gi,
   /<tool_name>\s*[^<]+<\/tool_name>/gi,
   /<parameters>\s*[\s\S]*?<\/parameters>/gi,
-  /\[TOOL_CALL\][\s\S]*?\[\/TOOL_CALL\]/gi,
-  /\[TOOL_RESULT\][\s\S]*?\[\/TOOL_RESULT\]/gi,
-  // Llama/Qwen `<function=name>{...}</function>` outside a <tool_call> block
-  /<function=[a-z_][\w.-]*>[\s\S]*?<\/function>/gi,
   // Llama 3 `<|python_tag|>{...}`, up to its end-of-message token
   /<\|python_tag\|>[\s\S]*?(?:<\|eo[mt]_id\|>|$)/gi,
   // Mistral `[TOOL_CALLS][...]` / `[TOOL_CALLS]name[ARGS]{...}` runs to the end of the turn
   /\[TOOL_CALLS\]\s*(?:[[{]|[a-z_][\w.-]*(?:\[CALL_ID\][\w-]*)?\[ARGS\])[\s\S]*$/gi,
-];
-
-const TOOL_TEXT_MARKERS = [
-  "<tool_name>",
-  "</tool_name>",
-  "<parameters>",
-  "</parameters>",
-  "<tool_call>",
-  "</tool_call>",
-  "<tool_use",
-  "</tool_use>",
-  ":tool_use",
-  "<tool_result>",
-  "</tool_result>",
-  "<tool ",
-  "</tool>",
-  '"tool_name"',
-  '"tool"',
-  '"tool_call"',
-  "[TOOL_CALL]",
-  "[/TOOL_CALL]",
-  "[TOOL_RESULT]",
-  "[/TOOL_RESULT]",
 ];
 
 const PLAIN_TOOL_TRANSCRIPT_MARKERS = [
@@ -79,22 +53,46 @@ const STRUCTURED_TOOL_CALL_PREFIX =
 const TOOL_CALL_EXPLANATION_CONTEXT =
   /\b(?:example|examples|syntax|format|literal|e\.g\.?|for instance|such as|means|looks like|represented by)\b/i;
 
-function maskMarkdownCodeExamples(input: string): string {
-  const lines = input.split(/\r?\n/);
-  let inFence = false;
-
-  return lines
-    .map((line) => {
-      if (/^\s*(`{3,}|~{3,})/.test(line)) {
-        inFence = !inFence;
-        return " ".repeat(line.length);
+/** CommonMark closes an inline span only with a backtick run of the same length. */
+function transformInlineCode(input: string, transform: (span: string) => string): string {
+  if (!input.includes("`")) return input;
+  return input
+    .split(/(\r?\n[ \t]*\r?\n)/)
+    .map((paragraph) => {
+      const runs = [...paragraph.matchAll(/`+/g)];
+      const next = new Map<number, number>();
+      const closing: Array<number | undefined> = [];
+      for (let i = runs.length - 1; i >= 0; i--) {
+        const length = runs[i][0].length;
+        closing[i] = next.get(length);
+        next.set(length, i);
       }
-      if (inFence) return " ".repeat(line.length);
-
-      // Mask inline code, including an unfinished span while a response is streaming.
-      return line.replace(/`[^`\n]*(?:`|$)/g, (match) => " ".repeat(match.length));
+      let output = "";
+      let start = 0;
+      for (let i = 0; i < runs.length; i++) {
+        const close = closing[i];
+        if (close === undefined) continue;
+        const end = runs[close].index + runs[close][0].length;
+        output +=
+          paragraph.slice(start, runs[i].index) + transform(paragraph.slice(runs[i].index, end));
+        start = end;
+        i = close;
+      }
+      return output + paragraph.slice(start);
     })
-    .join("\n");
+    .join("");
+}
+
+function maskMarkdownCodeExamples(input: string, maskUnclosedInline = true): string {
+  const spaces = (span: string) => span.replace(/[^\n]/g, " ");
+  return transformOutsideFencedCode(
+    input,
+    (prose) => {
+      const masked = transformInlineCode(prose, spaces);
+      return maskUnclosedInline ? masked.replace(/`[^\n]*$/gm, spaces) : masked;
+    },
+    spaces,
+  );
 }
 
 function isToolCallExplanationContext(input: string, matchIndex: number): boolean {
@@ -214,21 +212,6 @@ function looksLikePlainToolTranscript(input: string): boolean {
   return markerHits >= 1;
 }
 
-function stripFencedToolBlocks(input: string): { text: string; removed: number } {
-  let removed = 0;
-  const text = input.replace(/```[\s\S]*?```/g, (block) => {
-    // Answer surface data is never a tool call, even when a label happens to say "tool".
-    if (/^```cowork-ui\s*\n/i.test(block)) return block;
-    const lower = block.toLowerCase();
-    const looksLikeToolCall = TOOL_TEXT_MARKERS.some((marker) => lower.includes(marker));
-    if (!looksLikeToolCall) return block;
-    removed += 1;
-    return "";
-  });
-
-  return { text, removed };
-}
-
 function looksLikePlainToolTranscriptLine(line: string): boolean {
   const trimmed = line.trim();
   if (!trimmed) return false;
@@ -326,12 +309,129 @@ export function sanitizeToolCallTextFromAssistant(raw: string): ToolCallTextSani
     return { text: "", hadToolCallText: false, removedSegments: 0 };
   }
 
+  let removedSegments = 0;
+  let source = input;
+  // Match frames in prose, including those enclosing an entire fenced result.
+  // Equal-length masks keep the offsets valid for slicing the original text.
+  if (/(?:```|~~~)/.test(input) && /<(?:[\w-]+:)?(?:tool|function)|\[TOOL_/i.test(input)) {
+    const visible = maskMarkdownCodeExamples(input, false);
+    let start = 0;
+    const kept: string[] = [];
+    for (const match of visible.matchAll(PAIRED_TOOL_FRAME)) {
+      const end = match.index + match[0].length;
+      if (!/(?:```|~~~)/.test(input.slice(match.index, end))) continue;
+      kept.push(input.slice(start, match.index));
+      start = end;
+      removedSegments++;
+    }
+    if (start) source = kept.join("") + input.slice(start);
+  }
+  const parts = splitMarkdownFences(source);
+  const output: string[] = [];
+  const addProse = (prose: string) => {
+    const cleaned = sanitizeToolTranscriptProse(prose);
+    removedSegments += cleaned.removed;
+    output.push(cleaned.text);
+  };
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.language === undefined) {
+      const fence = parts[i + 1];
+      // During streaming the closing tag may not have arrived yet.
+      const openingFrame =
+        fence?.language !== undefined &&
+        /(?:^|\n)[ \t]*(?:<(?:[\w-]+:)?(?:tool_result|tool_call|tool_use|function_call|tool)\b[^>]*>|<function=[\w.-]+>|\[TOOL_(?:CALL|RESULT)\])[ \t\r\n]*$/i.exec(
+          part.text,
+        );
+      if (openingFrame) {
+        if (openingFrame.index) addProse(part.text.slice(0, openingFrame.index));
+        removedSegments++;
+        i++;
+        continue;
+      }
+      // A standalone recipient and the following argument payload form one unit.
+      const recipient =
+        fence?.language !== undefined && /^(?:json|xml|)$/.test(fence.language)
+          ? /(?:^|\n)([ \t]*(?:assistant\s+)?to=[a-z_][\w.-]*(?:[ \t]+(?:code|json))?[ \t]*:?)[ \t\r\n]*$/i.exec(
+              part.text,
+            )
+          : null;
+      if (recipient) {
+        const before = part.text.slice(0, recipient.index);
+        if (before) addProse(before);
+        if (TOOL_CALL_EXPLANATION_CONTEXT.test(before.trimEnd().split("\n").at(-1) || "")) {
+          output.push(part.text.slice(recipient.index).replace(/^\n/, ""), fence.text);
+        } else {
+          removedSegments++;
+        }
+        i++;
+      } else {
+        addProse(part.text);
+      }
+      continue;
+    }
+    const prev = parts[i - 1];
+    const previousLine =
+      prev?.language === undefined ? prev?.text.trimEnd().split("\n").at(-1) || "" : "";
+    if (
+      /^(?:tool_calls?|tool_code|tool_use|function_call|tool)$/.test(part.language) &&
+      !TOOL_CALL_EXPLANATION_CONTEXT.test(previousLine) &&
+      hasFencedCallBody(part.text)
+    ) {
+      removedSegments++;
+    } else {
+      output.push(part.text);
+    }
+  }
+  const text = output.join("\n");
+  return {
+    text: text.trim(),
+    hadToolCallText: removedSegments > 0,
+    removedSegments,
+  };
+}
+
+function hasFencedCallBody(block: string): boolean {
+  const lines = block.split("\n").slice(1);
+  if (/^[ \t]*(?:`{3,}|~{3,})[ \t]*\r?$/.test(lines.at(-1) || "")) lines.pop();
+  const body = lines.join("\n").trim();
+  if (hasTaggedToolCall(body, false) || hasStructuredInvokeCall(body)) return true;
+  if (body.startsWith("<") && !sanitizeToolTranscriptProse(body).text.trim()) return true;
+  try {
+    const payload = JSON.parse(body);
+    const calls = Array.isArray(payload) ? payload : [payload];
+    return (
+      calls.length > 0 &&
+      calls.every(
+        (call) =>
+          call &&
+          typeof (call.name ?? call.tool_name ?? call.tool ?? call.function?.name) === "string" &&
+          ("arguments" in call ||
+            "parameters" in call ||
+            "input" in call ||
+            "args" in call ||
+            !!call.function),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeToolTranscriptProse(input: string): { text: string; removed: number } {
   let text = input;
   let removedSegments = 0;
-
-  const fenced = stripFencedToolBlocks(text);
-  text = fenced.text;
-  removedSegments += fenced.removed;
+  // Hide literal inline spans from every pass, including the final plain-text
+  // transcript check. A real surrounding tool frame may consume its spans.
+  const spans: string[] = [];
+  let marker = "\uE000";
+  if (input.includes("`")) {
+    while (input.includes(marker)) marker += marker;
+    text = transformInlineCode(input, (span) => {
+      spans.push(span);
+      return marker + (spans.length - 1) + marker;
+    });
+  }
 
   for (const pattern of XML_TOOL_PATTERNS) {
     text = text.replace(pattern, (match) => {
@@ -364,36 +464,22 @@ export function sanitizeToolCallTextFromAssistant(raw: string): ToolCallTextSani
   removedSegments += strippedEmptyObject.removed;
 
   if (looksLikePlainToolTranscript(text)) {
-    return {
-      text: "",
-      hadToolCallText: true,
-      removedSegments: Math.max(removedSegments, 1),
-    };
+    return { text: "", removed: Math.max(removedSegments, 1) };
   }
-
-  return {
-    text: removedSegments > 0 ? closeRemovalGaps(text) : text.trim(),
-    hadToolCallText: removedSegments > 0,
-    removedSegments,
-  };
+  if (removedSegments) text = closeRemovalGaps(text);
+  if (spans.length) {
+    text = text.replace(
+      new RegExp(marker + "(\\d+)" + marker, "g"),
+      (_, index) => spans[Number(index)],
+    );
+  }
+  return { text, removed: removedSegments };
 }
 
-/**
- * Removing markup leaves doubled spaces, trailing spaces and blank runs behind. Code fences
- * and line indentation are the answer's own content, so they are kept.
- */
 function closeRemovalGaps(text: string): string {
   return text
-    .split(/(```[\s\S]*?```)/g)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replace(/(\S)[ \t]{2,}(?=\S)/g, "$1 ")
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n{3,}/g, "\n\n")
-            .replace(/\n[ \t]+(?=[{[])/g, "\n"),
-    )
-    .join("")
-    .trim();
+    .replace(/(\S)[ \t]{2,}(?=\S)/g, "$1 ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n[ \t]+(?=[{[])/g, "\n");
 }

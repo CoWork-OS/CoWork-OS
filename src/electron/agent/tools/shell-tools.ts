@@ -37,7 +37,11 @@ import {
   type WorkbookSnapshot,
 } from "../../utils/document-generators/spreadsheet-workbook-changes";
 
-import { isLikelyNetworkShellCommand } from "../../../shared/shell-network";
+import {
+  isLikelyNetworkShellCommand,
+  maskShellDataArguments,
+  SENSITIVE_SHELL_COMMAND_WORD,
+} from "../../../shared/shell-network";
 import {
   authorizeToolActionWithFallback,
   evaluateWorkspaceFilesystemAccess,
@@ -2634,7 +2638,7 @@ export class ShellTools {
    * Safety check for auto-approving similar commands
    */
   private isAutoApprovalSafe(command: string): boolean {
-    return !/(^|\s)(sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i.test(command);
+    return !SENSITIVE_SHELL_COMMAND_WORD.test(maskShellDataArguments(command));
   }
 
   /**

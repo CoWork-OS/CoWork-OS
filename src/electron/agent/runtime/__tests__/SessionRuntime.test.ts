@@ -5,7 +5,8 @@ import * as path from "path";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LLMMessage } from "../../llm";
-import { estimateTotalTokens } from "../../context-manager";
+import { ContextManager, estimateTotalTokens } from "../../context-manager";
+import { parallelReadExchange } from "../../llm/__tests__/fixtures/parallel-read-exchange";
 import { fromOpenAICompatibleResponse } from "../../llm/openai-compatible";
 import { extractAnthropicUsage } from "../../llm/prompt-cache";
 import {
@@ -2779,6 +2780,84 @@ describe("SessionRuntime", () => {
       "read_file",
     ]);
   });
+
+  it.each([true, false])(
+    "restores complete parallel exchanges after active-file compaction (fits=%s)",
+    (fits) => {
+      const old = parallelReadExchange(
+        "old",
+        "/src/active.ts",
+        fits ? "contents" : "x".repeat(12_000),
+      );
+      const latest = parallelReadExchange("latest", "latest.ts");
+      const filler = "unrelated ".repeat(1_200);
+      const messages: LLMMessage[] = [
+        { role: "user", content: "Inspect both modules" },
+        ...old,
+        { role: "assistant", content: filler },
+        { role: "user", content: filler },
+        ...latest,
+        { role: "user", content: "Continue with /src/active.ts" },
+      ];
+      const model = "claude-sonnet-4-6";
+      const replay = (history: LLMMessage[]) =>
+        prepareAnthropicConversation({
+          request: { messages: history, model, system: "Read the workspace.", maxTokens: 512 },
+          messages: history,
+          converted: history.map(({ role, content }) => ({ role, content })),
+          tools: undefined,
+          model,
+          provider: "anthropic",
+          replay: true,
+          enableTurnContext: false,
+        });
+      for (const [label, assistant] of [
+        ["old", old[0]],
+        ["latest", latest[0]],
+      ] as const) {
+        const prefix = replay(messages.slice(0, messages.indexOf(assistant)));
+        const content = assistant.content as Exclude<LLMMessage["content"], string>;
+        assistant.reasoning = anthropicReasoningFromResponse({
+          content: [{ type: "thinking", thinking: "", signature: label }, ...content],
+          visibleContent: content,
+          model,
+          provider: "anthropic",
+          prefixHash: prefix.prefixHash,
+        });
+      }
+      expect(replay(messages).replayedBlocks).toBe(2);
+      const compacted = new ContextManager("gpt-3.5-turbo").proactiveCompactWithMeta(
+        messages,
+        0,
+        0.1,
+      );
+      expect(compacted.meta.removedMessages.didRemove).toBe(true);
+      const harness = createHarness();
+      harness.runtime.updateConversationHistory(compacted.messages);
+      expect(harness.runtime.saveSnapshot()).toBe(true);
+      const snapshot = harness.emittedEvents.find(
+        (event) => event.type === "conversation_snapshot",
+      )!;
+      const restored = createHarness();
+      restored.runtime.restoreFromEvents([JSON.parse(JSON.stringify(snapshot))]);
+      for (const transcript of [
+        compacted.messages,
+        restored.runtime.state.transcript.conversationHistory,
+      ]) {
+        expect(transcript).toEqual([
+          messages[0],
+          ...(fits ? old : []),
+          ...latest,
+          messages[messages.length - 1],
+        ]);
+        // Removing the filler changes the prefix of the latest exchange only.
+        expect(replay(transcript)).toMatchObject({
+          replayedBlocks: fits ? 1 : 0,
+          droppedBlocks: 1,
+        });
+      }
+    },
+  );
 
   it("writes conversation snapshots with the V2 runtime schema", () => {
     const harness = createHarness();

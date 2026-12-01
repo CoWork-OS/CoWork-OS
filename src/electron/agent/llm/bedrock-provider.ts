@@ -7,7 +7,10 @@ import type {
   ToolInputSchema,
   StopReason,
 } from "@aws-sdk/client-bedrock-runtime";
-import { isFable52Model } from "../../../shared/anthropic-model-capabilities";
+import {
+  getAnthropicModelCapabilities,
+  isFable52Model,
+} from "../../../shared/anthropic-model-capabilities";
 import {
   anthropicReasoningFromResponse,
   anthropicThinkingPrefixSeed,
@@ -94,7 +97,10 @@ export class BedrockProvider implements LLMProvider {
     );
   }
 
-  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
+  private async createMessageWithSafeToolNames(
+    request: LLMRequest,
+    fallbackModelId?: string,
+  ): Promise<LLMResponse> {
     const requestedCache = this.promptCacheRejectedModels.has(request.model)
       ? undefined
       : request.promptCache;
@@ -103,11 +109,13 @@ export class BedrockProvider implements LLMProvider {
     const promptCache =
       requestedCache && shortCacheOnly ? { ...requestedCache, ttl: "5m" as const } : requestedCache;
     const preparedMessages = this.prepareMessagesForConverse(request.messages);
-    const resolvedModelId = await this.resolveModelId(request.model);
+    const resolvedModelId = fallbackModelId ?? (await this.resolveModelId(request.model));
     const isFable52 = isFable52Model(resolvedModelId);
+    const supportsAdaptive =
+      getAnthropicModelCapabilities(resolvedModelId)?.thinkingMode === "adaptive";
     const convertedMessages = this.convertMessages(
       preparedMessages,
-      isFable52 ? undefined : promptCache,
+      supportsAdaptive ? undefined : promptCache,
     );
     const system = this.convertSystem(request.system, request.systemBlocks, promptCache);
     const toolConfig =
@@ -117,7 +125,7 @@ export class BedrockProvider implements LLMProvider {
 
     // Hash the same prefix that Claude saw, leaving cache markers out of the hash.
     // The shared replay code binds each signed block to its provider, model and prefix.
-    const replay = isFable52
+    const replay = supportsAdaptive
       ? applyAnthropicThinkingReplay({
           messages: preparedMessages,
           converted: convertedMessages,
@@ -132,13 +140,14 @@ export class BedrockProvider implements LLMProvider {
       : undefined;
     const messages = replay ? this.toConverseThinkingMessages(replay.messages) : convertedMessages;
     if (replay) this.addMessageCachePoint(messages, promptCache);
-    const plan = isFable52
-      ? planAnthropicThinking({
-          model: resolvedModelId,
-          effort: request.reasoningEffort,
-          maxTokens: request.maxTokens,
-        })
-      : undefined;
+    const plan =
+      supportsAdaptive && (isFable52 || request.reasoningEffort)
+        ? planAnthropicThinking({
+            model: resolvedModelId,
+            effort: request.reasoningEffort,
+            maxTokens: request.maxTokens,
+          })
+        : undefined;
     const clampedMaxTokens = this.clampToKnownOutputLimit(
       resolvedModelId,
       plan?.maxTokens ?? request.maxTokens,
@@ -151,7 +160,7 @@ export class BedrockProvider implements LLMProvider {
       inferenceConfig: {
         maxTokens: clampedMaxTokens,
       },
-      ...(plan && {
+      ...((plan?.thinking || plan?.outputConfig) && {
         additionalModelRequestFields: {
           ...(plan.thinking && { thinking: { type: "adaptive" } }),
           ...(plan.outputConfig && { output_config: plan.outputConfig }),
@@ -189,26 +198,17 @@ export class BedrockProvider implements LLMProvider {
       // If Bedrock rejects the requested model for on-demand invocation, automatically
       // retry with an inference profile that the user has access to (when available).
       if (
+        !fallbackModelId &&
         !isFable52 &&
         (lower.includes("inference profile") || lower.includes("on-demand throughput"))
       ) {
         const fallback = await this.resolveInferenceProfileFallback(request.model);
         if (fallback && fallback !== resolvedModelId) {
           console.log(`${logTag} Retrying with inference profile: ${fallback}`);
-          const retryMaxTokens = this.clampToKnownOutputLimit(fallback, request.maxTokens);
-          const retryResponse = await client.send(
-            new sdk.ConverseCommand({
-              modelId: fallback,
-              messages,
-              system,
-              inferenceConfig: { maxTokens: retryMaxTokens },
-              ...(toolConfig && { toolConfig }),
-            }),
-            request.signal ? { abortSignal: request.signal } : undefined,
-          );
-          // Cache for subsequent calls in this process.
+          // Rebuild the request and its signed replay state for the actual destination.
+          const retryResponse = await this.createMessageWithSafeToolNames(request, fallback);
           this.resolvedModelCache.set(request.model, fallback);
-          return this.convertResponse(retryResponse);
+          return retryResponse;
         }
 
         throw new Error(

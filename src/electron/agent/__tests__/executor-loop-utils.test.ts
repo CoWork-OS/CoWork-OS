@@ -618,6 +618,96 @@ describe("progress-aware tool-use streak", () => {
 });
 
 describe("ToolLoopProgressTracker", () => {
+  it("counts only returned nonempty files in a mixed read_files batch, across single and batched reads", () => {
+    const tracker = new ToolLoopProgressTracker();
+    const input = { path: "src", patterns: ["*.ts"] };
+    const first = { path: "src/a.ts", content: "export const a = 1;" };
+    const empty = { path: "src/b.ts", content: "" };
+    const batch = {
+      success: true,
+      files: [first, empty],
+      skippedFiles: [{ path: "src/c.ts", reason: "missing" }],
+    };
+    expect(tracker.recordOutcome("read_files", input, true, batch)).toBe(true);
+    tracker.consumeTurnProgress();
+    expect(tracker.recordOutcome("read_files", { ...input, path: "." }, true, batch)).toBe(false);
+    expect(tracker.recordOutcome("read_file", { path: first.path }, true, first)).toBe(false);
+    expect(tracker.recordOutcome("read_files", input, true, { files: [empty] })).toBe(false);
+    expect(tracker.recordOutcome("read_files", input, true, { ...batch, files: [] })).toBe(false);
+    expect(tracker.consumeTurnProgress()).toBe(false);
+    expect(
+      tracker.recordOutcome("read_files", input, true, {
+        files: [{ ...empty, content: "Now readable" }],
+      }),
+    ).toBe(true);
+  });
+  it("credits new pages and ranges, while excluding mirrors, failures, empty bodies and fragment changes", () => {
+    const tracker = new ToolLoopProgressTracker();
+    const fetch = (url: string, content: string, startChar = 0, succeeded = true) =>
+      tracker.recordOutcome("web_fetch", { url, startChar }, succeeded, { url, content });
+    expect(fetch("https://a.test/docs", "")).toBe(false);
+    expect(fetch("https://a.test/docs", "first", 0, false)).toBe(false);
+    expect(fetch("https://a.test/docs", "first")).toBe(true);
+    expect(fetch("https://a.test/docs#heading", "different navigation label")).toBe(false);
+    expect(fetch("https://b.test/mirror", "first")).toBe(false);
+    expect(fetch("https://a.test/docs", "second", 100)).toBe(true);
+    expect(tracker.consumeTurnProgress()).toBe(true);
+    expect(tracker.turnInvestigated).toBe(false);
+  });
+
+  it("credits successful search, browser and connector results without counting reordered matches or rotating UI refs", () => {
+    const tracker = new ToolLoopProgressTracker();
+    const documents = [
+      { url: "https://a.test", snippet: "One" },
+      { url: "https://b.test", snippet: "Two" },
+    ];
+    expect(
+      tracker.recordOutcome("web_search", { query: "first" }, true, { results: documents }),
+    ).toBe(true);
+    expect(
+      tracker.recordOutcome("web_search", { query: "synonym" }, true, {
+        results: [...documents].reverse(),
+      }),
+    ).toBe(false);
+    const snapshot = (url: string, ref: string) => ({
+      url,
+      nodes: [{ ref, role: "heading", name: "Company report" }],
+    });
+    expect(
+      tracker.recordOutcome("browser_snapshot", {}, true, snapshot("https://a.test", "r1")),
+    ).toBe(true);
+    expect(
+      tracker.recordOutcome("browser_snapshot", {}, true, snapshot("https://b.test", "r2")),
+    ).toBe(false);
+    expect(
+      tracker.recordOutcome("browser_get_text", { selector: "h1" }, true, {
+        text: "After navigation",
+      }),
+    ).toBe(true);
+    expect(tracker.recordOutcome("mcp_read_record", { id: 1 }, true, "Record contents")).toBe(true);
+    expect(tracker.recordOutcome("mcp_read_record", { id: 2 }, true, "Record contents")).toBe(
+      false,
+    );
+    expect(tracker.recordOutcome("mcp_update_record", { id: 3 }, true, "receipt")).toBe(false);
+    expect(
+      tracker.recordOutcome("http_request", { url: "https://a.test", method: "POST" }, true, {
+        body: "receipt",
+      }),
+    ).toBe(false);
+  });
+
+  it("credits fresh diagnostic output before the first write without resetting a failed tool-use streak", () => {
+    const tracker = new ToolLoopProgressTracker();
+    const input = { command: "npm test" };
+    const red = { exitCode: 1, stderr: "Expected 2, got 1" };
+    expect(tracker.recordOutcome("run_command", input, false, red, true)).toBe(false);
+    expect(tracker.turnInvestigated).toBe(true);
+    expect(tracker.consumeTurnProgress()).toBe(false);
+    tracker.recordOutcome("run_command", input, false, red, true);
+    expect(tracker.turnInvestigated).toBe(false);
+    expect(tracker.recordOutcome("run_command", input, true, { exitCode: 0 }, true)).toBe(true);
+    expect(tracker.turnInvestigated).toBe(true);
+  });
   it("counts each dispatched native_app action as progress, but not observation", () => {
     const tracker = new ToolLoopProgressTracker();
     tracker.recordOutcome("native_app", { action: "observe", pid: 1, windowId: 2 }, true);
@@ -644,9 +734,13 @@ describe("ToolLoopProgressTracker", () => {
     tracker.recordOutcome("run_command", { command: "npm test" }, true);
     expect(tracker.consumeTurnProgress()).toBe(false);
 
-    expect(tracker.recordOutcome("read_file", { path: "src/a.ts" }, true)).toBe(true);
+    expect(
+      tracker.recordOutcome("read_file", { path: "src/a.ts" }, true, { content: "file data" }),
+    ).toBe(true);
     expect(tracker.consumeTurnProgress()).toBe(true);
-    expect(tracker.recordOutcome("read_file", { path: "src/a.ts" }, true)).toBe(false);
+    expect(
+      tracker.recordOutcome("read_file", { path: "src/a.ts" }, true, { content: "file data" }),
+    ).toBe(false);
     expect(tracker.consumeTurnProgress()).toBe(false);
     tracker.recordOutcome("read_file", { path: "src/b.ts" }, false);
     expect(tracker.consumeTurnProgress()).toBe(false);

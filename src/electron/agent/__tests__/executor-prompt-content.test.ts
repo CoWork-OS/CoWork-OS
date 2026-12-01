@@ -50,6 +50,7 @@ import { closeDebugRuntimeSession } from "../debug/DebugRuntimeServer";
 import { TaskStrategyService } from "../strategy/TaskStrategyService";
 import { IntentRouter } from "../strategy/IntentRouter";
 import { computeStablePrefixHash } from "../llm/prompt-cache";
+import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
 beforeEach(() => {
   secureSettingsStore.clear();
@@ -293,6 +294,68 @@ function makeStepExecutor(options: ExecutorOptions) {
 
 const CODING_PROMPT =
   "The test `parseDate handles ISO week numbers` in src/utils/__tests__/date.test.ts is failing after the last refactor. Find the root cause, fix it, and make sure the whole test suite passes.";
+
+describe("workspace guidance across prompt boundaries", () => {
+  it("loads authorized project and design guidance once and reloads edits", async () => {
+    const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-prompt-workspace-"));
+    const projectPath = path.join(workspacePath, "AGENTS.md");
+    const designPath = path.join(workspacePath, ".cowork", "DESIGN.md");
+    try {
+      fs.mkdirSync(path.dirname(designPath));
+      fs.writeFileSync(projectPath, "# Project\nProject rules version one.");
+      fs.writeFileSync(designPath, "# Design\nAlways use the cobalt fixture accent.");
+      const executor = makePromptExecutor({
+        title: "Improve the dashboard UI",
+        prompt: "Improve the dashboard UI",
+        workspacePath,
+      });
+      executor.canReadWorkspacePath = vi.fn().mockReturnValue(true);
+      const decision = resolveMemoryInjection({});
+      const plan = await buildExecutionPrompt(executor, {
+        workspaceGuidanceDecision: decision,
+        workspaceGuidanceFocus: "Improve the dashboard UI",
+      });
+      expect(plan.prompt.split("Project rules version one.")).toHaveLength(2);
+      expect(plan.prompt.split("cobalt fixture accent.")).toHaveLength(2);
+      const code = await buildExecutionPrompt(executor, {
+        workspaceGuidanceDecision: decision,
+        taskPrompt: "Fix the parser",
+      });
+      expect(code.prompt.split("Project rules version one.")).toHaveLength(2);
+      expect(code.prompt).not.toContain("cobalt fixture accent.");
+
+      fs.writeFileSync(projectPath, "# Project\nProject rules version two.");
+      const followUp = await buildExecutionPrompt(executor, {
+        workspaceGuidanceDecision: decision,
+        taskPrompt: "Change the dashboard UI again",
+      });
+      expect(followUp.prompt.split("Project rules version two.")).toHaveLength(2);
+      expect(followUp.prompt).not.toContain("Project rules version one.");
+
+      executor.canReadWorkspacePath = vi.fn().mockReturnValue(false);
+      const restricted = await buildExecutionPrompt(executor, {
+        workspaceGuidanceDecision: decision,
+      });
+      expect(restricted.prompt).not.toMatch(/version two|cobalt fixture accent/);
+    } finally {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "adds the Photoshop procedure only for matching work",
+    async () => {
+      const executor = makePromptExecutor({ title: "Fix the parser", prompt: "Fix the parser" });
+      const code = await buildExecutionPrompt(executor);
+      expect(code.prompt).toContain("BACKGROUND APPLICATIONS");
+      expect(code.prompt).not.toContain("photoshop.document.edit");
+      const psd = await buildExecutionPrompt(executor, {
+        taskPrompt: "Edit the title layer in launch.psd",
+      });
+      expect(psd.prompt.split("photoshop.document.edit")).toHaveLength(2);
+    },
+  );
+});
 
 describe("execution prompt routing blocks", () => {
   it("keeps maps, messaging, cloud-storage, PDF, and rich-surface routing out of a coding task", async () => {

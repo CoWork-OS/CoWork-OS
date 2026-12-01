@@ -306,6 +306,9 @@ export function inferWorkerRoleKindFromPrompt(prompt: string): WorkerRoleKind {
     .trim()
     .toLowerCase();
   if (!normalized) return resolveDefaultWorkerRoleKind();
+  if (/^(?:please\s+)?read[- ]only\s+(?:review|audit|verification)\b/.test(normalized)) {
+    return "verifier";
+  }
   if (
     /\b(research|investigate|compare|look up|search)\b/i.test(normalized) &&
     /\b(official sources|public sources|web|online|https?:\/\/|pricing|current sources)\b/i.test(
@@ -314,6 +317,27 @@ export function inferWorkerRoleKindFromPrompt(prompt: string): WorkerRoleKind {
     !/\b(implement|edit|modify|write_file|build)\b/i.test(normalized)
   )
     return "web_researcher";
+
+  // Match a command ending at "tests", or followed by directions for executing them.
+  // A test step can also be the subject of a sentence, as in "run tests failed in CI".
+  const clauses = normalized.split(/[.!?;,:]|\band\s+(?:then\s+)?|\bplease\s+|\bcan you\s+/);
+  const requestsTestRun = clauses.some((clause) => {
+    const command =
+      /^(?:re-?run|run|execute)\s+(?:(?:the|these|all|unit|integration|regression|automated)\s+)*tests?(?:\s+suites?)?\b/.exec(
+        clause.trim(),
+      );
+    if (!command) return false;
+    const rest = command.input.slice(command[0].length).trimStart();
+    return (
+      !rest ||
+      /^(?:again|now|first|locally|then|in|on|for|with|without|using|under|against|from|via|to|before|after|matching)\b/.test(
+        rest,
+      )
+    );
+  });
+  if (requestsTestRun) {
+    return "implementer";
+  }
 
   if (
     /\b(merge|combine|consolidat|synthesi[sz]e|synthesizer|roll\s*up|compare and summarize)\b/i.test(

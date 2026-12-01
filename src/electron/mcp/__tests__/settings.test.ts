@@ -58,6 +58,7 @@ vi.mock("electron", () => ({
 
 // Import after mocking
 import { MCPSettingsManager } from "../settings";
+import { mcpReadReviewVersion } from "../configuration-authority";
 
 describe("MCPSettingsManager batch mode", () => {
   beforeEach(() => {
@@ -66,6 +67,66 @@ describe("MCPSettingsManager batch mode", () => {
     mockStoredSettings = undefined;
     MCPSettingsManager.clearCache();
     (MCPSettingsManager as Any).migrationCompleted = false;
+  });
+
+  it("binds saved read reviews to the reviewed server launch", () => {
+    const server = MCPSettingsManager.addServer({
+      name: "Fixture reader",
+      transport: "stdio",
+      enabled: true,
+      command: "node",
+      args: ["first.cjs"],
+    });
+    const reviewed = MCPSettingsManager.updateServer(
+      server.id,
+      {
+        reviewedReadOnlyTools: ["read_rows", "read_rows"],
+      },
+      mcpReadReviewVersion(server),
+    );
+    expect(reviewed?.reviewedReadOnlyTools).toEqual(["read_rows"]);
+    expect(reviewed?.reviewedReadOnlyRoute).toMatch(/^[a-f0-9]{64}$/);
+    MCPSettingsManager.clearCache();
+    expect(MCPSettingsManager.getServer(server.id)?.reviewedReadOnlyRoute).toBe(
+      reviewed?.reviewedReadOnlyRoute,
+    );
+    const renamed = MCPSettingsManager.updateServer(server.id, { name: "Renamed reader" });
+    expect(renamed?.reviewedReadOnlyTools).toEqual(["read_rows"]);
+    const moved = MCPSettingsManager.updateServer(
+      server.id,
+      {
+        args: ["different.cjs"],
+        reviewedReadOnlyTools: ["read_rows"],
+      },
+      mcpReadReviewVersion(renamed!),
+    );
+    expect(moved?.reviewedReadOnlyTools).toBeUndefined();
+    expect(moved?.reviewedReadOnlyRoute).toBeUndefined();
+    expect(() =>
+      MCPSettingsManager.updateServer(
+        server.id,
+        { reviewedReadOnlyTools: ["read_rows"] },
+        mcpReadReviewVersion(renamed!),
+      ),
+    ).toThrow("Reopen this editor");
+    const current = MCPSettingsManager.updateServer(
+      server.id,
+      { reviewedReadOnlyTools: ["read_rows"] },
+      mcpReadReviewVersion(moved!),
+    );
+    const versionBeforeRevocation = mcpReadReviewVersion(current!);
+    MCPSettingsManager.updateServer(
+      server.id,
+      { reviewedReadOnlyTools: [] },
+      versionBeforeRevocation,
+    );
+    expect(() =>
+      MCPSettingsManager.updateServer(
+        server.id,
+        { reviewedReadOnlyTools: ["read_rows", "read_other"] },
+        versionBeforeRevocation,
+      ),
+    ).toThrow("Reopen this editor");
   });
 
   it("should defer saves when in batch mode", () => {

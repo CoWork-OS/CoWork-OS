@@ -1,3 +1,9 @@
+import {
+  currentTurnStartIndex,
+  prepareReasoningReplay,
+  reasoningFromResponsesOutput,
+  responsesReplayItems,
+} from "./reasoning-replay";
 import { isGpt62Model } from "../../../shared/llm-provider-catalog";
 import {
   LLMProvider,
@@ -84,8 +90,11 @@ export class AzureOpenAIProvider implements LLMProvider {
     this.reasoningEffort = config.azureReasoningEffort?.trim() as AzureReasoningEffort | undefined;
   }
 
-  private getReasoningEffort(model = this.deployment): AzureRequestReasoningEffort | undefined {
-    switch (this.reasoningEffort) {
+  private getReasoningEffort(
+    model = this.deployment,
+    effort: LLMRequest["reasoningEffort"] | AzureReasoningEffort | undefined = this.reasoningEffort,
+  ): AzureRequestReasoningEffort | undefined {
+    switch (effort) {
       case "none":
         return isGpt62Model(model) ? "low" : "none";
       case "low":
@@ -93,22 +102,13 @@ export class AzureOpenAIProvider implements LLMProvider {
       case "high":
       case "xhigh":
       case "max":
-        return this.reasoningEffort;
+        return effort;
+      case "ultra":
       case "extra_high":
         return "xhigh";
       default:
         return undefined;
     }
-  }
-
-  private logRequestReasoning(kind: AzureRequestKind, model: string): void {
-    const configured = this.reasoningEffort || "default";
-    const effective = this.getReasoningEffort() || "default";
-    const extra =
-      configured === "extra_high" ? " (sent as xhigh; will fallback to high if rejected)" : "";
-    logger.debug(
-      `[Azure OpenAI] ${kind} reasoning level for model ${model}: configured=${configured}, effective=${effective}${extra}`,
-    );
   }
 
   private getFallbackReasoningEffort(
@@ -197,12 +197,15 @@ export class AzureOpenAIProvider implements LLMProvider {
     messages: LLMMessage[],
     system?: string,
     systemBlocks?: LLMRequest["systemBlocks"],
+    model = this.deployment,
   ): Any[] {
     const input: Any[] = [];
     const systemMessages = buildOpenAICompatibleSystemMessages(system, systemBlocks);
     const mapToolCallId = createToolCallIdMapper(AZURE_RESPONSES_MAX_CALL_ID_LENGTH);
 
-    for (const msg of messages) {
+    const turnStart = currentTurnStartIndex(messages);
+    for (const [index, msg] of messages.entries()) {
+      if (index >= turnStart) input.push(...responsesReplayItems(msg, model, true));
       if (typeof msg.content === "string") {
         input.push({
           type: "message",
@@ -322,7 +325,12 @@ export class AzureOpenAIProvider implements LLMProvider {
     );
     const instructions =
       stableText || (!request.systemBlocks && request.system ? request.system : "") || undefined;
-    const input = this.buildResponsesInput(request.messages, volatileText || undefined);
+    const input = this.buildResponsesInput(
+      request.messages,
+      volatileText || undefined,
+      undefined,
+      request.model || this.deployment,
+    );
     const rawResponsesTools = request.tools ? this.toResponsesTools(request.tools) : undefined;
     if (rawResponsesTools && rawResponsesTools.length > AZURE_MAX_TOOLS) {
       console.warn(
@@ -334,6 +342,8 @@ export class AzureOpenAIProvider implements LLMProvider {
     return {
       model: request.model || this.deployment,
       input,
+      store: false,
+      include: ["reasoning.encrypted_content"],
       ...(instructions ? { instructions } : {}),
       max_output_tokens: request.maxTokens,
       ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
@@ -355,7 +365,8 @@ export class AzureOpenAIProvider implements LLMProvider {
     model?: string,
   ): Promise<Response> {
     if (kind && model) {
-      this.logRequestReasoning(kind, model);
+      const effort = body.reasoning?.effort ?? body.reasoning_effort ?? "default";
+      logger.debug(`[Azure OpenAI] ${kind} reasoning level for model ${model}: ${effort}`);
     }
     const request = kind === "test_connection" ? (this.diagnosticFetch ?? fetch) : fetch;
     return request(url, {
@@ -378,9 +389,39 @@ export class AzureOpenAIProvider implements LLMProvider {
     fallbackBody?: Record<string, Any>,
   ): Promise<Response> {
     const response = await this.sendRequest(url, body, signal, kind, model);
-    if (response.ok || !fallbackBody) {
+    if (!fallbackBody || (response.status !== 400 && response.status !== 422)) {
       return response;
     }
+
+    const details = await response
+      .clone?.()
+      .json()
+      .catch(() => undefined);
+    if (!details || typeof details !== "object" || !("error" in details)) return response;
+    const error = details.error;
+    if (!error || typeof error !== "object") return response;
+    const message = "message" in error ? String(error.message) : "";
+    const code = "code" in error ? String(error.code) : "";
+    const requested = body.reasoning?.effort ?? body.reasoning_effort;
+    const effortParam = /^(?:reasoning_effort|reasoning\.effort)$/i;
+    const rejectsValue =
+      /^(?:unsupported_value|invalid_value|invalid_enum_value)$/.test(code) ||
+      /unsupported value|invalid value|(?:not supported|does not support|not (?:a )?(?:supported|valid) (?:value|effort))|(?:supported|allowed) values|must be one of/i.test(
+        message,
+      );
+    const namesEffort =
+      "param" in error && error.param != null
+        ? typeof error.param === "string" && effortParam.test(error.param)
+        : /^(?:(?:invalid|unsupported) (?:parameter|value)(?: for)?[: ]+)?['"`]?reasoning[._]effort['"`]?(?:[ :]|$)/i.test(
+            message.trim(),
+          ) && message.toLowerCase().includes(String(requested));
+    if (
+      !rejectsValue ||
+      !namesEffort ||
+      this.isChatCompletionUnsupported(details) ||
+      this.isMaxTokensUnsupported(details)
+    )
+      return response;
 
     const fallbackEffort = String(
       (fallbackBody as Any)?.reasoning?.effort || (fallbackBody as Any)?.reasoning_effort || "",
@@ -680,6 +721,7 @@ export class AzureOpenAIProvider implements LLMProvider {
     const streamedToolCallAliases = new Map<string, string>();
     let nextToolOrder = 0;
     let completedResponse: Any | undefined;
+    const streamedReasoning = new Map<number | string, Any>();
     let contentText = "";
     let inputTokens = 0;
     let outputTokens = 0;
@@ -794,6 +836,9 @@ export class AzureOpenAIProvider implements LLMProvider {
         case "response.output_item.added":
         case "response.output_item.done": {
           const item = payload.item;
+          if (item?.type === "reasoning" && typeof item.encrypted_content === "string") {
+            streamedReasoning.set(payload.output_index ?? item.id, item);
+          }
           if (item?.type === "function_call") {
             const existing = getStreamedToolCall({
               callId: item.call_id,
@@ -898,7 +943,23 @@ export class AzureOpenAIProvider implements LLMProvider {
     );
 
     if (completedResponse) {
-      const parsed = this.fromResponsesApiResponse(completedResponse);
+      const parsed = this.fromResponsesApiResponse(
+        completedResponse,
+        request.model || this.deployment,
+      );
+      if (streamedReasoning.size) {
+        const terminal = parsed.reasoning ?? [];
+        const seen = new Set(
+          terminal.map((item) => (item.data as Any).id ?? (item.data as Any).encrypted_content),
+        );
+        const extra = [...streamedReasoning.values()].filter(
+          (item) => !seen.has(item.id ?? item.encrypted_content),
+        );
+        parsed.reasoning = [
+          ...reasoningFromResponsesOutput(extra, request.model || this.deployment),
+          ...terminal,
+        ];
+      }
       const shouldFallbackToStreamedText =
         contentText.length > 0 &&
         parsed.content.length === 1 &&
@@ -952,6 +1013,14 @@ export class AzureOpenAIProvider implements LLMProvider {
     return {
       content,
       stopReason: content.some((block) => block.type === "tool_use") ? "tool_use" : finishReason,
+      ...(streamedReasoning.size
+        ? {
+            reasoning: reasoningFromResponsesOutput(
+              [...streamedReasoning.values()],
+              request.model || this.deployment,
+            ),
+          }
+        : {}),
       usage:
         inputTokens || outputTokens || cachedTokens || cacheWriteTokens
           ? {
@@ -964,7 +1033,7 @@ export class AzureOpenAIProvider implements LLMProvider {
     };
   }
 
-  private fromResponsesApiResponse(response: Any): LLMResponse {
+  private fromResponsesApiResponse(response: Any, model = this.deployment): LLMResponse {
     const content: LLMContent[] = [];
     let sawToolCall = false;
     const responseAllowsTools =
@@ -1007,8 +1076,10 @@ export class AzureOpenAIProvider implements LLMProvider {
       content.push({ type: "text", text: "" });
     }
 
+    const reasoning = reasoningFromResponsesOutput(response.output, model);
     return {
       content,
+      ...(reasoning.length ? { reasoning } : {}),
       stopReason: mapResponsesApiStopReason(response, sawToolCall),
       usage: response?.usage
         ? {
@@ -1110,6 +1181,7 @@ export class AzureOpenAIProvider implements LLMProvider {
   async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
     const requestedReasoningEffort = this.getReasoningEffort(
       originalRequest.model || this.deployment,
+      originalRequest.reasoningEffort,
     );
     // With reasoning configured, hidden reasoning counts against the output cap;
     // keep small caps from being spent entirely before any text is produced.
@@ -1134,10 +1206,16 @@ export class AzureOpenAIProvider implements LLMProvider {
         streaming: boolean,
         reasoningEffortOverride?: AzureRequestReasoningEffort,
       ): Promise<LLMResponse> => {
-        const body = this.buildResponsesBody(request, reasoningEffortOverride);
+        const replay = prepareReasoningReplay(
+          request,
+          JSON.stringify([this.type, this.endpoint, this.deployment, model]),
+          "openai-responses",
+        );
+        const replayRequest = { ...request, messages: replay.messages };
+        const body = this.buildResponsesBody(replayRequest, reasoningEffortOverride);
         const fallbackBody =
           fallbackReasoningEffort && reasoningEffortOverride === requestedReasoningEffort
-            ? this.buildResponsesBody(request, fallbackReasoningEffort)
+            ? this.buildResponsesBody(replayRequest, fallbackReasoningEffort)
             : undefined;
         if (streaming) {
           body.stream = true;
@@ -1162,11 +1240,11 @@ export class AzureOpenAIProvider implements LLMProvider {
         }
 
         if (streaming) {
-          return await this.fromResponsesStreamResponse(response, request, startedAt);
+          return replay.bind(await this.fromResponsesStreamResponse(response, request, startedAt));
         }
 
         const data = (await response.json()) as Any;
-        return this.fromResponsesApiResponse(data);
+        return replay.bind(this.fromResponsesApiResponse(data, model));
       };
 
       const runChatCompletions = async (

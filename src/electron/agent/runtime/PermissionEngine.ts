@@ -45,7 +45,11 @@ import {
   extractUrlFromToolInput,
 } from "../security/export-permission-context";
 import { isExplicitExportConsentRequest } from "../visual-consent-policy";
-import { isLikelyNetworkShellCommand } from "../../../shared/shell-network";
+import {
+  isLikelyNetworkShellCommand,
+  maskShellDataArguments,
+  SENSITIVE_SHELL_COMMAND_WORD,
+} from "../../../shared/shell-network";
 import { domainMatches } from "../../security/network-policy";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
@@ -102,6 +106,7 @@ type PermissionFacts = {
   toolName: string;
   normalizedPath: string;
   normalizedCommand: string;
+  executableCommand: string;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -616,7 +621,10 @@ export class PermissionEngine {
     }
 
     if (facts.isShell) {
-      const blocked = GuardrailManager.isCommandBlocked(facts.normalizedCommand);
+      const blocked = GuardrailManager.isCommandBlocked(
+        facts.normalizedCommand,
+        request.command || this.extractCommand(request.toolInput),
+      );
       if (blocked.blocked) {
         return {
           decision: "deny",
@@ -1391,6 +1399,7 @@ export class PermissionEngine {
     const isHttpRequestReadOnly = this.isReadOnlyHttpRequest(request.toolInput, toolName);
     const isShell =
       approvalType === "run_command" || toolName === "run_command" || toolName === "execute_code";
+    const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||
@@ -1419,9 +1428,9 @@ export class PermissionEngine {
     const consentKinds: Record<ExplicitConsentKind, boolean> = {
       dangerous_shell:
         isShell &&
-        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(normalizedCommand)) ||
-          DISK_FORMAT_COMMAND_PATTERN.test(rawCommand) ||
-          /(^|\s)(sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i.test(normalizedCommand)),
+        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
+          DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
+          SENSITIVE_SHELL_COMMAND_WORD.test(executableCommand)),
       risk_gate: approvalType === "risk_gate",
       delete:
         approvalType === "delete_file" ||
@@ -1514,6 +1523,7 @@ export class PermissionEngine {
       toolName,
       normalizedPath,
       normalizedCommand,
+      executableCommand,
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1650,7 +1660,7 @@ export class PermissionEngine {
       return true;
     }
     if (facts.isShell) {
-      return !this.isDangerousOnlySafeCommand(facts.normalizedCommand);
+      return !this.isDangerousOnlySafeCommand(facts.executableCommand);
     }
     if (facts.toolName === "run_applescript") {
       return true;

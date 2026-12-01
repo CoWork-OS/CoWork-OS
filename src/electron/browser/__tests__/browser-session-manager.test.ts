@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BrowserSessionManager,
   normalizeBrowserUrl,
@@ -344,6 +344,37 @@ describe("BrowserSessionManager ref actions", () => {
 });
 
 describe("BrowserSessionManager snapshot limits", () => {
+  it("reads a byline split across AX levels in document order and skips linked descendants", async () => {
+    const { page, manager } = refSetup();
+    const node = (nodeId: string, role: string, name: string, childIds: string[] = []) => ({
+      nodeId,
+      role: { value: role },
+      name: { value: name },
+      childIds,
+    });
+    const tree = vi.spyOn(page as Any, "axTree");
+    tree.mockReturnValue([
+      node("root", "RootWebArea", "Article", ["byline", "paragraph"]),
+      node("byline", "paragraph", "", ["label", "time"]),
+      node("paragraph", "paragraph", "", ["body"]),
+      node("label", "StaticText", "Published"),
+      node("time", "time", "", ["date"]),
+      node("body", "StaticText", "The trial included forty participants."),
+      node("date", "StaticText", "November 18, 2026"),
+    ]);
+    expect((await manager.snapshot({ taskId: "t" }))?.publicationLabel).toBe(
+      "Published November 18, 2026",
+    );
+
+    tree.mockReturnValue([
+      node("root", "RootWebArea", "Index", ["heading"]),
+      node("heading", "heading", "Published November 18, 2026", ["link"]),
+      node("link", "link", "Published November 18, 2026", ["label"]),
+      node("label", "StaticText", "Published November 18, 2026"),
+    ]);
+    expect((await manager.snapshot({ taskId: "t" }))?.publicationLabel).toBeNull();
+  });
+
   function bigPage() {
     const links = Array.from({ length: 200 }, (_, index) =>
       el(

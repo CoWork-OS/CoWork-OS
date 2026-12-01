@@ -459,6 +459,11 @@ export class MCPClientManager extends EventEmitter {
     return this.toolServerMap.get(toolName) || null;
   }
 
+  hasConnectedReadReviewRoute(toolName: string, route?: string): boolean {
+    const serverId = this.getServerIdForTool(toolName);
+    return !!serverId && this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
+  }
+
   /** The server's own name for an exposed tool (they differ only for namespaced collisions). */
   getServerToolName(toolName: string): string | null {
     if (!this.toolServerMap.has(toolName)) return null;

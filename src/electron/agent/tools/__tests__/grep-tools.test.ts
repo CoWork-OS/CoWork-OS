@@ -450,6 +450,86 @@ describe("GrepTools regex budget exhaustion", () => {
   });
 });
 
+describe("GrepTools serialized output budget", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const search = async (lines: string[], contextLines = 0) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-grep-output-"));
+    dirs.push(root);
+    fs.writeFileSync(path.join(root, "sample.txt"), lines.join("\n"));
+    const tool = new GrepTools({ ...mockWorkspace, path: root }, mockDaemon as Any, "task");
+    const result = await tool.grep({
+      pattern: "needle",
+      path: "sample.txt",
+      maxResults: 200,
+      contextLines,
+    });
+    expect(result.success).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(result.matches))).toBeLessThanOrEqual(50_000);
+    return result.matches;
+  };
+
+  it("keeps a short first result and its context intact when later results are dropped", async () => {
+    const matches = await search(
+      [
+        "before one",
+        "before two",
+        "before three",
+        "short needle",
+        "after one",
+        "after two",
+        "after three",
+        ...Array.from({ length: 70 }, (_, index) => "needle " + index + "x".repeat(900)),
+      ],
+      3,
+    );
+    expect(matches.length).toBeGreaterThan(1);
+    expect(matches[0]).toEqual({
+      file: "sample.txt",
+      line: 4,
+      content: "short needle",
+      context: {
+        before: ["before one", "before two", "before three"],
+        after: ["after one", "after two", "after three"],
+      },
+    });
+  });
+
+  it("retains a complete prefix that fits the byte limit exactly, including its comma", async () => {
+    const row = (content: string, line: number) => ({ file: "sample.txt", line, content });
+    const first =
+      "needle" +
+      "x".repeat(50_000 - Buffer.byteLength(JSON.stringify([row("needle", 1), row("needle", 2)])));
+    const matches = await search([first, "needle", "needle"]);
+    expect(matches).toEqual([row(first, 1), row("needle", 2)]);
+  });
+
+  it("clips an oversized match on a Unicode boundary, counting its JSON escapes", async () => {
+    const original = "needle " + '👋"\\\u0001'.repeat(12_000);
+    const [match] = await search([original]);
+    const marker = "\n[... truncated grep match ...]";
+    expect(match.content?.endsWith(marker)).toBe(true);
+    const retained = match.content!.slice(0, -marker.length);
+    expect(original.startsWith(retained)).toBe(true);
+    expect(Buffer.from(retained).toString("utf8")).toBe(retained);
+    expect(Buffer.byteLength(JSON.stringify(match))).toBeGreaterThan(45_000);
+  });
+
+  it("keeps the matched line and nearest context when distant context alone is oversized", async () => {
+    const [match] = await search(
+      ["界".repeat(22_000), "near before", "needle", "near after", '"'.repeat(27_000)],
+      2,
+    );
+    expect(match.content).toBe("needle");
+    expect(match.context?.before.at(-1)).toBe("near before");
+    expect(match.context?.after[0]).toBe("near after");
+  });
+});
+
 describe("GrepTools document-heavy directories", () => {
   const dirs: string[] = [];
 

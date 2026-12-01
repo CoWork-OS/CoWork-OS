@@ -2797,6 +2797,221 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     );
   });
 
+  it.each([
+    [
+      "browser_get_content",
+      {
+        success: true,
+        url: "https://source.example/launch",
+        text: "Published on March 2, 2026. We launched the product.",
+      },
+      true,
+    ],
+    [
+      "browser_snapshot",
+      {
+        success: true,
+        url: "https://source.example/launch",
+        nodes: [{ role: "text", name: "Published March 2, 2026" }],
+      },
+      true,
+    ],
+    [
+      "web_search",
+      {
+        results: [
+          {
+            url: "https://source.example/launch",
+            title: "We launched the product",
+            publishedDate: "2026-03-02T00:00:00Z",
+          },
+        ],
+      },
+      true,
+    ],
+    [
+      "web_search",
+      {
+        provider: "tavily",
+        results: [
+          {
+            url: "https://source.example/launch",
+            title: "Product launch",
+            publishedDate: "Mon, 02 Mar 2026 10:15:00 GMT",
+          },
+        ],
+      },
+      true,
+    ],
+    [
+      "web_search",
+      {
+        provider: "brave",
+        results: [
+          {
+            url: "https://source.example/launch",
+            title: "Product launch",
+            publishedDate: "15 minutes ago",
+          },
+        ],
+      },
+      true,
+    ],
+    [
+      "browser_snapshot",
+      {
+        url: "https://source.example/launch",
+        publicationLabel: "Published March 2, 2026",
+        nodes: [],
+      },
+      true,
+    ],
+    [
+      "browser_get_content",
+      {
+        url: "https://source.example/index",
+        text: "Other story — Published March 2, 2026",
+        publicationLabel: null,
+        links: [],
+      },
+      false,
+    ],
+    [
+      "browser_get_content",
+      {
+        url: "https://source.example/index",
+        text: "Our stories Published March 2, 2026",
+        links: [{ text: "Published March 2, 2026", href: "https://source.example/launch" }],
+      },
+      false,
+    ],
+    [
+      "browser_get_content",
+      {
+        url: "https://source.example/launch",
+        text: "Published March 2, 2026. Related: Published March 3, 2026.",
+        links: [{ text: "Published March 3, 2026", href: "https://source.example/another" }],
+      },
+      true,
+    ],
+    [
+      "browser_snapshot",
+      {
+        url: "https://source.example/index",
+        browserProvider: "camofox",
+        snapshot: '- heading "News"\n- link "Read more" [e1]:\n  - text: Published March 2, 2026',
+      },
+      false,
+    ],
+    [
+      "browser_get_content",
+      {
+        url: "https://source.example/index",
+        browserProvider: "camofox",
+        text: '- link "Published March 2, 2026" [e1]',
+      },
+      false,
+    ],
+    [
+      "browser_snapshot",
+      {
+        url: "https://source.example/launch",
+        browserProvider: "camofox",
+        snapshot: '- link "Other article" [e1]\n- paragraph: Published March 2, 2026',
+      },
+      true,
+    ],
+    [
+      "web_search",
+      {
+        results: [
+          { url: "https://source.example/launch", snippet: "Demo scheduled for March 2, 2026" },
+        ],
+      },
+      false,
+    ],
+    ["browser_get_content", { success: true, text: "Published March 2, 2026" }, false],
+    [
+      "browser_get_content",
+      { success: true, url: "file:///local/notes", text: "Published March 2, 2026" },
+      false,
+    ],
+    [
+      "browser_get_content",
+      {
+        success: true,
+        url: "https://source.example/launch",
+        text: "The next event is March 2, 2026.",
+      },
+      false,
+    ],
+    [
+      "web_search",
+      {
+        results: [
+          {
+            url: "https://source.example/launch",
+            snippet: "The publisher posted a reminder that the event happened 2 hours ago.",
+          },
+        ],
+      },
+      false,
+    ],
+    [
+      "browser_snapshot",
+      {
+        success: true,
+        url: "https://source.example/index",
+        nodes: [{ role: "link", name: "Published March 2, 2026" }],
+      },
+      false,
+    ],
+    [
+      "browser_get_content",
+      { success: false, url: "https://source.example/launch", text: "Published March 2, 2026" },
+      false,
+    ],
+  ] as const)(
+    "checks attributable publication evidence from %s (%j)",
+    async (tool, result, shouldComplete) => {
+      const executor = createExecuteHarness({
+        title: "Research industry launches",
+        prompt: "Research the latest releases and funding updates on the web.",
+        lastOutput: "The company launched a new product and raised $12 million.",
+        planStepDescription: "Research the latest launches and funding updates",
+      }) as Any;
+      executor.recordWebEvidence(tool, result);
+      await executor.execute();
+      if (shouldComplete) expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
+      else expect(executor.daemon.completeTask).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses cached search hits and legacy snippet dates for discovery only", () => {
+    const executor = createExecuteHarness({
+      title: "Industry launches",
+      prompt: "Research the latest industry launches.",
+      lastOutput: "Summary",
+      planStepDescription: "Research the latest releases",
+    }) as Any;
+    executor.webEvidenceMemory = [
+      {
+        tool: "web_search",
+        url: "https://source.example/legacy",
+        publishDate: "2026-03-02",
+        timestamp: Date.now(),
+      },
+    ];
+    executor.webSearchMode = "cached";
+    executor.recordWebEvidence("web_search", {
+      results: [
+        { url: "https://source.example/cached", title: "Our launch", publishedDate: "2026-03-02" },
+      ],
+    });
+    expect(executor.webEvidenceMemory).toHaveLength(2);
+    expect(executor.hasDatedWebEvidence(1)).toBe(false);
+  });
+
   it("extracts dated evidence from relative publish-time phrases", () => {
     const executor = createExecuteHarness({
       title: "Daily AI Agent Trends Research",
@@ -2814,7 +3029,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     const evidence = (executor as Any).webEvidenceMemory || [];
     expect(evidence.length).toBeGreaterThan(0);
     expect(evidence[0].publishDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect((executor as Any).hasDatedFetchedWebEvidence(1)).toBe(true);
+    expect((executor as Any).hasDatedWebEvidence(1)).toBe(true);
   });
 
   it("ignores generic relative time phrases without publication context cues", () => {
@@ -2831,7 +3046,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
       content: "Top discussion: 3 hours ago in comments.",
     });
 
-    expect((executor as Any).hasDatedFetchedWebEvidence(1)).toBe(false);
+    expect((executor as Any).hasDatedWebEvidence(1)).toBe(false);
   });
 
   it("applies source-validation fallback during interruption-resume finalization", async () => {

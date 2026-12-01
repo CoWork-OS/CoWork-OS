@@ -1425,7 +1425,7 @@ export class FileTools {
         await fileHandle.close();
       }
     } catch (error) {
-      throw new Error(`Failed to read file: ${(error as Error).message}`);
+      throw new Error(`Failed to read file: ${(error as Error).message}`, { cause: error });
     }
   }
 
@@ -1606,7 +1606,7 @@ export class FileTools {
         provenance,
       };
     } catch (error) {
-      throw new Error(`Failed to read file: ${(error as Error).message}`);
+      throw new Error(`Failed to read file: ${(error as Error).message}`, { cause: error });
     }
   }
 

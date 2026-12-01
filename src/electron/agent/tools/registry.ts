@@ -209,6 +209,7 @@ import {
   resolvePersonalityPreference,
 } from "../../../shared/agent-preferences";
 import { ModelCapabilityRegistry } from "../llm/ModelCapabilityRegistry";
+import { effectiveTaskModelConfigFor } from "../task-model-config";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   createConfiguredJevProvider,
@@ -853,6 +854,7 @@ export class ToolRegistry {
   private semanticsInvariantLogged = false;
   private cachedToolDefinitionsKey: string | null = null;
   private cachedToolDefinitions: LLMTool[] | null = null;
+  private nativeToolNames: Set<string> | undefined;
   private toolDescriptionsCache = new Map<string, string>();
   private jevSkillOrder: string[] = [];
   private resolvedSkillInvocations = new Map<string, SkillApplication>();
@@ -985,7 +987,7 @@ export class ToolRegistry {
     } catch {
       // Settings unavailable: the default prefix still classifies connector tools.
     }
-    if (!toolName.startsWith(prefix)) return false;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return false;
     try {
       const id = MCPClientManager.getInstance().getServerIdForTool(toolName.slice(prefix.length));
       return typeof id === "string" && this.connectorsOff.has(id);
@@ -996,6 +998,7 @@ export class ToolRegistry {
   }
 
   private invalidateToolCaches(): void {
+    this.nativeToolNames = undefined;
     this.cachedToolDefinitionsKey = null;
     this.cachedToolDefinitions = null;
     this.toolDescriptionsCache.clear();
@@ -1085,6 +1088,8 @@ export class ToolRegistry {
               transport: server.transport,
               defaultToolsApprovalMode: server.defaultToolsApprovalMode,
               toolApprovals: server.toolApprovals,
+              reviewedReadOnlyTools: server.reviewedReadOnlyTools,
+              reviewedReadOnlyRoute: server.reviewedReadOnlyRoute,
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
           managerVersion: mcpManagerVersion,
@@ -1590,6 +1595,7 @@ export class ToolRegistry {
   }
 
   private botWorksOnSource: (() => BotWorksOn | undefined) | null = null;
+  private executionModeSource?: () => string;
 
   /** Sessions the user mentioned in their own words in this task; session_read reads only these. */
   private mentionedSessionSource?: () => ReadonlySet<string>;
@@ -1601,6 +1607,10 @@ export class ToolRegistry {
   setBotWorksOnSource(source: (() => BotWorksOn | undefined) | null): void {
     this.botWorksOnSource = source;
     this.invalidateToolCaches();
+  }
+
+  setExecutionModeSource(source: () => string): void {
+    this.executionModeSource = source;
   }
 
   private currentBotWorksOn(): BotWorksOn | undefined {
@@ -2092,6 +2102,7 @@ export class ToolRegistry {
 
     // Collect built-in tool names before adding MCP tools
     const builtinToolNames = new Set(allTools.map((t) => t.name));
+    this.nativeToolNames = builtinToolNames;
 
     // Add MCP tools from connected servers, filtering out those that shadow built-in tools
     const settings = MCPSettingsManager.loadSettings();
@@ -2100,7 +2111,7 @@ export class ToolRegistry {
 
     for (const mcpTool of mcpTools) {
       const baseName = mcpTool.name.slice(prefix.length);
-      if (builtinToolNames.has(baseName)) {
+      if (builtinToolNames.has(baseName) || this.hasNativeTool(mcpTool.name)) {
         // Skip MCP tools that shadow built-in tools - prefer built-in versions
         shadowedTools.push(mcpTool.name);
       } else {
@@ -2132,7 +2143,7 @@ export class ToolRegistry {
     const disabledBySettings: string[] = [];
     filteredTools = filteredTools.filter((tool) => {
       // MCP tools are not affected by built-in settings
-      if (tool.name.startsWith(prefix)) {
+      if (tool.runtime?.capabilityTags?.includes("mcp")) {
         return true;
       }
       // Meta tools are always enabled
@@ -2209,8 +2220,8 @@ export class ToolRegistry {
     const priorityOrder = { high: 0, normal: 1, low: 2 };
     const sortedTools = filteredTools.sort((a, b) => {
       // MCP tools always come after built-in tools at the same priority
-      const aIsMcp = a.name.startsWith(prefix);
-      const bIsMcp = b.name.startsWith(prefix);
+      const aIsMcp = a.runtime?.capabilityTags?.includes("mcp") === true;
+      const bIsMcp = b.runtime?.capabilityTags?.includes("mcp") === true;
 
       const aPriority = aIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(a.name);
       const bPriority = bIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(b.name);
@@ -2238,6 +2249,21 @@ export class ToolRegistry {
       this.getTools().find((tool) => tool.name === toolName)?.runtime ||
       getDefaultRuntimeToolMetadata(toolName)
     );
+  }
+
+  private hasNativeTool(toolName: string): boolean {
+    return (
+      this.handlerRegistry?.hasPrimaryHandler(toolName) === true ||
+      this.nativeToolNames?.has(toolName) === true
+    );
+  }
+
+  getMcpToolPolicy(toolName: string) {
+    if (this.hasNativeTool(toolName)) return undefined;
+    const policy = getConfiguredMcpToolPolicy(toolName);
+    if (!policy) return undefined;
+    if (!this.nativeToolNames) this.getTools();
+    return this.hasNativeTool(toolName) ? undefined : policy;
   }
 
   private async assertApplicationRecoveryBoundary(
@@ -2268,7 +2294,7 @@ export class ToolRegistry {
   getMcpServerName(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2309,7 +2335,7 @@ export class ToolRegistry {
   private getMcpEndpointForTool(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2561,7 +2587,7 @@ export class ToolRegistry {
       if (input?.action === "list_subscriptions") return null;
       return input?.action === "list_events" ? "network_access" : "external_service";
     }
-    if (getConfiguredMcpToolPolicy(canonicalToolName)) return "external_service";
+    if (this.getMcpToolPolicy(canonicalToolName)) return "external_service";
     if (canonicalToolName === "Skill") return null;
     // Asking for a secret only shows the person a card (their consent); using one asks below.
     if (canonicalToolName === "request_protected_credential") return null;
@@ -2675,7 +2701,7 @@ export class ToolRegistry {
   private getCodexConsentServer(toolName: string) {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawName = toolName.slice(prefix.length);
     if (rawName !== "js" && rawName !== "js_reset") return null;
     const manager = MCPClientManager.getInstance();
@@ -2943,6 +2969,9 @@ export class ToolRegistry {
     const policyMiddleware: ToolExecutionMiddleware = async (context, next) => {
       const executionStartedAt = Date.now();
       const runtime = this.getRuntimeMetadata(context.request.name);
+      if (runtime.capabilityTags.includes("mcp")) {
+        await this.assertMcpReadModePolicy(context.request.name);
+      }
       const toolCallId =
         typeof context.request.runtime?.toolUseId === "string" &&
         context.request.runtime.toolUseId.trim()
@@ -4589,13 +4618,17 @@ export class ToolRegistry {
       (name) => KnowledgeGraphTools.isKnowledgeGraphTool(name),
       async ({ request }) => this.knowledgeGraphTools.executeTool(request.name, request.input),
     );
-    registerPredicate(
+    this.handlerRegistry.registerPredicate(
       (name) => {
         const settings = MCPSettingsManager.loadSettings();
         const prefix = settings.toolNamePrefix || "mcp_";
-        return name.startsWith(prefix);
+        if (!name.startsWith(prefix)) return false;
+        if (!this.nativeToolNames) this.getTools();
+        return !this.hasNativeTool(name);
       },
       async ({ request }) => this.tryExecuteMCPTool(request.name, request.input, request.runtime),
+      undefined,
+      true,
     );
   }
 
@@ -6561,6 +6594,16 @@ ${skillDescriptions}`;
   /**
    * Try to execute an MCP tool if the name matches
    */
+  private async assertMcpReadModePolicy(name: string): Promise<void> {
+    const mode = this.executionModeSource?.() ?? (await this.getTaskExecutionMode());
+    if (mode === "chat") throw new Error(`MCP calls are unavailable in chat mode: "${name}".`);
+    if (mode !== "plan" && mode !== "analyze") return;
+    const policy = getConfiguredMcpToolPolicy(name);
+    if (!policy?.reviewedReadOnly || !policy.enabled || policy.blockedReason) {
+      throw new Error(`MCP tool "${name}" needs a local read-only review for ${mode} mode.`);
+    }
+  }
+
   private async tryExecuteMCPTool(
     name: string,
     input: Any,
@@ -6570,7 +6613,7 @@ ${skillDescriptions}`;
     const prefix = settings.toolNamePrefix || "mcp_";
 
     // Not an MCP tool if it doesn't have the prefix
-    if (!name.startsWith(prefix)) {
+    if (!name.startsWith(prefix) || this.hasNativeTool(name)) {
       return null;
     }
 
@@ -6606,6 +6649,7 @@ ${skillDescriptions}`;
     if (this.isConnectorTurnedOff(name)) {
       throw new Error(`"${routedServer?.name || name}" is turned off for this conversation`);
     }
+    await this.assertMcpReadModePolicy(name);
     const endpointDecision = this.evaluateMcpEndpointNetworkPolicy(name);
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
@@ -6658,6 +6702,8 @@ ${skillDescriptions}`;
         )
           throw new Error("MCP authority changed before send; request approval again");
       };
+      check();
+      await this.assertMcpReadModePolicy(name);
       check();
       await this.assertResponsibilityPolicy(name, input);
       check();
@@ -13249,8 +13295,10 @@ ${skillDescriptions}`;
       typeof model_preference === "string" ? model_preference.trim().toLowerCase() : "";
     const personalityPref = typeof personality === "string" ? personality.trim().toLowerCase() : "";
     const capabilityRouted =
-      !model_preference && capability_hint
-        ? ModelCapabilityRegistry.selectForTask(String(capability_hint))
+      !modelPref && capability_hint
+        ? ModelCapabilityRegistry.isCapability(capability_hint)
+          ? ModelCapabilityRegistry.selectForCapability(capability_hint)
+          : ModelCapabilityRegistry.selectForTask(capability_hint)
         : undefined;
     const personalityId: PersonalityId | undefined =
       personalityPref === "same"
@@ -13263,21 +13311,18 @@ ${skillDescriptions}`;
     const extractionMode = phaseCEnabled && isExtractionLikePrompt(prompt, workerRole);
     const parentTask = await this.getDelegationParentTask();
 
-    // A child inherits the parent's model route unless a cheaper or specific
-    // model is asked for. Leaving providerType/modelKey unset keeps the
-    // configured provider failover chain, which a pinned modelKey disables.
+    const parentModelConfig = parentTask
+      ? await effectiveTaskModelConfigFor(parentTask, (id) => this.daemon.getAgentRoleById(id))
+      : undefined;
     const requestedModelKey =
       modelPref === "same"
         ? undefined
-        : (resolveModelPreferenceToModelKey(model_preference ?? capabilityRouted) ??
+        : (resolveModelPreferenceToModelKey(modelPref || capabilityRouted) ??
           (extractionMode ? EXTRACTION_SUB_AGENT_MODEL_KEY : undefined));
-    const inheritedRoute = requestedModelKey
-      ? {}
-      : {
-          providerType: parentTask?.agentConfig?.providerType,
-          modelKey: parentTask?.agentConfig?.modelKey,
-        };
-    const modelKey = requestedModelKey ?? inheritedRoute.modelKey;
+    const childRoute = LLMProviderFactory.resolveDelegatedModelConfig(
+      parentModelConfig,
+      requestedModelKey,
+    );
 
     const normalizedMaxTurns =
       typeof max_turns === "number" && Number.isFinite(max_turns)
@@ -13289,6 +13334,7 @@ ${skillDescriptions}`;
     const agentConfig: AgentConfig = {
       maxTurns: normalizedMaxTurns,
       retainMemory: false,
+      ...childRoute,
     };
     const externalRuntime = resolveSpawnAgentExternalRuntime({
       runtime,
@@ -13311,8 +13357,6 @@ ${skillDescriptions}`;
       agentConfig.allowedTools = [...EXTRACTION_SUB_AGENT_ALLOWED_TOOLS];
     }
 
-    if (inheritedRoute.providerType) agentConfig.providerType = inheritedRoute.providerType;
-    if (modelKey) agentConfig.modelKey = modelKey;
     if (personalityId) agentConfig.personalityId = personalityId;
 
     const taskTitle =
@@ -16025,14 +16069,14 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["same", "cheaper", "smarter"],
               description:
-                'Model selection: "same" uses the parent\'s model, "cheaper" selects Haiku (fast/cheap) for bulk or mechanical work, "smarter" selects Opus (most capable). Default: the parent\'s model (extraction-only helpers default to Haiku).',
+                'Model selection: "same" uses the parent\'s model, "cheaper" and "smarter" select the provider’s cheap or strong model (Haiku or Opus on native Claude routes). Extraction helpers prefer the cheap model.',
             },
             capability_hint: {
               type: "string",
               enum: ["code", "math", "research", "vision", "fast", "long_context"],
               description:
                 "Route to a model suited for this capability type. Used when model_preference is absent. " +
-                '"code"/"fast" → Haiku, "research"/"math"/"vision"/"long_context" → Sonnet.',
+                '"code"/"fast" prefer the cheap model; other hints prefer the stronger model (Sonnet on native Claude routes).',
             },
             acp_agent_id: {
               type: "string",

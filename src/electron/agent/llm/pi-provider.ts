@@ -1,4 +1,9 @@
-import { currentTurnStartIndex, piAiReplay, reasoningFromPiAiResponse } from "./reasoning-replay";
+import {
+  currentTurnStartIndex,
+  piAiReplay,
+  prepareReasoningReplay,
+  reasoningFromPiAiResponse,
+} from "./reasoning-replay";
 import type {
   Model,
   AssistantMessage as PiAiAssistantMessage,
@@ -84,7 +89,7 @@ export class PiProvider implements LLMProvider {
       ? { ...originalRequest, promptCache: undefined }
       : originalRequest;
     try {
-      const { complete: piAiComplete } = await loadPiAiModule();
+      const { complete, completeSimple } = await loadPiAiModule();
       // Resolve the model from pi-ai's registry
       const model = await this.resolveModel(request.model);
 
@@ -107,7 +112,12 @@ export class PiProvider implements LLMProvider {
       const protectAnthropicPrefix = cacheEnabled && api === "anthropic-messages";
 
       // Convert messages to pi-ai format
-      const piAiMessages = this.convertMessagesToPiAi(request.messages);
+      const replay = prepareReasoningReplay(
+        request,
+        "pi:" + this.piProvider + ":" + model.id,
+        "pi-ai",
+      );
+      const piAiMessages = this.convertMessagesToPiAi(replay.messages, model.id);
 
       // Convert tools to pi-ai format
       const piAiTools = request.tools ? this.convertToolsToPiAi(request.tools) : undefined;
@@ -136,7 +146,11 @@ export class PiProvider implements LLMProvider {
             api === "openai-codex-responses" ? "key_only" : "full",
           )
         : {};
-      const response = await piAiComplete(model, context, {
+      const requestedEffort = model.reasoning ? request.reasoningEffort : undefined;
+      const reasoning = requestedEffort === "ultra" ? "max" : requestedEffort;
+      const completeRequest = requestedEffort ? completeSimple : complete;
+      const response = await completeRequest(model, context, {
+        ...(reasoning && reasoning !== "none" ? { reasoning } : {}),
         apiKey: this.apiKey,
         maxTokens: request.maxTokens,
         signal: request.signal,
@@ -183,7 +197,7 @@ export class PiProvider implements LLMProvider {
         throw new Error(response.errorMessage || "Pi request failed");
 
       // Convert pi-ai response to CoWork OS format
-      return this.convertPiAiResponse(response);
+      return replay.bind(this.convertPiAiResponse(response));
     } catch (error: Any) {
       if (
         error.name === "AbortError" ||
@@ -315,7 +329,7 @@ export class PiProvider implements LLMProvider {
   /**
    * Convert messages to pi-ai format
    */
-  private convertMessagesToPiAi(messages: LLMMessage[]): PiAiMessage[] {
+  private convertMessagesToPiAi(messages: LLMMessage[], modelId: string): PiAiMessage[] {
     const result: PiAiMessage[] = [];
     const now = Date.now();
     // Track tool call IDs to their names so we can populate toolName on results.
@@ -340,7 +354,7 @@ export class PiProvider implements LLMProvider {
             content: [{ type: "text", text: msg.content }],
             api: "openai-completions",
             provider: this.piProvider,
-            model: this.modelId,
+            model: modelId,
             usage: PLACEHOLDER_USAGE,
             stopReason: "stop",
             timestamp: now,
@@ -402,7 +416,7 @@ export class PiProvider implements LLMProvider {
               }
             }
 
-            const replay = msgIndex >= turnStart ? piAiReplay(msg, this.modelId) : null;
+            const replay = msgIndex >= turnStart ? piAiReplay(msg, modelId) : null;
             if (replay) content.unshift(...replay.blocks);
 
             if (content.length > 0) {
@@ -413,7 +427,7 @@ export class PiProvider implements LLMProvider {
                 content,
                 api: (replay?.api as Any) || "openai-completions",
                 provider: (replay?.provider as Any) || this.piProvider,
-                model: this.modelId,
+                model: modelId,
                 usage: PLACEHOLDER_USAGE,
                 stopReason: "stop",
                 timestamp: now,

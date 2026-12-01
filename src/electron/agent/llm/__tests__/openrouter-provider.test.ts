@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OPENROUTER_DEFAULT_MODEL, OpenRouterProvider } from "../openrouter-provider";
 import type { LLMRequest } from "../types";
+import { parallelReadExchange } from "./fixtures/parallel-read-exchange";
 
 function countCacheMarkers(messages: Any[]): number {
   return messages.reduce((count, message) => {
@@ -20,6 +21,51 @@ describe("OpenRouterProvider attribution headers", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("serializes the preamble and both parallel calls in one ordinary chat message", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ choices: [{ finish_reason: "stop", message: { content: "Done" } }] }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const model = "openai/gpt-4.1";
+    const provider = new OpenRouterProvider({
+      type: "openrouter",
+      model,
+      openrouterApiKey: "test",
+    });
+    await provider.createMessage({
+      model,
+      maxTokens: 128,
+      messages: [
+        { role: "user", content: "Read both" },
+        ...parallelReadExchange("read", "/src/file.ts"),
+      ],
+    });
+    const { messages } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(messages).toEqual([
+      { role: "user", content: "Read both" },
+      {
+        role: "assistant",
+        content: "I’ll inspect both files.",
+        tool_calls: [
+          {
+            id: "read-a",
+            type: "function",
+            function: { name: "read_file", arguments: '{"path":"/src/file.ts"}' },
+          },
+          {
+            id: "read-b",
+            type: "function",
+            function: { name: "read_file", arguments: '{"path":"other.ts"}' },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "read-a", content: "contents" },
+      { role: "tool", tool_call_id: "read-b", content: "other" },
+    ]);
   });
 
   it.each(["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"])(
@@ -89,59 +135,70 @@ describe("OpenRouterProvider attribution headers", () => {
     },
   );
 
-  it("replays Fable 5.2 thinking and tool results through OpenRouter Messages", async () => {
-    const model = "anthropic/claude-fable-5.2";
-    const thinking = { type: "thinking", thinking: "", signature: "signed-thinking" };
-    const toolCall = { type: "tool_use", id: "call_1", name: "lookup", input: {} };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({ content: [thinking, toolCall], stop_reason: "tool_use" }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({ content: [{ type: "text", text: "Done" }], stop_reason: "end_turn" }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new OpenRouterProvider({
-      type: "openrouter",
-      model,
-      openrouterApiKey: "test-key",
-    });
-    const request: LLMRequest = {
-      model,
-      maxTokens: 128,
-      messages: [{ role: "user", content: "Check the fixture" }],
-      tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
-    };
+  it.each(["anthropic/claude-fable-5.2", "anthropic/claude-sonnet-4.6"])(
+    "replays %s thinking and tool results through OpenRouter Messages",
+    async (model) => {
+      const thinking = { type: "thinking", thinking: "", signature: "signed-thinking" };
+      const toolCall = { type: "tool_use", id: "call_1", name: "lookup", input: {} };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ content: [thinking, toolCall], stop_reason: "tool_use" }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({ content: [{ type: "text", text: "Done" }], stop_reason: "end_turn" }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      const provider = new OpenRouterProvider({
+        type: "openrouter",
+        model,
+        openrouterApiKey: "test-key",
+      });
+      const request: LLMRequest = {
+        model,
+        maxTokens: 128,
+        reasoningEffort: "high",
+        messages: [{ role: "user", content: "Check the fixture" }],
+        tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+      };
 
-    const first = await provider.createMessage(request);
-    expect(first.content).toEqual([toolCall]);
-    const toolResult = { type: "tool_result" as const, tool_use_id: "call_1", content: "fixture" };
-    await provider.createMessage({
-      ...request,
-      messages: [
-        ...request.messages,
-        { role: "assistant", content: first.content, reasoning: first.reasoning },
-        { role: "user", content: [toolResult] },
-      ],
-    });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "https://openrouter.ai/api/v1/messages",
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: "Bearer test-key",
-          "X-OpenRouter-Title": "CoWork OS",
+      const first = await provider.createMessage(request);
+      expect(first.content).toEqual([toolCall]);
+      const toolResult = {
+        type: "tool_result" as const,
+        tool_use_id: "call_1",
+        content: "fixture",
+      };
+      await provider.createMessage({
+        ...request,
+        toolChoice: "none",
+        messages: [
+          ...request.messages,
+          { role: "assistant", content: first.content, reasoning: first.reasoning },
+          { role: "user", content: [toolResult] },
+        ],
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "https://openrouter.ai/api/v1/messages",
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            Authorization: "Bearer test-key",
+            "X-OpenRouter-Title": "CoWork OS",
+          }),
         }),
-      }),
-    );
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
-      model,
-      messages: expect.arrayContaining([
-        { role: "assistant", content: [thinking, toolCall] },
-        { role: "user", content: [toolResult] },
-      ]),
-    });
-  });
+      );
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+        output_config: { effort: "high" },
+        thinking: { type: "adaptive" },
+        tool_choice: { type: "none" },
+        model,
+        messages: expect.arrayContaining([
+          { role: "assistant", content: [thinking, toolCall] },
+          { role: "user", content: [toolResult] },
+        ]),
+      });
+    },
+  );
 
   it("sends default attribution headers on chat completions", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
@@ -836,6 +893,50 @@ describe("OpenRouterProvider attribution headers", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("delivers Qwen3-VL image input on a cold and warm catalog and honors its negative rows", async () => {
+    const model = "qwen/qwen3-vl-235b-a22b-instruct";
+    const blocked = "qwen/qwen3-vl-30b-a3b-instruct";
+    const unknown = "qwen/qwen3-vl-32b-instruct";
+    const catalog = [
+      { id: model, architecture: { input_modalities: ["text", "image"] } },
+      { id: blocked, architecture: { input_modalities: ["text"] } },
+      { id: unknown },
+    ];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/models?output_modalities=all")) return Response.json({ data: catalog });
+      expect(url).toMatch(/\/chat\/completions$/);
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[0].content).toContainEqual({
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,AA==" },
+      });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Ok" } }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const config = { type: "openrouter" as const, model, openrouterApiKey: "fixture" };
+    const request: LLMRequest = {
+      model,
+      maxTokens: 32,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+        },
+      ],
+    };
+    await new OpenRouterProvider(config).createMessage(request);
+    const warm = new OpenRouterProvider(config);
+    await warm.createMessage(request);
+    expect(OpenRouterProvider.getImageSupportHint(model)).toBe(true);
+    expect(OpenRouterProvider.getImageSupportHint(blocked)).toBe(false);
+    await expect(warm.createMessage({ ...request, model: blocked })).rejects.toMatchObject({
+      status: 404,
+      retryable: true,
+    });
+    expect(OpenRouterProvider.getImageSupportHint(unknown)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("marks OpenRouter image-input 404s as retryable route failures", async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/models?output_modalities=all")) {
@@ -892,7 +993,7 @@ describe("OpenRouterProvider attribution headers", () => {
   });
 
   it("caches runtime image-input 404s and fast-fails subsequent image requests for the same model", async () => {
-    const modelId = "acme/runtime-404-cache-test";
+    const modelId = "qwen/qwen3-vl-8b-thinking";
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/models?output_modalities=all")) {
         return {

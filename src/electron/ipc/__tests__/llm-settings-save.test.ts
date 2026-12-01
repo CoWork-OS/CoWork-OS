@@ -4,6 +4,70 @@ import { LLMSettingsSchema } from "../../utils/validation";
 import { buildSavedLLMSettings } from "../llm-settings-save";
 
 describe("buildSavedLLMSettings", () => {
+  const legacy: LLMSettingsData = { providerType: "anthropic", modelKey: "sonnet-5-5" };
+
+  it("round-trips Pi, discovered models, Azure keys and custom reasoning effort across form saves", () => {
+    const seed: LLMSettingsData = {
+      ...legacy,
+      cachedPiModels: [
+        { key: "pi-model", displayName: "Cached model", description: "Pi", contextLength: 32000 },
+      ],
+      azure: { endpoint: "https://azure.example", apiKey: "azure-key", deployment: "one" },
+      azureAnthropic: { endpoint: "https://claude.example", apiKey: "claude-key" },
+    };
+    const pi = { provider: "openai", apiKey: "pi-key", model: "pi-model", reasoningEffort: "high" };
+    const customProviders = { opencode: { reasoningEffort: "xhigh" } };
+    const form = {
+      ...legacy,
+      azure: { apiKey: undefined, endpoint: seed.azure?.endpoint },
+      azureAnthropic: { apiKey: undefined, endpoint: seed.azureAnthropic?.endpoint },
+      customProviders,
+      // Discovery caches are owned by the main process.
+      cachedPiModels: [],
+    };
+    const first = buildSavedLLMSettings(LLMSettingsSchema.parse({ ...form, pi }), seed);
+    const reloaded = JSON.parse(JSON.stringify(first)) as LLMSettingsData;
+    const second = buildSavedLLMSettings(
+      LLMSettingsSchema.parse({
+        ...form,
+        modelMetadataAutoRefresh: true,
+        pi: { ...pi, apiKey: undefined },
+      }),
+      reloaded,
+    );
+    expect(second.pi).toEqual(pi);
+    expect(second.cachedPiModels).toEqual(seed.cachedPiModels);
+    expect(second.azure).toMatchObject(seed.azure!);
+    expect(second.azureAnthropic).toMatchObject(seed.azureAnthropic!);
+    expect(second.customProviders).toEqual(customProviders);
+    expect(second.modelMetadataAutoRefresh).toBe(true);
+    expect(buildSavedLLMSettings(LLMSettingsSchema.parse(legacy), second).pi).toEqual(pi);
+    expect(buildSavedLLMSettings(LLMSettingsSchema.parse(legacy), legacy).pi).toBeUndefined();
+  });
+
+  it.each([
+    ["azure", "endpoint", "https://old.example", "https://new.example"],
+    ["azureAnthropic", "endpoint", "https://old.example", "https://new.example"],
+    ["pi", "provider", "anthropic", "openai"],
+  ] as const)(
+    "requires a different key when the %s credential destination changes",
+    (provider, field, before, after) => {
+      const stored = { ...legacy, [provider]: { [field]: before, apiKey: "saved-key" } };
+      const change = (apiKey?: string) =>
+        buildSavedLLMSettings(
+          LLMSettingsSchema.parse({ ...legacy, [provider]: { [field]: after, apiKey } }),
+          stored,
+        );
+      expect(() => change()).toThrow(/replacement credential/);
+      expect(() => change("saved-key")).toThrow(/replacement credential/);
+      expect(change("replacement-key")[provider]).toMatchObject({
+        [field]: after,
+        apiKey: "replacement-key",
+      });
+      expect(stored[provider].apiKey).toBe("saved-key");
+    },
+  );
+
   it("persists fallbackProviders while preserving cached model metadata", () => {
     const existingSettings: LLMSettingsData = {
       providerType: "openrouter",
@@ -519,6 +583,19 @@ describe("buildSavedLLMSettings", () => {
 });
 
 describe("LLMSettingsSchema", () => {
+  it.each(["openrouter", "bedrock", "openaiCompatible"] as const)(
+    "saves explicit reasoning effort for %s through IPC validation",
+    (node) => {
+      const base = { providerType: "openrouter", modelKey: "test" } as const;
+      const input = { ...base, [node]: { reasoningEffort: "high" } };
+      const saved = buildSavedLLMSettings(LLMSettingsSchema.parse(input), base);
+      expect(saved[node]?.reasoningEffort).toBe("high");
+      expect(
+        LLMSettingsSchema.safeParse({ ...base, [node]: { reasoningEffort: "invalid" } }).success,
+      ).toBe(false);
+    },
+  );
+
   it("accepts both Jev provider routes and bounded decision settings", () => {
     const parsed = LLMSettingsSchema.parse({
       providerType: "openrouter",

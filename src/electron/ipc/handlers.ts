@@ -545,6 +545,7 @@ import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { MCPSettingsManager } from "../mcp/settings";
+import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
 import { assertMcpServerEnableAllowed, assertMcpServerNotBlocked } from "../mcp/connector-policy";
@@ -6334,6 +6335,7 @@ export async function setupIpcHandlers(
     const validated = validateInput(TaskMessageSchema, data, "task message");
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
+    let daemonOwnsImages = false;
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -6346,7 +6348,14 @@ export async function setupIpcHandlers(
           ...(validated.deliveryMode ? { deliveryMode: validated.deliveryMode } : {}),
           ...(validated.waitForTurn ? { waitForTurn: true } : {}),
           messageSource: "user" as const,
-          ...(validated.returnOnAccepted ? { returnOnAccepted: true } : {}),
+          ...(validated.returnOnAccepted
+            ? {
+                returnOnAccepted: true,
+                ...(validatedImages?.some((image) => image.tempFile)
+                  ? { onAcceptedTurnFinished: () => cleanupTaskImageTempFiles(validatedImages) }
+                  : {}),
+              }
+            : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
           ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
           ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
@@ -6366,11 +6375,9 @@ export async function setupIpcHandlers(
               : {}),
         },
       );
-      // If the message was queued for a running executor, the executor owns
-      // the image data now — skip temp file cleanup so it can read them later.
-      if (!result.queued || result.duplicate) {
-        await cleanupTaskImageTempFiles(validatedImages);
-      }
+      // Both queued turns and newly accepted background turns can read images after IPC returns.
+      daemonOwnsImages =
+        !result.duplicate && (result.queued || result.deliveryStatus === "accepted");
       await sessionMembershipService.recordTaskAction(
         validated.taskId,
         "contribute",
@@ -6380,9 +6387,8 @@ export async function setupIpcHandlers(
         authorization.actor.principalId,
       );
       return result;
-    } catch (err) {
-      await cleanupTaskImageTempFiles(validatedImages);
-      throw err;
+    } finally {
+      if (!daemonOwnsImages) await cleanupTaskImageTempFiles(validatedImages);
     }
   });
 
@@ -11873,11 +11879,16 @@ function setupMCPHandlers(): void {
       MCPSettingsManager.loadSettings().servers.map((server) => [server.id, server]),
     );
     for (const server of validated.servers || []) {
-      assertMcpServerEnableAllowed(previousServers.get(server.id), server);
+      const previous = previousServers.get(server.id);
+      assertMcpServerEnableAllowed(previous, server);
       // The Workday admin connection is edited only through its own handlers; the
       // renderer sees its secret masked, so a whole-settings save keeps the stored one.
-      const workdayAdmin = previousServers.get(server.id)?.workdayAdmin;
+      const workdayAdmin = previous?.workdayAdmin;
       if (workdayAdmin) server.workdayAdmin = workdayAdmin;
+      if (previous?.reviewedReadOnlyRoute === mcpReadReviewRoute(server)) {
+        server.reviewedReadOnlyTools = previous.reviewedReadOnlyTools;
+        server.reviewedReadOnlyRoute = previous.reviewedReadOnlyRoute;
+      }
     }
     MCPSettingsManager.saveSettings(validated);
     MCPSettingsManager.clearCache();
@@ -11898,11 +11909,11 @@ function setupMCPHandlers(): void {
     // A change can rebuild the tool catalog and notify every window; keep it from flooding.
     checkRateLimit(IPC_CHANNELS.MCP_UPDATE_SERVER);
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
-    const validatedUpdates = validateInput(
+    const { expectedReadReviewVersion, ...validatedUpdates } = validateInput(
       MCPServerUpdateSchema,
       updates,
       "server updates",
-    ) as Partial<MCPServerConfig>;
+    );
     const current = MCPSettingsManager.getServer(validatedId);
     if (current) {
       // registryId is the connector identity admin policy matches on; it is set at install.
@@ -11914,7 +11925,11 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
-    const updated = MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    const updated = MCPSettingsManager.updateServer(
+      validatedId,
+      validatedUpdates,
+      expectedReadReviewVersion,
+    );
     // Turning a tool off or on takes effect at once: the catalog the agent sees is rebuilt.
     if (validatedUpdates.disabledTools !== undefined) {
       try {
@@ -11923,7 +11938,7 @@ function setupMCPHandlers(): void {
         // Not running yet: the catalog is built with the setting when servers connect.
       }
     }
-    return updated;
+    return updated ? { ...updated, reviewedReadOnlyRoute: undefined } : null;
   });
 
   // Remove a server

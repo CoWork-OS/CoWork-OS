@@ -49,6 +49,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
 - [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
 - [x] Security findings workbench: triage an audit's findings.json, one-click fix or validation requests, decisions kept by the app, copied to triage.json for the next audit
+- [x] Quick wins: speech-to-text vocabulary, Why/Correct/Delete on memories used, connector tools on/off + refresh, per-schedule notify level and end date, while-you-were-away banner, Mermaid toolbar, Ask to fix on broken interactive answers
 - [x] Connect card for built-in integrations: Google Workspace, Notion, Box, OneDrive, Dropbox and SharePoint, from a sign-in failure or a signed-out integration, reconnected from its Settings page
 - [x] Microphone picker: Settings > Voice > Microphone (also under the dictation and voice task checklists and in the meeting recorder), saved by name and used by every recording
 - [x] @-mention past sessions: Sessions in the @ menu, session chip and link, session_read limited to sessions the user mentioned in their own words

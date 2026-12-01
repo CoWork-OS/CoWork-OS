@@ -15,8 +15,8 @@ import type { CronOutcomeCountMap, CronOutcomeCounts } from "../../shared/cron-o
  */
 export type CronSchedule =
   | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
+  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
 
 /**
  * Job status after execution
@@ -98,6 +98,9 @@ export interface CronJobState {
   outcomeCounts?: CronOutcomeCounts;
 }
 
+/** When a scheduled run's finish shows a notification. */
+export type CronRunNotify = "all" | "attention" | "none";
+
 /**
  * Channel delivery configuration for cron job results
  */
@@ -126,6 +129,11 @@ export interface CronJob {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean; // For one-shot jobs
+  /**
+   * When a finished run shows a notification: every run (the default), only a run that needs
+   * attention (failed, partly done, or waiting on you), or never.
+   */
+  notify?: CronRunNotify;
   createdAtMs: number;
   updatedAtMs: number;
   schedule: CronSchedule;

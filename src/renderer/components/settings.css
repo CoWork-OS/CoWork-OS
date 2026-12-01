@@ -4257,3 +4257,59 @@ html.visual-calm
 .microphone-picker-error {
   color: var(--color-error, #ff453a);
 }
+
+/* Scheduled task editor: when a finished run notifies. */
+.scheduled-task-notify {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.scheduled-task-notify .settings-select {
+  width: auto;
+  min-width: 220px;
+}
+
+/* Scheduled task editor: a repeating schedule's optional end date. */
+.scheduled-task-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.scheduled-task-end > span:first-child {
+  white-space: nowrap;
+}
+
+.scheduled-task-end input[type="date"] {
+  width: auto;
+  flex: 0 1 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg-input, transparent);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+.scheduled-task-end-clear {
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scheduled-task-end-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}

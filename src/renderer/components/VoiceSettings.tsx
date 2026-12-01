@@ -12,6 +12,8 @@ import {
   DEFAULT_VOICE_SETTINGS,
 } from "../../shared/types";
 import { MicrophonePicker } from "./MicrophonePicker/MicrophonePicker";
+import { VOCABULARY_MAX_ENTRIES } from "../../shared/dictation-vocabulary";
+import { VocabularyField } from "./VoiceSettings/VocabularyField";
 
 // Audio playback helper for renderer process
 async function playAudioData(audioData: number[], volume: number): Promise<void> {
@@ -973,6 +975,21 @@ export function VoiceSettings({ onStateChange }: VoiceSettingsProps) {
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Vocabulary */}
+      <div className="settings-section">
+        <h4>Vocabulary</h4>
+        <p className="settings-description">
+          Names and words speech-to-text should get right: people, products, places, jargon. One per
+          line, up to {VOCABULARY_MAX_ENTRIES}. Used by OpenAI and Azure Whisper for the message
+          box, dictation, voice tasks and the meeting recorder.
+        </p>
+        <VocabularyField
+          words={settings.vocabulary ?? []}
+          disabled={saving}
+          onSave={(vocabulary) => void saveSettings({ vocabulary })}
+        />
       </div>
 
       {/* Test Speech */}

@@ -7591,8 +7591,9 @@ export interface TaskSubscription {
 
 export type CronSchedule =
   | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  /** endAtMs: a repeating schedule's last moment; no run starts after it. */
+  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
+  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
 
 /**
  * Result from a heartbeat check
@@ -8863,6 +8864,7 @@ export const IPC_CHANNELS = {
   MCP_GET_STATUS: "mcp:getStatus",
   MCP_GET_SERVER_STATUS: "mcp:getServerStatus",
   MCP_GET_SERVER_TOOLS: "mcp:getServerTools",
+  MCP_REFRESH_SERVER_TOOLS: "mcp:refreshServerTools",
   MCP_GET_ALL_TOOLS: "mcp:getAllTools",
   MCP_TEST_SERVER: "mcp:testServer",
 
@@ -13278,6 +13280,12 @@ export interface VoiceSettings {
    * the system default. Used by the message box, dictation, voice tasks and the meeting recorder.
    */
   microphoneLabel?: string;
+
+  /**
+   * Words and names speech-to-text should get right (see shared/dictation-vocabulary.ts), sent
+   * to the provider as its transcription hint.
+   */
+  vocabulary?: string[];
 }
 
 /**

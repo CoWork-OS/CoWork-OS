@@ -21,6 +21,7 @@ import {
 } from "./mcp-remote-oauth-form";
 import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
+import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -71,6 +72,8 @@ interface MCPServerConfig {
   toolApprovals?: Record<string, MCPToolApprovalMode>;
   reviewedReadOnlyTools?: string[];
   readReviewVersion?: string;
+  /** Tools the person turned off (server tool names). */
+  disabledTools?: string[];
 }
 
 interface MCPTool {
@@ -632,6 +635,50 @@ export function MCPSettings({
       };
     }
     setToolsDialog((current) => (current === request ? result : current));
+  };
+
+  const [toolToggleBusy, setToolToggleBusy] = useState<string | null>(null);
+  const [toolsNotice, setToolsNotice] = useState<string | null>(null);
+  // Asking the server again needs the desktop app; the browser host has no such route.
+  const canRefreshTools =
+    window.coworkBrowserHost !== true &&
+    typeof (window.electronAPI as unknown as Record<string, unknown>)?.refreshMCPServerTools ===
+      "function";
+
+  const handleToggleTool = async (serverId: string, toolName: string, offered: boolean) => {
+    const config = settings?.servers.find((server) => server.id === serverId);
+    if (!config) return;
+    const disabledTools = nextDisabledTools(config.disabledTools, toolName, offered);
+    setToolToggleBusy(toolName);
+    setToolsNotice(null);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { disabledTools });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, disabledTools } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not change that tool."));
+    } finally {
+      setToolToggleBusy(null);
+    }
+  };
+
+  const handleRefreshTools = async (server: Pick<MCPServerStatus, "id" | "name">) => {
+    setToolsNotice(null);
+    try {
+      const tools = await invokeMcpApi<MCPTool[]>("refreshMCPServerTools", server.id);
+      setToolsDialog({ server, status: "ready", tools });
+      setToolsNotice(`Asked ${server.name} again: ${tools.length} tools.`);
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not refresh the tools."));
+    }
   };
 
   const handleToggleEnabled = async (serverId: string, enabled: boolean) => {
@@ -1978,21 +2025,34 @@ export function MCPSettings({
               ) : toolsDialog.tools.length === 0 ? (
                 <p className="mcp-no-tools">No tools available from this server.</p>
               ) : (
-                <div className="mcp-tools-list">
-                  {toolsDialog.tools.map((tool) => (
-                    <div key={tool.name} className="mcp-tool-item">
-                      <div className="mcp-tool-name">{tool.name}</div>
-                      {tool.description && (
-                        <div className="mcp-tool-description">{tool.description}</div>
-                      )}
-                      {tool.inputSchema.properties && (
-                        <div className="mcp-tool-params">
-                          <span className="mcp-tool-params-label">Parameters: </span>
-                          {Object.keys(tool.inputSchema.properties).join(", ")}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                <McpServerToolsList
+                  tools={toolsDialog.tools}
+                  disabled={
+                    new Set(
+                      settings?.servers.find((server) => server.id === toolsDialog.server.id)
+                        ?.disabledTools ?? [],
+                    )
+                  }
+                  busyTool={toolToggleBusy}
+                  onToggle={(toolName, offered) =>
+                    void handleToggleTool(toolsDialog.server.id, toolName, offered)
+                  }
+                />
+              )}
+              {toolsDialog.status !== "loading" && canRefreshTools && (
+                <div className="mcp-tools-footer">
+                  {toolsNotice && (
+                    <span className="mcp-tools-notice" role="status">
+                      {toolsNotice}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="button-small button-secondary"
+                    onClick={() => void handleRefreshTools(toolsDialog.server)}
+                  >
+                    Refresh tools
+                  </button>
                 </div>
               )}
             </div>

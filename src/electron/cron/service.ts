@@ -467,6 +467,7 @@ export class CronService {
         ...(input.shellAccess !== undefined ? { shellAccess: input.shellAccess } : {}),
         allowUserInput: input.allowUserInput ?? false,
         deleteAfterRun: input.deleteAfterRun,
+        ...(input.notify ? { notify: input.notify } : {}),
         createdAtMs: nowMs,
         updatedAtMs: nowMs,
         schedule,
@@ -579,6 +580,7 @@ export class CronService {
       if (patch.shellAccess !== undefined) job.shellAccess = patch.shellAccess;
       if (patch.allowUserInput !== undefined) job.allowUserInput = patch.allowUserInput;
       if (patch.deleteAfterRun !== undefined) job.deleteAfterRun = patch.deleteAfterRun;
+      if (patch.notify !== undefined) job.notify = patch.notify;
       if (scheduleWillBeActivated) job.schedule = proposedSchedule;
       if (patch.workspaceId !== undefined) job.workspaceId = patch.workspaceId;
       if (patch.taskPrompt !== undefined) job.taskPrompt = patch.taskPrompt;

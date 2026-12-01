@@ -18,6 +18,7 @@ import {
 } from "../../shared/types";
 import { createLogger } from "../utils/logger";
 import { createSystemVoiceRuntime, type SystemVoiceRuntime } from "./system-voice";
+import { vocabularyPrompt } from "../../shared/dictation-vocabulary";
 
 // ElevenLabs API configuration
 const ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1";
@@ -494,6 +495,9 @@ export class VoiceService extends EventEmitter {
     formData.append("file", blob, "audio.webm");
     formData.append("model", "whisper-1");
     formData.append("language", this.settings.language.split("-")[0]); // e.g., 'en' from 'en-US'
+    // Names and jargon from Settings > Voice > Vocabulary, as the transcription hint.
+    const openaiHint = vocabularyPrompt(this.settings.vocabulary);
+    if (openaiHint) formData.append("prompt", openaiHint);
 
     const response = await fetch(`${OPENAI_API_BASE}/audio/transcriptions`, {
       method: "POST",
@@ -588,6 +592,8 @@ export class VoiceService extends EventEmitter {
     const formData = new FormData();
     formData.append("file", blob, "audio.webm");
     formData.append("language", this.settings.language.split("-")[0]);
+    const azureHint = vocabularyPrompt(this.settings.vocabulary);
+    if (azureHint) formData.append("prompt", azureHint);
 
     const response = await fetch(url, {
       method: "POST",

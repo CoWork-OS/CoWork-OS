@@ -340,6 +340,28 @@ describe("VoiceService", () => {
       );
     });
 
+    it("sends the vocabulary as the transcription hint, and no hint without one", async () => {
+      const bodies: Any[] = [];
+      mockFetch.mockImplementation(async (_url: string, init: Any) => {
+        bodies.push(init.body);
+        return { ok: true, json: vi.fn().mockResolvedValue({ text: "Hi" }) };
+      });
+      service.updateSettings({
+        enabled: true,
+        sttProvider: "openai",
+        openaiApiKey: "test-key",
+        language: "en-US",
+        vocabulary: ["Priya Raman", "CoWork OS"],
+      });
+      await service.transcribe(Buffer.from("audio"));
+      expect(bodies[0].get("prompt")).toBe("Priya Raman, CoWork OS.");
+
+      service.updateSettings({ vocabulary: [] });
+      await service.transcribe(Buffer.from("audio"));
+      expect(bodies[1].get("prompt")).toBeUndefined();
+      mockFetch.mockReset();
+    });
+
     it("should dispatch local STT when the system runtime reports support", async () => {
       const transcribe = vi.fn().mockResolvedValue("System transcript");
       const systemService = new VoiceService({

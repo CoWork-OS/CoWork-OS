@@ -797,9 +797,9 @@ export class MCPServerConnection extends EventEmitter {
   }
 
   /**
-   * Refresh tools list
+   * Refresh tools list (on the server's list-changed notice, or when the person asks).
    */
-  private async refreshTools(): Promise<void> {
+  async refreshTools(): Promise<void> {
     if (!this.transport || this.status !== "connected") return;
 
     try {

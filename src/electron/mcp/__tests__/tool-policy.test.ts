@@ -63,6 +63,23 @@ describe("saved MCP tool policy", () => {
     );
   });
 
+  it("denies a reviewed reader when its original connector tool name is switched off", () => {
+    const reviewed = { ...server, reviewedReadOnlyTools: [tool.name] };
+    const reviewedReadOnlyRoute = mcpReadReviewRoute(reviewed);
+    const exposed = { ...tool, name: "fixture_get_yargitay_passage", serverToolName: tool.name };
+    expect(resolveMcpToolPolicy(exposed, { ...reviewed, reviewedReadOnlyRoute })).toMatchObject({
+      enabled: true,
+      reviewedReadOnly: true,
+    });
+    const policy = resolveMcpToolPolicy(exposed, {
+      ...reviewed,
+      reviewedReadOnlyRoute,
+      disabledTools: [tool.name],
+    });
+    expect(policy.enabled).toBe(false);
+    expect(policy.reviewedReadOnly).toBeUndefined();
+  });
+
   it.each(["js", "js_reset"])(
     "keeps the installed desktop driver's %s tool mutating despite a review",
     (name) => {

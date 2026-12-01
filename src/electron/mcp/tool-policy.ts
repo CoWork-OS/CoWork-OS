@@ -21,9 +21,11 @@ export function resolveMcpToolPolicy(tool: MCPTool, server: MCPServerConfig): MC
   // Approvals are saved per server under the server's own tool name.
   const toolName = tool.serverToolName ?? tool.name;
   const mode = server.toolApprovals?.[toolName] ?? server.defaultToolsApprovalMode;
+  const enabled = server.enabled !== false && !server.disabledTools?.includes(toolName);
   const desktopControl =
     (toolName === "js" || toolName === "js_reset") && isCodexComputerUseServer(server);
   const reviewedReadOnly =
+    enabled &&
     server.reviewedReadOnlyTools?.includes(toolName) === true &&
     server.reviewedReadOnlyRoute === mcpReadReviewRoute(server) &&
     toolName !== "x402_fetch" &&
@@ -38,7 +40,7 @@ export function resolveMcpToolPolicy(tool: MCPTool, server: MCPServerConfig): MC
     // hints from a user-configured server; explicit rules and hard policy win.
     readOnly: !desktopControl && (reviewedReadOnly || tool.annotations?.readOnlyHint === true),
     ...(reviewedReadOnly ? { reviewedReadOnly: true } : {}),
-    enabled: server.enabled !== false,
+    enabled,
     ...(server.url ? { endpoint: server.url } : {}),
   };
 }

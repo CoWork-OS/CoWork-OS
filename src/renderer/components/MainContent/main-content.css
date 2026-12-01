@@ -3671,6 +3671,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The individual rows behind a folded "3 agent messages" line. */
+.agent-message-group {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
 .agent-message-delivery {
   color: var(--color-text-muted);
   font-size: 11px;

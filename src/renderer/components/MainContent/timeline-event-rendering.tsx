@@ -3,6 +3,7 @@ import { requestTaskDiagnostics } from "../../utils/task-diagnostics";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
 import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
+import type { ApprovalReceipt } from "../../utils/approval-receipts";
 import { isVerificationStepDescription } from "../../../shared/plan-utils";
 import { formatProviderErrorForDisplay } from "../../../shared/provider-error-format";
 import {
@@ -588,6 +589,8 @@ export function renderEventTitle(
   agentCtx?: AgentContext,
   options?: {
     summaryMode?: boolean;
+    /** The answered approval this outcome row belongs to, so the row can name it. */
+    approvalReceipt?: ApprovalReceipt;
   },
 ): React.ReactNode {
   const summaryMode = options?.summaryMode === true;
@@ -1047,9 +1050,19 @@ export function renderEventTitle(
         : getMessage("approval", msgCtx);
     }
     case "approval_granted":
-      return "Approval granted";
-    case "approval_denied":
-      return "Approval denied";
+    case "approval_denied": {
+      const receipt = options?.approvalReceipt;
+      if (!receipt) {
+        return effectiveType === "approval_granted" ? "Approval granted" : "Approval denied";
+      }
+      // A node, not a string: string titles are parsed as markdown and a command is not.
+      return (
+        <span>
+          {receipt.label}
+          <span className="event-title-meta">· {receipt.subject}</span>
+        </span>
+      );
+    }
     case "pact_business_discovered":
       return `Found ${String(event.payload?.displayName ?? "business")}'s agent${event.payload?.supported === false ? " (not supported)" : ""}`;
     case "pact_authorization_requested":

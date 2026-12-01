@@ -14,6 +14,8 @@ export interface TurnBookmark {
 const STORAGE_KEY = "cowork:turn-bookmarks:v1";
 export const TURN_BOOKMARKS_CHANGED_EVENT = "cowork:turn-bookmarks-changed";
 export const JUMP_TO_TURN_EVENT = "cowork:jump-to-turn";
+/** The id a bookmark on a session's first message uses (that message isn't an event). */
+export const INITIAL_PROMPT_TURN_ID = "initial-prompt";
 const MAX_PER_SESSION = 50;
 const MAX_SESSIONS = 300;
 const MAX_LABEL_CHARS = 80;

@@ -206,7 +206,8 @@ import {
   type OpenBrowserTab,
 } from "../../utils/browser-tab-mentions";
 import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
-import { requestJumpToTurn } from "../../utils/turn-bookmarks";
+import { INITIAL_PROMPT_TURN_ID, requestJumpToTurn } from "../../utils/turn-bookmarks";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -5864,8 +5865,7 @@ function MainContentComponent({
         });
       });
 
-    options.push(...sessionOptions);
-    // Pages open in this session's browser come after sessions, as the sections are shown.
+    // Pages open in this session's browser come before other sessions, as the sections are shown.
     for (const tab of browserTabMentionCandidates(mentionBrowserTabs, mentionQuery, 6)) {
       options.push({
         type: "browser_tab",
@@ -5875,6 +5875,7 @@ function MainContentComponent({
         tab,
       });
     }
+    options.push(...sessionOptions);
     return options;
   }, [
     mentionBrowserTabs,
@@ -6375,18 +6376,18 @@ function MainContentComponent({
             </div>
           </div>
         )}
+        {tabOptions.length > 0 && (
+          <div className="mention-autocomplete-section">
+            <div className="mention-autocomplete-section-label">Open in the browser</div>
+            <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
+          </div>
+        )}
         {sessionOptions.length > 0 && (
           <div className="mention-autocomplete-section">
             <div className="mention-autocomplete-section-label">Sessions</div>
             <div className="mention-autocomplete-section-list">
               {sessionOptions.map(renderOption)}
             </div>
-          </div>
-        )}
-        {tabOptions.length > 0 && (
-          <div className="mention-autocomplete-section">
-            <div className="mention-autocomplete-section-label">Open in the browser</div>
-            <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
           </div>
         )}
       </div>
@@ -7687,10 +7688,21 @@ function MainContentComponent({
           )}
         </CollapsibleUserBubble>
         <MessageCopyButton text={cleanedDisplayPrompt} />
+        {task?.id && (
+          <TurnBookmarkButton
+            active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+            onToggle={() =>
+              sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+            }
+          />
+        )}
       </div>
     );
   }, [
     isBotConversation,
+    sessionTurnBookmarks.isBookmarked,
+    sessionTurnBookmarks.toggle,
+    task?.id,
     cleanedDisplayPrompt,
     initialPromptAttachmentMetadata,
     markdownComponents,

@@ -5,7 +5,8 @@ import { SessionFindBar } from "./SessionFindBar";
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
 import { TurnBookmarkButton } from "./TurnBookmarkButton";
 import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
-import { JUMP_TO_TURN_EVENT } from "../../utils/turn-bookmarks";
+import { INITIAL_PROMPT_TURN_ID, JUMP_TO_TURN_EVENT } from "../../utils/turn-bookmarks";
+import { SESSION_FIND_PROMPT_KEY } from "../../utils/session-find";
 import {
   ReplacedVersionNote,
   ReplyVersionSwitcher,
@@ -904,6 +905,20 @@ const TaskConversationRenderedRows = memo(
     }, [taskId]);
     useEffect(() => {
       if (!pendingJump) return;
+      if (pendingJump === INITIAL_PROMPT_TURN_ID) {
+        // The session's first message sits above the whole history.
+        if (hasMoreTimelineHistory && onLoadMoreTimelineHistory) {
+          if (!isLoadingTimelineHistory) void onLoadMoreTimelineHistory({ loadAll: true });
+          return;
+        }
+        setPendingJump(null);
+        const prompt = mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-session-find-root="${CSS.escape(SESSION_FIND_PROMPT_KEY)}"]`,
+        );
+        if (prompt) prompt.scrollIntoView({ block: "start" });
+        else mainBodyRef.current?.scrollTo({ top: 0 });
+        return;
+      }
       const row = renderableFeedRows.find(
         (candidate) =>
           candidate.kind === "timeline" &&

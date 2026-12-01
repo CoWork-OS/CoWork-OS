@@ -1,7 +1,13 @@
 import { Bookmark, BookmarkCheck } from "lucide-react";
 
 /** On your message: bookmark this turn, to jump back to it from the session's "…" menu. */
-export function TurnBookmarkButton({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+export function TurnBookmarkButton({
+  active,
+  onToggle,
+}: {
+  active: boolean;
+  onToggle: () => void;
+}) {
   const label = active ? "Remove bookmark" : "Bookmark this turn";
   return (
     <button

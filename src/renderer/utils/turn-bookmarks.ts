@@ -76,7 +76,9 @@ export function bookmarkLabel(message: string): string {
       .map((part) => part.trim())
       .find(Boolean) ?? "";
   const clean = line.replace(/\p{Cc}|\p{Cf}/gu, " ").replace(/\s+/g, " ");
-  return clean.length > MAX_LABEL_CHARS ? `${clean.slice(0, MAX_LABEL_CHARS - 1)}…` : clean || "Message";
+  return clean.length > MAX_LABEL_CHARS
+    ? `${clean.slice(0, MAX_LABEL_CHARS - 1)}…`
+    : clean || "Message";
 }
 
 /** The session's bookmarks, in the order the turns happened (by when they were bookmarked). */

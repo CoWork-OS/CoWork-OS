@@ -1,8 +1,5 @@
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
-import {
-  SessionSectionMenuItems,
-  SidebarSectionHeader,
-} from "./sidebar/SidebarSectionHeader";
+import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
 import {
   addSidebarSection,
   assignSessionToSection,

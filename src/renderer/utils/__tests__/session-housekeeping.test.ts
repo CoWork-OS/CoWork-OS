@@ -13,10 +13,7 @@ import {
   EMPTY_SIDEBAR_SECTIONS,
 } from "../sidebar-sections";
 import { bookmarkLabel, readTurnBookmarks, toggleTurnBookmark } from "../turn-bookmarks";
-import {
-  browserTabMentionCandidates,
-  browserTabMentionMarkdown,
-} from "../browser-tab-mentions";
+import { browserTabMentionCandidates, browserTabMentionMarkdown } from "../browser-tab-mentions";
 import { normalizeSessionCleanupSettings } from "../../../shared/session-cleanup";
 import { describeCleanup } from "../../components/SessionCleanup/SessionCleanupSection";
 
@@ -46,11 +43,19 @@ describe("sidebar sections", () => {
     state = toggleSidebarSectionCollapsed(state, "a");
     expect(state.collapsedSectionIds).toEqual(["a"]);
     state = removeSidebarSection(state, "a");
-    expect(state).toEqual({ sections: [{ id: "b", name: "Research" }], taskSections: {}, collapsedSectionIds: [] });
+    expect(state).toEqual({
+      sections: [{ id: "b", name: "Research" }],
+      taskSections: {},
+      collapsedSectionIds: [],
+    });
   });
 
   it("splits sessions into their sections and the rest, in order", () => {
-    const state = { sections: [{ id: "a", name: "A" }], taskSections: { t2: "a" }, collapsedSectionIds: [] };
+    const state = {
+      sections: [{ id: "a", name: "A" }],
+      taskSections: { t2: "a" },
+      collapsedSectionIds: [],
+    };
     const nodes = ["t1", "t2", "t3"].map((id) => ({ task: { id } }));
     const { bySection, rest } = splitBySections(nodes, state);
     expect(bySection.get("a")!.map((n) => n.task.id)).toEqual(["t2"]);
@@ -61,11 +66,20 @@ describe("sidebar sections", () => {
     const bell = String.fromCharCode(7);
     expect(
       normalizeSidebarSections({
-        sections: [{ id: "a", name: `Work${bell}` }, { id: "bad id!", name: "x" }, { id: "a", name: "dup" }, { id: "c", name: "  " }],
+        sections: [
+          { id: "a", name: `Work${bell}` },
+          { id: "bad id!", name: "x" },
+          { id: "a", name: "dup" },
+          { id: "c", name: "  " },
+        ],
         taskSections: { t1: "a", t2: "zzz" },
         collapsedSectionIds: ["a", "zzz"],
       }),
-    ).toEqual({ sections: [{ id: "a", name: "Work" }], taskSections: { t1: "a" }, collapsedSectionIds: ["a"] });
+    ).toEqual({
+      sections: [{ id: "a", name: "Work" }],
+      taskSections: { t1: "a" },
+      collapsedSectionIds: ["a"],
+    });
     expect(cleanSectionName("x".repeat(100))).toHaveLength(40);
   });
 });
@@ -74,7 +88,9 @@ describe("turn bookmarks", () => {
   it("toggles a bookmark with a short label from the message", () => {
     const storage = memoryStorage();
     expect(toggleTurnBookmark("task", "e1", "\n  Fix the login bug\nmore", 1, storage)).toBe(true);
-    expect(readTurnBookmarks("task", storage)).toEqual([{ eventId: "e1", label: "Fix the login bug", at: 1 }]);
+    expect(readTurnBookmarks("task", storage)).toEqual([
+      { eventId: "e1", label: "Fix the login bug", at: 1 },
+    ]);
     expect(toggleTurnBookmark("task", "e1", "x", 2, storage)).toBe(false);
     expect(readTurnBookmarks("task", storage)).toEqual([]);
     expect(bookmarkLabel("y".repeat(200))).toHaveLength(80);
@@ -105,7 +121,9 @@ describe("browser tab mentions", () => {
 
 describe("session cleanup", () => {
   it("keeps only the offered day counts", () => {
-    expect(normalizeSessionCleanupSettings({ archiveAfterDays: 30, deleteArchivedAfterDays: 5 })).toEqual({
+    expect(
+      normalizeSessionCleanupSettings({ archiveAfterDays: 30, deleteArchivedAfterDays: 5 }),
+    ).toEqual({
       archiveAfterDays: 30,
       deleteArchivedAfterDays: 0,
     });
@@ -116,6 +134,8 @@ describe("session cleanup", () => {
       "This archives 3 sessions and deletes 1 archived session for good.",
     );
     expect(describeCleanup({ archived: 1, deleted: 0, dryRun: false })).toBe("Archived 1 session.");
-    expect(describeCleanup({ archived: 0, deleted: 0, dryRun: true })).toBe("Nothing to clean up right now.");
+    expect(describeCleanup({ archived: 0, deleted: 0, dryRun: true })).toBe(
+      "Nothing to clean up right now.",
+    );
   });
 });

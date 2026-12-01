@@ -6079,6 +6079,17 @@ export async function setupIpcHandlers(
     if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
       throw new Error("Only the owner can change session cleanup.");
   };
+  // Turning deleting on, or making it sooner, starts its waiting period again.
+  const archivedCleanupArmedAt = (
+    current: { enabled?: boolean; afterDays?: number; armedAt?: number } | undefined,
+    nextDays: number,
+  ): number | undefined => {
+    if (nextDays <= 0) return undefined;
+    const wasOn = current?.enabled === true && typeof current.armedAt === "number";
+    if (wasOn && typeof current?.afterDays === "number" && nextDays >= current.afterDays)
+      return current.armedAt;
+    return Date.now();
+  };
   ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
     sessionCleanupOwnerOnly(event);
     const settings = loadSessionRetentionSettings();
@@ -6105,6 +6116,7 @@ export async function setupIpcHandlers(
         ...current.archivedCleanup,
         enabled: next.deleteArchivedAfterDays > 0,
         afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+        armedAt: archivedCleanupArmedAt(current.archivedCleanup, next.deleteArchivedAfterDays),
       },
     });
     return next;
@@ -6121,6 +6133,25 @@ export async function setupIpcHandlers(
       dryRun,
     });
     return { ...result, dryRun };
+  });
+
+  // The session's open web pages, for @-mentioning one in the message box: title and address
+  // only (no page content), web pages only, for someone who may view the task.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, async (event, data: unknown) => {
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId)) return [];
+    await authorizeTaskForEvent(event, taskId, "view");
+    const tabs = getBrowserWorkbenchService().getTabs(taskId, "default");
+    return (Array.isArray(tabs) ? tabs : [])
+      .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
+      .slice(0, 50)
+      .map((tab) => ({
+        tabId: String(tab.tabId ?? "").slice(0, 100),
+        title: String(tab.title || "").slice(0, 200),
+        url: String(tab.url).slice(0, 2000),
+        active: tab.active === true,
+      }));
   });
 
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {

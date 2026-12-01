@@ -6139,25 +6139,6 @@ if (isMacSafeStorageMigrationWorker) {
         readBrowserTabId(data.tabId),
       );
     });
-    // The session's open web pages, for @-mentioning one in the message box: title and address
-    // only (no page content), web pages only.
-    ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, (_event, data: Any) => {
-      if (!data || typeof data.taskId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.taskId))
-        return [];
-      const tabs = getBrowserWorkbenchService().getTabs(
-        data.taskId,
-        typeof data.sessionId === "string" ? data.sessionId : "default",
-      );
-      return (Array.isArray(tabs) ? tabs : [])
-        .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
-        .slice(0, 50)
-        .map((tab) => ({
-          tabId: String(tab.tabId ?? "").slice(0, 100),
-          title: String(tab.title || "").slice(0, 200),
-          url: String(tab.url).slice(0, 2000),
-          active: tab.active === true,
-        }));
-    });
     ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_PERMISSION_LIST, (_event, data: Any) => {
       if (!data || typeof data.taskId !== "string") return [];
       return getBrowserWorkbenchService().listPendingPermissions(

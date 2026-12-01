@@ -16,7 +16,9 @@ export function describeCleanup(result: SessionCleanupResult): string {
     return result.dryRun ? "Nothing to clean up right now." : "Nothing needed cleaning up.";
   const parts: string[] = [];
   if (result.archived > 0)
-    parts.push(`${result.dryRun ? "archives" : "archived"} ${plural(result.archived, "session", "sessions")}`);
+    parts.push(
+      `${result.dryRun ? "archives" : "archived"} ${plural(result.archived, "session", "sessions")}`,
+    );
   if (result.deleted > 0)
     parts.push(
       `${result.dryRun ? "deletes" : "deleted"} ${plural(result.deleted, "archived session", "archived sessions")} for good`,
@@ -121,7 +123,8 @@ export function SessionCleanupSection() {
         </select>
       </label>
       <p className="settings-description">
-        These run once a day. Deleting removes the session, its messages and its files for good.
+        These run once a day. Deleting starts that many days after you turn it on, and removes the
+        session, its messages and its files for good. Bot conversations and side chats are kept.
       </p>
       <div className="session-cleanup-actions">
         <button

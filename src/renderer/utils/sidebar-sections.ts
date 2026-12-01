@@ -50,7 +50,8 @@ export function normalizeSidebarSections(value: {
       if (!entry || typeof entry !== "object") continue;
       const id = (entry as { id?: unknown }).id;
       const name = cleanSectionName((entry as { name?: unknown }).name);
-      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || !name || ids.has(id)) continue;
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || !name || ids.has(id))
+        continue;
       ids.add(id);
       sections.push({ id, name });
       if (sections.length >= MAX_SIDEBAR_SECTIONS) break;
@@ -67,9 +68,7 @@ export function normalizeSidebarSections(value: {
     }
   }
   const collapsedSectionIds = Array.isArray(value.collapsedSectionIds)
-    ? value.collapsedSectionIds.filter(
-        (id): id is string => typeof id === "string" && ids.has(id),
-      )
+    ? value.collapsedSectionIds.filter((id): id is string => typeof id === "string" && ids.has(id))
     : [];
   return { sections, taskSections, collapsedSectionIds };
 }
@@ -109,7 +108,10 @@ export function renameSidebarSection(
 }
 
 /** Removes a section; its sessions go back to where they were (by day or project). */
-export function removeSidebarSection(state: SidebarSectionsState, id: string): SidebarSectionsState {
+export function removeSidebarSection(
+  state: SidebarSectionsState,
+  id: string,
+): SidebarSectionsState {
   return {
     sections: state.sections.filter((section) => section.id !== id),
     taskSections: Object.fromEntries(

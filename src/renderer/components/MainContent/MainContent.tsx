@@ -6386,9 +6386,7 @@ function MainContentComponent({
         {tabOptions.length > 0 && (
           <div className="mention-autocomplete-section">
             <div className="mention-autocomplete-section-label">Open in the browser</div>
-            <div className="mention-autocomplete-section-list">
-              {tabOptions.map(renderOption)}
-            </div>
+            <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
           </div>
         )}
       </div>

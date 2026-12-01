@@ -254,6 +254,13 @@ export class SessionRetentionService {
         result.skippedPinned += 1;
         continue;
       }
+      // Bot conversations are kept when cleaning up archived sessions.
+      if (
+        typeof filters.archivedOlderThanMs === "number" &&
+        tasks.some((task) => task.agentConfig?.botConversation === true)
+      ) {
+        continue;
+      }
       let sessionFullyDeleted = true;
       for (const task of tasks) {
         // Resource deletion runs only after the guarded database deletion.
@@ -544,10 +551,18 @@ export class SessionRetentionService {
   private isPruneCandidate(session: TaskSessionSummary, filters: SessionRetentionFilters): boolean {
     if (!session.terminal) return false;
     if (session.pinned) return false;
-    if (typeof filters.archivedOlderThanMs === "number" && Number.isFinite(filters.archivedOlderThanMs)) {
+    if (
+      typeof filters.archivedOlderThanMs === "number" &&
+      Number.isFinite(filters.archivedOlderThanMs)
+    ) {
+      // Archived long enough ago and untouched since (a follow-up in an archived session keeps
+      // it), and never a panel's own session or a side chat.
+      const cutoff = Date.now() - filters.archivedOlderThanMs;
       return (
         typeof session.archivedAt === "number" &&
-        session.archivedAt < Date.now() - filters.archivedOlderThanMs
+        session.archivedAt < cutoff &&
+        session.updatedAt < cutoff &&
+        !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source))
       );
     }
     if (filters.includeArchived !== true && session.archivedAt) return false;

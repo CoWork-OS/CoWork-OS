@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Your own sidebar sections**: move sessions into sections you name from their **…** menu; sections fold, and can be renamed, reordered or removed. See [Getting Started](getting-started.md).
+- **Old sessions**: **Settings > Storage** archives idle sessions and deletes long-archived ones automatically, or now after a preview; pinned and running sessions are never touched. See [Getting Started](getting-started.md).
+- **@-mention an open browser page**: the `@` menu lists pages open in the session's browser; picking one links it and names its tab. See [Composer Mentions](composer-mentions.md#open-browser-pages).
+- **Bookmarks on turns**: bookmark a turn from your message and jump back from the session's **…** menu. See [Getting Started](getting-started.md#task-view-right).
 - **Lifecycle hooks with a trust review**: a workspace's `.cowork/policy/hooks.json` can run commands before or after the agent's tools, after file edits and when a session finishes; each runs only after you approve its exact content in **Settings > System > Lifecycle hooks**, in the OS sandbox without network. See [Getting Started](getting-started.md).
 - **What CoWork may do on each site**: in **Settings > Browser**, set Browse, Act, Download and Upload to Allow, Ask or Block for each website. See [Downloads, Uploads, Dialogs, And Permissions](browser-workbench.md#downloads-uploads-dialogs-and-permissions).
 - **What went wrong, and what to do**: errors in a session say what happened in plain words, with buttons for the next step (AI settings, switch model, try again, the provider's status page, permissions, diagnostics). See [Getting Started](getting-started.md#task-view-right).

@@ -2900,7 +2900,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET) as Promise<
       import("../shared/session-cleanup").SessionCleanupSettings
     >,
-  saveSessionCleanupSettings: (settings: import("../shared/session-cleanup").SessionCleanupSettings) =>
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, settings) as Promise<
       import("../shared/session-cleanup").SessionCleanupSettings
     >,
@@ -6532,7 +6534,9 @@ export interface ElectronAPI {
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
   /** Settings > Storage: automatic archiving and deleting old archived sessions. */
-  getSessionCleanupSettings: () => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;
+  getSessionCleanupSettings: () => Promise<
+    import("../shared/session-cleanup").SessionCleanupSettings
+  >;
   saveSessionCleanupSettings: (
     settings: import("../shared/session-cleanup").SessionCleanupSettings,
   ) => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;

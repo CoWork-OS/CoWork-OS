@@ -1953,28 +1953,28 @@ export class AgentDaemon extends EventEmitter {
       Awaited<ReturnType<WorktreeManager["getWorktreeInfo"]>>
     >();
     return sessionRetention.pruneSessions(filters, {
-        dryRun,
-        prepareTaskDeletion: async (task) => {
-          if (!task.worktreePath && !task.worktreeBranch) return;
-          worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
-        },
-        // Transcript files and Chronicle captures go with the task (SEC-15). Learned
-        // memory is left to memory retention.
-        onTaskDeleted: async (task) => {
-          const worktree = worktreesForCleanup.get(task.id);
-          if (worktree) {
-            try {
-              await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
-            } catch (error) {
-              log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
-            }
+      dryRun,
+      prepareTaskDeletion: async (task) => {
+        if (!task.worktreePath && !task.worktreeBranch) return;
+        worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
+      },
+      // Transcript files and Chronicle captures go with the task (SEC-15). Learned
+      // memory is left to memory retention.
+      onTaskDeleted: async (task) => {
+        const worktree = worktreesForCleanup.get(task.id);
+        if (worktree) {
+          try {
+            await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
+          } catch (error) {
+            log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
           }
-          worktreesForCleanup.delete(task.id);
-          await MemoryWorkspacePurgeService.purgeTaskFiles({
-            taskId: task.id,
-            workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
-          });
-        },
+        }
+        worktreesForCleanup.delete(task.id);
+        await MemoryWorkspacePurgeService.purgeTaskFiles({
+          taskId: task.id,
+          workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
+        });
+      },
     });
   }
 
@@ -2014,8 +2014,22 @@ export class AgentDaemon extends EventEmitter {
     const settings = loadSessionRetentionSettings();
     const archiveAfterDays =
       settings.autoArchive?.enabled === true ? settings.autoArchive.afterDays : undefined;
-    const deleteArchivedAfterDays =
+    let deleteArchivedAfterDays =
       settings.archivedCleanup?.enabled === true ? settings.archivedCleanup.afterDays : undefined;
+    if (deleteArchivedAfterDays && deleteArchivedAfterDays > 0) {
+      // Deleting waits its own number of days after it was turned on, so an archive that was
+      // already there isn't wiped at the first daily run.
+      const armedAt = settings.archivedCleanup?.armedAt;
+      if (typeof armedAt !== "number" || !Number.isFinite(armedAt)) {
+        saveSessionRetentionSettings({
+          ...settings,
+          archivedCleanup: { ...settings.archivedCleanup, armedAt: Date.now() },
+        });
+        deleteArchivedAfterDays = undefined;
+      } else if (Date.now() - armedAt < deleteArchivedAfterDays * 24 * 60 * 60 * 1000) {
+        deleteArchivedAfterDays = undefined;
+      }
+    }
     if (!archiveAfterDays && !deleteArchivedAfterDays) return;
     const result = await this.runSessionCleanup({ archiveAfterDays, deleteArchivedAfterDays });
     if (result.archived > 0 || result.deleted > 0) {

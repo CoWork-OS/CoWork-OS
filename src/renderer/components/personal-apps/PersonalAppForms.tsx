@@ -3,6 +3,7 @@ import { ArrowRight, Check, LoaderCircle, Sparkles } from "lucide-react";
 import { readPersonalAppSource } from "./personal-app-source";
 import { PersonalAppPreview } from "./PersonalAppPreview";
 import { PersonalAppMigration } from "./PersonalAppMigration";
+import { PersonalAppRevisionDiff } from "./PersonalAppRevisionDiff";
 import { PersonalAppCollectionContext, RelationInput } from "./PersonalAppRelations";
 import {
   assertCompatiblePersonalAppRevision,
@@ -297,6 +298,7 @@ export function AppAuthor({
       {proposal && (
         <>
           <DefinitionPreview definition={proposal} />
+          {app && <PersonalAppRevisionDiff before={app.definition} after={proposal} />}
           {canTryPreview && <PersonalAppPreview definition={proposal} app={app} api={api} />}
           <label className="pa-label">
             App name

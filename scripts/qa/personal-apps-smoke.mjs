@@ -27,6 +27,10 @@ const sourceRefresh = process.argv.includes("--source-refresh");
 const richViews = process.argv.includes("--rich-views");
 const calculatedViews = process.argv.includes("--charts-formulas-attachments");
 const schemaMigration = process.argv.includes("--schema-migration");
+const revisionDiff = process.argv.includes("--revision-diff");
+const executablePath = process.env.COWORK_QA_DESKTOP_EXECUTABLE;
+const visualTheme = process.argv.find((arg) => arg.startsWith("--theme="))?.slice(8) ?? "warm";
+assert(["warm", "calm"].includes(visualTheme), "Use --theme=warm or --theme=calm.");
 const model = live ? process.env.COWORK_QA_LOCAL_MODEL : "personal-apps-fixture";
 const localURL = new URL(process.env.COWORK_QA_LOCAL_URL || "http://127.0.0.1:11434");
 if (live) {
@@ -49,7 +53,7 @@ const downloads = path.join(output, "downloads");
 await Promise.all([workspace, recipient, downloads].map((dir) => mkdir(dir)));
 const profile = path.join(output, "profile");
 const report = {
-  mode: schemaMigration ? "schema-migration" : calculatedViews
+  mode: revisionDiff ? "revision-diff" : schemaMigration ? "schema-migration" : calculatedViews
     ? live
       ? "charts-formulas-live-local"
       : "charts-formulas-attachments"
@@ -69,6 +73,8 @@ const report = {
               ? "live-local-model"
               : "scripted-provider",
   model,
+  visualTheme,
+  packaged: !!executablePath,
   checks: [],
   snapshots: [],
 };
@@ -149,6 +155,34 @@ const migrationTracker = {
   views: [{ id: "all", name: "All scores", fields: ["title", "score", "note"] }],
   actions: [],
 };
+const diffTracker = {
+  ...migrationTracker,
+  name: "Review tracker",
+  fields: [
+    { id: "title", label: "Entry", type: "text", required: true },
+    { id: "email", label: "Primary email", type: "text" },
+    { id: "backup", label: "Backup email", type: "text" },
+    { id: "status", label: "Status", type: "enum", options: ["Open", "Closed"] },
+  ],
+  views: [
+    { id: "all", name: "All reviews", fields: ["title", "status"] },
+    { id: "old", name: "Old reviews", fields: ["title"] },
+  ],
+  actions: [{
+    id: "reply", type: "gmail_draft", label: "Draft reply", toFieldId: "email",
+    subjectTemplate: "Review {{title}}", template: "Status is {{status}}",
+  }],
+};
+const changedDiffTracker = {
+  ...diffTracker,
+  views: [
+    { ...diffTracker.views[0], sort: { fieldId: "title", direction: "desc" } },
+    { id: "board", name: "Review board", fields: ["title", "status"], layout: { type: "board", fieldId: "status" } },
+  ],
+  actions: [{
+    ...diffTracker.actions[0], toFieldId: "backup", template: "Please review {{title}}",
+  }],
+};
 let server;
 let desktop;
 let page;
@@ -221,7 +255,12 @@ async function fixtureProvider() {
           !raw.includes(sampleMerchant) && !raw.includes(sampleItem),
           "An authoring call included row values.",
         );
-        if (schemaMigration) {
+        if (revisionDiff) {
+          assert.deepEqual(data.currentDefinition, diffTracker);
+          assert(!raw.includes("QA saved review"));
+          result = changedDiffTracker;
+          calls.push("revision-diff");
+        } else if (schemaMigration) {
           assert.deepEqual(data.currentDefinition, migrationTracker);
           assert(!raw.includes("QA hidden memo") && !raw.includes("QA awaiting score"));
           const required = data.prompt.includes("required");
@@ -290,7 +329,9 @@ Object.assign(env, {
   COWORK_PROFILE: "default",
 });
 async function launch() {
-  desktop = await launchCoworkDesktop(electron, { root, env, timeout: 180000 });
+  desktop = executablePath
+    ? await electron.launch({ executablePath, env, timeout: 180000 })
+    : await launchCoworkDesktop(electron, { root, env, timeout: 180000 });
   log = createWriteStream(path.join(output, "desktop.log"), { flags: "a" });
   desktop.process().stdout?.pipe(log, { end: false });
   desktop.process().stderr?.pipe(log, { end: false });
@@ -1603,14 +1644,75 @@ async function checkSchemaMigration() {
   step("After restart, Version history recovered the removed field and the exact values overwritten by conversion and clearing.");
 }
 
+async function checkRevisionDiff() {
+  await library(workspace);
+  const scope = await page.evaluate(async ({ folder, definition }) => {
+    const electron = window.electronAPI;
+    const { id: workspaceId } = (await electron.listWorkspaces()).find((item) => item.path === folder);
+    const { id: appId } = await electron.personalApps.save({ workspaceId, definition });
+    const target = { workspaceId, appId };
+    await electron.personalApps.saveRow({ ...target, values: { title: "QA saved review", status: "Open" } });
+    return target;
+  }, { folder: workspace, definition: diffTracker });
+  await page.reload();
+  await library(workspace);
+  await page.locator(".pa-card").getByRole("button", { name: diffTracker.name, exact: true }).click();
+  await button("Change app").click();
+  await page.getByRole("textbox", { name: "What would you like to change?" })
+    .fill("Create a review board, remove Old reviews, sort All reviews descending and update the Gmail draft to use Backup email.");
+  await button("Generate preview").click();
+  const diff = page.getByRole("region", { name: "View and action changes" });
+  for (const label of ["Changed · Records · All reviews", "Removed · Records · Old reviews", "Added · Records · Review board", "Changed · Records · Draft reply"])
+    await diff.getByText(label, { exact: true }).waitFor();
+  const mapping = diff.getByRole("table", { name: "Draft reply changes" });
+  for (const label of ["Primary email (email)", "Backup email (backup)", "Status is {{status}}", "Please review {{title}}"])
+    await mapping.getByRole("cell", { name: label, exact: true }).waitFor();
+  await diff.scrollIntoViewIfNeeded();
+  await snapshot("revision-diff");
+  const [unapplied] = await installedData();
+  assert.equal(unapplied.revision, 1);
+  assert.deepEqual(unapplied.definition, diffTracker);
+  await button("Apply revision").click();
+  await button("Add record").waitFor();
+  const [applied] = await installedData();
+  assert.equal(applied.revision, 2);
+  assert.deepEqual(applied.definition, changedDiffTracker);
+  step("The desktop showed added, removed and changed views and the exact Gmail mappings before installing the revision.");
+  await button("Manage app").click();
+  await button("History").click();
+  await page.getByLabel("Version", { exact: true }).selectOption("1");
+  await diff.getByText("Removed · Records · Review board", { exact: true }).waitFor();
+  await mapping.getByRole("cell", { name: "Primary email (email)", exact: true }).waitFor();
+  await button("Close").click();
+  step("History showed the reverse change before a possible restore.");
+
+  await server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  server = undefined;
+  await page.getByRole("row").filter({ hasText: "QA saved review" }).getByRole("button").first().click();
+  await button("Edit").click();
+  await page.getByLabel("Entry", { exact: true }).fill("QA offline edit");
+  await button("Save record").click();
+  await page.getByText("QA offline edit", { exact: true }).first().waitFor();
+  await stop();
+  await launch();
+  await library(workspace);
+  await page.locator(".pa-card").getByRole("button", { name: diffTracker.name, exact: true }).click();
+  await page.getByText("QA offline edit", { exact: true }).waitFor();
+  const [saved] = await page.evaluate((scope) => window.electronAPI.personalApps.listRows(scope), scope);
+  assert.equal(saved.values.title, "QA offline edit");
+  assert.deepEqual(calls, ["revision-diff"]);
+  step("With the model server stopped, a saved record could still be edited and reopened after restart.");
+}
+
 async function runSmoke() {
   if (!live) server = await fixtureProvider();
   const baseUrl = live ? localURL.origin : `http://127.0.0.1:${server.address().port}/v1`;
   await launch();
   await page.evaluate(
-    async ({ model, baseUrl, live }) => {
+    async ({ model, baseUrl, live, visualTheme }) => {
       const api = window.electronAPI;
-      await api.saveAppearanceSettings({ onboardingCompleted: true, disclaimerAccepted: true });
+      await api.saveAppearanceSettings({ onboardingCompleted: true, disclaimerAccepted: true, visualTheme });
       const result = await api.saveLLMSettings({
         providerType: live ? "ollama" : "openai-compatible",
         modelKey: model,
@@ -1618,9 +1720,13 @@ async function runSmoke() {
       });
       if (!result?.success) throw new Error("Could not configure the test provider.");
     },
-    { model, baseUrl, live },
+    { model, baseUrl, live, visualTheme },
   );
   await page.reload();
+  if (revisionDiff) {
+    await checkRevisionDiff();
+    return;
+  }
   if (schemaMigration) {
     await checkSchemaMigration();
     return;

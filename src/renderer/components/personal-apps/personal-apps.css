@@ -721,3 +721,16 @@
 .personal-apps .pa-migration-field :is(td, th) {
   white-space: normal;
 }
+
+.pa-revision-diff h4 {
+  margin: 0;
+}
+
+.pa-revision-diff .pa-table-wrap {
+  margin: 8px 0 0;
+}
+
+.personal-apps .pa-revision-diff :is(td, th) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

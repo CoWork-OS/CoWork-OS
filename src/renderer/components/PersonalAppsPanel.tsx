@@ -44,6 +44,7 @@ import {
 } from "./personal-apps/PersonalAppForms";
 import { PersonalAppRecords } from "./personal-apps/PersonalAppRecords";
 import { PersonalAppMigration } from "./personal-apps/PersonalAppMigration";
+import { PersonalAppRevisionDiff } from "./personal-apps/PersonalAppRevisionDiff";
 import "./personal-apps/personal-apps.css";
 
 const starters = [
@@ -175,6 +176,9 @@ function AppHistory({
         !loadError && <p>Loading versions…</p>
       )}
       {version && <DefinitionPreview definition={version.definition} />}
+      {version && selected !== app.revision && (
+        <PersonalAppRevisionDiff before={app.definition} after={version.definition} />
+      )}
       {migration && <PersonalAppMigration preview={migration} />}
       {version && selected !== app.revision && (
         <div className="pa-actions">

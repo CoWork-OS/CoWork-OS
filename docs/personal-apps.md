@@ -10,7 +10,7 @@ Open an installed app from **My apps**, search for its name with **Cmd/Ctrl+K**,
 
 To fill a record from a receipt or note, use the source-text option in the new record form. Paste text or select a text-based PDF, TXT, Markdown, or CSV file. CoWork reads the file locally and shows its text for review. PDF import supports up to 8 MB, 30 pages and 24,000 characters of selectable text. **Extract with configured model** sends the selected text and field definitions to your configured provider. Review the extracted values and their supporting quotes before saving. A second import of the same normalized source in that app returns the existing record. A missing date stays unknown. For image-only receipts, paste the text from an OCR tool or enter the fields directly.
 
-Use **Change app** to describe a revision. The model receives the request and current definition. When the proposal is compatible with existing records, the interactive preview lets you try it with a disposable copy of up to 25 records per collection. Record values stay local.
+Use **Change app** to describe a revision. The model receives the request and current definition. **View and action changes** shows which items will be added, changed, or removed. Expand an item to compare settings such as filters, sorts, and layout, or a draft's recipient, message, and record fields. **History** shows the same comparison before you restore an older version. When the proposal is compatible with existing records, the interactive preview lets you try it with a disposable copy of up to 25 records per collection. Record values stay local.
 
 ## Review a schema migration
 
@@ -109,3 +109,4 @@ Add `--rich-views` to check links between collections, board moves and the calen
 Add `--charts-formulas-attachments` to check formula recalculation, filtered charts and a byte-for-byte attachment download after restart. Combine it with `--live-local` to check generation of a formula and a chart.
 
 Run the desktop smoke with `--schema-migration` to check a generated field revision against saved records, stale previews, restart persistence, and recovery of removed fields through History.
+Run `node scripts/qa/personal-apps-smoke.mjs --revision-diff` for the before-and-after view and Gmail action comparison, History, and offline record editing. Add `--theme=calm` to exercise Calm navigation. Set `COWORK_QA_DESKTOP_EXECUTABLE` to a packaged CoWork executable to run against that build.

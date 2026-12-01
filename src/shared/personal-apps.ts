@@ -246,8 +246,18 @@ export interface PersonalAppGmailReview {
   resolution?: "found" | "not_found";
 }
 export type PersonalAppMigrationTarget = PersonalAppScope & { expectedRevision: number } & (
-    | { definition: PersonalAppDefinition; restoreRevision?: never; skipRecovery?: never }
-    | { restoreRevision: number; definition?: never; skipRecovery?: boolean }
+    | {
+        definition: PersonalAppDefinition;
+        templateUpdate?: true;
+        restoreRevision?: never;
+        skipRecovery?: never;
+      }
+    | {
+        restoreRevision: number;
+        definition?: never;
+        templateUpdate?: never;
+        skipRecovery?: boolean;
+      }
   );
 
 export type PersonalAppMigrationEffect =
@@ -276,6 +286,7 @@ export interface PersonalAppMigrationPreview {
   recordsBlocked: number;
   recordsConflicted: number;
   recoveryAvailable: boolean;
+  requiresGmailReview?: boolean;
   blockers: string[];
   fields: (PersonalAppFieldChange & {
     counts: Partial<Record<PersonalAppMigrationEffect, number>>;
@@ -291,7 +302,7 @@ export interface PersonalAppMigrationPreview {
 export interface PersonalAppsAPI {
   previewMigration(p: PersonalAppMigrationTarget): Promise<PersonalAppMigrationPreview>;
   applyMigration(
-    p: PersonalAppMigrationTarget & { fingerprint: string },
+    p: PersonalAppMigrationTarget & { fingerprint: string; approveGmailChanges?: boolean },
   ): Promise<InstalledPersonalApp>;
   listAttachments(p: PersonalAppRecordScope): Promise<PersonalAppAttachment[]>;
   addAttachment(

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Link records across collections and show the same records in a table, board, or calendar. The Project tracker starter links tasks to projects and supports board moves and due dates. [Collections and views](docs/personal-apps.md#link-records-and-switch-views)
 - Calculate numeric fields, chart grouped counts and totals, and attach local files to personal app records. The Work estimates starter demonstrates all three. [Charts and formulas](docs/personal-apps.md#calculate-values-and-chart-records)
 - Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
+- Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
 
 ## [0.5.63] - 2026-11-15
 

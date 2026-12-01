@@ -84,6 +84,15 @@ If the connection drops during creation, choose **Check draft status**. You can 
 
 **Export template** lets you review and download the definition. Field labels, default values, filter literals and draft templates are part of it; review any personal text in these before sharing. A recipient uses **Import template** to install an independent app in their workspace. The template contains no record rows or connector credentials.
 
+### Update an installed app from a template
+
+1. Open the installed app and choose **Manage app → Update from template**. Select the newer `.cowork-app.json` file from the template author. The review shows the target app and the incoming definition, including changes to views and actions.
+2. Select **Review record changes** to check every saved record. CoWork shows changed fields, defaults, conversions and any values that would be hidden. If an update would clear or replace a saved value, correct the affected records or choose a compatible template. Removed fields keep their values in History.
+3. If the template adds or changes Gmail draft behavior, approve those changes after reviewing the diff. Each draft still requires its own mailbox and message review.
+4. Choose **Apply template update**. The update creates a new revision of the same installed app, keeping its name, record identities and attachments. A change to the app or its records invalidates the preview. Open **History** to review and restore an earlier version.
+
+Template updates apply the file's definition, including changes to locally customized views and actions. CoWork recognizes identical and previously installed definitions. Choose update files from the author you expect.
+
 **Manage app → Export with records** creates a separate JSON data file that includes records. Treat this as a data export. Template import accepts definition-only files. **Manage app → Archive app** removes the app from active lists while retaining its records. Use **View archived** to restore it.
 
 Definitions, versions, pins and records live in the active profile database and are scoped by workspace and installation. Copying a workspace folder alone does not move its apps. Keep a profile backup to preserve installations and revision history. The settings-oriented CLI backup has a narrower scope.
@@ -110,3 +119,4 @@ Add `--charts-formulas-attachments` to check formula recalculation, filtered cha
 
 Run the desktop smoke with `--schema-migration` to check a generated field revision against saved records, stale previews, restart persistence, and recovery of removed fields through History.
 Run `node scripts/qa/personal-apps-smoke.mjs --revision-diff` for the before-and-after view and Gmail action comparison, History, and offline record editing. Add `--theme=calm` to exercise Calm navigation. Set `COWORK_QA_DESKTOP_EXECUTABLE` to a packaged CoWork executable to run against that build.
+Run `node scripts/qa/personal-apps-smoke.mjs --template-update` to check a file-based update, record preservation, explicit Gmail action approval and revision history after restart.

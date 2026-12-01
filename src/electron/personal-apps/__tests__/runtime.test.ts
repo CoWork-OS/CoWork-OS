@@ -109,6 +109,160 @@ describe("personal apps on the profile database", () => {
     };
   }
 
+  it("updates the selected installation from a template and keeps its records and attachments", async () => {
+    const app = await invoke("importDefinition", {
+      workspaceId: space,
+      definition: migrationDefinition,
+    });
+    const scope = { workspaceId: space, appId: app.id };
+    const row = await invoke("saveRow", {
+      ...scope,
+      values: { title: "Keep", score: "001.50", state: "Open" },
+    });
+    const record = { ...scope, rowId: row.id };
+    const attachment = await invoke("addAttachment", {
+      ...record,
+      name: "note.txt",
+      content: Buffer.from("Existing attachment").toString("base64"),
+    });
+    await invoke("setPinned", { ...scope, pinned: true });
+    const incoming: PersonalAppDefinition = {
+      ...revisedMigrationDefinition(),
+      name: "Publisher's edition",
+      actions: [
+        {
+          id: "follow",
+          label: "Draft follow-up",
+          type: "gmail_draft",
+          subjectTemplate: "Update on {{title}}",
+          template: "Score is {{score}}.",
+        },
+      ],
+    };
+    const target = {
+      ...scope,
+      expectedRevision: app.revision,
+      definition: incoming,
+      templateUpdate: true as const,
+    };
+    const preview = await invoke("previewMigration", target);
+    expect(preview).toMatchObject({
+      blockers: [],
+      recordsScanned: 1,
+      recordsAffected: 1,
+      requiresGmailReview: true,
+    });
+    expect(await invoke("getRow", record)).toEqual(row);
+    await expect(
+      invoke("applyMigration", { ...target, fingerprint: preview.fingerprint }),
+    ).rejects.toThrow("approve the Gmail draft changes");
+    const { templateUpdate: _, ...ordinaryRevision } = target;
+    await expect(
+      invoke("applyMigration", { ...ordinaryRevision, fingerprint: preview.fingerprint }),
+    ).rejects.toThrow("Review the migration again");
+    const saved = await invoke("applyMigration", {
+      ...target,
+      fingerprint: preview.fingerprint,
+      approveGmailChanges: true,
+    });
+    expect(saved).toMatchObject({
+      id: app.id,
+      pinned: true,
+      revision: 2,
+      definition: { name: app.definition.name },
+    });
+    db.close();
+    open();
+    expect(await invoke("getRow", record)).toMatchObject({
+      id: row.id,
+      values: { title: "Keep", score: 1.5, state: "Open", double: 3 },
+    });
+    expect(await invoke("listAttachments", record)).toEqual([attachment]);
+    expect(await invoke("list", { workspaceId: space })).toHaveLength(1);
+    expect((await invoke("history", scope)).map(({ revision }) => revision)).toEqual([2, 1]);
+  });
+
+  it("blocks template updates that would clear existing records' values and rejects stale previews", async () => {
+    const app = await invoke("save", { workspaceId: space, definition: migrationDefinition });
+    const scope = { workspaceId: space, appId: app.id };
+    const row = await invoke("saveRow", {
+      ...scope,
+      values: { title: "Keep", score: "Pending", state: "Open" },
+    });
+    const target = {
+      ...scope,
+      expectedRevision: app.revision,
+      definition: revisedMigrationDefinition(),
+      templateUpdate: true as const,
+    };
+    const blocked = await invoke("previewMigration", target);
+    expect(blocked.blockers).toEqual([expect.stringContaining("clear or replace existing values")]);
+    expect(blocked.fields.find(({ after }) => after?.id === "score")?.counts).toEqual({
+      cleared: 1,
+    });
+    await expect(
+      invoke("applyMigration", { ...target, fingerprint: blocked.fingerprint }),
+    ).rejects.toThrow("Resolve the issues");
+    expect(await invoke("getRow", { ...scope, rowId: row.id })).toEqual(row);
+    const good = await invoke("saveRow", {
+      ...scope,
+      rowId: row.id,
+      expectedRevision: row.revision,
+      values: { ...row.values, score: "42" },
+    });
+    const preview = await invoke("previewMigration", target);
+    expect(preview).toMatchObject({ blockers: [], requiresGmailReview: false });
+    await invoke("saveRow", {
+      ...scope,
+      rowId: row.id,
+      expectedRevision: good.revision,
+      values: { ...good.values, score: "43" },
+    });
+    await expect(
+      invoke("applyMigration", { ...target, fingerprint: preview.fingerprint }),
+    ).rejects.toThrow("Review the migration again");
+    expect(await invoke("get", scope)).toEqual(app);
+  });
+
+  it("rejects unchanged, unrelated, and previously installed template definitions", async () => {
+    const app = await invoke("save", { workspaceId: space, definition: migrationDefinition });
+    const scope = { workspaceId: space, appId: app.id };
+    const target = { ...scope, expectedRevision: 1, templateUpdate: true as const };
+    expect(
+      (
+        await invoke("previewMigration", {
+          ...target,
+          definition: {
+            ...migrationDefinition,
+            name: "Identical export under a different name",
+          },
+        })
+      ).blockers,
+    ).toEqual([expect.stringContaining("already installed")]);
+    expect(
+      (await invoke("previewMigration", { ...target, definition: returnsTrackerDefinition }))
+        .blockers,
+    ).toEqual([expect.stringContaining("shares no field IDs")]);
+    const update = {
+      ...target,
+      definition: {
+        ...migrationDefinition,
+        views: migrationDefinition.views.map((view) => ({ ...view, name: "New view name" })),
+      },
+    };
+    const preview = await invoke("previewMigration", update);
+    const saved = await invoke("applyMigration", { ...update, fingerprint: preview.fingerprint });
+    expect(
+      (
+        await invoke("previewMigration", {
+          ...target,
+          expectedRevision: saved.revision,
+          definition: migrationDefinition,
+        })
+      ).blockers,
+    ).toEqual([expect.stringContaining("earlier installed version")]);
+  });
+
   it("reviews every record, preserves deleted values in History, and materializes the previewed results", async () => {
     const app = await invoke("save", { workspaceId: space, definition: migrationDefinition });
     const scope = { workspaceId: space, appId: app.id };

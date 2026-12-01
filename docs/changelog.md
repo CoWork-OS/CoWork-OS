@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Lifecycle hooks with a trust review**: a workspace's `.cowork/policy/hooks.json` can run commands before or after the agent's tools, after file edits and when a session finishes; each runs only after you approve its exact content in **Settings > System > Lifecycle hooks**, in the OS sandbox without network. See [Getting Started](getting-started.md).
+- **What CoWork may do on each site**: in **Settings > Browser**, set Browse, Act, Download and Upload to Allow, Ask or Block for each website. See [Downloads, Uploads, Dialogs, And Permissions](browser-workbench.md#downloads-uploads-dialogs-and-permissions).
+- **What went wrong, and what to do**: errors in a session say what happened in plain words, with buttons for the next step (AI settings, switch model, try again, the provider's status page, permissions, diagnostics). See [Getting Started](getting-started.md#task-view-right).
 - **Review an agent's changes and put back one file or one change**: **Review** at the end of a turn lists each file's changes; **Revert** puts back a single change, **Revert file** a single file, and the rest stays. The agent is told what you put back. See [Getting Started](getting-started.md#task-view-right).
 - **Retry a reply with a change**: **Retry** under the last reply redoes it as is, shorter, more detailed or with a change you type, and keeps every version to flip between. See [Getting Started](getting-started.md#task-view-right).
 - **Rules for each connector**: write your own rules for an MCP server ("Never delete tickets"); the agent sees them with each of its tools, and calls that can change something ask you first, showing them. See [Getting Started](getting-started.md).

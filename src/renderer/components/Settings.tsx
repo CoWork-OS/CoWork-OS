@@ -260,6 +260,10 @@ const AgentSecurityPanel = lazySettingsPanel(
   () => import("./AgentSecurityPanel"),
   "AgentSecurityPanel",
 );
+const LifecycleHooksPanel = lazySettingsPanel(
+  () => import("./LifecycleHooks/LifecycleHooksPanel"),
+  "LifecycleHooksPanel",
+);
 const EventTriggersPanel = lazySettingsPanel(
   () => import("./EventTriggersPanel"),
   "EventTriggersPanel",
@@ -9653,6 +9657,13 @@ export function Settings({
                     description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
                   >
                     <AgentSecurityPanel />
+                  </SystemSettingsSection>
+                  <SystemSettingsSection
+                    icon={<ShieldCheckIcon {...S} />}
+                    title="Lifecycle hooks"
+                    description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
+                  >
+                    <LifecycleHooksPanel />
                   </SystemSettingsSection>
                 </div>
               ) : activeTab === "voice" ? (

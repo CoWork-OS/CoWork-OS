@@ -21,7 +21,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { randomUUID } from "crypto";
-import type { BrowserSettings } from "../../shared/browser-settings";
+import { agentSitePermission, type BrowserSettings } from "../../shared/browser-settings";
 import type { WorkspacePermissions } from "../../shared/types";
 import type { BrowserSessionManager } from "./browser-session-manager";
 import type {
@@ -291,12 +291,18 @@ export class BrowserDownloadManager {
     }
 
     const settings = this.deps.loadSettings();
+    // CoWork's own downloads follow the page's site rule (Settings > Browser), else the default.
+    const agentDownloadMode = agentSitePermission(
+      String(contents?.getURL?.() || url),
+      "download",
+      settings,
+    );
     let savePath: string | undefined;
     try {
       savePath = toWorkspace
         ? this.workspacePath(owner.taskId, filename)
         : base.agentInitiated
-          ? this.agentSavePath(owner.taskId, filename, settings)
+          ? this.agentSavePath(owner.taskId, filename, agentDownloadMode)
           : this.userSavePath(owner.taskId, filename, settings);
     } catch (error) {
       event?.preventDefault?.();
@@ -313,7 +319,7 @@ export class BrowserDownloadManager {
       item.setSavePath(savePath);
       reservedDownloadPaths.add(savePath);
     }
-    let approved = !(base.agentInitiated && settings.agentDownloads === "ask");
+    let approved = !(base.agentInitiated && agentDownloadMode === "ask");
     const entry: TrackedDownload = { ...base, savePath, state: "progressing" };
     this.record(entry);
 
@@ -339,7 +345,7 @@ export class BrowserDownloadManager {
       this.record(entry);
     });
 
-    if (base.agentInitiated && settings.agentDownloads === "ask") {
+    if (base.agentInitiated && agentDownloadMode === "ask") {
       item.pause?.();
       void this.deps
         .requestApproval(owner.taskId, `Allow CoWork to download "${filename}"?`, {
@@ -358,9 +364,13 @@ export class BrowserDownloadManager {
     }
   }
 
-  private agentSavePath(taskId: string, filename: string, settings: BrowserSettings): string {
-    if (settings.agentDownloads === "block") {
-      throw new Error("CoWork downloads are blocked in Settings > Browser.");
+  private agentSavePath(
+    taskId: string,
+    filename: string,
+    mode: BrowserSettings["agentDownloads"],
+  ): string {
+    if (mode === "block") {
+      throw new Error("CoWork downloads are blocked here in Settings > Browser.");
     }
     return this.workspacePath(taskId, filename);
   }

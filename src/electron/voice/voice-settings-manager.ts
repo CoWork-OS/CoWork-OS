@@ -22,6 +22,7 @@ import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
 import { getSystemVoiceCapabilities } from "./system-voice";
 import { normalizeMicrophoneLabel } from "../../shared/microphone-choice";
+import { normalizeVocabulary } from "../../shared/dictation-vocabulary";
 
 // Legacy file names for migration
 const LEGACY_SETTINGS_FILE = "voice-settings.json";
@@ -419,6 +420,11 @@ export class VoiceSettingsManager {
     const microphoneLabel = normalizeMicrophoneLabel(validated.microphoneLabel);
     if (microphoneLabel) validated.microphoneLabel = microphoneLabel;
     else delete validated.microphoneLabel;
+
+    // Vocabulary: plain-text words, each once, capped; none means no transcription hint.
+    const vocabulary = normalizeVocabulary(validated.vocabulary);
+    if (vocabulary.length > 0) validated.vocabulary = vocabulary;
+    else delete validated.vocabulary;
 
     return validated;
   }

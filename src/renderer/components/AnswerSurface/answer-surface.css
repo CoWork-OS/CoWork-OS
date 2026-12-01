@@ -2423,3 +2423,25 @@
   font-size: 0.86em;
   font-style: italic;
 }
+
+/* "Ask to fix" next to a broken interactive answer's notice. */
+.as-fix-button {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.as-fix-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+.as-fix-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

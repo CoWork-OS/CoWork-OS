@@ -194,6 +194,7 @@ import {
   type CronEvent,
 } from "./cron";
 import { resolveTaskResultText } from "./cron/result-text";
+import { shouldNotifyCronRun } from "./cron/run-notify";
 import {
   StrategicPlannerService,
   setStrategicPlannerService,
@@ -3253,6 +3254,8 @@ if (isMacSafeStorageMigrationWorker) {
               try {
                 // Get job name for the notification
                 const job = cronService ? await cronService.get(evt.jobId) : null;
+                // The automation's own setting: every run, only one needing attention, or none.
+                if (!shouldNotifyCronRun(job?.notify, evt.status)) return;
                 const jobName = job?.name || "Scheduled Task";
                 const task = evt.taskId ? taskRepo.findById(evt.taskId) : null;
                 if (

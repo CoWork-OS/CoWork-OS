@@ -187,11 +187,114 @@ function sanitizeMermaidSvg(svgMarkup: string): SVGSVGElement | null {
   return root as unknown as SVGSVGElement;
 }
 
+/** Draws a rendered diagram's SVG onto a canvas at twice its size and returns it as a PNG. */
+async function mermaidSvgToPng(svgElement: SVGSVGElement): Promise<Blob | null> {
+  // While the source is shown the diagram is hidden and has no size on screen; use its viewBox.
+  const rect = svgElement.getBoundingClientRect();
+  const box = svgElement.viewBox?.baseVal;
+  const width = Math.max(1, Math.ceil(rect.width || box?.width || 0));
+  const height = Math.max(1, Math.ceil(rect.height || box?.height || 0));
+  const clone = svgElement.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute("width", String(width));
+  clone.setAttribute("height", String(height));
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const source = new XMLSerializer().serializeToString(clone);
+  const url = URL.createObjectURL(new Blob([source], { type: "image/svg+xml;charset=utf-8" }));
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("The diagram couldn't be drawn."));
+      image.src = url;
+    });
+    const scale = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    // The diagram's own panel colour, so light labels stay readable in the saved image.
+    const panel = svgElement.closest(".mermaid-diagram") ?? document.body;
+    const background = getComputedStyle(panel).backgroundColor;
+    context.fillStyle = background && background !== "rgba(0, 0, 0, 0)" ? background : "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.scale(scale, scale);
+    context.drawImage(image, 0, 0, width, height);
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Show the diagram's source, copy it, or save the diagram as a PNG. */
+function MermaidToolbar({
+  chart,
+  showSource,
+  onToggleSource,
+  getSvg,
+}: {
+  chart: string;
+  showSource: boolean;
+  onToggleSource: () => void;
+  getSvg: () => SVGSVGElement | null;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const flash = (text: string) => {
+    setNote(text);
+    window.setTimeout(() => setNote((current) => (current === text ? null : current)), 1800);
+  };
+  return (
+    <div className="mermaid-toolbar">
+      {note && (
+        <span className="mermaid-toolbar-note" role="status">
+          {note}
+        </span>
+      )}
+      <button type="button" className="mermaid-toolbar-button" onClick={onToggleSource}>
+        {showSource ? "Diagram" : "Source"}
+      </button>
+      <button
+        type="button"
+        className="mermaid-toolbar-button"
+        onClick={() =>
+          void navigator.clipboard
+            .writeText(chart)
+            .then(() => flash("Copied"))
+            .catch(() => flash("Couldn't copy"))
+        }
+      >
+        Copy source
+      </button>
+      <button
+        type="button"
+        className="mermaid-toolbar-button"
+        onClick={() => {
+          const svgElement = getSvg();
+          if (!svgElement) return;
+          void mermaidSvgToPng(svgElement)
+            .then((blob) => {
+              if (!blob) throw new Error("no image");
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = "diagram.png";
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+            })
+            .catch(() => flash("Couldn't save the image"));
+        }}
+      >
+        Save PNG
+      </button>
+    </div>
+  );
+}
+
 export function MermaidDiagram({ chart }: { chart: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const idRef = useRef(`mermaid-${Math.random().toString(36).slice(2)}`);
+  const [showSource, setShowSource] = useState(false);
   const [themeKey, setThemeKey] = useState(() =>
     document.documentElement.classList.contains("theme-light") ? "light" : "dark",
   );
@@ -248,12 +351,25 @@ export function MermaidDiagram({ chart }: { chart: string }) {
     return (
       <div className="mermaid-error">
         <span>Diagram error: {error}</span>
+        <pre className="mermaid-source">{chart}</pre>
       </div>
     );
   }
 
   return svg ? (
-    <div className="mermaid-diagram" ref={containerRef} />
+    <div className="mermaid-block">
+      <MermaidToolbar
+        chart={chart}
+        showSource={showSource}
+        onToggleSource={() => setShowSource((value) => !value)}
+        getSvg={() => containerRef.current?.querySelector("svg") ?? null}
+      />
+      {showSource && <pre className="mermaid-source">{chart}</pre>}
+      <div
+        className={`mermaid-diagram${showSource ? " mermaid-diagram--hidden" : ""}`}
+        ref={containerRef}
+      />
+    </div>
   ) : (
     <div className="mermaid-diagram">
       <span className="mermaid-loading">Rendering diagram...</span>

@@ -112,6 +112,10 @@ The modal supports these presets:
 
 Custom schedules use the existing cron-expression path and are invalid until the expression is non-empty.
 
+A repeating schedule can also have an end date (**Ends on** in the editor): no run starts after the end of that day, and the job then shows no next run. Leave it empty (**Never**) to repeat without end. The scheduler payload carries it as `endAtMs`.
+
+**Notify me** sets when a finished run shows a notification: **After every run** (the default), **Only when a run needs attention** (it failed, finished only partly, was cancelled or is waiting on you; a plain success or a skipped run stays quiet), or **Never**. Delivery to a channel is set separately.
+
 ## Templates
 
 `Use template` opens a compact template grid. Selecting a template returns to the create modal and fills:

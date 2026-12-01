@@ -30,6 +30,10 @@ To use the whole desktop app from a browser instead, turn on **Settings > Web Ac
 
 In headless/managed deployments, CoWork fails closed on raw public binds. Binding the Control Plane to `0.0.0.0` or `::` is blocked unless Tailscale is enabled, the process is running inside a privately published container (`COWORK_CONTROL_PLANE_BIND_CONTEXT=container`), or you set the break-glass `COWORK_CONTROL_PLANE_ALLOW_INSECURE_PUBLIC_BIND=1`.
 
+## Live phone voice preview
+
+The authenticated dashboard at `/ui` includes opt-in **Talk to CoWork** for streaming task summaries and reviewable drafts, with host-only OpenAI credentials and a persistent USD allowance. See [Live phone voice](live-phone-voice.md) for HTTPS setup, permissions, interruption and hard-stop limitations.
+
 ## Remote task access profiles
 
 Remote access transports task requests; it does not transfer local authority. A remote task may

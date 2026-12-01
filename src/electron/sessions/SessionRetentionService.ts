@@ -69,6 +69,8 @@ export interface SessionRetentionFilters {
   maxTokens?: number;
   minCost?: number;
   maxCost?: number;
+  /** Only archived sessions, archived before this long ago (cleanup of old archived sessions). */
+  archivedOlderThanMs?: number;
 }
 
 export interface SessionPruneResult {
@@ -83,6 +85,9 @@ export interface SessionPruneResult {
   /** Tasks whose deletion failed; they are left in place for the next run. */
   failedTaskIds: string[];
 }
+
+/** Sessions automatic archiving leaves alone: a panel's own session and side chats. */
+const AUTO_ARCHIVE_SKIPPED_SOURCES = new Set(["managed_agent_panel", "side_chat"]);
 
 export class SessionRetentionService {
   constructor(
@@ -162,6 +167,37 @@ export class SessionRetentionService {
       sessionCount: this.metadataRepo.archiveMany(idle),
       skippedRunning: sessionIds.length - idle.length,
     };
+  }
+
+  /**
+   * Archives sessions with no activity for `olderThanMs`: never a pinned or running one, a bot
+   * conversation, or a panel's own session. With `dryRun`, only counts them.
+   */
+  archiveInactiveSessions(options: { olderThanMs: number; dryRun?: boolean }): {
+    sessionCount: number;
+    sessionIds: string[];
+  } {
+    const cutoff = Date.now() - options.olderThanMs;
+    const candidates = this.listSessions({ limit: 100_000 }).filter(
+      (session) =>
+        !session.archivedAt &&
+        !session.pinned &&
+        session.terminal &&
+        session.updatedAt < cutoff &&
+        !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source)),
+    );
+    const sessionIds = candidates
+      .map((session) => session.id)
+      .filter((sessionId) => {
+        const tasks = this.tasksForSession(sessionId);
+        return (
+          tasks.length > 0 &&
+          !hasRunningWork(tasks) &&
+          !tasks.some((task) => task.agentConfig?.botConversation === true)
+        );
+      });
+    if (!options.dryRun && sessionIds.length > 0) this.metadataRepo.archiveMany(sessionIds);
+    return { sessionCount: sessionIds.length, sessionIds };
   }
 
   renameSession(sessionId: string, name: string): TaskSessionMetadata {
@@ -508,6 +544,12 @@ export class SessionRetentionService {
   private isPruneCandidate(session: TaskSessionSummary, filters: SessionRetentionFilters): boolean {
     if (!session.terminal) return false;
     if (session.pinned) return false;
+    if (typeof filters.archivedOlderThanMs === "number" && Number.isFinite(filters.archivedOlderThanMs)) {
+      return (
+        typeof session.archivedAt === "number" &&
+        session.archivedAt < Date.now() - filters.archivedOlderThanMs
+      );
+    }
     if (filters.includeArchived !== true && session.archivedAt) return false;
     if (filters.all === true) return true;
     if (typeof filters.olderThanMs === "number" && Number.isFinite(filters.olderThanMs)) {

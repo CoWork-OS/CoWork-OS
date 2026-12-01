@@ -2,6 +2,11 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import {
+  loadSessionRetentionSettings,
+  saveSessionRetentionSettings,
+} from "../sessions/session-retention-settings";
+import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
@@ -1251,6 +1256,8 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
@@ -6061,6 +6068,57 @@ export async function setupIpcHandlers(
       });
     }
   };
+
+  // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
+  // and a preview or run of both now. The owner's decision; pinned and running sessions are
+  // never touched.
+  const sessionCleanupOwnerOnly = (event: IpcMainInvokeEvent) => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can change session cleanup.");
+  };
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
+    sessionCleanupOwnerOnly(event);
+    const settings = loadSessionRetentionSettings();
+    return normalizeSessionCleanupSettings({
+      archiveAfterDays: settings.autoArchive?.enabled ? settings.autoArchive.afterDays : 0,
+      deleteArchivedAfterDays: settings.archivedCleanup?.enabled
+        ? settings.archivedCleanup.afterDays
+        : 0,
+    });
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, async (event, value: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE);
+    sessionCleanupOwnerOnly(event);
+    const next = normalizeSessionCleanupSettings(value);
+    const current = loadSessionRetentionSettings();
+    saveSessionRetentionSettings({
+      ...current,
+      autoArchive: {
+        ...current.autoArchive,
+        enabled: next.archiveAfterDays > 0,
+        afterDays: next.archiveAfterDays || current.autoArchive?.afterDays,
+      },
+      archivedCleanup: {
+        ...current.archivedCleanup,
+        enabled: next.deleteArchivedAfterDays > 0,
+        afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+      },
+    });
+    return next;
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
+    sessionCleanupOwnerOnly(event);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const choice = normalizeSessionCleanupSettings(body);
+    const dryRun = body.dryRun !== false;
+    const result = await agentDaemon.runSessionCleanup({
+      archiveAfterDays: choice.archiveAfterDays,
+      deleteArchivedAfterDays: choice.deleteArchivedAfterDays,
+      dryRun,
+    });
+    return { ...result, dryRun };
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");

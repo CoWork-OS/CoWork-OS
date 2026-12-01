@@ -18,6 +18,7 @@ import {
   Folder,
   GitFork,
   Globe,
+  BookmarkCheck,
   History,
   Hourglass,
   Link as LinkIcon,
@@ -197,6 +198,14 @@ import {
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
+import {
+  browserTabAddress,
+  browserTabMentionCandidates,
+  browserTabMentionMarkdown,
+  type OpenBrowserTab,
+} from "../../utils/browser-tab-mentions";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { requestJumpToTurn } from "../../utils/turn-bookmarks";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -524,11 +533,13 @@ const TaskConversationFlow = preloadableLazy(() =>
 );
 
 type MentionOption = {
-  type: "agent" | "everyone" | "integration" | "session";
+  type: "agent" | "everyone" | "integration" | "session" | "browser_tab";
   id: string;
   label: string;
   description?: string;
   icon?: string;
+  /** A page open in the session's browser (browser_tab). */
+  tab?: OpenBrowserTab;
   color?: string;
   integration?: IntegrationMentionOption;
 };
@@ -5760,6 +5771,24 @@ function MainContentComponent({
     return { query, start: atIndex, end: cursor };
   };
 
+  // The pages open in this session's browser, read when the @ menu opens.
+  const [mentionBrowserTabs, setMentionBrowserTabs] = useState<OpenBrowserTab[]>([]);
+  useEffect(() => {
+    if (!mentionOpen || !task?.id || typeof window.electronAPI?.listBrowserTabs !== "function") {
+      setMentionBrowserTabs([]);
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(window.electronAPI.listBrowserTabs(task.id))
+      .then((tabs) => {
+        if (!cancelled && Array.isArray(tabs)) setMentionBrowserTabs(tabs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mentionOpen, task?.id]);
+
   const mentionOptions = useMemo<MentionOption[]>(() => {
     if (!mentionOpen) return [];
     const query = normalizeMentionSearch(mentionQuery);
@@ -5835,8 +5864,19 @@ function MainContentComponent({
       });
 
     options.push(...sessionOptions);
+    // Pages open in this session's browser come after sessions, as the sections are shown.
+    for (const tab of browserTabMentionCandidates(mentionBrowserTabs, mentionQuery, 6)) {
+      options.push({
+        type: "browser_tab",
+        id: tab.tabId,
+        label: tab.title || browserTabAddress(tab.url),
+        description: browserTabAddress(tab.url),
+        tab,
+      });
+    }
     return options;
   }, [
+    mentionBrowserTabs,
     mentionOpen,
     mentionQuery,
     agentRoles,
@@ -6160,7 +6200,10 @@ function MainContentComponent({
         : option.type === "session"
           ? // An earlier session: a link the agent can read it from (session_read).
             sessionMentionMarkdown(option.label, option.id)
-          : `@${option.label}`;
+          : option.type === "browser_tab" && option.tab
+            ? // A page open in the browser: its link and the tab, for the agent's browser tools.
+              browserTabMentionMarkdown(option.tab)
+            : `@${option.label}`;
     const before = inputValue.slice(0, mentionTarget.start);
     const after = inputValue.slice(mentionTarget.end);
     const needsSpace = after.length === 0 ? true : !after.startsWith(" ");
@@ -6262,6 +6305,7 @@ function MainContentComponent({
     );
     const integrationOptions = mentionOptions.filter((option) => option.type === "integration");
     const sessionOptions = mentionOptions.filter((option) => option.type === "session");
+    const tabOptions = mentionOptions.filter((option) => option.type === "browser_tab");
     let optionIndex = 0;
     const renderOption = (option: MentionOption) => {
       const index = optionIndex++;
@@ -6282,6 +6326,10 @@ function MainContentComponent({
           {option.type === "session" ? (
             <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
               <MessageSquare size={14} aria-hidden="true" />
+            </span>
+          ) : option.type === "browser_tab" ? (
+            <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
+              <Globe size={14} aria-hidden="true" />
             </span>
           ) : isIntegration ? (
             <IntegrationMentionIcon
@@ -6331,6 +6379,14 @@ function MainContentComponent({
             <div className="mention-autocomplete-section-label">Sessions</div>
             <div className="mention-autocomplete-section-list">
               {sessionOptions.map(renderOption)}
+            </div>
+          </div>
+        )}
+        {tabOptions.length > 0 && (
+          <div className="mention-autocomplete-section">
+            <div className="mention-autocomplete-section-label">Open in the browser</div>
+            <div className="mention-autocomplete-section-list">
+              {tabOptions.map(renderOption)}
             </div>
           </div>
         )}
@@ -7265,6 +7321,8 @@ function MainContentComponent({
     workspace?.id,
     keepCurrentAvailable,
   );
+  // Turns bookmarked in this session, listed in its "…" menu.
+  const sessionTurnBookmarks = useTurnBookmarks(isBotConversation ? undefined : task?.id);
   // Pull requests this session opened, shown as chips beside the title.
   const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
@@ -9592,6 +9650,24 @@ function MainContentComponent({
                         <span>Session diagnostics…</span>
                       </button>
                     )}
+                    {/* Turns you bookmarked in this session: jump back to one. */}
+                    {!isBotConversation &&
+                      sessionTurnBookmarks.bookmarks.slice(-10).map((bookmark) => (
+                        <button
+                          key={bookmark.eventId}
+                          type="button"
+                          className="main-header-task-menu-item"
+                          role="menuitem"
+                          title={`Jump to: ${bookmark.label}`}
+                          onClick={() => {
+                            closeTaskHeaderMenu();
+                            if (task) requestJumpToTurn(task.id, bookmark.eventId);
+                          }}
+                        >
+                          <BookmarkCheck size={17} aria-hidden="true" />
+                          <span>{bookmark.label}</span>
+                        </button>
+                      ))}
                     {isBotConversation ? (
                       <>
                         <button

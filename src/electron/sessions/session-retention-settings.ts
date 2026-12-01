@@ -3,6 +3,10 @@ import path from "path";
 import { getUserDataDir } from "../utils/user-data-dir";
 
 export interface SessionRetentionSettings {
+  /** Archive sessions with no activity for this many days (Settings > Storage). */
+  autoArchive?: { enabled?: boolean; afterDays?: number; lastRunAt?: number };
+  /** Delete sessions archived more than this many days ago (Settings > Storage). */
+  archivedCleanup?: { enabled?: boolean; afterDays?: number; lastRunAt?: number };
   autoPrune?: {
     enabled?: boolean;
     olderThan?: string;

@@ -3,6 +3,9 @@ import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-sur
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { JUMP_TO_TURN_EVENT } from "../../utils/turn-bookmarks";
 import {
   ReplacedVersionNote,
   ReplyVersionSwitcher,
@@ -888,6 +891,51 @@ const TaskConversationRenderedRows = memo(
       if (revealFindRow(key))
         requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
     }, [catchUp, mainBodyRef, revealFindRow]);
+    // A bookmark picked from the session's "…" menu: scroll to that turn, loading older
+    // history first when it isn't loaded yet.
+    const [pendingJump, setPendingJump] = useState<string | null>(null);
+    useEffect(() => {
+      const onJump = (event: Event) => {
+        const detail = (event as CustomEvent<{ taskId?: string; eventId?: string }>).detail;
+        if (detail?.taskId === taskId && detail.eventId) setPendingJump(detail.eventId);
+      };
+      window.addEventListener(JUMP_TO_TURN_EVENT, onJump);
+      return () => window.removeEventListener(JUMP_TO_TURN_EVENT, onJump);
+    }, [taskId]);
+    useEffect(() => {
+      if (!pendingJump) return;
+      const row = renderableFeedRows.find(
+        (candidate) =>
+          candidate.kind === "timeline" &&
+          candidate.item.kind === "event" &&
+          candidate.item.event.id === pendingJump,
+      );
+      if (!row) {
+        if (hasMoreTimelineHistory && !isLoadingTimelineHistory && onLoadMoreTimelineHistory) {
+          void onLoadMoreTimelineHistory({ loadAll: true });
+        } else if (!hasMoreTimelineHistory) {
+          setPendingJump(null);
+        }
+        return;
+      }
+      setPendingJump(null);
+      const find = () =>
+        mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-task-feed-row="${CSS.escape(row.key)}"]`,
+        ) ?? null;
+      const element = find();
+      if (element) element.scrollIntoView({ block: "start" });
+      else if (revealFindRow(row.key))
+        requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
+    }, [
+      pendingJump,
+      renderableFeedRows,
+      hasMoreTimelineHistory,
+      isLoadingTimelineHistory,
+      onLoadMoreTimelineHistory,
+      mainBodyRef,
+      revealFindRow,
+    ]);
     useLayoutEffect(() => {
       setSessionFindHost(
         sessionFind.open
@@ -1185,6 +1233,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const defaultTranscriptMode = props.defaultTranscriptMode;
   const transcriptMode = props.transcriptMode;
   const lastAssistantMessage = props.lastAssistantMessage;
+  // Turns the person bookmarked, to jump back to from the session's "…" menu.
+  const turnBookmarks = useTurnBookmarks(props.task?.id);
   // Replies redone from Retry: their versions, and which version each one shows.
   const replyVersions = useMemo(() => buildReplyVersions(events), [events]);
   const [shownReplyVersion, setShownReplyVersion] = useState<Record<string, number>>({});
@@ -1929,6 +1979,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 botMascot ?? "",
                 // A redone reply: its version, how many there are, and the one picked to show.
                 replyVersionSignature(event.id),
+                event.id && turnBookmarks.isBookmarked(event.id) ? "bookmarked" : "",
               ].join(":");
             };
 
@@ -2895,6 +2946,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         </CollapsibleUserBubble>
                       )}
                       <MessageCopyButton text={messageText} />
+                      {event.id && task?.id && !isBotConversation && (
+                        <TurnBookmarkButton
+                          active={turnBookmarks.isBookmarked(event.id)}
+                          onToggle={() => turnBookmarks.toggle(event.id, messageText)}
+                        />
+                      )}
                     </div>
                     {renderCommandOutputs(commandOutputsAfterEvent)}
                   </Fragment>

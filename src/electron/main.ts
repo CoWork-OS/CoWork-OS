@@ -135,6 +135,11 @@ import { RecurringApprovalService } from "./security/recurring-approval-reposito
 import { ProactiveSuggestionsService } from "./agent/ProactiveSuggestionsService";
 import { AgentDaemon } from "./agent/daemon";
 import { setActiveTurnChangeJournal } from "./turn-changes/turn-change-journal";
+import { createSandbox } from "./agent/sandbox/sandbox-factory";
+import {
+  LifecycleHooksService,
+  setLifecycleHooksService,
+} from "./lifecycle-hooks/LifecycleHooksService";
 import { approvalPromptsDisabled } from "./agent/approval-policy";
 import { composerFollowUpProvenance } from "./agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "./agent/task-prompt-provenance";
@@ -2952,6 +2957,26 @@ if (isMacSafeStorageMigrationWorker) {
       agentDaemon = new AgentDaemon(dbManager, { recurringApprovalService });
       // File tools record what each turn changes, so the user can undo a turn.
       setActiveTurnChangeJournal(agentDaemon.getTurnChangeJournal());
+      // Workspace lifecycle hooks (.cowork/policy/hooks.json): only hooks the person approved
+      // run, inside the OS sandbox.
+      setLifecycleHooksService(
+        new LifecycleHooksService({
+          loadApprovals: () =>
+            (SecureSettingsRepository.isInitialized()
+              ? SecureSettingsRepository.getInstance().load<{
+                  approvals?: Record<string, string[]>;
+                }>("lifecycle-hooks")?.approvals
+              : undefined) ?? {},
+          saveApprovals: (approvals) => {
+            if (!SecureSettingsRepository.isInitialized())
+              throw new Error("Settings storage isn't ready yet.");
+            SecureSettingsRepository.getInstance().save("lifecycle-hooks", { approvals });
+          },
+          createSandbox: (workspace) =>
+            createSandbox(workspace, workspace.permissions?.sandboxType || "auto"),
+          log: (message, error) => console.warn(`[LifecycleHooks] ${message}`, error),
+        }),
+      );
       automationRuntime.registerRecovery(
         new BotWorkControlRecovery(
           dbManager.getDatabase(),

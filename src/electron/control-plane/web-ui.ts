@@ -1,3 +1,5 @@
+import { liveVoiceHtml, liveVoiceScript } from "./live-voice-web-ui";
+
 export function getControlPlaneWebUIHtml(): string {
   // Single-file HTML UI to manage a headless CoWork OS instance over the Control Plane.
   // This intentionally avoids a separate build step so it works in VPS/docker deployments.
@@ -307,6 +309,7 @@ export function getControlPlaneWebUIHtml(): string {
         </div>
 
         <div class="card">
+          ${liveVoiceHtml}
           <h2>Tasks</h2>
           <div class="row" style="margin-bottom: 10px;">
             <button class="btn" id="btnRefreshTasks" disabled>Refresh</button>
@@ -1077,6 +1080,8 @@ export function getControlPlaneWebUIHtml(): string {
         ]);
       }
 
+      ${liveVoiceScript}
+
       function onFrame(frame) {
         if (!frame || typeof frame !== 'object') return;
         if (frame.type === 'res') {
@@ -1089,6 +1094,7 @@ export function getControlPlaneWebUIHtml(): string {
         }
 
         if (frame.type === 'event') {
+          if (frame.event === 'voice.event') { onVoiceEvent(frame.payload || {}); return; }
           // task.event is the main broadcast for operator clients.
           if (frame.event === 'task.event') {
             const evt = frame.payload || {};
@@ -1139,6 +1145,7 @@ export function getControlPlaneWebUIHtml(): string {
             });
 
             connected = true;
+            voiceButtons();
             setConn('Connected');
             clientInfo.textContent = payload?.role ? (payload.role + ' • ' + (payload.scopes || []).join(',')) : '';
             btnConnect.disabled = true;
@@ -1161,6 +1168,7 @@ export function getControlPlaneWebUIHtml(): string {
         };
         ws.onclose = () => {
           connected = false;
+          voiceCleanup();
           btnConnect.disabled = false;
           btnDisconnect.disabled = true;
           setConn('Disconnected');
@@ -1169,6 +1177,7 @@ export function getControlPlaneWebUIHtml(): string {
       }
 
       function disconnect() {
+        voiceCleanup();
         if (!ws) return;
         try { ws.close(1000, 'disconnect'); } catch {}
         ws = null;

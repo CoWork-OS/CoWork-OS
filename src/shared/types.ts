@@ -8585,6 +8585,8 @@ export const IPC_CHANNELS = {
   SESSION_CLEANUP_SETTINGS_GET: "sessionCleanup:getSettings",
   SESSION_CLEANUP_SETTINGS_SAVE: "sessionCleanup:saveSettings",
   SESSION_CLEANUP_RUN: "sessionCleanup:run",
+  LIFECYCLE_HOOKS_STATUS: "lifecycleHooks:status",
+  LIFECYCLE_HOOKS_SET_APPROVAL: "lifecycleHooks:setApproval",
   TASK_PULL_REQUESTS: "task:pullRequests",
   TASK_PULL_REQUEST_STATUS: "task:pullRequestStatus",
   TASK_LEARNING_EVENT: "task:learningEvent",

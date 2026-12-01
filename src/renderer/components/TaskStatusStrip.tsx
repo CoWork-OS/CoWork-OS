@@ -44,6 +44,8 @@ interface TaskStatusStripProps {
   leading?: ReactNode;
   /** Controls shown at the strip's right edge; kept outside the toggle button. */
   actions?: ReactNode;
+  /** Shown under a failure: what happened in plain words and the next steps. */
+  failureDiagnosis?: ReactNode;
   /** The running task's plan, listed above the strip until the task ends. */
   livePlan?: LivePlanModel | null;
   /** Identifies the task, so a plan only folds away within the task that ran it. */
@@ -102,6 +104,7 @@ export function TaskStatusStrip({
   actions,
   livePlan = null,
   livePlanScopeKey = "",
+  failureDiagnosis,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -192,6 +195,7 @@ export function TaskStatusStrip({
           <span>{model.failureLabel}</span>
         </div>
       )}
+      {model.state === "failed" && failureDiagnosis}
       {open && (
         <div id="task-status-drawer" className="task-status-drawer">
           <div className="task-status-drawer-header">

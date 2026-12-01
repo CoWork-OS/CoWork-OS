@@ -62,6 +62,7 @@ import {
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
 import { TaskPullRequestIndex } from "../git/task-pull-requests";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
 import { normalizeConnectorRules } from "../../shared/connector-rules";
 import {
   ApprovalRepository,
@@ -1258,6 +1259,8 @@ async function validateJevBaseUrl(
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
@@ -6390,6 +6393,40 @@ export async function setupIpcHandlers(
     );
     return replies.some((event) => event.id === eventId);
   };
+
+  // Settings > Lifecycle hooks: the workspace's hooks file and approving each hook by its exact
+  // content. Approving re-reads the file in main, so only content shown can be approved.
+  const lifecycleHooksWorkspace = async (value: unknown) => {
+    const id = validateInput(WorkspaceIdSchema, value, "workspace id");
+    const workspace = await workspaceRepo.findById(id);
+    if (!workspace) throw new Error("This folder is no longer in CoWork.");
+    return workspace;
+  };
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, async (event, workspaceId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS);
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can review hooks.");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.status(await lifecycleHooksWorkspace(workspaceId));
+  });
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL);
+    // Approving a command to run is the owner's decision in the desktop window.
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can approve hooks.");
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint : "";
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error("Invalid hook fingerprint");
+    if (typeof body.approved !== "boolean") throw new Error("Invalid approval");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.setApproval(
+      await lifecycleHooksWorkspace(body.workspaceId),
+      fingerprint,
+      body.approved,
+    );
+  });
 
   // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
   // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the

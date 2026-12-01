@@ -1,3 +1,4 @@
+import { registerLiveVoiceMethods } from "./registerLiveVoiceMethods";
 import type {
   ManagedEnvironment,
   Workspace,
@@ -3013,6 +3014,20 @@ export function registerTaskAndWorkspaceMethods(
   const channelGateway = deps.channelGateway;
   const isAdminClient = (client: Pick<ControlPlaneClient, "hasScope">) =>
     !!client?.hasScope?.("admin");
+
+  registerLiveVoiceMethods({
+    server,
+    listTasks: () =>
+      taskRepo.findByStatus([
+        "pending",
+        "queued",
+        "planning",
+        "executing",
+        "paused",
+        "blocked",
+        "interrupted",
+      ]),
+  });
 
   registerBotWorkMethods({ server, db, requireScope });
   registerPactMethods({ server, agentDaemon, requireScope });

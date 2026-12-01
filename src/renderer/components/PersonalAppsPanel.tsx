@@ -117,30 +117,48 @@ function AppHistory({
     };
   }, [api, app.id, app.workspaceId]);
   const version = versions?.find((item) => item.revision === selected);
-  const reviewRequired = !!(version && personalAppFieldChanges(app.definition, version.definition).length);
+  const reviewRequired = !!(
+    version && personalAppFieldChanges(app.definition, version.definition).length
+  );
   const target = {
-    workspaceId: app.workspaceId, appId: app.id, expectedRevision: app.revision,
+    workspaceId: app.workspaceId,
+    appId: app.id,
+    expectedRevision: app.revision,
     restoreRevision: selected,
   };
-  const reviewRestore = (schemaOnly = skipRecovery) => run(async () => {
-    setSkipRecovery(schemaOnly);
-    setMigration(undefined);
-    setMigration(await api.previewMigration({ ...target, skipRecovery: schemaOnly }));
-  });
-  const restore = () => run(async () => {
-    if (reviewRequired) {
-      if (!migration || migration.blockers.length || migration.recordsBlocked || migration.recordsConflicted) return;
-      try {
-        onRestored(await api.applyMigration({ ...target, skipRecovery, fingerprint: migration.fingerprint }));
-      } catch (cause) {
-        setMigration(undefined);
-        throw cause;
+  const reviewRestore = (schemaOnly = skipRecovery) =>
+    run(async () => {
+      setSkipRecovery(schemaOnly);
+      setMigration(undefined);
+      setMigration(await api.previewMigration({ ...target, skipRecovery: schemaOnly }));
+    });
+  const restore = () =>
+    run(async () => {
+      if (reviewRequired) {
+        if (
+          !migration ||
+          migration.blockers.length ||
+          migration.recordsBlocked ||
+          migration.recordsConflicted
+        )
+          return;
+        try {
+          onRestored(
+            await api.applyMigration({
+              ...target,
+              skipRecovery,
+              fingerprint: migration.fingerprint,
+            }),
+          );
+        } catch (cause) {
+          setMigration(undefined);
+          throw cause;
+        }
+        return;
       }
-      return;
-    }
-    const { restoreRevision, ...scope } = target;
-    onRestored(await api.restore({ ...scope, revision: restoreRevision }));
-  });
+      const { restoreRevision, ...scope } = target;
+      onRestored(await api.restore({ ...scope, revision: restoreRevision }));
+    });
   return (
     <section className="pa-box pa-stack">
       <div className="pa-heading">
@@ -194,13 +212,23 @@ function AppHistory({
           )}
           {(!reviewRequired || migration) && (
             <button
-              disabled={busy || !!(migration &&
-                (migration.blockers.length || migration.recordsBlocked || migration.recordsConflicted))}
+              disabled={
+                busy ||
+                !!(
+                  migration &&
+                  (migration.blockers.length ||
+                    migration.recordsBlocked ||
+                    migration.recordsConflicted)
+                )
+              }
               onClick={() => void restore()}
             >
               <History size={15} />
-              {busy ? "Restoring…" :
-                skipRecovery && migration?.recoveryAvailable ? "Restore schema only" : "Restore this version"}
+              {busy
+                ? "Restoring…"
+                : skipRecovery && migration?.recoveryAvailable
+                  ? "Restore schema only"
+                  : "Restore this version"}
             </button>
           )}
         </div>

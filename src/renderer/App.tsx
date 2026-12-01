@@ -8816,23 +8816,33 @@ export function App() {
   };
 
   const openPersonalAppRecord = useCallback((scope: PersonalAppRecordScope) => {
-    void window.electronAPI.listWorkspaces().then((workspaces) => {
-      const workspace = workspaces.find((item) => item.id === scope.workspaceId);
-      setPersonalAppPrompt(undefined);
-      setPersonalAppSelection(null);
-      setPersonalAppRecord(scope);
-      setPersonalAppNavigation((count) => count + 1);
-      setCurrentWorkspace(workspace ?? null);
-      setCurrentView("personalApps");
-    }).catch((error) => console.warn("Could not open reminder record", error));
+    void window.electronAPI
+      .listWorkspaces()
+      .then((workspaces) => {
+        const workspace = workspaces.find((item) => item.id === scope.workspaceId);
+        setPersonalAppPrompt(undefined);
+        setPersonalAppSelection(null);
+        setPersonalAppRecord(scope);
+        setPersonalAppNavigation((count) => count + 1);
+        setCurrentWorkspace(workspace ?? null);
+        setCurrentView("personalApps");
+      })
+      .catch((error) => console.warn("Could not open reminder record", error));
   }, []);
 
-  useEffect(() => window.electronAPI?.onNavigateToPersonalAppRecord?.(openPersonalAppRecord), [openPersonalAppRecord]);
+  useEffect(
+    () => window.electronAPI?.onNavigateToPersonalAppRecord?.(openPersonalAppRecord),
+    [openPersonalAppRecord],
+  );
 
   const handleNotificationClick = useCallback(
     (notification: NotificationPanelNotification) => {
-      if (notification.openTarget === "personal_app_record" && notification.workspaceId &&
-        notification.personalAppId && notification.personalAppRowId) {
+      if (
+        notification.openTarget === "personal_app_record" &&
+        notification.workspaceId &&
+        notification.personalAppId &&
+        notification.personalAppRowId
+      ) {
         openPersonalAppRecord({
           workspaceId: notification.workspaceId,
           appId: notification.personalAppId,
@@ -9610,22 +9620,24 @@ export function App() {
                   key={`${appWorkspaceId ?? "pick-workspace"}-${personalAppNavigation}`}
                   initialPrompt={personalAppPrompt}
                   workspace={appWorkspaceId ? currentWorkspace : null}
-                  initialRowId={personalAppRecord?.workspaceId === appWorkspaceId ? personalAppRecord?.rowId : null}
+                  initialRowId={
+                    personalAppRecord?.workspaceId === appWorkspaceId
+                      ? personalAppRecord?.rowId
+                      : null
+                  }
                   initialAppId={
                     personalAppRecord?.workspaceId === appWorkspaceId && personalAppRecord
                       ? personalAppRecord.appId
                       : currentWorkspaceApps.some((app) => app.id === personalAppSelection)
-                      ? personalAppSelection
-                      : null
+                        ? personalAppSelection
+                        : null
                   }
                   onPickWorkspace={handlePickBuildFolder}
                   onPinsChanged={refreshPersonalApps}
                 />
               ) : currentView === "build" ? (
                 <BuildPanel
-                  onOpenPersonalApps={
-                    isBrowserHost ? undefined : openPersonalAppBuilder
-                  }
+                  onOpenPersonalApps={isBrowserHost ? undefined : openPersonalAppBuilder}
                   onStart={handleCreateTaskFromPrompt}
                   workspace={currentWorkspace}
                   onSelectWorkspace={(workspace) => void selectBuildWorkspace(workspace)}

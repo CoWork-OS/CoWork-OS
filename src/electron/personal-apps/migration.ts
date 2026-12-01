@@ -12,9 +12,18 @@ import {
   type PersonalAppValues,
 } from "../../shared/personal-apps";
 
-export type MigrationRowRecovery = Record<string, { original: PersonalAppValue; saved: PersonalAppValue }>;
+export type MigrationRowRecovery = Record<
+  string,
+  { original: PersonalAppValue; saved: PersonalAppValue }
+>;
 
-const overwritten = new Set<PersonalAppMigrationEffect>(["converted", "cleared", "defaulted", "replaced", "recovered"]);
+const overwritten = new Set<PersonalAppMigrationEffect>([
+  "converted",
+  "cleared",
+  "defaulted",
+  "replaced",
+  "recovered",
+]);
 
 export function migrationOriginals(
   prior: PersonalAppCollection | undefined,
@@ -52,7 +61,9 @@ export function migrationSchemaBlockers(
     const remaining = new Set(personalAppCollections(next).map(({ id }) => id));
     for (const collection of personalAppCollections(prior)) {
       if (!remaining.has(collection.id))
-        blockers.push(`Keep the ${collection.name} collection. This change cannot remove a collection.`);
+        blockers.push(
+          `Keep the ${collection.name} collection. This change cannot remove a collection.`,
+        );
     }
   }
   for (const field of personalAppFieldChanges(prior, next)) {
@@ -91,8 +102,10 @@ function convert(field: PersonalAppField, value: PersonalAppValue): PersonalAppV
         return null;
       const number = Number(value);
       // Avoid silently rounding large integers or dropping significant decimal digits.
-      return Number.isFinite(number) && decimalMagnitude(value.trim()) === decimalMagnitude(String(number))
-        ? number : null;
+      return Number.isFinite(number) &&
+        decimalMagnitude(value.trim()) === decimalMagnitude(String(number))
+        ? number
+        : null;
     }
     case "boolean":
       if (typeof value !== "string") return null;
@@ -115,7 +128,8 @@ export function projectMigrationRow(
   const previous = new Map(prior?.fields.map((field) => [field.id, field]));
   const nextIds = new Set(next?.fields.map((field) => field.id));
   for (const id of previous.keys()) {
-    if (!nextIds.has(id) && Object.hasOwn(stored, id) && stored[id] != null) effects.set(id, "hidden");
+    if (!nextIds.has(id) && Object.hasOwn(stored, id) && stored[id] != null)
+      effects.set(id, "hidden");
   }
   for (const field of next?.fields ?? []) {
     if (field.type === "formula") continue;
@@ -147,9 +161,12 @@ export function projectMigrationRow(
     else if (fallback !== null) effects.set(id, saved === null ? "defaulted" : "replaced");
     else if (saved !== null) effects.set(id, "cleared");
   }
-  for (const [id, value] of Object.entries(calculatePersonalAppFormulas(next?.fields ?? [], values))) {
+  for (const [id, value] of Object.entries(
+    calculatePersonalAppFormulas(next?.fields ?? [], values),
+  )) {
     values[id] = value;
-    if (value !== (Object.hasOwn(stored, id) ? (stored[id] ?? null) : null)) effects.set(id, "recalculated");
+    if (value !== (Object.hasOwn(stored, id) ? (stored[id] ?? null) : null))
+      effects.set(id, "recalculated");
     else if (!previous.has(id) && value !== null) effects.set(id, "revealed");
   }
   return { values, effects };

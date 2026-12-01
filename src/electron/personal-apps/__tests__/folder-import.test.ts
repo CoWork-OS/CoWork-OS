@@ -10,7 +10,7 @@ import { returnsTrackerDefinition } from "../../../shared/personal-app-examples"
 import type { Workspace } from "../../../shared/types";
 import { PersonalAppFolderImports } from "../folder-import";
 import { setupPersonalAppHandlers } from "../ipc";
-import { PERSONAL_APP_SCHEMA } from "../store";
+import { PERSONAL_APP_SCHEMA } from "../personal-app-schema";
 
 const electron = vi.hoisted(() => ({
   handle: vi.fn(),

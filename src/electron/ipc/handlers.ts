@@ -6067,10 +6067,13 @@ export async function setupIpcHandlers(
     (event) => {
       const win = getMainWindow();
       if (
-        !win || win.webContents !== event.sender || !event.senderFrame ||
+        !win ||
+        win.webContents !== event.sender ||
+        !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame ||
         principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
-      ) throw new Error("Personal apps are available in the main desktop window.");
+      )
+        throw new Error("Personal apps are available in the main desktop window.");
     },
     (id) => workspaceRepo.findById(id),
     withEffectiveAccessProfile,
@@ -11396,7 +11399,11 @@ export async function setupIpcHandlers(
   // Notification handlers
   setupNotificationHandlers();
   if (notificationService) {
-    const stopReminders = startPersonalAppReminders(db, (id) => workspaceRepo.findById(id), notificationService);
+    const stopReminders = startPersonalAppReminders(
+      db,
+      (id) => workspaceRepo.findById(id),
+      notificationService,
+    );
     _app.once("will-quit", stopReminders);
   }
 
@@ -12643,8 +12650,13 @@ function setupNotificationHandlers(): void {
     void notificationService
       ?.markRead(notificationId)
       .then((notification) => {
-        if (mainWin?.isDestroyed() === false && notification?.openTarget === "personal_app_record" &&
-          notification.workspaceId && notification.personalAppId && notification.personalAppRowId) {
+        if (
+          mainWin?.isDestroyed() === false &&
+          notification?.openTarget === "personal_app_record" &&
+          notification.workspaceId &&
+          notification.personalAppId &&
+          notification.personalAppRowId
+        ) {
           mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, {
             workspaceId: notification.workspaceId,
             appId: notification.personalAppId,

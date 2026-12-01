@@ -176,7 +176,11 @@ export function AppAuthor({
   const baseRevision = useRef(app?.revision);
   const [phase, setPhase] = useState<"generate" | "review" | "save">("generate");
   const [migration, setMigration] = useState<PersonalAppMigrationPreview>();
-  const requiresReview = !!(app && proposal && personalAppFieldChanges(app.definition, proposal).length);
+  const requiresReview = !!(
+    app &&
+    proposal &&
+    personalAppFieldChanges(app.definition, proposal).length
+  );
   let canTryPreview = true;
   if (app && proposal && requiresReview) {
     try {
@@ -187,9 +191,10 @@ export function AppAuthor({
   }
 
   const definition = proposal && { ...proposal, name: installName.trim() };
-  const migrationTarget = app && definition && baseRevision.current !== undefined
-    ? { workspaceId, appId: app.id, expectedRevision: baseRevision.current, definition }
-    : undefined;
+  const migrationTarget =
+    app && definition && baseRevision.current !== undefined
+      ? { workspaceId, appId: app.id, expectedRevision: baseRevision.current, definition }
+      : undefined;
   const review = () =>
     run(async () => {
       if (!migrationTarget) return;
@@ -220,7 +225,9 @@ export function AppAuthor({
         if (!migrationTarget || !migration || migration.blockers.length || migration.recordsBlocked)
           return;
         try {
-          onInstalled(await api.applyMigration({ ...migrationTarget, fingerprint: migration.fingerprint }));
+          onInstalled(
+            await api.applyMigration({ ...migrationTarget, fingerprint: migration.fingerprint }),
+          );
         } catch (cause) {
           setMigration(undefined);
           throw cause;
@@ -321,20 +328,31 @@ export function AppAuthor({
                 disabled={busy || !installName.trim()}
                 onClick={() => void review()}
               >
-                {busy && phase === "review" ? "Checking records…" :
-                  migration ? "Refresh migration preview" : "Review record changes"}
+                {busy && phase === "review"
+                  ? "Checking records…"
+                  : migration
+                    ? "Refresh migration preview"
+                    : "Review record changes"}
               </button>
             )}
             {(!requiresReview || migration) && (
               <button
                 className="pa-primary"
-                disabled={busy || !installName.trim() || !!(migration &&
-                  (migration.blockers.length || migration.recordsBlocked))}
+                disabled={
+                  busy ||
+                  !installName.trim() ||
+                  !!(migration && (migration.blockers.length || migration.recordsBlocked))
+                }
                 onClick={() => void save()}
               >
                 <Check size={16} />
-                {busy && phase === "save" ? "Saving…" :
-                  requiresReview ? "Apply migration" : app ? "Apply revision" : "Install app"}
+                {busy && phase === "save"
+                  ? "Saving…"
+                  : requiresReview
+                    ? "Apply migration"
+                    : app
+                      ? "Apply revision"
+                      : "Install app"}
               </button>
             )}
           </div>

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { returnsTrackerDefinition } from "../../../shared/personal-app-examples";
 import type { PersonalAppDefinition, PersonalAppsAPI } from "../../../shared/personal-apps";
 import type { GoogleWorkspaceSettingsData, Workspace } from "../../../shared/types";
-import { PERSONAL_APP_SCHEMA } from "../store";
+import { PERSONAL_APP_SCHEMA } from "../personal-app-schema";
 import { setupPersonalAppHandlers } from "../ipc";
 
 const { register, load, save, clear } = vi.hoisted(() => ({

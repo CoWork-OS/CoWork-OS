@@ -29,7 +29,10 @@ const common = z.strictObject({ workspaceId });
 const definitionInput = z.unknown().transform(parsePersonalAppDefinition);
 const migrationScope = scope.extend({ expectedRevision: revision });
 const proposedMigration = migrationScope.extend({ definition: definitionInput });
-const restoreMigration = migrationScope.extend({ restoreRevision: revision, skipRecovery: z.boolean().optional() });
+const restoreMigration = migrationScope.extend({
+  restoreRevision: revision,
+  skipRecovery: z.boolean().optional(),
+});
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 const expected = revision.optional();
 const sourceText = z.string().max(PERSONAL_APP_SOURCE_CHARACTER_LIMIT).trim().min(1);
@@ -328,10 +331,16 @@ export function setupPersonalAppHandlers(
       case "previewMigration":
       case "applyMigration": {
         const effective = folderProfile(workspace).permissions;
-        if (!effective.read || effective.accessProfileUnavailable || (changesData && !effective.write))
+        if (
+          !effective.read ||
+          effective.accessProfileUnavailable ||
+          (changesData && !effective.write)
+        )
           throw new Error("The access profile does not permit this migration operation.");
-        const target = raw && typeof raw === "object" && "restoreRevision" in raw
-          ? restoreMigration : proposedMigration;
+        const target =
+          raw && typeof raw === "object" && "restoreRevision" in raw
+            ? restoreMigration
+            : proposedMigration;
         if (method === "previewMigration")
           return sql.unit("personalApp_previewMigration", [target.parse(raw)]);
         return sql.unit("personalApp_applyMigration", [

@@ -11,19 +11,6 @@ import type {
 import type { AppNotification } from "../../shared/types";
 import { NotificationInboxStore } from "../notifications/NotificationInboxStore";
 
-export const PERSONAL_APP_REMINDER_SCHEMA = `
-CREATE TABLE IF NOT EXISTS personal_app_reminders (
-  id TEXT PRIMARY KEY, app_id TEXT NOT NULL, row_id TEXT NOT NULL,
-  revision INTEGER NOT NULL, due_at INTEGER NOT NULL, message TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('scheduled','delivered','cancelled')),
-  action_id TEXT, notification_id TEXT NOT NULL UNIQUE,
-  FOREIGN KEY(app_id,row_id) REFERENCES personal_app_rows(app_id,id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_personal_app_reminders_due
-  ON personal_app_reminders(due_at) WHERE status='scheduled';
-CREATE INDEX IF NOT EXISTS idx_personal_app_reminders_row ON personal_app_reminders(app_id,row_id);
-`;
-
 const reminders = `SELECT m.id,m.app_id AS appId,m.row_id AS rowId,a.workspace_id AS workspaceId,
   m.revision,m.due_at AS dueAt,m.message,m.status,m.action_id AS actionId
   FROM personal_app_reminders m JOIN personal_apps a ON a.id=m.app_id`;

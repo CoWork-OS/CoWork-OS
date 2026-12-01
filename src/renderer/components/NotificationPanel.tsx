@@ -442,11 +442,12 @@ export function NotificationPanel({
           </span>
           <div className="notif-row-body">
             <NotificationMarkdownPreview text={group.title} className="notif-row-title" />
-            {group.message && (
-              group.latest.openTarget === "personal_app_record"
-                ? <div className="notif-row-message">{group.message}</div>
-                : <NotificationMarkdownPreview text={group.message} className="notif-row-message" />
-            )}
+            {group.message &&
+              (group.latest.openTarget === "personal_app_record" ? (
+                <div className="notif-row-message">{group.message}</div>
+              ) : (
+                <NotificationMarkdownPreview text={group.message} className="notif-row-message" />
+              ))}
             <div className="notif-row-meta">
               {count > 1 && <span className="notif-row-count">{count}×</span>}
               {group.tag && <span className="notif-row-tag">{group.tag}</span>}

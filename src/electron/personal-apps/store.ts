@@ -1,5 +1,3 @@
-import { PERSONAL_APP_GMAIL_SCHEMA } from "./gmail-store";
-import { PERSONAL_APP_REMINDER_SCHEMA } from "./reminder-store";
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import {
@@ -40,69 +38,6 @@ import {
   type PersonalAppValues,
   type PersonalAppsAPI,
 } from "../../shared/personal-apps";
-
-export const PERSONAL_APP_SCHEMA = `
-CREATE TABLE IF NOT EXISTS personal_apps (
-  id TEXT PRIMARY KEY,
-  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL,
-  pinned INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_personal_apps_workspace ON personal_apps(workspace_id);
-CREATE TABLE IF NOT EXISTS personal_app_revisions (
-  app_id TEXT NOT NULL REFERENCES personal_apps(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL, definition TEXT NOT NULL,
-  PRIMARY KEY(app_id, revision)
-);
-CREATE TABLE IF NOT EXISTS personal_app_rows (
-  app_id TEXT NOT NULL REFERENCES personal_apps(id) ON DELETE CASCADE,
-  id TEXT NOT NULL, revision INTEGER NOT NULL, values_json TEXT NOT NULL,
-  PRIMARY KEY(app_id, id)
-);
-CREATE TABLE IF NOT EXISTS personal_app_migration_recovery (
-  app_id TEXT NOT NULL, row_id TEXT NOT NULL, source_revision INTEGER NOT NULL,
-  migration_revision INTEGER NOT NULL, originals_json TEXT NOT NULL,
-  PRIMARY KEY(app_id, row_id, migration_revision),
-  FOREIGN KEY(app_id, row_id) REFERENCES personal_app_rows(app_id, id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_personal_app_migration_recovery_source
-  ON personal_app_migration_recovery(app_id, source_revision, migration_revision);
-CREATE TABLE IF NOT EXISTS personal_app_row_collections (
-  app_id TEXT NOT NULL, row_id TEXT NOT NULL, collection_id TEXT NOT NULL,
-  PRIMARY KEY(app_id, row_id),
-  FOREIGN KEY(app_id, row_id) REFERENCES personal_app_rows(app_id,id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_personal_app_row_collections ON personal_app_row_collections(app_id,collection_id,row_id);
-CREATE TABLE IF NOT EXISTS personal_app_row_relations (
-  app_id TEXT NOT NULL, source_id TEXT NOT NULL, field_id TEXT NOT NULL, target_id TEXT NOT NULL,
-  PRIMARY KEY(app_id,source_id,field_id),
-  FOREIGN KEY(app_id, source_id) REFERENCES personal_app_rows(app_id,id) ON DELETE CASCADE,
-  FOREIGN KEY(app_id, target_id) REFERENCES personal_app_rows(app_id,id)
-);
-CREATE INDEX IF NOT EXISTS idx_personal_app_row_relations_target ON personal_app_row_relations(app_id,target_id);
-CREATE TABLE IF NOT EXISTS personal_app_attachments (
-  id TEXT PRIMARY KEY, app_id TEXT NOT NULL, row_id TEXT NOT NULL,
-  name TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL,
-  digest TEXT NOT NULL, bytes BLOB NOT NULL,
-  UNIQUE(app_id,row_id,name,digest),
-  FOREIGN KEY(app_id,row_id) REFERENCES personal_app_rows(app_id,id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS personal_app_source_receipts (
-  app_id TEXT NOT NULL, digest TEXT NOT NULL, row_id TEXT NOT NULL, name TEXT,
-  PRIMARY KEY(app_id, digest), UNIQUE(app_id, row_id),
-  FOREIGN KEY(app_id, row_id) REFERENCES personal_app_rows(app_id, id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS personal_app_previous_sources (
-  app_id TEXT NOT NULL, digest TEXT NOT NULL, row_id TEXT NOT NULL,
-  PRIMARY KEY(app_id, digest),
-  FOREIGN KEY(app_id, row_id) REFERENCES personal_app_rows(app_id, id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_personal_app_previous_sources_row ON personal_app_previous_sources(app_id, row_id);
-CREATE TABLE IF NOT EXISTS personal_app_archives (
-  app_id TEXT PRIMARY KEY REFERENCES personal_apps(id) ON DELETE CASCADE
-);
-${PERSONAL_APP_GMAIL_SCHEMA}
-${PERSONAL_APP_REMINDER_SCHEMA}`;
 
 type Input<K extends keyof PersonalAppsAPI> = Parameters<PersonalAppsAPI[K]>[0];
 interface StoredApp {
@@ -279,8 +214,12 @@ export class PersonalAppStore {
       const current = this.get({ workspaceId: input.workspaceId, appId: input.appId });
       this.expectRevision(current.revision, input.expectedRevision);
       assertCompatiblePersonalAppRevision(current.definition, definition);
-      if (personalAppFieldChanges(current.definition, definition).some(({ before, after }) =>
-        before?.formula && JSON.stringify(before.formula) !== JSON.stringify(after?.formula)))
+      if (
+        personalAppFieldChanges(current.definition, definition).some(
+          ({ before, after }) =>
+            before?.formula && JSON.stringify(before.formula) !== JSON.stringify(after?.formula),
+        )
+      )
         throw new Error("Changing a formula requires a migration preview.");
       const [blocker] = this.hiddenFieldBlockers(current, definition);
       if (blocker) throw new Error(blocker);
@@ -306,11 +245,18 @@ export class PersonalAppStore {
     const changes = personalAppFieldChanges(current.definition, definition);
     const [blocker] = this.hiddenFieldBlockers(current, definition);
     if (blocker) throw new Error(blocker);
-    if (this.recoveryRevision(current, input.revision) !== undefined ||
-      changes.some(({ before, after }) => before && after &&
-      (before.type !== after.type || before.targetCollectionId !== after.targetCollectionId ||
-        before.currency !== after.currency ||
-        JSON.stringify(before.formula) !== JSON.stringify(after.formula))))
+    if (
+      this.recoveryRevision(current, input.revision) !== undefined ||
+      changes.some(
+        ({ before, after }) =>
+          before &&
+          after &&
+          (before.type !== after.type ||
+            before.targetCollectionId !== after.targetCollectionId ||
+            before.currency !== after.currency ||
+            JSON.stringify(before.formula) !== JSON.stringify(after.formula)),
+      )
+    )
       throw new Error("Review the record changes before restoring this version.");
     return this.activate(current, definition);
   }
@@ -325,11 +271,19 @@ export class PersonalAppStore {
 
   private hiddenFieldBlockers(current: InstalledPersonalApp, definition: PersonalAppDefinition) {
     const key = (collectionId: string, fieldId: string) => collectionId + "/" + fieldId;
-    const active = new Map(personalAppCollections(current.definition).map(({ id, fields }) =>
-      [id, new Set(fields.map((field) => field.id))]));
-    const additions = new Map(personalAppCollections(definition).flatMap(({ id, fields }) =>
-      fields.filter((field) => !active.get(id)?.has(field.id))
-        .map((field) => [key(id, field.id), field] as const)));
+    const active = new Map(
+      personalAppCollections(current.definition).map(({ id, fields }) => [
+        id,
+        new Set(fields.map((field) => field.id)),
+      ]),
+    );
+    const additions = new Map(
+      personalAppCollections(definition).flatMap(({ id, fields }) =>
+        fields
+          .filter((field) => !active.get(id)?.has(field.id))
+          .map((field) => [key(id, field.id), field] as const),
+      ),
+    );
     if (!additions.size) return [];
     const blockers: string[] = [];
     for (const previous of this.history({ workspaceId: current.workspaceId, appId: current.id })) {
@@ -339,9 +293,14 @@ export class PersonalAppStore {
           const after = additions.get(fieldKey);
           if (!after) continue;
           additions.delete(fieldKey);
-          if (field.type !== after.type || field.currency !== after.currency ||
-            field.targetCollectionId !== after.targetCollectionId)
-            blockers.push(`The type, currency or relation of hidden field ${field.label} cannot change. Restore a version that uses its saved type first.`);
+          if (
+            field.type !== after.type ||
+            field.currency !== after.currency ||
+            field.targetCollectionId !== after.targetCollectionId
+          )
+            blockers.push(
+              `The type, currency or relation of hidden field ${field.label} cannot change. Restore a version that uses its saved type first.`,
+            );
         }
       }
       if (!additions.size) break;
@@ -367,23 +326,29 @@ export class PersonalAppStore {
   private migrationTarget(input: Input<"previewMigration">) {
     const current = this.get(input);
     this.expectRevision(current.revision, input.expectedRevision);
-    const definition = input.restoreRevision === undefined
-      ? parsePersonalAppDefinition(input.definition)
-      : this.revisionDefinition(current.id, input.restoreRevision);
-    const recoveryRevision = input.restoreRevision === undefined
-      ? undefined
-      : this.recoveryRevision(current, input.restoreRevision);
+    const definition =
+      input.restoreRevision === undefined
+        ? parsePersonalAppDefinition(input.definition)
+        : this.revisionDefinition(current.id, input.restoreRevision);
+    const recoveryRevision =
+      input.restoreRevision === undefined
+        ? undefined
+        : this.recoveryRevision(current, input.restoreRevision);
     return {
-      current, definition, recoveryRevision,
+      current,
+      definition,
+      recoveryRevision,
       recover: input.skipRecovery ? undefined : recoveryRevision,
     };
   }
 
   private recoveryRevision(current: InstalledPersonalApp, sourceRevision: number) {
-    const { revision } = this.db.prepare(
-      `SELECT MAX(migration_revision) AS revision FROM personal_app_migration_recovery
+    const { revision } = this.db
+      .prepare(
+        `SELECT MAX(migration_revision) AS revision FROM personal_app_migration_recovery
        WHERE app_id = ? AND source_revision = ?`,
-    ).get(current.id, sourceRevision) as { revision: number | null };
+      )
+      .get(current.id, sourceRevision) as { revision: number | null };
     if (revision === null) return undefined;
     // View and action edits can follow a migration. A different field schema needs its own review.
     const applied = this.revisionDefinition(current.id, revision);
@@ -399,7 +364,7 @@ export class PersonalAppStore {
     );
     return (rowId: string): MigrationRowRecovery | undefined => {
       const saved = lookup.get(appId, rowId, revision) as { originals_json: string } | undefined;
-      return saved ? JSON.parse(saved.originals_json) as MigrationRowRecovery : undefined;
+      return saved ? (JSON.parse(saved.originals_json) as MigrationRowRecovery) : undefined;
     };
   }
 
@@ -414,19 +379,30 @@ export class PersonalAppStore {
       throw new Error("Records or the proposed changes changed. Review the migration again.");
     if (preview.blockers.length || preview.recordsBlocked || preview.recordsConflicted)
       throw new Error("Resolve the issues in the migration preview before applying.");
-    if (!mayDelete && preview.fields.some(({ after, counts }) => !after || counts.cleared || counts.replaced))
+    if (
+      !mayDelete &&
+      preview.fields.some(({ after, counts }) => !after || counts.cleared || counts.replaced)
+    )
       throw new Error("Delete access is disabled for this workspace.");
     return this.activate(target.current, target.definition, { recover: target.recover });
   }
 
   private migrationPreview(
-    { current, definition, recover, recoveryRevision }: ReturnType<PersonalAppStore["migrationTarget"]>,
+    {
+      current,
+      definition,
+      recover,
+      recoveryRevision,
+    }: ReturnType<PersonalAppStore["migrationTarget"]>,
     restoreRevision?: number,
   ): PersonalAppMigrationPreview {
-    const hash = createHash("sha256")
-      .update(JSON.stringify([current.id, current.revision, restoreRevision, recover, definition]));
+    const hash = createHash("sha256").update(
+      JSON.stringify([current.id, current.revision, restoreRevision, recover, definition]),
+    );
     const recovery = this.recoveryRows(current.id, recover);
-    const prior = new Map(personalAppCollections(current.definition).map((item) => [item.id, item]));
+    const prior = new Map(
+      personalAppCollections(current.definition).map((item) => [item.id, item]),
+    );
     const next = new Map(personalAppCollections(definition).map((item) => [item.id, item]));
     const blockers = [
       ...this.hiddenFieldBlockers(current, definition),
@@ -435,7 +411,9 @@ export class PersonalAppStore {
     const fields = new Map<string, PersonalAppMigrationPreview["fields"][number]>();
     for (const change of personalAppFieldChanges(current.definition, definition)) {
       fields.set(change.collectionId + "/" + (change.after ?? change.before)!.id, {
-        ...change, counts: {}, examples: [],
+        ...change,
+        counts: {},
+        examples: [],
       });
     }
     let recordsScanned = 0;
@@ -463,10 +441,12 @@ export class PersonalAppStore {
         let report = fields.get(key);
         if (!report) {
           report = {
-            collectionId, collectionName: (after ?? before)!.name,
+            collectionId,
+            collectionName: (after ?? before)!.name,
             before: before?.fields.find((field) => field.id === id),
             after: after?.fields.find((field) => field.id === id),
-            counts: {}, examples: [],
+            counts: {},
+            examples: [],
           };
           fields.set(key, report);
         }
@@ -475,18 +455,34 @@ export class PersonalAppStore {
         if (report.examples.some((example) => example.effect === effect)) continue;
         const label = personalAppTitleField(before ?? after!);
         const sample = (value: PersonalAppValues[string] | undefined) =>
-          typeof value === "string" && value.length > 120 ? value.slice(0, 119) + "…" : (value ?? null);
+          typeof value === "string" && value.length > 120
+            ? value.slice(0, 119) + "…"
+            : (value ?? null);
         report.examples.push({
-          record: String(sample(label && Object.hasOwn(stored, label) ? stored[label] : null) ?? row.id),
-          effect, before: report.before && Object.hasOwn(stored, id) ? sample(stored[id]) : null,
-          after: effect === "conflict" ? sample(originals?.[id]?.original)
-            : effect === "blocked" || !report.after ? null : sample(values[id]),
+          record: String(
+            sample(label && Object.hasOwn(stored, label) ? stored[label] : null) ?? row.id,
+          ),
+          effect,
+          before: report.before && Object.hasOwn(stored, id) ? sample(stored[id]) : null,
+          after:
+            effect === "conflict"
+              ? sample(originals?.[id]?.original)
+              : effect === "blocked" || !report.after
+                ? null
+                : sample(values[id]),
         });
       }
     }
-    return { fingerprint: hash.digest("hex"), recordsScanned, recordsAffected,
-      recordsBlocked, recordsConflicted, recoveryAvailable: recoveryRevision !== undefined,
-      blockers, fields: [...fields.values()] };
+    return {
+      fingerprint: hash.digest("hex"),
+      recordsScanned,
+      recordsAffected,
+      recordsBlocked,
+      recordsConflicted,
+      recoveryAvailable: recoveryRevision !== undefined,
+      blockers,
+      fields: [...fields.values()],
+    };
   }
 
   private expectRevision(actual: number, expected?: number): void {
@@ -502,12 +498,16 @@ export class PersonalAppStore {
     const collections = new Map(
       personalAppCollections(definition).map((collection) => [collection.id, collection]),
     );
-    const prior = new Map(personalAppCollections(current.definition).map((item) => [item.id, item]));
-    const recovery = this.recoveryRows(current.id, migration?.recover);
-    const saveOriginals = migration && this.db.prepare(
-      `INSERT INTO personal_app_migration_recovery
-       (app_id, row_id, source_revision, migration_revision, originals_json) VALUES (?, ?, ?, ?, ?)`,
+    const prior = new Map(
+      personalAppCollections(current.definition).map((item) => [item.id, item]),
     );
+    const recovery = this.recoveryRows(current.id, migration?.recover);
+    const saveOriginals =
+      migration &&
+      this.db.prepare(
+        `INSERT INTO personal_app_migration_recovery
+       (app_id, row_id, source_revision, migration_revision, originals_json) VALUES (?, ?, ?, ?, ?)`,
+      );
     const update = this.db.prepare(
       "UPDATE personal_app_rows SET values_json = ?, revision = revision + 1 WHERE app_id = ? AND id = ?",
     );
@@ -516,13 +516,21 @@ export class PersonalAppStore {
       const collection = collections.get(id);
       if (!collection) continue;
       const stored = JSON.parse(row.values_json) as PersonalAppValues;
-      const projected = migration && projectMigrationRow(prior.get(id), collection, stored, recovery?.(row.id));
-      const visible = projected ? projected.values
+      const projected =
+        migration && projectMigrationRow(prior.get(id), collection, stored, recovery?.(row.id));
+      const visible = projected
+        ? projected.values
         : validatePersonalAppValues(collection, visibleValues(collection, stored));
       if (projected && saveOriginals) {
         const originals = migrationOriginals(prior.get(id), stored, visible, projected.effects);
         if (Object.keys(originals).length)
-          saveOriginals.run(current.id, row.id, current.revision, revision, JSON.stringify(originals));
+          saveOriginals.run(
+            current.id,
+            row.id,
+            current.revision,
+            revision,
+            JSON.stringify(originals),
+          );
       }
       if (Object.entries(visible).some(([key, value]) => stored[key] !== value))
         update.run(JSON.stringify({ ...stored, ...visible }), current.id, row.id);

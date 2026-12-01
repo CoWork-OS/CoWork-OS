@@ -245,13 +245,22 @@ export interface PersonalAppGmailReview {
   draftId?: string;
   resolution?: "found" | "not_found";
 }
-export type PersonalAppMigrationTarget = PersonalAppScope & { expectedRevision: number } &
-  ({ definition: PersonalAppDefinition; restoreRevision?: never; skipRecovery?: never } |
-   { restoreRevision: number; definition?: never; skipRecovery?: boolean });
+export type PersonalAppMigrationTarget = PersonalAppScope & { expectedRevision: number } & (
+    | { definition: PersonalAppDefinition; restoreRevision?: never; skipRecovery?: never }
+    | { restoreRevision: number; definition?: never; skipRecovery?: boolean }
+  );
 
 export type PersonalAppMigrationEffect =
-  "hidden" | "revealed" | "converted" | "cleared" | "defaulted" | "replaced" | "recalculated" |
-  "recovered" | "conflict" | "blocked";
+  | "hidden"
+  | "revealed"
+  | "converted"
+  | "cleared"
+  | "defaulted"
+  | "replaced"
+  | "recalculated"
+  | "recovered"
+  | "conflict"
+  | "blocked";
 
 export interface PersonalAppFieldChange {
   collectionId: string;
@@ -281,7 +290,9 @@ export interface PersonalAppMigrationPreview {
 
 export interface PersonalAppsAPI {
   previewMigration(p: PersonalAppMigrationTarget): Promise<PersonalAppMigrationPreview>;
-  applyMigration(p: PersonalAppMigrationTarget & { fingerprint: string }): Promise<InstalledPersonalApp>;
+  applyMigration(
+    p: PersonalAppMigrationTarget & { fingerprint: string },
+  ): Promise<InstalledPersonalApp>;
   listAttachments(p: PersonalAppRecordScope): Promise<PersonalAppAttachment[]>;
   addAttachment(
     p: PersonalAppRecordScope & { name: string; content: string },
@@ -762,8 +773,9 @@ export function personalAppFieldChanges(
     return [...new Set([...previousFields, ...nextFields].map(({ id }) => id))].flatMap((id) => {
       const before = previousFields.find((field) => field.id === id);
       const after = nextFields.find((field) => field.id === id);
-      return JSON.stringify(before) === JSON.stringify(after) ? [] :
-        [{ collectionId, collectionName: (current ?? old)!.name, before, after }];
+      return JSON.stringify(before) === JSON.stringify(after)
+        ? []
+        : [{ collectionId, collectionName: (current ?? old)!.name, before, after }];
     });
   });
 }

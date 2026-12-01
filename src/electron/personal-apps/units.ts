@@ -31,7 +31,10 @@ export const PERSONAL_APP_UNITS = {
   personalApp_list: storeUnit(make, "list", { readonly: true }),
   personalApp_get: storeUnit(make, "get", { readonly: true }),
   personalApp_history: storeUnit(make, "history", { readonly: true }),
-  personalApp_previewMigration: storeUnit(make, "previewMigration", { readonly: true, report: true }),
+  personalApp_previewMigration: storeUnit(make, "previewMigration", {
+    readonly: true,
+    report: true,
+  }),
   personalApp_applyMigration: storeUnit(make, "applyMigration", { readonly: false }),
   personalApp_save: storeUnit(make, "save", { readonly: false }),
   personalApp_restore: storeUnit(make, "restore", { readonly: false }),

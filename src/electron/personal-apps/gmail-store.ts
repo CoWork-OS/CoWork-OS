@@ -8,19 +8,6 @@ import type {
   PersonalAppScope,
 } from "../../shared/personal-apps";
 
-export const PERSONAL_APP_GMAIL_SCHEMA = `
-CREATE TABLE IF NOT EXISTS personal_app_gmail_reviews (
-  id TEXT PRIMARY KEY, app_id TEXT NOT NULL, row_id TEXT NOT NULL, action_id TEXT NOT NULL,
-  app_revision INTEGER NOT NULL, row_revision INTEGER NOT NULL, effect_hash TEXT NOT NULL,
-  binding_hash TEXT NOT NULL, account_email TEXT NOT NULL, recipient TEXT NOT NULL,
-  subject TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, draft_id TEXT, owner_pid INTEGER, owner_id TEXT, resolution TEXT, issued_at INTEGER, expires_at INTEGER NOT NULL,
-  FOREIGN KEY(app_id,row_id) REFERENCES personal_app_rows(app_id,id) ON DELETE CASCADE
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_personal_app_gmail_effect ON personal_app_gmail_reviews(app_id,row_id,action_id,effect_hash) WHERE resolution IS NOT 'not_found';
-CREATE INDEX IF NOT EXISTS idx_personal_app_gmail_issued ON personal_app_gmail_reviews(app_id,row_id,action_id,issued_at DESC);
-CREATE INDEX IF NOT EXISTS idx_personal_app_gmail_expiry ON personal_app_gmail_reviews(expires_at) WHERE status='ready';
-DELETE FROM personal_app_gmail_reviews WHERE status='ready' AND expires_at <= unixepoch()*1000;`;
-
 // Including account and exact edited bytes prevents a confirmation from authorizing different contents.
 function effectHash(p: PersonalAppGmailDraftInput) {
   return createHash("sha256")

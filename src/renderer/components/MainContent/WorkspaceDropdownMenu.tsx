@@ -304,7 +304,8 @@ export function WorkspaceDropdownMenu({
                         <div className="workspace-dropdown-confirm-text">
                           <strong>Remove “{w.name}” from CoWork?</strong>
                           <span>
-                            Removing this workspace deletes its sessions, memory, personal apps and app records. Files in the folder stay.
+                            Removing this workspace deletes its sessions, memory, personal apps and
+                            app records. Files in the folder stay.
                           </span>
                           {error && (
                             <span className="workspace-dropdown-confirm-error">{error}</span>

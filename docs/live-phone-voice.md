@@ -67,7 +67,7 @@ The allowance excludes the same key used elsewhere, other profiles/instances, ex
 
 ## Credits and release scope
 
-The [ChatGPT-linked API benefit](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) covers Realtime usage billed to the linked organization. Mesut must still confirm his grant validity/expiration (his notice says December 9), organization/project key and model access. No billing or secrets were accessed. Credit eligibility is not a product dependency; accounting uses gross USD usage regardless of funding source.
+The [ChatGPT-linked API benefit](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) covers Realtime usage billed to the linked organization. Before relying on API credits, confirm that your grant is active and that your linked project’s API key has access to the Realtime model. No billing or secrets were accessed. Credit eligibility is not a product dependency; accounting uses gross USD usage regardless of funding source.
 
 This is an opt-in **tap-to-talk preview**, not hands-free barge-in, native mobile support, or the separately paired full-browser app. The [server WebSocket connection](https://developers.openai.com/api/docs/guides/voice-websockets?voice-api=realtime) keeps provider credentials on the host. Reviewable drafts never execute work.
 

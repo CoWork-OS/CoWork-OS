@@ -134,7 +134,10 @@ import {
   TaskSessionMetadataStore,
   ApprovalStore,
 } from "../database/repositories";
-import { SessionRetentionService } from "../sessions/SessionRetentionService";
+import {
+  SessionRetentionService,
+  type SessionRetentionFilters,
+} from "../sessions/SessionRetentionService";
 import { SessionProgressService } from "../sessions/SessionProgressService";
 import { WorkSessionProtocolService } from "../sessions/WorkSessionProtocolService";
 import { WorkSessionContractService } from "../sessions/WorkSessionContractService";
@@ -1808,6 +1811,9 @@ export class AgentDaemon extends EventEmitter {
       }
       this.vacuumWhenIdle(500);
       await this.runSessionAutoPrune(repo);
+      await this.runSessionHousekeeping().catch((error) =>
+        log.warn("Session cleanup failed:", error),
+      );
       const prunedSnapshots = await this.getAnnotationResults().pruneSnapshots();
       if (prunedSnapshots > 0) {
         log.info(`DB maintenance: removed ${prunedSnapshots} kept revision copies`);
@@ -1902,47 +1908,10 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
-    const db = this.dbManager.getDatabase();
-    const sessionRetention = new SessionRetentionService(
-      new TaskStore(db),
-      taskEventRepo,
-      // The retention service is synchronous like the task repositories it gets (slice C).
-      new TaskSessionMetadataStore(db),
-      new WorkspaceStore(db),
-    );
-    const worktreesForCleanup = new Map<
-      string,
-      Awaited<ReturnType<WorktreeManager["getWorktreeInfo"]>>
-    >();
-    const result = await sessionRetention.pruneSessions(
-      {
-        olderThanMs,
-        includeArchived: autoPrune.includeArchived === true,
-      },
-      {
-        prepareTaskDeletion: async (task) => {
-          if (!task.worktreePath && !task.worktreeBranch) return;
-          worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
-        },
-        // Transcript files and Chronicle captures go with the task (SEC-15). Learned
-        // memory is left to memory retention.
-        onTaskDeleted: async (task) => {
-          const worktree = worktreesForCleanup.get(task.id);
-          if (worktree) {
-            try {
-              await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
-            } catch (error) {
-              log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
-            }
-          }
-          worktreesForCleanup.delete(task.id);
-          await MemoryWorkspacePurgeService.purgeTaskFiles({
-            taskId: task.id,
-            workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
-          });
-        },
-      },
-    );
+    const result = await this.pruneSessionsWithCleanup(taskEventRepo, {
+      olderThanMs,
+      includeArchived: autoPrune.includeArchived === true,
+    });
 
     if (autoPrune.vacuum === true) {
       this.vacuumWhenIdle(0);
@@ -1957,6 +1926,115 @@ export class AgentDaemon extends EventEmitter {
     if (result.sessionCount > 0) {
       log.info(
         `Session auto-prune deleted ${result.sessionCount} session(s) and ${result.taskCount} task(s)`,
+      );
+    }
+  }
+
+  private sessionRetentionService(taskEventRepo: TaskEventRepository): SessionRetentionService {
+    const db = this.dbManager.getDatabase();
+    return new SessionRetentionService(
+      new TaskStore(db),
+      taskEventRepo,
+      // The retention service is synchronous like the task repositories it gets (slice C).
+      new TaskSessionMetadataStore(db),
+      new WorkspaceStore(db),
+    );
+  }
+
+  /** Deletes the sessions a filter selects, with their worktrees and transcript files. */
+  private async pruneSessionsWithCleanup(
+    taskEventRepo: TaskEventRepository,
+    filters: SessionRetentionFilters,
+    dryRun = false,
+  ) {
+    const sessionRetention = this.sessionRetentionService(taskEventRepo);
+    const worktreesForCleanup = new Map<
+      string,
+      Awaited<ReturnType<WorktreeManager["getWorktreeInfo"]>>
+    >();
+    return sessionRetention.pruneSessions(filters, {
+      dryRun,
+      prepareTaskDeletion: async (task) => {
+        if (!task.worktreePath && !task.worktreeBranch) return;
+        worktreesForCleanup.set(task.id, await this.worktreeManager.getWorktreeInfo(task.id));
+      },
+      // Transcript files and Chronicle captures go with the task (SEC-15). Learned
+      // memory is left to memory retention.
+      onTaskDeleted: async (task) => {
+        const worktree = worktreesForCleanup.get(task.id);
+        if (worktree) {
+          try {
+            await this.worktreeManager.cleanupDeletedWorktree(worktree, true);
+          } catch (error) {
+            log.warn(`Session auto-prune worktree cleanup failed for ${task.id}:`, error);
+          }
+        }
+        worktreesForCleanup.delete(task.id);
+        await MemoryWorkspacePurgeService.purgeTaskFiles({
+          taskId: task.id,
+          workspacePath: this.workspaceRepo.findById(task.workspaceId)?.path,
+        });
+      },
+    });
+  }
+
+  /**
+   * Settings > Storage session cleanup: archive sessions idle for `archiveAfterDays`, delete
+   * sessions archived more than `deleteArchivedAfterDays` ago. With `dryRun`, only counts.
+   * Pinned and running sessions are never touched.
+   */
+  async runSessionCleanup(options: {
+    archiveAfterDays?: number;
+    deleteArchivedAfterDays?: number;
+    dryRun?: boolean;
+  }): Promise<{ archived: number; deleted: number }> {
+    const taskEventRepo = new TaskEventRepository(this.dbManager.getDatabase());
+    const day = 24 * 60 * 60 * 1000;
+    let archived = 0;
+    let deleted = 0;
+    if (options.archiveAfterDays && options.archiveAfterDays > 0) {
+      archived = this.sessionRetentionService(taskEventRepo).archiveInactiveSessions({
+        olderThanMs: options.archiveAfterDays * day,
+        dryRun: options.dryRun,
+      }).sessionCount;
+    }
+    if (options.deleteArchivedAfterDays && options.deleteArchivedAfterDays > 0) {
+      const result = await this.pruneSessionsWithCleanup(
+        taskEventRepo,
+        { includeArchived: true, archivedOlderThanMs: options.deleteArchivedAfterDays * day },
+        options.dryRun === true,
+      );
+      deleted = result.sessionCount;
+    }
+    return { archived, deleted };
+  }
+
+  /** The daily automatic part of session cleanup, as set in Settings > Storage. */
+  private async runSessionHousekeeping(): Promise<void> {
+    const settings = loadSessionRetentionSettings();
+    const archiveAfterDays =
+      settings.autoArchive?.enabled === true ? settings.autoArchive.afterDays : undefined;
+    let deleteArchivedAfterDays =
+      settings.archivedCleanup?.enabled === true ? settings.archivedCleanup.afterDays : undefined;
+    if (deleteArchivedAfterDays && deleteArchivedAfterDays > 0) {
+      // Deleting waits its own number of days after it was turned on, so an archive that was
+      // already there isn't wiped at the first daily run.
+      const armedAt = settings.archivedCleanup?.armedAt;
+      if (typeof armedAt !== "number" || !Number.isFinite(armedAt)) {
+        saveSessionRetentionSettings({
+          ...settings,
+          archivedCleanup: { ...settings.archivedCleanup, armedAt: Date.now() },
+        });
+        deleteArchivedAfterDays = undefined;
+      } else if (Date.now() - armedAt < deleteArchivedAfterDays * 24 * 60 * 60 * 1000) {
+        deleteArchivedAfterDays = undefined;
+      }
+    }
+    if (!archiveAfterDays && !deleteArchivedAfterDays) return;
+    const result = await this.runSessionCleanup({ archiveAfterDays, deleteArchivedAfterDays });
+    if (result.archived > 0 || result.deleted > 0) {
+      log.info(
+        `Session cleanup archived ${result.archived} session(s) and deleted ${result.deleted} archived session(s)`,
       );
     }
   }

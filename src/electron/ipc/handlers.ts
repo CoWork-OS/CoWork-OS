@@ -2,6 +2,11 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import {
+  loadSessionRetentionSettings,
+  saveSessionRetentionSettings,
+} from "../sessions/session-retention-settings";
+import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
@@ -1252,6 +1257,8 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
@@ -6064,6 +6071,88 @@ export async function setupIpcHandlers(
       });
     }
   };
+
+  // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
+  // and a preview or run of both now. The owner's decision; pinned and running sessions are
+  // never touched.
+  const sessionCleanupOwnerOnly = (event: IpcMainInvokeEvent) => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can change session cleanup.");
+  };
+  // Turning deleting on, or making it sooner, starts its waiting period again.
+  const archivedCleanupArmedAt = (
+    current: { enabled?: boolean; afterDays?: number; armedAt?: number } | undefined,
+    nextDays: number,
+  ): number | undefined => {
+    if (nextDays <= 0) return undefined;
+    const wasOn = current?.enabled === true && typeof current.armedAt === "number";
+    if (wasOn && typeof current?.afterDays === "number" && nextDays >= current.afterDays)
+      return current.armedAt;
+    return Date.now();
+  };
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
+    sessionCleanupOwnerOnly(event);
+    const settings = loadSessionRetentionSettings();
+    return normalizeSessionCleanupSettings({
+      archiveAfterDays: settings.autoArchive?.enabled ? settings.autoArchive.afterDays : 0,
+      deleteArchivedAfterDays: settings.archivedCleanup?.enabled
+        ? settings.archivedCleanup.afterDays
+        : 0,
+    });
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, async (event, value: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE);
+    sessionCleanupOwnerOnly(event);
+    const next = normalizeSessionCleanupSettings(value);
+    const current = loadSessionRetentionSettings();
+    saveSessionRetentionSettings({
+      ...current,
+      autoArchive: {
+        ...current.autoArchive,
+        enabled: next.archiveAfterDays > 0,
+        afterDays: next.archiveAfterDays || current.autoArchive?.afterDays,
+      },
+      archivedCleanup: {
+        ...current.archivedCleanup,
+        enabled: next.deleteArchivedAfterDays > 0,
+        afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+        armedAt: archivedCleanupArmedAt(current.archivedCleanup, next.deleteArchivedAfterDays),
+      },
+    });
+    return next;
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
+    sessionCleanupOwnerOnly(event);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const choice = normalizeSessionCleanupSettings(body);
+    const dryRun = body.dryRun !== false;
+    const result = await agentDaemon.runSessionCleanup({
+      archiveAfterDays: choice.archiveAfterDays,
+      deleteArchivedAfterDays: choice.deleteArchivedAfterDays,
+      dryRun,
+    });
+    return { ...result, dryRun };
+  });
+
+  // The session's open web pages, for @-mentioning one in the message box: title and address
+  // only (no page content), web pages only, for someone who may view the task.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, async (event, data: unknown) => {
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId)) return [];
+    await authorizeTaskForEvent(event, taskId, "view");
+    const tabs = getBrowserWorkbenchService().getTabs(taskId, "default");
+    return (Array.isArray(tabs) ? tabs : [])
+      .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
+      .slice(0, 50)
+      .map((tab) => ({
+        tabId: String(tab.tabId ?? "").slice(0, 100),
+        title: String(tab.title || "").slice(0, 200),
+        url: String(tab.url).slice(0, 2000),
+        active: tab.active === true,
+      }));
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");

@@ -2896,6 +2896,28 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getSessionCleanupSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, settings) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_RUN, request) as Promise<
+      import("../shared/session-cleanup").SessionCleanupResult
+    >,
+  listBrowserTabs: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, { taskId }) as Promise<
+      Array<{ tabId: string; title: string; url: string; active: boolean }>
+    >,
   getLifecycleHooks: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
       import("../shared/lifecycle-hooks").LifecycleHooksStatus
@@ -6511,6 +6533,23 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** Settings > Storage: automatic archiving and deleting old archived sessions. */
+  getSessionCleanupSettings: () => Promise<
+    import("../shared/session-cleanup").SessionCleanupSettings
+  >;
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;
+  /** Preview (dryRun) or run session cleanup now with these day counts. */
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) => Promise<import("../shared/session-cleanup").SessionCleanupResult>;
+  /** The session's open web pages in the in-app browser (title and address). */
+  listBrowserTabs: (
+    taskId: string,
+  ) => Promise<Array<{ tabId: string; title: string; url: string; active: boolean }>>;
   /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
   getLifecycleHooks: (
     workspaceId: string,

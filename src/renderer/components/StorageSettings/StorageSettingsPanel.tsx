@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { SessionCleanupSection } from "../SessionCleanup/SessionCleanupSection";
 import {
   STORAGE_CATEGORY_LABELS,
   formatStorageBytes,
@@ -275,6 +276,7 @@ export function StorageSettingsPanel() {
         </p>
       )}
       {error && <div className="settings-error">{error}</div>}
+      <SessionCleanupSection />
     </div>
   );
 }

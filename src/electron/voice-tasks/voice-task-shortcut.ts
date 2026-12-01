@@ -5,7 +5,7 @@
  * which owns the task store and the agent.
  */
 import { globalShortcut } from "electron";
-import { microphoneAccess } from "../dictation/dictation-shortcut";
+import { microphoneAccess, preferredMicrophone } from "../dictation/dictation-shortcut";
 import { DictationOverlay } from "../dictation/dictation-overlay";
 import { VOICE_TASK_OVERLAY_WIDTH } from "../dictation/dictation-overlay-html";
 import { createLogger } from "../utils/logger";
@@ -83,15 +83,19 @@ export class VoiceTaskShortcut {
 
   private getController(): VoiceTaskController {
     if (this.controller) return this.controller;
-    const overlay = new DictationOverlay((action) => {
-      const controller = this.controller;
-      if (!controller) return;
-      if (action === "finish") void controller.finish();
-      else if (action === "retry") void controller.retry();
-      else if (action === "target") void controller.changeTarget();
-      else if (action === "open") controller.open();
-      else if (action === "cancel") void controller.cancel();
-    }, VOICE_TASK_OVERLAY_WIDTH);
+    const overlay = new DictationOverlay(
+      (action) => {
+        const controller = this.controller;
+        if (!controller) return;
+        if (action === "finish") void controller.finish();
+        else if (action === "retry") void controller.retry();
+        else if (action === "target") void controller.changeTarget();
+        else if (action === "open") controller.open();
+        else if (action === "cancel") void controller.cancel();
+      },
+      VOICE_TASK_OVERLAY_WIDTH,
+      preferredMicrophone,
+    );
     const deps: VoiceTaskDeps = {
       overlay,
       microphoneAccess,

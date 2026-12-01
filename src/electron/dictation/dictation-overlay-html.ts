@@ -7,6 +7,8 @@
  * It is served from a file, not a data: URL, because the microphone needs a secure context.
  */
 
+import { OPEN_PREFERRED_MICROPHONE_SCRIPT } from "../../shared/microphone-choice";
+
 export const DICTATION_ACTION_PREFIX = "cowork-dictation:";
 /** "target" and "open" come from the voice task pill only: change where it goes, open it. */
 export type DictationOverlayAction = "finish" | "cancel" | "retry" | "target" | "open";
@@ -98,6 +100,7 @@ export function buildDictationOverlayHtml(): string {
   <button type="button" id="cancel" class="icon" aria-label="Cancel dictation">×</button>
 </div>
 <script>
+${OPEN_PREFERRED_MICROPHONE_SCRIPT}
 (() => {
   const PREFIX = ${JSON.stringify(DICTATION_ACTION_PREFIX)};
   const pill = document.getElementById("pill");
@@ -182,12 +185,13 @@ export function buildDictationOverlayHtml(): string {
       text.textContent = message;
       mark.textContent = state === "done" ? "✓" : state === "error" ? "!" : "";
     },
-    async start() {
+    async start(options) {
       release();
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        stream = await openPreferredMicrophone(
+          { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          options && options.microphone,
+        );
       } catch (error) {
         release();
         return { ok: false, error: (error && error.name) || "Error" };

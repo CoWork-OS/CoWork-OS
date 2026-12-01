@@ -11,6 +11,7 @@ import {
   VOICE_LANGUAGES,
   DEFAULT_VOICE_SETTINGS,
 } from "../../shared/types";
+import { MicrophonePicker } from "./MicrophonePicker/MicrophonePicker";
 
 // Audio playback helper for renderer process
 async function playAudioData(audioData: number[], volume: number): Promise<void> {
@@ -869,6 +870,11 @@ export function VoiceSettings({ onStateChange }: VoiceSettingsProps) {
         {capabilities && !capabilities.systemStt.available && (
           <p className="settings-hint">{capabilities.systemStt.reason}</p>
         )}
+      </div>
+
+      {/* Microphone */}
+      <div className="settings-section">
+        <MicrophonePicker />
       </div>
 
       {/* Voice Input Mode */}

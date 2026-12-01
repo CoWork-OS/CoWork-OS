@@ -37,6 +37,7 @@ export const RECORDER_MESSAGES = {
   micOnly: "Microphone only",
   callAudioUnavailable: "Microphone only: the computer's sound isn't available",
   callAudioLost: "The computer's sound stopped; still recording the microphone",
+  defaultMicrophone: "Your microphone isn't available; recording the system default",
   discardConfirm: "Discard this recording? Click × again.",
   saving: "Writing it down…",
   saved: "Meeting saved",
@@ -102,6 +103,8 @@ interface Recording {
   sessionId: string;
   startedAt: number;
   callAudio: MeetingCallAudio;
+  /** The picked microphone wasn't available at the start, so the system default records. */
+  defaultMicrophone?: boolean;
   /** Text by part; undefined while waiting, null when it couldn't be written down. */
   texts: Map<number, string | null>;
   /** Parts waiting to be written down, in order. */
@@ -212,6 +215,7 @@ export class MeetingRecorder {
       sessionId,
       startedAt,
       callAudio,
+      ...(started.defaultMicrophone ? { defaultMicrophone: true } : {}),
       texts: new Map(),
       queue: [],
       lastIndex: 0,
@@ -599,7 +603,10 @@ export class MeetingRecorder {
     await this.deps.window.show({
       state: "recording",
       message: RECORDER_MESSAGES.recording,
-      sub: callAudioSub(recording.callAudio),
+      sub:
+        recording.defaultMicrophone && recording.callAudio !== "lost"
+          ? RECORDER_MESSAGES.defaultMicrophone
+          : callAudioSub(recording.callAudio),
       buttons: ["stop", "discard"],
     });
   }

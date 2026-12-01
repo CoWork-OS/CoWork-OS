@@ -17,6 +17,13 @@ describe("dictation overlay page", () => {
     expect(html).toContain("window.__dictation");
   });
 
+  it("records from the microphone picked in Settings, through the shared opener", () => {
+    const html = buildDictationOverlayHtml();
+    expect(html).toContain("async function openPreferredMicrophone(audio, preferred)");
+    expect(html).toContain("options && options.microphone");
+    expect(html.match(/getUserMedia\(/g)).toHaveLength(1);
+  });
+
   it("reads only its own button actions from console messages", () => {
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}finish`)).toBe("finish");
     expect(parseDictationAction(`${DICTATION_ACTION_PREFIX}cancel`)).toBe("cancel");

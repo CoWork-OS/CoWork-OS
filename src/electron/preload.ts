@@ -8973,6 +8973,8 @@ export interface VoiceSettingsData {
   volume: number;
   speechRate: number;
   language: string;
+  /** The microphone to record from, by name; unset for the system default. */
+  microphoneLabel?: string;
   wakeWordEnabled: boolean;
   wakeWord?: string;
   silenceTimeout: number;

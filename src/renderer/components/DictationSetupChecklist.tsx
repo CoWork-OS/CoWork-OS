@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import type { DictationSetupStatus } from "../../shared/types";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { MicrophonePicker } from "./MicrophonePicker/MicrophonePicker";
 
 interface ChecklistRow {
   id: string;
@@ -148,6 +149,7 @@ export function DictationSetupChecklist({
           </li>
         ))}
       </ul>
+      <MicrophonePicker compact />
       <button type="button" className="dictation-checklist-recheck" onClick={() => void refresh()}>
         Check again
       </button>

@@ -7,6 +7,7 @@ import type {
 import { hasHostMethods } from "../../host/browser-capabilities";
 import { recordingClock, useMeetingRecorder } from "../../hooks/useMeetingRecorder";
 import "./meeting-recorder.css";
+import { MicrophonePicker } from "../MicrophonePicker/MicrophonePicker";
 
 const CALL_AUDIO_LABELS: Record<MeetingCallAudio, string> = {
   on: "Microphone and the computer's sound",
@@ -146,6 +147,8 @@ export function MeetingRecorderSettings() {
             )}
           </div>
         )}
+
+        <MicrophonePicker compact />
 
         <label className="meeting-recorder-option">
           <input

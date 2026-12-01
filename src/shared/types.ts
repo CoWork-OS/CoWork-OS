@@ -13272,6 +13272,12 @@ export interface VoiceSettings {
 
   /** Enable audio feedback sounds */
   audioFeedback: boolean;
+
+  /**
+   * The microphone to record from, by its name (see shared/microphone-choice.ts); unset for
+   * the system default. Used by the message box, dictation, voice tasks and the meeting recorder.
+   */
+  microphoneLabel?: string;
 }
 
 /**

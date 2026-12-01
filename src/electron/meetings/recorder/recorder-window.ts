@@ -8,6 +8,7 @@
  */
 import { BrowserWindow, desktopCapturer, screen, session, type Session } from "electron";
 import { createLogger } from "../../utils/logger";
+import { normalizeMicrophoneLabel } from "../../../shared/microphone-choice";
 import type { MeetingCallAudio } from "../../../shared/types";
 import {
   RECORDER_HEIGHT,
@@ -40,10 +41,14 @@ export interface RecordedPart {
 
 export interface RecorderWindowLike {
   show(view: RecorderView): Promise<void>;
-  start(options: {
-    callAudio: boolean;
-    partMs: number;
-  }): Promise<{ ok: boolean; error?: string; callAudio?: MeetingCallAudio; startedAt?: number }>;
+  start(options: { callAudio: boolean; partMs: number }): Promise<{
+    ok: boolean;
+    error?: string;
+    callAudio?: MeetingCallAudio;
+    startedAt?: number;
+    /** The picked microphone wasn't available, so the system default is recording. */
+    defaultMicrophone?: boolean;
+  }>;
   take(): Promise<{
     parts: RecordedPart[];
     partial: RecordedPart | null;
@@ -133,6 +138,8 @@ export class RecorderWindow implements RecorderWindowLike {
     private readonly onAction: (action: RecorderAction) => void,
     /** The page crashed or the window closed on its own: whatever it recorded has stopped. */
     private readonly onGone: () => void = () => undefined,
+    /** The microphone picked in Settings > Voice, by name; undefined for the system default. */
+    private readonly preferredMicrophone: () => string | undefined = () => undefined,
   ) {}
 
   async show(view: RecorderView): Promise<void> {
@@ -151,10 +158,21 @@ export class RecorderWindow implements RecorderWindowLike {
   async start(options: { callAudio: boolean; partMs: number }) {
     const win = await this.ensureWindow();
     if (!win) return { ok: false, error: "Error" };
+    const preferred = normalizeMicrophoneLabel(this.preferredMicrophone());
     const result = (await this.run(
       win,
-      `window.__recorder.start(${JSON.stringify({ callAudio: options.callAudio === true, partMs: options.partMs })})`,
-    )) as { ok?: unknown; error?: unknown; callAudio?: unknown; startedAt?: unknown } | null;
+      `window.__recorder.start(${JSON.stringify({
+        callAudio: options.callAudio === true,
+        partMs: options.partMs,
+        microphone: preferred ?? "",
+      })})`,
+    )) as {
+      ok?: unknown;
+      error?: unknown;
+      callAudio?: unknown;
+      startedAt?: unknown;
+      microphone?: unknown;
+    } | null;
     if (!result || result.ok !== true) {
       return { ok: false, error: typeof result?.error === "string" ? result.error : "Error" };
     }
@@ -162,6 +180,10 @@ export class RecorderWindow implements RecorderWindowLike {
       ok: true,
       callAudio: callAudioOf(result.callAudio),
       startedAt: typeof result.startedAt === "number" ? result.startedAt : Date.now(),
+      // The picked microphone wasn't connected or was busy, so the system default is recording.
+      ...(preferred && normalizeMicrophoneLabel(result.microphone) !== preferred
+        ? { defaultMicrophone: true }
+        : {}),
     };
   }
 

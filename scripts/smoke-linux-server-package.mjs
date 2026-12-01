@@ -67,7 +67,7 @@ async function findTarball() {
   return path.join(RELEASE_DIR, candidates[0]);
 }
 
-async function waitForHealth(port, child, timeoutMs = 60000) {
+export async function waitForHealth(port, child, timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
 
@@ -77,7 +77,7 @@ async function waitForHealth(port, child, timeoutMs = 60000) {
     }
 
     try {
-      const statusCode = await new Promise((resolve, reject) => {
+      const { statusCode, body } = await new Promise((resolve, reject) => {
         const request = http.get(
           {
             hostname: "127.0.0.1",
@@ -86,8 +86,15 @@ async function waitForHealth(port, child, timeoutMs = 60000) {
             timeout: 1500,
           },
           (response) => {
-            response.resume();
-            resolve(response.statusCode ?? 0);
+            const chunks = [];
+            response.on("data", (chunk) => chunks.push(chunk));
+            response.on("error", reject);
+            response.on("end", () => {
+              resolve({
+                statusCode: response.statusCode ?? 0,
+                body: Buffer.concat(chunks).toString("utf8"),
+              });
+            });
           },
         );
         request.on("timeout", () => {
@@ -96,8 +103,28 @@ async function waitForHealth(port, child, timeoutMs = 60000) {
         request.on("error", reject);
       });
 
-      if (statusCode >= 200 && statusCode < 300) return;
-      lastError = new Error(`health returned ${statusCode}`);
+      if (statusCode < 200 || statusCode >= 300) {
+        lastError = new Error(`health returned ${statusCode}`);
+      } else {
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch (error) {
+          lastError = new Error(
+            `health returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          parsed = null;
+        }
+
+        if (parsed !== null) {
+          if (typeof parsed === "object" && parsed.status === "ok") {
+            return;
+          }
+          lastError = new Error(
+            `health returned unexpected status: ${JSON.stringify(parsed?.status)}`,
+          );
+        }
+      }
     } catch (error) {
       lastError = error;
     }
@@ -212,7 +239,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`[linux-server-smoke] ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`[linux-server-smoke] ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+}

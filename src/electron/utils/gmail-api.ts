@@ -42,7 +42,7 @@ export interface GmailRequestOptions {
   signal?: AbortSignal;
   beforeSend?: (accessToken: string) => void | Promise<void>;
   beforeRefresh?: () => void | Promise<void>;
-  redirect?: RequestRedirect;
+  redirect?: "follow" | "error" | "manual";
 }
 
 export interface GmailRequestResult {

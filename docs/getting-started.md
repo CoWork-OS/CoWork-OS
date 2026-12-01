@@ -612,6 +612,7 @@ Don't use system folders like `/System` or `/Applications`.
 - Check console output for errors
 - Review the task timeline for clues
 - Read error messages in the UI
+- Stuck on installation, model setup, or your first task? [Ask in #help on Discord](https://discord.gg/sSUxVkycj). If the invite has expired, [join the server](https://discord.gg/UjykKwjhRC) and open [#help](https://discord.com/channels/1561115815695097986/1561115893516468387).
 - Report issues at [GitHub Issues](https://github.com/CoWork-OS/CoWork-OS/issues)
 
 If CoWork OS helped you get something done, [star it on GitHub](https://github.com/CoWork-OS/CoWork-OS) so you can find it again.

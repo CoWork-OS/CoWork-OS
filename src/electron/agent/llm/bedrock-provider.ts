@@ -30,6 +30,7 @@ import {
   normalizeSystemBlocks,
   resolvePromptCacheProviderFamily,
 } from "./prompt-cache";
+import { BEDROCK_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import { lazyClient, loadAwsIniCredentialProvider, loadBedrockRuntimeSdk } from "./sdk-loaders";
 
 type BedrockRuntimeSdk = Awaited<ReturnType<typeof loadBedrockRuntimeSdk>>;
@@ -52,8 +53,6 @@ export class BedrockProvider implements LLMProvider {
   private readonly promptCacheRejectedModels = new Set<string>();
   private inferenceProfileCache?: { fetchedAt: number; profiles: InferenceProfileCandidate[] };
   private static readonly CONTINUE_PLACEHOLDER_TEXT = "I understand. Let me continue.";
-
-  private static readonly toolNameRegex = /^[a-zA-Z0-9_-]+$/;
 
   constructor(config: LLMProviderConfig) {
     const region = config.awsRegion || "us-east-1";
@@ -90,6 +89,12 @@ export class BedrockProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, BEDROCK_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const requestedCache = this.promptCacheRejectedModels.has(request.model)
       ? undefined
       : request.promptCache;
@@ -97,19 +102,17 @@ export class BedrockProvider implements LLMProvider {
     const shortCacheOnly = isNova || /claude-3-[57]/i.test(request.model);
     const promptCache =
       requestedCache && shortCacheOnly ? { ...requestedCache, ttl: "5m" as const } : requestedCache;
-    const toolNameMap = request.tools?.length ? this.buildToolNameMap(request.tools) : undefined;
     const preparedMessages = this.prepareMessagesForConverse(request.messages);
     const resolvedModelId = await this.resolveModelId(request.model);
     const isFable52 = isFable52Model(resolvedModelId);
     const convertedMessages = this.convertMessages(
       preparedMessages,
-      toolNameMap,
       isFable52 ? undefined : promptCache,
     );
     const system = this.convertSystem(request.system, request.systemBlocks, promptCache);
     const toolConfig =
       request.tools && request.tools.length > 0
-        ? this.convertTools(request.tools, toolNameMap, isNova ? undefined : promptCache)
+        ? this.convertTools(request.tools, isNova ? undefined : promptCache)
         : undefined;
 
     // Hash the same prefix that Claude saw, leaving cache markers out of the hash.
@@ -171,7 +174,6 @@ export class BedrockProvider implements LLMProvider {
       );
       return this.convertResponse(
         response,
-        toolNameMap,
         replay && { model: resolvedModelId, prefixHash: replay.prefixHash },
       );
     } catch (error: Any) {
@@ -206,7 +208,7 @@ export class BedrockProvider implements LLMProvider {
           );
           // Cache for subsequent calls in this process.
           this.resolvedModelCache.set(request.model, fallback);
-          return this.convertResponse(retryResponse, toolNameMap);
+          return this.convertResponse(retryResponse);
         }
 
         throw new Error(
@@ -221,7 +223,7 @@ export class BedrockProvider implements LLMProvider {
       ) {
         this.promptCacheRejectedModels.add(request.model);
         console.warn(`${logTag} Prompt cache unsupported; retrying without cache controls`);
-        return this.createMessage({ ...request, promptCache: undefined });
+        return this.createMessageWithSafeToolNames({ ...request, promptCache: undefined });
       }
 
       console.error(`${logTag} API error:`, {
@@ -791,7 +793,6 @@ export class BedrockProvider implements LLMProvider {
 
   private convertMessages(
     messages: LLMMessage[],
-    toolNameMap?: ToolNameMap,
     promptCache?: LLMRequest["promptCache"],
   ): Array<{ role: LLMMessage["role"]; content: ContentBlock[] }> {
     const result = messages.map((msg) => {
@@ -804,11 +805,10 @@ export class BedrockProvider implements LLMProvider {
           if (item.type === "text") {
             content.push({ text: item.text });
           } else if (item.type === "tool_use") {
-            const mappedName = toolNameMap?.toProvider.get(item.name) || item.name;
             content.push({
               toolUse: {
                 toolUseId: item.id,
-                name: mappedName,
+                name: item.name,
                 input: item.input,
               },
             });
@@ -883,13 +883,12 @@ export class BedrockProvider implements LLMProvider {
 
   private convertTools(
     tools: LLMTool[],
-    toolNameMap?: ToolNameMap,
     promptCache?: LLMRequest["promptCache"],
   ): ToolConfiguration | undefined {
     if (!tools.length) return undefined;
     const bedrockTools: Any[] = tools.map((tool) => ({
       toolSpec: {
-        name: toolNameMap?.toProvider.get(tool.name) || tool.name,
+        name: tool.name,
         description: tool.description,
         inputSchema: {
           json: tool.input_schema,
@@ -917,7 +916,6 @@ export class BedrockProvider implements LLMProvider {
 
   private convertResponse(
     response: Any,
-    toolNameMap?: ToolNameMap,
     replay?: { model: string; prefixHash: string },
   ): LLMResponse {
     const content: LLMContent[] = [];
@@ -932,12 +930,10 @@ export class BedrockProvider implements LLMProvider {
           });
           if (replay) thinkingResponseBlocks.push({ type: "text" });
         } else if (block.toolUse) {
-          const mappedName =
-            toolNameMap?.fromProvider.get(block.toolUse.name) || block.toolUse.name;
           content.push({
             type: "tool_use",
             id: block.toolUse.toolUseId,
-            name: mappedName,
+            name: block.toolUse.name,
             input: block.toolUse.input,
           });
           if (replay) thinkingResponseBlocks.push({ type: "tool_use" });
@@ -957,8 +953,7 @@ export class BedrockProvider implements LLMProvider {
           ...replay,
           provider: this.type,
           content: thinkingResponseBlocks,
-          visibleContent: this.convertMessages([{ role: "assistant", content }], toolNameMap)[0]
-            .content,
+          visibleContent: this.convertMessages([{ role: "assistant", content }])[0].content,
         })
       : [];
 
@@ -988,49 +983,6 @@ export class BedrockProvider implements LLMProvider {
     };
   }
 
-  private buildToolNameMap(tools: LLMTool[]): ToolNameMap {
-    const toProvider = new Map<string, string>();
-    const fromProvider = new Map<string, string>();
-    const used = new Set<string>();
-
-    for (const tool of tools) {
-      let base = this.normalizeToolName(tool.name);
-      if (!base) {
-        base = `tool_${this.shortHash(tool.name)}`;
-      }
-
-      let candidate = base;
-      if (used.has(candidate)) {
-        const hashed = `${base}_${this.shortHash(tool.name)}`;
-        candidate = hashed;
-        let counter = 1;
-        while (used.has(candidate)) {
-          candidate = `${hashed}_${counter++}`;
-        }
-      }
-
-      used.add(candidate);
-      toProvider.set(tool.name, candidate);
-      fromProvider.set(candidate, tool.name);
-    }
-
-    return { toProvider, fromProvider };
-  }
-
-  private normalizeToolName(name: string): string {
-    const sanitized = name.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return BedrockProvider.toolNameRegex.test(sanitized) ? sanitized : "";
-  }
-
-  private shortHash(input: string): string {
-    let hash = 2166136261;
-    for (let i = 0; i < input.length; i++) {
-      hash ^= input.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(36);
-  }
-
   private mapStopReason(reason: StopReason | undefined): LLMResponse["stopReason"] {
     switch (reason) {
       case "end_turn":
@@ -1058,11 +1010,6 @@ export class BedrockProvider implements LLMProvider {
         return "end_turn";
     }
   }
-}
-
-interface ToolNameMap {
-  toProvider: Map<string, string>;
-  fromProvider: Map<string, string>;
 }
 
 interface InferenceProfileCandidate {

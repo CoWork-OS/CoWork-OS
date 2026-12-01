@@ -34,6 +34,7 @@ import {
   prepareAnthropicConversation,
 } from "./anthropic-turn-context";
 import { createLogger } from "../../utils/logger";
+import { ANTHROPIC_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import { lazyClient, loadAnthropicSdk } from "./sdk-loaders";
 
 /**
@@ -100,10 +101,14 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
-    return this.createMessageWithThinking(request, {
-      replay: true,
-      sendConfig: !this.thinkingConfigRejectedModels.has(normalizeAnthropicModelId(request.model)),
-    });
+    return withProviderSafeToolNames(request, ANTHROPIC_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithThinking(safeRequest, {
+        replay: true,
+        sendConfig: !this.thinkingConfigRejectedModels.has(
+          normalizeAnthropicModelId(request.model),
+        ),
+      }),
+    );
   }
 
   private async createMessageWithThinking(

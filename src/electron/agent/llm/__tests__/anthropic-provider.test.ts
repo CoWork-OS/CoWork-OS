@@ -753,4 +753,83 @@ describe("AnthropicProvider", () => {
       expect(sentPayload(2)).not.toHaveProperty("thinking");
     });
   });
+
+  describe("tool names", () => {
+    const tool = (name: string) => ({
+      name,
+      description: "Fixture tool",
+      input_schema: { type: "object" as const, properties: {} },
+    });
+    const mcpName = "mcp_google-workspace.calendar_events_list";
+    const safeName = "mcp_google-workspace_calendar_events_list";
+
+    it("sends a dotted MCP tool name under a safe alias and returns the original name", async () => {
+      const provider = new AnthropicProvider({
+        type: "anthropic",
+        model: "claude-opus-4-8",
+        anthropicApiKey: "sk-ant-api-test",
+      });
+      const aliasTurn = [
+        { type: "thinking", thinking: "", signature: "sig-mcp" },
+        { type: "tool_use", id: "tool-1", name: safeName, input: {} },
+      ];
+      anthropicCreateMock.mockResolvedValueOnce({
+        content: aliasTurn,
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+      const request = {
+        ...makeRequest(),
+        model: "claude-opus-4-8",
+        tools: [tool(mcpName), tool("read_file")],
+      };
+      const messages: LLMMessage[] = [{ role: "user", content: "What is on my calendar today?" }];
+
+      const response = await provider.createMessage({ ...request, messages });
+
+      const first = anthropicCreateMock.mock.calls[0][0];
+      expect(first.tools.map((item: Any) => item.name)).toEqual([safeName, "read_file"]);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "tool-1", name: mcpName, input: {} },
+      ]);
+
+      appendAssistantResponseToConversation(messages, response, 0);
+      messages.push({
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "tool-1", content: "[]" }],
+      });
+      await provider.createMessage({ ...request, messages });
+
+      // The history goes back under the alias, so the signed thinking still replays.
+      const second = anthropicCreateMock.mock.calls[1][0];
+      expect(second.messages[1]).toEqual({ role: "assistant", content: aliasTurn });
+      expect(JSON.stringify(second)).not.toContain(mcpName);
+    });
+
+    it("sends tool names that already match the API pattern unchanged", async () => {
+      const provider = new AnthropicProvider({
+        type: "anthropic",
+        model: "claude-sonnet-4-6",
+        anthropicApiKey: "sk-ant-api-test",
+      });
+      anthropicCreateMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "tool-1", name: "mcp_github-search", input: {} }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+      const response = await provider.createMessage({
+        ...makeRequest(),
+        tools: [tool("read_file"), tool("mcp_github-search")],
+      });
+
+      expect(anthropicCreateMock.mock.calls[0][0].tools.map((item: Any) => item.name)).toEqual([
+        "read_file",
+        "mcp_github-search",
+      ]);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "tool-1", name: "mcp_github-search", input: {} },
+      ]);
+    });
+  });
 });

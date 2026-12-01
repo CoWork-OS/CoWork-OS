@@ -866,6 +866,8 @@ type DaemonFollowUpOptions = Pick<
   admissionGuard?: () => void;
   /** Return to the renderer once the follow-up is durably admitted, not after provider completion. */
   returnOnAccepted?: boolean;
+  /** Release caller-owned resources after an accepted background turn settles. */
+  onAcceptedTurnFinished?: () => Promise<void>;
   /** Called once the executor has durably incorporated this message. */
   onAccepted?: () => void | Promise<void>;
   /** Internal queue recovery flag; consumed by the executor before its turn. */
@@ -19367,22 +19369,28 @@ export class AgentDaemon extends EventEmitter {
     };
 
     if (returnOnAccepted && executionAcceptance) {
-      void executeFollowUp().then(
-        () => {
-          if (executionAcceptedAt === undefined) {
-            rejectExecutionAccepted?.(
-              new Error("Follow-up ended before reaching the durable acceptance boundary."),
-            );
+      void executeFollowUp()
+        .finally(async () => {
+          if (executionAcceptedAt !== undefined) {
+            await effectiveOptions?.onAcceptedTurnFinished?.();
           }
-        },
-        (error) => {
-          if (executionAcceptedAt === undefined) {
-            rejectExecutionAccepted?.(error);
-          } else {
-            log.error(`[follow-up] Background execution failed for ${taskId}:`, error);
-          }
-        },
-      );
+        })
+        .then(
+          () => {
+            if (executionAcceptedAt === undefined) {
+              rejectExecutionAccepted?.(
+                new Error("Follow-up ended before reaching the durable acceptance boundary."),
+              );
+            }
+          },
+          (error) => {
+            if (executionAcceptedAt === undefined) {
+              rejectExecutionAccepted?.(error);
+            } else {
+              log.error(`[follow-up] Background execution failed for ${taskId}:`, error);
+            }
+          },
+        );
       const acceptedAt = await executionAcceptance;
       return {
         queued: false,

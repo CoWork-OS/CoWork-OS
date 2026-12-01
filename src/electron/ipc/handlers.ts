@@ -6335,6 +6335,7 @@ export async function setupIpcHandlers(
     const validated = validateInput(TaskMessageSchema, data, "task message");
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
+    let daemonOwnsImages = false;
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -6347,7 +6348,14 @@ export async function setupIpcHandlers(
           ...(validated.deliveryMode ? { deliveryMode: validated.deliveryMode } : {}),
           ...(validated.waitForTurn ? { waitForTurn: true } : {}),
           messageSource: "user" as const,
-          ...(validated.returnOnAccepted ? { returnOnAccepted: true } : {}),
+          ...(validated.returnOnAccepted
+            ? {
+                returnOnAccepted: true,
+                ...(validatedImages?.some((image) => image.tempFile)
+                  ? { onAcceptedTurnFinished: () => cleanupTaskImageTempFiles(validatedImages) }
+                  : {}),
+              }
+            : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
           ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
           ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
@@ -6367,11 +6375,9 @@ export async function setupIpcHandlers(
               : {}),
         },
       );
-      // If the message was queued for a running executor, the executor owns
-      // the image data now — skip temp file cleanup so it can read them later.
-      if (!result.queued || result.duplicate) {
-        await cleanupTaskImageTempFiles(validatedImages);
-      }
+      // Both queued turns and newly accepted background turns can read images after IPC returns.
+      daemonOwnsImages =
+        !result.duplicate && (result.queued || result.deliveryStatus === "accepted");
       await sessionMembershipService.recordTaskAction(
         validated.taskId,
         "contribute",
@@ -6381,9 +6387,8 @@ export async function setupIpcHandlers(
         authorization.actor.principalId,
       );
       return result;
-    } catch (err) {
-      await cleanupTaskImageTempFiles(validatedImages);
-      throw err;
+    } finally {
+      if (!daemonOwnsImages) await cleanupTaskImageTempFiles(validatedImages);
     }
   });
 

@@ -310,9 +310,9 @@ describe("MCPEventService", () => {
     const row = db.prepare("SELECT * FROM mcp_event_subscriptions").get() as Any;
     expect(row.secret_encrypted).toMatch(/^env:/);
     const secret = (service as Any).decryptSecret(row.secret_encrypted) as string;
-    const post = async (value: Record<string, unknown>, valid = true) => {
+    const post = async (value: Record<string, unknown>, valid = true, webhookId?: string) => {
       const body = JSON.stringify(value);
-      const id = String(value.eventId || "msg_verification_1");
+      const id = webhookId ?? String(value.eventId || "msg_verification_1");
       const timestamp = String(Math.floor(Date.now() / 1000));
       const signature = createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
         .update(`${id}.${timestamp}.${body}`)
@@ -342,6 +342,21 @@ describe("MCPEventService", () => {
     expect(triggers.evaluateEvent).not.toHaveBeenCalled();
     expect((await post(event)).status).toBe(200);
     expect(triggers.evaluateEvent).toHaveBeenCalledOnce();
+
+    // SEP-3415: webhook-id identifies the delivered message and is not derived from eventId.
+    const spec = { ...event, eventId: "evt-3" };
+    expect((await post(spec, true, "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W")).status).toBe(200);
+    expect(triggers.evaluateEvent).toHaveBeenCalledTimes(2);
+    // A sender retry reuses the webhook-id with a fresh timestamp and signature. It is accepted
+    // and handed to the trigger engine under the same eventId, which is what it deduplicates on.
+    expect((await post(spec, true, "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W")).status).toBe(200);
+    expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
+    const calls = triggers.evaluateEvent.mock.calls as Any[][];
+    expect(calls[1][0].eventId).toBe("server-1:evt-3");
+    expect(calls[2][0].eventId).toBe("server-1:evt-3");
+    // The signature still covers webhook-id: a wrong secret is rejected whatever the id.
+    expect((await post({ ...spec, eventId: "evt-4" }, false, "msg_other")).status).toBe(401);
+    expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
     db.close();
   });
 

@@ -563,7 +563,9 @@ export class MCPEventService {
       ]);
       return this.reply(res, 200, {});
     }
-    if (id !== value?.eventId) return this.reply(res, 400, { error: "Event ID mismatch" });
+    // `webhook-id` identifies the delivered message and is covered by the signature. The MCP
+    // Events spec (SEP-3415) says it MUST NOT be derived from `eventId`, so it is not compared
+    // with it. Event identity, and so deduplication, comes from `eventId` (see `accept`).
     await this.accept(row, value);
     if (typeof value.cursor === "string") {
       await serviceStatements(this.db).unit("mcpEvent_setCursor", [row.trigger_id, value.cursor]);

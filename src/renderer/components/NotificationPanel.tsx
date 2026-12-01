@@ -15,6 +15,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import type { AppNotification } from "../../shared/types";
 import type { AttentionItem } from "../../shared/attention";
 import { normalizeMarkdownForCollab } from "../utils/markdown-inline-lists";
 import { hasHostMethods, isBrowserHost } from "../host/browser-capabilities";
@@ -35,32 +36,6 @@ const NOTIFICATION_PANEL_METHODS = [
   "deleteAllNotifications",
   "onNotificationEvent",
 ] as const;
-
-// Define types inline for the renderer
-interface AppNotification {
-  id: string;
-  type:
-    | "task_completed"
-    | "task_failed"
-    | "scheduled_task"
-    | "input_required"
-    | "companion_suggestion"
-    | "info"
-    | "warning"
-    | "error";
-  title: string;
-  message: string;
-  read: boolean;
-  createdAt: number;
-  taskId?: string;
-  cronJobId?: string;
-  workspaceId?: string;
-  suggestionId?: string;
-  recommendedDelivery?: "briefing" | "inbox" | "nudge";
-  companionStyle?: "email" | "note";
-  /** Where clicking leads when there is no task (`memory_review`: Settings > Memory > Review). */
-  openTarget?: "memory_review";
-}
 
 export type NotificationPanelNotification = AppNotification;
 
@@ -467,9 +442,12 @@ export function NotificationPanel({
           </span>
           <div className="notif-row-body">
             <NotificationMarkdownPreview text={group.title} className="notif-row-title" />
-            {group.message && (
-              <NotificationMarkdownPreview text={group.message} className="notif-row-message" />
-            )}
+            {group.message &&
+              (group.latest.openTarget === "personal_app_record" ? (
+                <div className="notif-row-message">{group.message}</div>
+              ) : (
+                <NotificationMarkdownPreview text={group.message} className="notif-row-message" />
+              ))}
             <div className="notif-row-meta">
               {count > 1 && <span className="notif-row-count">{count}×</span>}
               {group.tag && <span className="notif-row-tag">{group.tag}</span>}

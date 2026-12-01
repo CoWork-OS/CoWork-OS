@@ -7,7 +7,7 @@ import {
   getActiveGoogleWorkspaceAccount,
   getGoogleWorkspaceSettingsForAccount,
   hasGoogleWorkspaceTokens,
-  upsertGoogleWorkspaceAccount,
+  normalizeGoogleAccountEmail,
 } from "../../shared/google-workspace";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
 import { getBundledGoogleWorkspaceOAuthClientId } from "./google-workspace-oauth-client";
@@ -61,6 +61,56 @@ function getRefreshDedupeKey(settings: GoogleWorkspaceSettingsData): string {
   ].join("\n");
 }
 
+/** Merge refreshed credentials into the live account list. A refresh for a secondary
+ * mailbox must preserve the owner's active selection, unrelated edits and sign-outs. */
+function saveRefreshResult(
+  original: GoogleWorkspaceSettingsData,
+  patch: Partial<
+    Pick<GoogleWorkspaceSettingsData, "refreshToken" | "accessToken" | "tokenExpiresAt" | "scopes">
+  >,
+) {
+  GoogleWorkspaceSettingsManager.clearCache();
+  const live = GoogleWorkspaceSettingsManager.loadSettings();
+  const prior = getActiveGoogleWorkspaceAccount(original);
+  const email = normalizeGoogleAccountEmail(
+    prior?.email ?? original.activeAccountEmail ?? original.loginHint,
+  );
+  const account = live.accounts?.find(
+    (entry) => normalizeGoogleAccountEmail(entry.email) === email,
+  );
+  const legacyEmail = normalizeGoogleAccountEmail(live.activeAccountEmail ?? live.loginHint);
+  const current = prior ? account : live;
+  const expected = prior ?? original;
+  if (
+    !live.enabled ||
+    !current ||
+    (!prior && (live.accounts?.length || legacyEmail !== email)) ||
+    account?.connectedAt !== prior?.connectedAt ||
+    current.refreshToken !== expected.refreshToken ||
+    current.accessToken !== expected.accessToken ||
+    live.clientId !== original.clientId ||
+    live.clientSecret !== original.clientSecret
+  )
+    throw new Error(
+      "The selected Google account changed while refreshing. Reconnect and review again.",
+    );
+  if (!account) {
+    const updated = { ...live, ...patch };
+    GoogleWorkspaceSettingsManager.saveSettings(updated);
+    GoogleWorkspaceSettingsManager.clearCache();
+    return updated;
+  }
+  const updated = { ...account, ...patch };
+  const next = {
+    ...live,
+    accounts: live.accounts?.map((entry) => (entry === account ? updated : entry)),
+    ...(normalizeGoogleAccountEmail(live.activeAccountEmail) === email ? patch : {}),
+  };
+  GoogleWorkspaceSettingsManager.saveSettings(next);
+  GoogleWorkspaceSettingsManager.clearCache();
+  return getGoogleWorkspaceSettingsForAccount({ ...next, activeAccountEmail: email }, email);
+}
+
 export async function refreshGoogleWorkspaceAccessToken(
   settings: GoogleWorkspaceSettingsData,
 ): Promise<string> {
@@ -78,7 +128,6 @@ export async function refreshGoogleWorkspaceAccessToken(
 async function refreshGoogleWorkspaceAccessTokenUncached(
   settings: GoogleWorkspaceSettingsData,
 ): Promise<string> {
-  const activeAccount = getActiveGoogleWorkspaceAccount(settings);
   const effectiveSettings = getGoogleWorkspaceSettingsForAccount(settings);
 
   if (!effectiveSettings.refreshToken) {
@@ -127,22 +176,11 @@ async function refreshGoogleWorkspaceAccessTokenUncached(
         oauthError === "unauthorized_client");
 
     if (shouldClearBrokenTokens) {
-      const clearedAccount = activeAccount
-        ? upsertGoogleWorkspaceAccount(settings, {
-            ...activeAccount,
-            accessToken: undefined,
-            refreshToken: undefined,
-            tokenExpiresAt: undefined,
-          })
-        : undefined;
-      const nextSettings: GoogleWorkspaceSettingsData = clearedAccount ?? {
-        ...settings,
+      saveRefreshResult(settings, {
         accessToken: undefined,
         refreshToken: undefined,
         tokenExpiresAt: undefined,
-      };
-      GoogleWorkspaceSettingsManager.saveSettings(nextSettings);
-      GoogleWorkspaceSettingsManager.clearCache();
+      });
       recentTokenCache.delete(getRefreshDedupeKey(settings));
     }
 
@@ -161,34 +199,14 @@ async function refreshGoogleWorkspaceAccessTokenUncached(
   }
 
   const expiresIn = typeof data?.expires_in === "number" ? data.expires_in : undefined;
-  let nextSettings: GoogleWorkspaceSettingsData = {
-    ...settings,
+  const scopes = parseScopeList(data?.scope);
+  const nextSettings = saveRefreshResult(settings, {
     accessToken,
     tokenExpiresAt: expiresIn ? Date.now() + expiresIn * 1000 : effectiveSettings.tokenExpiresAt,
-  };
-
-  if (data?.refresh_token) {
-    nextSettings.refreshToken = data.refresh_token;
-  }
-
-  const scopes = parseScopeList(data?.scope);
-  if (scopes) {
-    nextSettings.scopes = scopes;
-  }
-
-  if (activeAccount) {
-    nextSettings = upsertGoogleWorkspaceAccount(settings, {
-      ...activeAccount,
-      accessToken,
-      refreshToken: data?.refresh_token ?? activeAccount.refreshToken,
-      tokenExpiresAt: nextSettings.tokenExpiresAt,
-      scopes: scopes ?? activeAccount.scopes,
-    });
-  }
-
+    ...(data?.refresh_token ? { refreshToken: data.refresh_token } : {}),
+    ...(scopes ? { scopes } : {}),
+  });
   recordOAuthRefresh(refreshProofAuth(settings), refreshProofAuth(nextSettings));
-  GoogleWorkspaceSettingsManager.saveSettings(nextSettings);
-  GoogleWorkspaceSettingsManager.clearCache();
 
   recentTokenCache.set(getRefreshDedupeKey(settings), {
     accessToken,
@@ -200,6 +218,7 @@ async function refreshGoogleWorkspaceAccessTokenUncached(
 
 export async function getGoogleWorkspaceAccessToken(
   settings: GoogleWorkspaceSettingsData,
+  beforeRefresh?: () => void | Promise<void>,
 ): Promise<string> {
   const effectiveSettings = getGoogleWorkspaceSettingsForAccount(settings);
   if (!hasGoogleWorkspaceTokens(settings)) {
@@ -228,6 +247,7 @@ export async function getGoogleWorkspaceAccessToken(
   }
 
   if (effectiveSettings.refreshToken) {
+    await beforeRefresh?.();
     return refreshGoogleWorkspaceAccessToken(settings);
   }
 

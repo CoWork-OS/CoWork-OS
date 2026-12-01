@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](personal-apps.md)
+- Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](personal-apps.md#import-a-folder-of-receipts-or-notes)
+- Schedule, edit, or cancel one-time reminders on a personal app record. Open the record from the notification, even after restarting CoWork. [Record reminders](personal-apps.md#set-a-reminder-on-a-record)
+- Refresh an imported personal app record from an updated file or pasted text. Review current and suggested values, then choose which fields to replace. [Source refresh](personal-apps.md#refresh-an-imported-record)
+- Link records across collections and show the same records in a table, board, or calendar. The Project tracker starter links tasks to projects and supports board moves and due dates. [Collections and views](personal-apps.md#link-records-and-switch-views)
+- Calculate numeric fields, chart grouped counts and totals, and attach local files to personal app records. The Work estimates starter demonstrates all three. [Charts and formulas](personal-apps.md#calculate-values-and-chart-records)
+- Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](personal-apps.md#review-a-schema-migration)
+
 - **Follow up on pull requests the session opened**: a chip beside the session title shows each GitHub pull request the agent opened, with live checks, review, comments and what blocks the merge. **Repair** asks the agent to fix failing checks, address review comments or update with the base branch. Status is read with your `gh` sign-in. See [Getting Started](getting-started.md#task-view-right).
 - **Vocabulary for speech-to-text**: **Settings > Voice > Vocabulary** lists names and words speech-to-text should get right, one per line. OpenAI and Azure Whisper get them as a transcription hint, for the message box, dictation, voice tasks and the meeting recorder. See [Keyboard shortcuts](keyboard-shortcuts.md#dictating-into-any-app-macos).
 - **Fix a memory where it was used**: under a reply, each fact in **Memory used** now has **Why**, **Correct** and **Delete**. See [Getting Started](getting-started.md#task-view-right).

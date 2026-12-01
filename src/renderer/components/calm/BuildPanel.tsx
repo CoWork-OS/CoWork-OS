@@ -69,6 +69,7 @@ interface BuildPanelProps {
   onOpenSettings?: (tab?: SettingsTab) => void;
   /** Latest tasks started from Build, newest first. */
   recentBuilds?: RecentBuild[];
+  onOpenPersonalApps?: (prompt: string) => void;
   onOpenBuild?: (taskId: string) => void;
 }
 
@@ -261,6 +262,7 @@ export function BuildPanel({
   showWorkspacePaths,
   model,
   onOpenSettings,
+  onOpenPersonalApps,
   recentBuilds = [],
   onOpenBuild,
 }: BuildPanelProps) {
@@ -489,6 +491,15 @@ export function BuildPanel({
         <div className="calm-build-kicker">
           <Code2 size={16} aria-hidden="true" />
           <span>Build</span>
+          {onOpenPersonalApps && (
+            <button
+              className="calm-topbar-button"
+              type="button"
+              onClick={() => onOpenPersonalApps(value.trim())}
+            >
+              Build a personal app
+            </button>
+          )}
         </div>
         <h1 className="calm-greeting calm-build-title">What should we build?</h1>
         <p className="calm-view-subtitle">

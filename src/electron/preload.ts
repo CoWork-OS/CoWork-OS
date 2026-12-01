@@ -1564,7 +1564,80 @@ async function invokeTaskIpcWithRendererTiming<T>(channel: string, ...args: unkn
 }
 
 // Expose protected methods that allow the renderer process to use ipcRenderer
+const personalApps: import("../shared/personal-apps").PersonalAppsAPI = {
+  previewMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "previewMigration", input),
+  applyMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applyMigration", input),
+  listAttachments: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listAttachments", input),
+  addAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "addAttachment", input),
+  getAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getAttachment", input),
+  removeAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "removeAttachment", input),
+  linkedRecords: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "linkedRecords", input),
+  relationOptions: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "relationOptions", input),
+  inspectSourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "inspectSourceRefresh", input),
+  applySourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applySourceRefresh", input),
+  getRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getRow", input),
+  listReminders: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listReminders", input),
+  saveReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveReminder", input),
+  cancelReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "cancelReminder", input),
+  chooseImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "chooseImportFolder", input),
+  readImportFile: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "readImportFile", input),
+  closeImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "closeImportFolder", input),
+  discardGmailReview: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "discardGmailReview", input),
+  latestGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "latestGmailReceipt", input),
+  resolveGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "resolveGmailReceipt", input),
+  gmailAccounts: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "gmailAccounts", input),
+  prepareGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "prepareGmailDraft", input),
+  createGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "createGmailDraft", input),
+  list: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "list", input),
+  get: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "get", input),
+  history: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "history", input),
+  restore: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "restore", input),
+  save: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "save", input),
+  generate: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "generate", input),
+  extract: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extract", input),
+  extractImportSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extractImportSource", input),
+  importDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "importDefinition", input),
+  setArchived: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setArchived", input),
+  exportData: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportData", input),
+  exportDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportDefinition", input),
+  queryRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "queryRows", input),
+  listRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listRows", input),
+  findImportedSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "findImportedSource", input),
+  saveRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveRow", input),
+  deleteRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "deleteRow", input),
+  setPinned: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setPinned", input),
+};
+
 contextBridge.exposeInMainWorld("electronAPI", {
+  personalApps,
   // Dialog APIs
   selectFolder: (defaultPath?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER, defaultPath),
@@ -4049,6 +4122,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
   },
+  onNavigateToPersonalAppRecord: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => {
+    const subscription = (
+      _: Any,
+      scope: import("../shared/personal-apps").PersonalAppRecordScope,
+    ) => callback(scope);
+    ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
+    return () =>
+      ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
+  },
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
   ) => {
@@ -5568,6 +5652,7 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
   ) => Promise<import("./file-hub/types").UnifiedFile[]>;
@@ -7947,6 +8032,9 @@ export interface ElectronAPI {
   deleteAllNotifications: () => Promise<void>;
   onNotificationEvent: (callback: (event: NotificationEvent) => void) => () => void;
   onNavigateToTask: (callback: (taskId: string) => void) => () => void;
+  onNavigateToPersonalAppRecord?: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => () => void;
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
   ) => () => void;

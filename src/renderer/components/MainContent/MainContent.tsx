@@ -145,6 +145,8 @@ import {
   withoutCoveredAgentLifecycleEvents,
 } from "../../utils/agent-lifecycle-rows";
 import { formatAgentMessageProtocolForDisplay } from "../../utils/agent-message-receipt";
+import { getSessionHeaderStatus } from "../../utils/session-header-status";
+import { SessionHeaderStatus } from "./SessionHeaderStatus";
 import {
   BOT_CONVERSATION_HISTORY_OPEN_EVENT,
   getConversationActionLabels,
@@ -615,6 +617,8 @@ interface MainContentProps {
   sharedTaskEventUi?: SharedTaskEventUiState | null;
   childTasks?: Task[];
   childEvents?: TaskEvent[];
+  /** The shared queue's reason when it lists this session as waiting on you. */
+  attentionLabel?: string;
   onSelectChildTask?: (taskId: string) => void;
   onOpenChildAgentSidebar?: (taskId: string) => void;
   onSelectTask?: (taskId: string | null) => void;
@@ -956,6 +960,7 @@ function MainContentComponent({
   sharedTaskEventUi = null,
   childTasks = [],
   childEvents: rawChildEvents = [],
+  attentionLabel,
   onSelectChildTask,
   onOpenChildAgentSidebar,
   onSelectTask,
@@ -2721,6 +2726,11 @@ function MainContentComponent({
   // Sub agents live in the right panel, so offer a jump there while it is closed.
   const showSubAgentsStripButton = Boolean(
     onViewSubAgents && !rightPanelOpen && childTasks.length > 0,
+  );
+  const sessionHeaderStatus = useMemo(
+    () =>
+      getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
+    [attentionLabel, childTasks, isBotConversation, task],
   );
   const defaultTranscriptMode = getDefaultTranscriptMode({
     isTaskWorking,
@@ -9357,6 +9367,10 @@ function MainContentComponent({
                 {headerTitle}
               </div>
             )}
+            <SessionHeaderStatus
+              status={sessionHeaderStatus}
+              onViewSubAgents={remoteSession ? undefined : onViewSubAgents}
+            />
             {task && !isBotConversation && sessionPullRequests.length > 0 && (
               <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
             )}

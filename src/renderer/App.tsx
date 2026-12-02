@@ -941,6 +941,8 @@ type SelectedTaskWorkspaceViewProps = {
   onReleaseDraftAttachment: (refId: string) => Promise<void>;
   childTasks: Task[];
   childEvents: TaskEvent[];
+  /** The shared queue's reason when it lists the selected session as waiting on you. */
+  attentionLabel?: string;
   activeInputRequest: InputRequest | null;
   pendingInputRequests: InputRequest[];
   selectedModel: string;
@@ -1132,6 +1134,7 @@ const SelectedTaskWorkspaceView = memo(
     onReleaseDraftAttachment,
     childTasks,
     childEvents,
+    attentionLabel,
     activeInputRequest,
     pendingInputRequests,
     selectedModel,
@@ -1982,6 +1985,7 @@ const SelectedTaskWorkspaceView = memo(
                 onReleaseDraftAttachment={onReleaseDraftAttachment}
                 childTasks={remoteTaskView ? [] : childTasks}
                 childEvents={remoteTaskView ? [] : childEvents}
+                attentionLabel={remoteTaskView ? undefined : attentionLabel}
                 onSelectChildTask={onSelectChildTask}
                 onSelectBotConversation={onSelectBotConversation}
                 onNewBotConversation={onNewBotConversation}
@@ -2234,6 +2238,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.onReleaseDraftAttachment === next.onReleaseDraftAttachment &&
     prev.childTasks === next.childTasks &&
     prev.childEvents === next.childEvents &&
+    prev.attentionLabel === next.attentionLabel &&
     prev.onSelectBotConversation === next.onSelectBotConversation &&
     prev.onNewBotConversation === next.onNewBotConversation &&
     getInputRequestSignature(prev.activeInputRequest) ===
@@ -9731,6 +9736,7 @@ export function App() {
                   onReleaseDraftAttachment={handleReleaseDraftAttachment}
                   childTasks={childTasks}
                   childEvents={childEvents}
+                  attentionLabel={selectedTaskId ? attentionWaiting.get(selectedTaskId) : undefined}
                   activeInputRequest={activeInputRequest}
                   pendingInputRequests={pendingInputRequests}
                   selectedModel={threadModel.modelKey}

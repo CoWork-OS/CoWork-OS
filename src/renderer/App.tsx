@@ -130,15 +130,8 @@ import {
   NotificationPanel,
   type NotificationPanelNotification,
 } from "./components/NotificationPanel";
-import {
-  createNavigationHistory,
-  getNavigationAvailability,
-  isSameNavigationEntry,
-  recordNavigationEntry,
-  stepNavigationHistory,
-  toNavigationEntry,
-  type NavigationEntry,
-} from "./utils/navigation-history";
+import type { NavigationEntry } from "./utils/navigation-history";
+import { useSessionTabs } from "./hooks/useSessionTabs";
 
 import { approvalResponseDisposition } from "./utils/approval-response-result";
 import {
@@ -335,6 +328,12 @@ const MainContent = preloadableLazy(() =>
 );
 const RightPanel = preloadableLazy(() =>
   import("./components/RightPanel").then((module) => module.RightPanel),
+);
+// Shown only with two or more tabs open, so it loads on first use.
+const SessionTabStrip = lazy(() =>
+  import("./components/SessionTabs/SessionTabStrip").then((module) => ({
+    default: module.SessionTabStrip,
+  })),
 );
 const SideChatPanel = lazy(() =>
   import("./components/SideChatPanel").then((module) => ({ default: module.SideChatPanel })),
@@ -886,6 +885,14 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
 ]);
 /** Views that show the rail: the shell views, plus Settings without the panel. */
 const RAIL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([...SIDEBAR_SHELL_VIEWS, "settings"]);
+const isAppView = (view: string): view is AppView =>
+  view === "browser" || RAIL_VIEWS.has(view as AppView);
+/** A tab's session is gone once it no longer exists or was archived. */
+const isSessionGone = async (taskId: string): Promise<boolean> => {
+  if (typeof window.electronAPI?.getTask !== "function") return false;
+  const task = (await window.electronAPI.getTask(taskId)) as Task | null;
+  return !task || task.sessionArchived === true;
+};
 type RemoteTaskView = {
   deviceId: string;
   deviceName: string;
@@ -8947,45 +8954,7 @@ export function App() {
     `${selectedTaskId ?? ""}:${remoteTaskView ? "remote" : "local"}:${effectiveRightCollapsed}`,
   );
 
-  // Back/forward over app views and the open session.
-  const navigationHistoryRef = useRef(createNavigationHistory<AppView>());
-  const pendingNavigationRef = useRef<{
-    entry: NavigationEntry<AppView>;
-    startedAt: number;
-  } | null>(null);
-  const [navigationAvailability, setNavigationAvailability] = useState({
-    canGoBack: false,
-    canGoForward: false,
-  });
-  const syncNavigationAvailability = useCallback(() => {
-    const next = getNavigationAvailability(navigationHistoryRef.current);
-    setNavigationAvailability((current) =>
-      current.canGoBack === next.canGoBack && current.canGoForward === next.canGoForward
-        ? current
-        : next,
-    );
-  }, []);
-
-  useEffect(() => {
-    // Record settled locations only: opening a session switches the view first
-    // and selects the task after the composer draft flushes.
-    const timer = window.setTimeout(() => {
-      const location = toNavigationEntry<AppView>(currentView, selectedTaskId, "main");
-      const pending = pendingNavigationRef.current;
-      if (pending) {
-        if (isSameNavigationEntry(pending.entry, location)) {
-          pendingNavigationRef.current = null;
-          return;
-        }
-        if (Date.now() - pending.startedAt < 1500) return;
-        pendingNavigationRef.current = null;
-      }
-      navigationHistoryRef.current = recordNavigationEntry(navigationHistoryRef.current, location);
-      syncNavigationAvailability();
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [currentView, selectedTaskId, syncNavigationAvailability]);
-
+  // Back/forward over app views and the open session, kept per tab (see useSessionTabs).
   const applyNavigationEntryRef = useRef<(entry: NavigationEntry<AppView>) => void>(() => {});
   useEffect(() => {
     applyNavigationEntryRef.current = (entry) => {
@@ -8998,16 +8967,26 @@ export function App() {
       }
     };
   });
-  const handleNavigateHistory = useCallback(
-    (delta: -1 | 1) => {
-      const step = stepNavigationHistory(navigationHistoryRef.current, delta);
-      if (!step) return;
-      navigationHistoryRef.current = step.history;
-      pendingNavigationRef.current = { entry: step.entry, startedAt: Date.now() };
-      syncNavigationAvailability();
-      applyNavigationEntryRef.current(step.entry);
-    },
-    [syncNavigationAvailability],
+  const sessionTabs = useSessionTabs<AppView>({
+    currentView,
+    selectedTaskId,
+    mainView: "main",
+    isKnownView: isAppView,
+    applyEntryRef: applyNavigationEntryRef,
+    tasks,
+    isTaskGone: isSessionGone,
+  });
+  const navigationAvailability = sessionTabs;
+  const handleNavigateHistory = sessionTabs.navigateHistory;
+  const { openInNewTab: openInNewSessionTab } = sessionTabs;
+  const handleOpenTaskInNewTab = useCallback(
+    (taskId: string, options?: { activate?: boolean }) =>
+      openInNewSessionTab({ view: "main", taskId }, options),
+    [openInNewSessionTab],
+  );
+  const handleOpenHomeInNewTab = useCallback(
+    () => openInNewSessionTab({ view: "main", taskId: null }, { activate: true }),
+    [openInNewSessionTab],
   );
 
   const closeSettings = useCallback(() => {
@@ -9175,6 +9154,19 @@ export function App() {
             id={TITLE_BAR_CONTEXT_SLOT_ID}
             className={`title-bar-context${leftSidebarCollapsed ? " title-bar-context-collapsed" : ""}`}
           />
+        )}
+        {sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
+          <Suspense fallback={null}>
+            <SessionTabStrip
+              store={sessionTabs.store}
+              tasks={tasks}
+              botTasks={botConversationTasks}
+              attentionWaiting={attentionWaiting}
+              onSelectTab={sessionTabs.selectTab}
+              onCloseTab={sessionTabs.closeTab}
+              onNewTab={handleOpenHomeInNewTab}
+            />
+          </Suspense>
         )}
         <div className="title-bar-spacer" />
         <div className="title-bar-actions">
@@ -9373,6 +9365,7 @@ export function App() {
                 completionAttentionTaskIds={unseenCompletedTaskIds}
                 attentionWaiting={attentionWaiting}
                 onSelectTask={handleSelectTaskFromShell}
+                onOpenTaskInNewTab={handleOpenTaskInNewTab}
                 onOpenAgents={() => setCurrentView("agents")}
                 onOpenBot={handleOpenBot}
                 onReopenBot={handleReopenBot}

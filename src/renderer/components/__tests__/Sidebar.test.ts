@@ -145,8 +145,15 @@ describe("Sidebar top-level destinations", () => {
       expect(markup).toContain("Session number 5");
       expect(markup).not.toContain("Session number 6");
       expect(markup).toContain('class="sidebar-work-link"');
-      expect(markup).toContain(">3 more sessions<");
-      expect(markup).toContain('aria-label="All work, 3 more sessions, some need you"');
+      // The scheduled session waiting on an approval rises to the top instead of hiding in Work.
+      expect(markup).toContain(
+        '<div class="sidebar-navigation-section-header"><span>Needs you</span><span class="sidebar-navigation-section-count">1</span></div>',
+      );
+      expect(markup.indexOf('data-task-id="cron-approval"')).toBeLessThan(
+        markup.indexOf(">Recent</div>"),
+      );
+      expect(markup).toContain(">2 more sessions<");
+      expect(markup).toContain('aria-label="All work, 2 more sessions"');
       // The automated drawer lives in Work in Calm.
       expect(markup).not.toContain("automated-folder-header");
     });
@@ -459,7 +466,9 @@ describe("Sidebar top-level destinations", () => {
       }),
     );
     expect(markup).toContain('class="automated-folder-header" aria-expanded="false"');
-    expect(markup).toContain("1 running · 1 needs you");
+    // The session waiting on an approval leaves the drawer for the "Needs you" group on top.
+    expect(markup).toContain("1 running");
+    expect(markup).not.toContain("1 needs you");
     expect(markup).toContain(
       'class="sidebar-session-state-filter running " aria-pressed="false"><span>Running</span><span class="sidebar-session-state-count">1</span>',
     );
@@ -467,10 +476,89 @@ describe("Sidebar top-level destinations", () => {
       'class="sidebar-session-state-filter needs-you " aria-pressed="false"><span>Needs you</span><span class="sidebar-session-state-count">1</span>',
     );
     expect(markup).not.toContain('data-task-id="cron-running"');
-    expect(markup).not.toContain('data-task-id="cron-approval"');
+    expect(markup.match(/data-task-id="cron-approval"/g)).toHaveLength(1);
+    expect(markup.indexOf('data-task-id="cron-approval"')).toBeLessThan(
+      markup.indexOf('data-task-id="manual"'),
+    );
     expect(markup.indexOf("sidebar-automated-section")).toBeGreaterThan(
       markup.indexOf('data-task-id="manual"'),
     );
+  });
+
+  it("lifts sessions that need you, pinned ones included, into one group above Pinned", () => {
+    const now = Date.now();
+    const base = { prompt: "Work", workspaceId: "ws-1", createdAt: now, updatedAt: now };
+    const render = (pinnedStatus: string) =>
+      renderToStaticMarkup(
+        React.createElement(Sidebar, {
+          workspace: null,
+          tasks: [
+            { ...base, id: "plain", title: "Plain session", status: "completed" },
+            {
+              ...base,
+              id: "pinned-other",
+              title: "Pinned other",
+              status: "completed",
+              pinned: true,
+            },
+            {
+              ...base,
+              id: "pinned-wait",
+              title: "Pinned wait",
+              status: pinnedStatus,
+              pinned: true,
+            },
+            { ...base, id: "waiting", title: "Waiting session", status: "paused" },
+          ] as Any,
+          selectedTaskId: null,
+          onSelectTask: () => {},
+          onTasksChanged: () => {},
+        }),
+      );
+
+    const markup = render("paused");
+    const header =
+      '<div class="sidebar-navigation-section-header"><span>Needs you</span><span class="sidebar-navigation-section-count">2</span></div>';
+    expect(markup).toContain(header);
+    const pinnedHeader = markup.indexOf("<span>Pinned</span>");
+    expect(markup.indexOf(header)).toBeLessThan(pinnedHeader);
+    for (const id of ["pinned-wait", "waiting"]) {
+      expect(markup.match(new RegExp(`data-task-id="${id}"`, "g"))).toHaveLength(1);
+      expect(markup.indexOf(`data-task-id="${id}"`)).toBeLessThan(pinnedHeader);
+    }
+    expect(markup.indexOf('data-task-id="pinned-other"')).toBeGreaterThan(pinnedHeader);
+
+    // Once it stops waiting, the pinned session is back under Pinned and the count drops.
+    const after = render("completed");
+    expect(after).toContain('<span class="sidebar-navigation-section-count">1</span>');
+    expect(after.indexOf('data-task-id="pinned-wait"')).toBeGreaterThan(
+      after.indexOf("<span>Pinned</span>"),
+    );
+  });
+
+  it("shows no Needs you header when nothing waits", () => {
+    const now = Date.now();
+    const markup = renderToStaticMarkup(
+      React.createElement(Sidebar, {
+        workspace: null,
+        tasks: [
+          {
+            id: "done",
+            title: "Done",
+            prompt: "Done",
+            status: "completed",
+            workspaceId: "ws-1",
+            createdAt: now,
+            updatedAt: now,
+          },
+        ] as Any,
+        selectedTaskId: null,
+        onSelectTask: () => {},
+        onTasksChanged: () => {},
+      }),
+    );
+    expect(markup).not.toContain("sidebar-navigation-section-count");
+    expect(markup).not.toContain('<div class="sidebar-navigation-section-header"><span>Needs you');
   });
 
   it("doesn't duplicate pinned automated sessions in the footer", () => {

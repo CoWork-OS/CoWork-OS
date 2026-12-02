@@ -692,6 +692,7 @@ export class SessionRuntime {
   private lastCompactionInputGeneration = 0;
   private lastCompactionInstalledGeneration = 0;
   private readonly restartRecoveredCompactionIds = new Set<string>();
+  private pinnedSensitiveSources: SensitiveSourceRef[] = [];
 
   constructor(
     readonly deps: SessionRuntimeDeps,
@@ -4845,6 +4846,8 @@ export class SessionRuntime {
     )
       ? payload.permissions.recentSensitiveSources
       : [];
+    // A snapshot never drops the taint the task's own prompt carries.
+    this.mergePinnedSensitiveSources();
   }
 
   private restoreFromV2Payload(
@@ -5161,6 +5164,30 @@ export class SessionRuntime {
     );
     deduped.push(next);
     this.state.permissions.recentSensitiveSources = deduped.slice(-12);
+    this.mergePinnedSensitiveSources();
+  }
+
+  /**
+   * Sources the task carries from its creation (`AgentConfig.initialUntrustedSources`). They
+   * are recorded now and restored after any snapshot restore, so the run is tainted before
+   * its first model call and stays tainted across queueing and resume.
+   */
+  pinSensitiveSources(sources: SensitiveSourceRef[]): void {
+    this.pinnedSensitiveSources = sources.filter((source) => String(source?.path || "").trim());
+    this.mergePinnedSensitiveSources();
+  }
+
+  /** Puts back any pinned source missing from the recent list (restored or rolled off). */
+  private mergePinnedSensitiveSources(): void {
+    const current = this.state.permissions.recentSensitiveSources;
+    const missing = this.pinnedSensitiveSources
+      .filter((source) => !current.some((item) => item.path === source.path.trim()))
+      .map((source) => ({
+        ...source,
+        path: source.path.trim(),
+        recordedAt: typeof source.recordedAt === "number" ? source.recordedAt : Date.now(),
+      }));
+    if (missing.length) this.state.permissions.recentSensitiveSources = [...missing, ...current];
   }
 
   listRecentSensitiveSources(): SensitiveSourceRef[] {

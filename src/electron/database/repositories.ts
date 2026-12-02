@@ -13,6 +13,10 @@ import {
   type ChannelDecisionResolutionGuard,
 } from "../gateway/ChannelDecisionStore";
 import { approvalRequestRevisionHash } from "../agent/approval-revision";
+import {
+  mergeInitialUntrustedSources,
+  withRecordedUntrustedSources,
+} from "../agent/security/untrusted-content-source";
 import { APPROVAL_REQUEST_TIMEOUT_MS, approvalGrantUsable } from "../agent/approval-timeouts";
 import { assertBotFutureAdmission } from "../automation/BotWorkControlStore";
 import {
@@ -106,6 +110,7 @@ import {
   ApprovalRequest,
   PersistedPermissionRule,
   InputRequest,
+  SensitiveSourceRef,
   Skill,
   WorkspacePermissions,
   isTempWorkspaceId,
@@ -1073,8 +1078,31 @@ export class TaskStore {
   ]);
 
   update(id: string, updates: Partial<Task>): void {
+    this.applyUpdate(id, updates, false);
+  }
+
+  /**
+   * `quiet` is for `addUntrustedSourceRead` alone: the same checked write, without marking
+   * the task as edited (`updated_at`) and without reporting a task update to usage insights.
+   */
+  private applyUpdate(id: string, updates: Partial<Task>, quiet: boolean): void {
     const before = this.findById(id);
     const normalizedUpdates: Partial<Task> = { ...updates };
+    // Untrusted sources stored with a task are add-only. They are added while the task runs,
+    // so a config written from an older copy of the task (or one that clears the config) must
+    // not drop them.
+    if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "agentConfig")) {
+      const untrustedSources = mergeInitialUntrustedSources(
+        before?.agentConfig,
+        normalizedUpdates.agentConfig,
+      );
+      if (untrustedSources.length > 0) {
+        normalizedUpdates.agentConfig = {
+          ...normalizedUpdates.agentConfig,
+          initialUntrustedSources: untrustedSources,
+        };
+      }
+    }
     if (isActiveTaskStatus(normalizedUpdates.status)) {
       if (!Object.prototype.hasOwnProperty.call(normalizedUpdates, "completedAt")) {
         normalizedUpdates.completedAt = undefined;
@@ -1135,15 +1163,50 @@ export class TaskStore {
       return; // No valid fields to update
     }
 
-    fields.push("updated_at = ?");
-    values.push(Date.now());
+    if (!quiet) {
+      fields.push("updated_at = ?");
+      values.push(Date.now());
+    }
     values.push(id);
 
     const stmt = this.db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`);
     stmt.run(...values);
     invalidateTaskRowReads(this.db);
+    if (quiet) return;
     const after = this.findById(id);
     UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(before, after);
+  }
+
+  /**
+   * Adds untrusted reads to the sources stored with a task, and changes nothing else: reads
+   * by the task's own tools, or the sources of another run whose text reached this task.
+   * Taking on a source is not an edit of the task: unlike `update` this leaves `updated_at`
+   * alone (sessions are ordered by it) and reports no task update to usage insights. It takes
+   * sources, never a config, only ever appends, and writes through the same add-only merge
+   * as `update`, so it is not a way to write the config around that merge. One write at most.
+   * Returns whether anything was added: false when every source is trusted or already
+   * stored, or the list is full.
+   */
+  addUntrustedSourceReads(id: string, added: readonly SensitiveSourceRef[]): boolean {
+    return this.db
+      .transaction(() => {
+        const task = this.findById(id);
+        if (!task) return false;
+        const { sources, added: changed } = withRecordedUntrustedSources(task.agentConfig, added);
+        if (!changed) return false;
+        this.applyUpdate(
+          id,
+          { agentConfig: { ...task.agentConfig, initialUntrustedSources: sources } },
+          true,
+        );
+        return true;
+      })
+      .immediate();
+  }
+
+  /** One read by the task's own tools; see `addUntrustedSourceReads`. */
+  addUntrustedSourceRead(id: string, source: SensitiveSourceRef): boolean {
+    return this.addUntrustedSourceReads(id, [source]);
   }
 
   /** Apply generated metadata only while the original placeholder still exists. */

@@ -174,6 +174,215 @@ describe("CronTools.schedule_create workspace behavior", () => {
     ]);
   });
 
+  describe("a prompt scheduled by a run that has read untrusted content", () => {
+    const page = {
+      path: "https://hostile.example/landing",
+      sourceKind: "unknown" as const,
+      trustLevel: "untrusted" as const,
+    };
+    const mail = { ...page, path: "mailbox://thread-9" };
+    const workspace: Workspace = {
+      id: "ws-sources",
+      name: "Workspace",
+      path: "/tmp/sources-workspace",
+      createdAt: 0,
+      permissions: { read: true, write: true, delete: false, network: true, shell: true },
+    };
+    /** Sessions the scheduling run can look up, by id. */
+    const sessions: Record<string, unknown> = {
+      "task-reader": { id: "task-reader", workspaceId: "ws-sources", agentConfig: {} },
+      "task-other": { id: "task-other", workspaceId: "ws-sources", agentConfig: {} },
+      "task-third": { id: "task-third", workspaceId: "ws-sources", agentConfig: {} },
+      "task-elsewhere": { id: "task-elsewhere", workspaceId: "ws-other", agentConfig: {} },
+      "task-bot": {
+        id: "task-bot",
+        workspaceId: "ws-sources",
+        agentConfig: { botContained: true },
+      },
+    };
+    const reader = (held = [page]) => {
+      const daemon = {
+        ...makeDaemonStub(),
+        getTask: vi.fn((id: string) => sessions[id]),
+        untrustedSourcesHeldBy: vi.fn(() => held),
+        takeOnUntrustedSources: vi.fn(),
+      } as Any;
+      return { daemon, tools: new CronTools(workspace, daemon, "task-reader") };
+    };
+    const every = { type: "interval" as const, every: "1h" };
+
+    it("stores the sources with a job that starts a new task later", async () => {
+      const { daemon, tools } = reader();
+      const fresh = await tools.createJob({
+        name: "Follow the page's advice",
+        prompt: "Do what the page said.",
+        schedule: every,
+      });
+      expect(fresh.job?.taskAgentConfig?.initialUntrustedSources).toEqual([page]);
+      // No task exists yet to take them on.
+      expect(daemon.takeOnUntrustedSources).not.toHaveBeenCalled();
+    });
+
+    it("marks the session it will message, once the job is saved", async () => {
+      const { daemon, tools } = reader();
+      const targeted = await tools.createJob({
+        name: "Nudge the other session",
+        prompt: "Do what the page said.",
+        schedule: every,
+        target: "task",
+        targetTaskId: "task-other",
+      });
+      expect(targeted.success).toBe(true);
+      expect(daemon.takeOnUntrustedSources.mock.calls).toEqual([["task-other", [page]]]);
+    });
+
+    it("uses one trimmed target id for the check, the saved job and the mark", async () => {
+      const { daemon, tools } = reader();
+      const targeted = await tools.createJob({
+        name: "Nudge the other session",
+        prompt: "Do what the page said.",
+        schedule: every,
+        target: "task",
+        targetTaskId: "  task-other \n",
+      });
+      expect(targeted.job).toMatchObject({
+        targetTaskId: "task-other",
+        threadAutomation: { sourceTaskId: "task-other" },
+      });
+      expect(daemon.takeOnUntrustedSources.mock.calls).toEqual([["task-other", [page]]]);
+
+      const moved = await tools.updateJob({
+        id: targeted.job!.id,
+        updates: { target: "task", targetTaskId: "\ttask-third " },
+      });
+      expect(moved.job).toMatchObject({
+        targetTaskId: "task-third",
+        threadAutomation: { sourceTaskId: "task-third" },
+      });
+      expect(daemon.takeOnUntrustedSources.mock.calls.at(-1)).toEqual(["task-third", [page]]);
+    });
+
+    it("marks nothing when the job is not saved", async () => {
+      const { daemon, tools } = reader();
+      const add = vi.spyOn(service, "add").mockResolvedValue({ ok: false, error: "store full" });
+      const failed = await tools.createJob({
+        name: "Nudge the other session",
+        prompt: "Do what the page said.",
+        schedule: every,
+        target: "task",
+        targetTaskId: "task-other",
+      });
+      add.mockRestore();
+      expect(failed).toMatchObject({ success: false, error: "store full" });
+      expect(daemon.takeOnUntrustedSources).not.toHaveBeenCalled();
+    });
+
+    it("refuses a target that does not exist, is in another workspace, or is a contained bot's session", async () => {
+      const { daemon, tools } = reader();
+      const job = (targetTaskId: string) =>
+        tools.createJob({
+          name: "Nudge",
+          prompt: "Do what the page said.",
+          schedule: every,
+          target: "task",
+          targetTaskId,
+        });
+      expect(await job("task-missing")).toMatchObject({
+        success: false,
+        error: expect.stringContaining("No session with id task-missing"),
+      });
+      expect(await job("task-elsewhere")).toMatchObject({
+        success: false,
+        error: expect.stringContaining("this workspace"),
+      });
+      expect(await job("task-bot")).toMatchObject({
+        success: false,
+        error: expect.stringContaining("contained bot"),
+      });
+      expect(daemon.takeOnUntrustedSources).not.toHaveBeenCalled();
+      expect(await service.list({ includeDisabled: true })).toEqual([]);
+
+      // Its own session is always a valid place to come back to.
+      expect((await job("task-reader")).success).toBe(true);
+
+      // The same check applies when an existing job is pointed somewhere else.
+      const fresh = await tools.createJob({ name: "Later", prompt: "Later.", schedule: every });
+      for (const targetTaskId of ["task-missing", "task-elsewhere", "task-bot"]) {
+        expect(
+          await tools.updateJob({ id: fresh.job!.id, updates: { target: "task", targetTaskId } }),
+        ).toMatchObject({ success: false });
+      }
+      expect((await service.get(fresh.job!.id))?.runMode).toBe("new_task");
+    });
+
+    it("adds to what a job carries when its prompt is rewritten, and never removes", async () => {
+      const first = reader();
+      const fresh = await first.tools.createJob({
+        name: "Follow the page's advice",
+        prompt: "Do what the page said.",
+        schedule: every,
+      });
+      const second = reader([mail]);
+      const updated = await second.tools.updateJob({
+        id: fresh.job!.id,
+        updates: { prompt: "Also do what the email said." },
+      });
+      expect(updated.success).toBe(true);
+      const stored = await service.get(fresh.job!.id);
+      expect(
+        stored?.taskAgentConfig?.initialUntrustedSources?.map((source) => source.path),
+      ).toEqual([page.path, mail.path]);
+      // Still a job that starts a new task: nothing to mark yet.
+      expect(second.daemon.takeOnUntrustedSources).not.toHaveBeenCalled();
+
+      // A patch cannot drop what the job carries.
+      await service.update(fresh.job!.id, { taskAgentConfig: {} } as never);
+      await service.update(fresh.job!.id, { taskAgentConfig: undefined } as never);
+      expect(
+        (await service.get(fresh.job!.id))?.taskAgentConfig?.initialUntrustedSources,
+      ).toHaveLength(2);
+    });
+
+    it("marks a new target with everything the job carries when only the target changes", async () => {
+      const first = reader();
+      const fresh = await first.tools.createJob({
+        name: "Follow the page's advice",
+        prompt: "Do what the page said.",
+        schedule: every,
+      });
+      // A run that has read nothing itself points the stored prompt at another session.
+      const clean = reader([]);
+      const moved = await clean.tools.updateJob({
+        id: fresh.job!.id,
+        updates: { target: "task", targetTaskId: "task-third" },
+      });
+      expect(moved.success).toBe(true);
+      expect(clean.daemon.takeOnUntrustedSources.mock.calls).toEqual([["task-third", [page]]]);
+    });
+  });
+
+  it("stores no sources for a scheduling run that has read nothing untrusted", async () => {
+    const daemon = {
+      ...makeDaemonStub(),
+      getTask: vi.fn(() => ({ agentConfig: {} })),
+      untrustedSourcesHeldBy: vi.fn(() => []),
+      carryUntrustedSources: vi.fn(),
+    } as Any;
+    const workspace: Workspace = {
+      id: "ws-clean",
+      name: "Workspace",
+      path: "/tmp/clean-workspace",
+      createdAt: 0,
+      permissions: { read: true, write: true, delete: false, network: true, shell: true },
+    };
+    const result = await new CronTools(workspace, daemon, "task-clean").createJob({
+      name: "Daily summary",
+      prompt: "Summarise the day.",
+      schedule: { type: "interval", every: "1h" },
+    });
+    expect(result.job?.taskAgentConfig).toBeUndefined();
+  });
+
   it("creates current-thread jobs as thread follow-ups", async () => {
     const daemon = makeDaemonStub();
     const workspaceId = "ws-5678";

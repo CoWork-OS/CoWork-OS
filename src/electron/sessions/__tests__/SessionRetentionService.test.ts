@@ -262,6 +262,71 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(taskRepo.findById(oldPinned.id)).toBeDefined();
   });
 
+  it("archives sessions idle past the limit, never pinned or running ones, and counts first", () => {
+    const idle = createTask("completed", "Idle");
+    const running = createTask("executing", "Running");
+    const pinned = createTask("completed", "Pinned");
+    taskRepo.togglePin(pinned.id);
+    const recent = createTask("completed", "Recent");
+    const day = 24 * 60 * 60 * 1000;
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id != ?").run(
+      Date.now() - 40 * day,
+      recent.id,
+    );
+
+    const preview = service.archiveInactiveSessions({ olderThanMs: 30 * day, dryRun: true });
+    expect(preview.sessionIds).toEqual([idle.id]);
+    expect(taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: false })).toHaveLength(
+      4,
+    );
+
+    expect(service.archiveInactiveSessions({ olderThanMs: 30 * day }).sessionCount).toBe(1);
+    const visible = taskRepo
+      .findSidebarSummaries(10, 0, { includeArchivedSessions: false })
+      .map((task) => task.id);
+    expect(visible.sort()).toEqual([pinned.id, recent.id, running.id].sort());
+  });
+
+  it("deletes only sessions archived longer ago than the limit", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const oldArchived = createTask("completed", "Old archived");
+    const newArchived = createTask("completed", "New archived");
+    const notArchived = createTask("completed", "Not archived");
+    db.prepare("UPDATE tasks SET updated_at = ?").run(Date.now() - 200 * day);
+    service.archiveSession(oldArchived.id);
+    service.archiveSession(newArchived.id);
+    db.prepare("UPDATE task_session_metadata SET archived_at = ? WHERE session_id = ?").run(
+      Date.now() - 100 * day,
+      oldArchived.id,
+    );
+
+    const result = await service.pruneSessions({
+      includeArchived: true,
+      archivedOlderThanMs: 90 * day,
+    });
+    expect(result.deletedTaskIds).toEqual([oldArchived.id]);
+    expect(taskRepo.findById(newArchived.id)).toBeDefined();
+    expect(taskRepo.findById(notArchived.id)).toBeDefined();
+  });
+
+  it("keeps an archived session that was used again since it was archived", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const usedAgain = createTask("completed", "Used again");
+    service.archiveSession(usedAgain.id);
+    db.prepare("UPDATE task_session_metadata SET archived_at = ? WHERE session_id = ?").run(
+      Date.now() - 100 * day,
+      usedAgain.id,
+    );
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(Date.now() - day, usedAgain.id);
+
+    const result = await service.pruneSessions({
+      includeArchived: true,
+      archivedOlderThanMs: 90 * day,
+    });
+    expect(result.deletedTaskIds).toEqual([]);
+    expect(taskRepo.findById(usedAgain.id)).toBeDefined();
+  });
+
   it("supports provider and token filters in dry-run previews", async () => {
     const openaiTask = createTask("completed", "OpenAI task");
     const otherTask = createTask("completed", "Other task");

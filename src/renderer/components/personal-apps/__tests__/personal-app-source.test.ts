@@ -1,6 +1,11 @@
 import { PDFDocument } from "pdf-lib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readPersonalAppSource } from "../personal-app-source";
+
+// The app loads pdf.js's standard build in Electron's Chromium. Node lacks some
+// built-ins it uses (Uint8Array.prototype.toHex), so this Node test loads the
+// legacy build, which polyfills them.
+vi.mock("pdfjs-dist", () => import("pdfjs-dist/legacy/build/pdf.mjs"));
 
 async function receiptPdf(lines: string[]) {
   const document = await PDFDocument.create();

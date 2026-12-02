@@ -3,6 +3,19 @@ import path from "path";
 import { getUserDataDir } from "../utils/user-data-dir";
 
 export interface SessionRetentionSettings {
+  /** Archive sessions with no activity for this many days (Settings > Storage). */
+  autoArchive?: { enabled?: boolean; afterDays?: number; lastRunAt?: number };
+  /** Delete sessions archived more than this many days ago (Settings > Storage). */
+  archivedCleanup?: {
+    enabled?: boolean;
+    afterDays?: number;
+    lastRunAt?: number;
+    /**
+     * When deleting was turned on (or made sooner). Nothing is deleted until that many days
+     * after it, so turning it on never deletes an existing archive at the next daily run.
+     */
+    armedAt?: number;
+  };
   autoPrune?: {
     enabled?: boolean;
     olderThan?: string;

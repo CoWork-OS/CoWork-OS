@@ -200,6 +200,8 @@ export type SettingsCategory =
   | "updates"
   // PACT business-agent protocol: settings, and secrets that never enter the pact_* tables.
   | "pact"
+  // Lifecycle hooks the person approved, by workspace and exact content (fingerprint).
+  | "lifecycle-hooks"
   | "pact:grants"
   | "pact:authorization"
   | "pact:signer"

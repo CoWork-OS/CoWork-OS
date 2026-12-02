@@ -18,6 +18,7 @@ import {
   Folder,
   GitFork,
   Globe,
+  BookmarkCheck,
   History,
   Hourglass,
   Link as LinkIcon,
@@ -144,6 +145,8 @@ import {
   withoutCoveredAgentLifecycleEvents,
 } from "../../utils/agent-lifecycle-rows";
 import { formatAgentMessageProtocolForDisplay } from "../../utils/agent-message-receipt";
+import { getSessionHeaderStatus } from "../../utils/session-header-status";
+import { SessionHeaderStatus } from "./SessionHeaderStatus";
 import {
   BOT_CONVERSATION_HISTORY_OPEN_EVENT,
   getConversationActionLabels,
@@ -163,7 +166,7 @@ import {
 } from "../../utils/composer-draft-fencing";
 import { areIntegrationMentionOptionsEqual } from "../../utils/integration-mention-options";
 import { parseLegalWorkflowSlashPrompt } from "../../utils/legal-demand-intake";
-import { deriveLivePlan } from "../../utils/live-plan";
+import { countWorkingSubAgents, deriveLivePlan } from "../../utils/live-plan";
 import {
   MESSAGE_SHORTCUTS_UPDATED_EVENT,
   applySlashCommandSelection,
@@ -196,7 +199,17 @@ import {
   type KeepFileCurrentContextValue,
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
+import {
+  browserTabAddress,
+  browserTabMentionCandidates,
+  browserTabMentionMarkdown,
+  type OpenBrowserTab,
+} from "../../utils/browser-tab-mentions";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { INITIAL_PROMPT_TURN_ID, requestJumpToTurn } from "../../utils/turn-bookmarks";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -525,11 +538,13 @@ const TaskConversationFlow = preloadableLazy(() =>
 );
 
 type MentionOption = {
-  type: "agent" | "everyone" | "integration" | "session";
+  type: "agent" | "everyone" | "integration" | "session" | "browser_tab";
   id: string;
   label: string;
   description?: string;
   icon?: string;
+  /** A page open in the session's browser (browser_tab). */
+  tab?: OpenBrowserTab;
   color?: string;
   integration?: IntegrationMentionOption;
 };
@@ -603,6 +618,8 @@ interface MainContentProps {
   sharedTaskEventUi?: SharedTaskEventUiState | null;
   childTasks?: Task[];
   childEvents?: TaskEvent[];
+  /** The shared queue's reason when it lists this session as waiting on you. */
+  attentionLabel?: string;
   onSelectChildTask?: (taskId: string) => void;
   onOpenChildAgentSidebar?: (taskId: string) => void;
   onSelectTask?: (taskId: string | null) => void;
@@ -946,6 +963,7 @@ function MainContentComponent({
   sharedTaskEventUi = null,
   childTasks = [],
   childEvents: rawChildEvents = [],
+  attentionLabel,
   onSelectChildTask,
   onOpenChildAgentSidebar,
   onSelectTask,
@@ -2240,11 +2258,12 @@ function MainContentComponent({
   const markdownOptions = useMemo(
     () => ({
       workspacePath: workspace?.path,
+      taskId: task?.id,
       onOpenViewer: openFileInPanel,
       onOpenWebLinkInSidebar,
       resolveInlineCodeFilePath,
     }),
-    [workspace?.path, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
+    [workspace?.path, task?.id, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
   );
   const markdownComponents = useMemo(
     () => buildMarkdownComponents(markdownOptions),
@@ -2508,6 +2527,8 @@ function MainContentComponent({
     [childTasks],
   );
 
+  const workingSubAgents = useMemo(() => countWorkingSubAgents(childTasks), [childTasks]);
+
   const isTaskWorking = useMemo(
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
@@ -2709,6 +2730,11 @@ function MainContentComponent({
   // Sub agents live in the right panel, so offer a jump there while it is closed.
   const showSubAgentsStripButton = Boolean(
     onViewSubAgents && !rightPanelOpen && childTasks.length > 0,
+  );
+  const sessionHeaderStatus = useMemo(
+    () =>
+      getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
+    [attentionLabel, childTasks, isBotConversation, task],
   );
   const defaultTranscriptMode = getDefaultTranscriptMode({
     isTaskWorking,
@@ -5764,6 +5790,24 @@ function MainContentComponent({
     return { query, start: atIndex, end: cursor };
   };
 
+  // The pages open in this session's browser, read when the @ menu opens.
+  const [mentionBrowserTabs, setMentionBrowserTabs] = useState<OpenBrowserTab[]>([]);
+  useEffect(() => {
+    if (!mentionOpen || !task?.id || typeof window.electronAPI?.listBrowserTabs !== "function") {
+      setMentionBrowserTabs([]);
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(window.electronAPI.listBrowserTabs(task.id))
+      .then((tabs) => {
+        if (!cancelled && Array.isArray(tabs)) setMentionBrowserTabs(tabs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mentionOpen, task?.id]);
+
   const mentionOptions = useMemo<MentionOption[]>(() => {
     if (!mentionOpen) return [];
     const query = normalizeMentionSearch(mentionQuery);
@@ -5838,9 +5882,20 @@ function MainContentComponent({
         });
       });
 
+    // Pages open in this session's browser come before other sessions, as the sections are shown.
+    for (const tab of browserTabMentionCandidates(mentionBrowserTabs, mentionQuery, 6)) {
+      options.push({
+        type: "browser_tab",
+        id: tab.tabId,
+        label: tab.title || browserTabAddress(tab.url),
+        description: browserTabAddress(tab.url),
+        tab,
+      });
+    }
     options.push(...sessionOptions);
     return options;
   }, [
+    mentionBrowserTabs,
     mentionOpen,
     mentionQuery,
     agentRoles,
@@ -6164,7 +6219,10 @@ function MainContentComponent({
         : option.type === "session"
           ? // An earlier session: a link the agent can read it from (session_read).
             sessionMentionMarkdown(option.label, option.id)
-          : `@${option.label}`;
+          : option.type === "browser_tab" && option.tab
+            ? // A page open in the browser: its link and the tab, for the agent's browser tools.
+              browserTabMentionMarkdown(option.tab)
+            : `@${option.label}`;
     const before = inputValue.slice(0, mentionTarget.start);
     const after = inputValue.slice(mentionTarget.end);
     const needsSpace = after.length === 0 ? true : !after.startsWith(" ");
@@ -6266,6 +6324,7 @@ function MainContentComponent({
     );
     const integrationOptions = mentionOptions.filter((option) => option.type === "integration");
     const sessionOptions = mentionOptions.filter((option) => option.type === "session");
+    const tabOptions = mentionOptions.filter((option) => option.type === "browser_tab");
     let optionIndex = 0;
     const renderOption = (option: MentionOption) => {
       const index = optionIndex++;
@@ -6286,6 +6345,10 @@ function MainContentComponent({
           {option.type === "session" ? (
             <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
               <MessageSquare size={14} aria-hidden="true" />
+            </span>
+          ) : option.type === "browser_tab" ? (
+            <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
+              <Globe size={14} aria-hidden="true" />
             </span>
           ) : isIntegration ? (
             <IntegrationMentionIcon
@@ -6328,6 +6391,12 @@ function MainContentComponent({
             <div className="mention-autocomplete-section-list">
               {integrationOptions.map(renderOption)}
             </div>
+          </div>
+        )}
+        {tabOptions.length > 0 && (
+          <div className="mention-autocomplete-section">
+            <div className="mention-autocomplete-section-label">Open in the browser</div>
+            <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
           </div>
         )}
         {sessionOptions.length > 0 && (
@@ -7269,6 +7338,27 @@ function MainContentComponent({
     workspace?.id,
     keepCurrentAvailable,
   );
+  // Turns bookmarked in this session, listed in its "…" menu.
+  const sessionTurnBookmarks = useTurnBookmarks(isBotConversation ? undefined : task?.id);
+  // What the latest error was, for the plain-language diagnosis under a failed session.
+  const latestErrorFacts = useMemo(() => {
+    let payload: Record<string, unknown> = {};
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const type = getEffectiveTaskEventType(events[i]);
+      if (type === "error" || type === "follow_up_failed") {
+        payload = (events[i].payload as Record<string, unknown>) ?? {};
+        break;
+      }
+    }
+    return {
+      message: String(payload.message ?? payload.error ?? task?.error ?? ""),
+      failureClass: payload.failureClass ?? task?.failureClass,
+      providerReason: payload.providerReason,
+      providerStatus: payload.providerStatus,
+      providerType: payload.providerType ?? task?.agentConfig?.providerType,
+    };
+  }, [events, task?.error, task?.failureClass, task?.agentConfig?.providerType]);
+
   // Pull requests this session opened, shown as chips beside the title.
   const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
@@ -7615,10 +7705,21 @@ function MainContentComponent({
           )}
         </CollapsibleUserBubble>
         <MessageCopyButton text={cleanedDisplayPrompt} />
+        {task?.id && (
+          <TurnBookmarkButton
+            active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+            onToggle={() =>
+              sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+            }
+          />
+        )}
       </div>
     );
   }, [
     isBotConversation,
+    sessionTurnBookmarks.isBookmarked,
+    sessionTurnBookmarks.toggle,
+    task?.id,
     cleanedDisplayPrompt,
     initialPromptAttachmentMetadata,
     markdownComponents,
@@ -9294,6 +9395,10 @@ function MainContentComponent({
                 {headerTitle}
               </div>
             )}
+            <SessionHeaderStatus
+              status={sessionHeaderStatus}
+              onViewSubAgents={remoteSession ? undefined : onViewSubAgents}
+            />
             {task && !isBotConversation && sessionPullRequests.length > 0 && (
               <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
             )}
@@ -9620,6 +9725,24 @@ function MainContentComponent({
                         <span>Session diagnostics…</span>
                       </button>
                     )}
+                    {/* Turns you bookmarked in this session: jump back to one. */}
+                    {!isBotConversation &&
+                      sessionTurnBookmarks.bookmarks.slice(-10).map((bookmark) => (
+                        <button
+                          key={bookmark.eventId}
+                          type="button"
+                          className="main-header-task-menu-item"
+                          role="menuitem"
+                          title={`Jump to: ${bookmark.label}`}
+                          onClick={() => {
+                            closeTaskHeaderMenu();
+                            if (task) requestJumpToTurn(task.id, bookmark.eventId);
+                          }}
+                        >
+                          <BookmarkCheck size={17} aria-hidden="true" />
+                          <span>{bookmark.label}</span>
+                        </button>
+                      ))}
                     {isBotConversation ? (
                       <>
                         <button
@@ -10167,6 +10290,15 @@ function MainContentComponent({
         {taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible && (
           <div className="composer-status-strip">
             <TaskStatusStrip
+              failureDiagnosis={
+                task && task.status === "failed" ? (
+                  <ErrorDiagnosisStrip
+                    facts={latestErrorFacts}
+                    taskId={task.id}
+                    canRetry={!remoteSession}
+                  />
+                ) : undefined
+              }
               model={taskStatusStripModel}
               activityGroups={statusTaskEventUi.activityGroups}
               outcomeMetrics={statusTaskEventUi.outcomeMetrics}
@@ -10194,6 +10326,8 @@ function MainContentComponent({
               replay={isReplayMode}
               livePlan={livePlan}
               livePlanScopeKey={task.id}
+              workingSubAgents={workingSubAgents}
+              onViewSubAgents={onViewSubAgents}
               telemetryEnabled={rendererPerfLoggingEnabled}
               // RightPanel only renders its Files section when it has file rows, and it
               // never shows Impact, so only defer Outputs when those rows exist.

@@ -79,6 +79,11 @@ export type AgentTeamOrchestratorDeps = {
   }) => Promise<Task>;
   cancelTask: (taskId: string) => Promise<void>;
   wrapUpTask?: (taskId: string) => Promise<void>;
+  /**
+   * Text written by one task is kept for another: the receiver takes on the sender's
+   * untrusted sources (AgentDaemon.carryUntrustedSources).
+   */
+  carryUntrustedSources?: (fromTaskId: string, toTaskId: string | undefined) => void;
   completeRootTask?: (
     taskId: string,
     status: "completed" | "failed",
@@ -775,6 +780,11 @@ export class AgentTeamOrchestrator {
     if (!nextStatus) return;
 
     for (const item of items) {
+      // The lane's result is kept for the team: later lanes and the synthesis quote it, and
+      // the synthesis becomes the lead's deliverable. All of those are created from the
+      // team's root task, so the root takes on what this lane read.
+      const run = await this.runRepo.findById(item.teamRunId);
+      this.deps.carryUntrustedSources?.(taskId, run?.rootTaskId);
       const resultSummary =
         typeof task.resultSummary === "string" && task.resultSummary.trim().length > 0
           ? task.resultSummary.trim()

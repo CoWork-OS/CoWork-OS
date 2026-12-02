@@ -1,8 +1,13 @@
 import { useMemo, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, ZoomIn } from "lucide-react";
 import type { FileViewerResult } from "../../electron/preload";
 import "./artifact-viewers.css";
+import {
+  describeSlideElement,
+  slideElementAtPoint,
+  type SlideElement,
+} from "../../shared/presentation-elements";
 
 export type PresentationPreview = NonNullable<
   NonNullable<FileViewerResult["data"]>["presentationPreview"]
@@ -17,7 +22,22 @@ type PresentationViewerProps = {
   showExternalActions?: boolean;
   extraActions?: ReactNode;
   className?: string;
+  /** Pointing at a part of the slide: on while `active`, `onPoint` gets the part clicked. */
+  pointing?: {
+    active: boolean;
+    selected?: { slideIndex: number; elementId: string };
+    onPoint: (slideIndex: number, element: SlideElement) => void;
+  };
 };
+
+function elementBoxStyle(element: SlideElement) {
+  return {
+    left: `${element.x * 100}%`,
+    top: `${element.y * 100}%`,
+    width: `${element.width * 100}%`,
+    height: `${element.height * 100}%`,
+  };
+}
 
 const ZOOM_LEVELS = [75, 100, 125, 150] as const;
 
@@ -30,7 +50,9 @@ export function PresentationViewer({
   showExternalActions = true,
   extraActions,
   className,
+  pointing,
 }: PresentationViewerProps) {
+  const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const [selectedSlideIndex, setActiveSlideIndex] = useState(0);
   const [zoom, setZoom] = useState<(typeof ZOOM_LEVELS)[number]>(100);
   const slides = preview.slides;
@@ -85,6 +107,32 @@ export function PresentationViewer({
     }
   };
   const slideWidthPercent = zoom;
+  const slideElements = activeSlide?.elements;
+  const pointingActive = Boolean(pointing?.active && slideElements?.length);
+  const hoveredElement = hoveredElementId
+    ? slideElements?.find((element) => element.id === hoveredElementId)
+    : undefined;
+  const selectedElement =
+    pointing?.selected && activeSlide && pointing.selected.slideIndex === activeSlide.index
+      ? slideElements?.find((element) => element.id === pointing.selected?.elementId)
+      : undefined;
+  const elementUnderPointer = (event: MouseEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return undefined;
+    return slideElementAtPoint(
+      slideElements,
+      (event.clientX - box.left) / box.width,
+      (event.clientY - box.top) / box.height,
+    );
+  };
+  const handlePointerMove = (event: MouseEvent<HTMLDivElement>) => {
+    const id = elementUnderPointer(event)?.id ?? null;
+    if (id !== hoveredElementId) setHoveredElementId(id);
+  };
+  const handlePointerClick = (event: MouseEvent<HTMLDivElement>) => {
+    const element = elementUnderPointer(event);
+    if (element && activeSlide) pointing?.onPoint(activeSlide.index, element);
+  };
 
   return (
     <div
@@ -193,12 +241,38 @@ export function PresentationViewer({
 
         <div className="presentation-viewer-slide-stage">
           {getSlideImageSource(activeSlide) ? (
-            <img
-              src={getSlideImageSource(activeSlide)}
-              alt={`Slide ${activeSlide.index}`}
-              className="presentation-viewer-slide-image"
+            <div
+              className={`presentation-viewer-slide-frame${pointingActive ? " pointing" : ""}`}
               style={{ width: `${slideWidthPercent}%` }}
-            />
+              onMouseMove={pointingActive ? handlePointerMove : undefined}
+              onMouseLeave={pointingActive ? () => setHoveredElementId(null) : undefined}
+              onClick={pointingActive ? handlePointerClick : undefined}
+            >
+              <img
+                src={getSlideImageSource(activeSlide)}
+                alt={`Slide ${activeSlide.index}`}
+                className="presentation-viewer-slide-image"
+                draggable={false}
+              />
+              {pointingActive && hoveredElement && hoveredElement.id !== selectedElement?.id && (
+                <div
+                  className="presentation-viewer-element-box hovered"
+                  style={elementBoxStyle(hoveredElement)}
+                  aria-hidden="true"
+                >
+                  <span className="presentation-viewer-element-label">
+                    {describeSlideElement(hoveredElement)}
+                  </span>
+                </div>
+              )}
+              {selectedElement && (
+                <div
+                  className="presentation-viewer-element-box selected"
+                  style={elementBoxStyle(selectedElement)}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
           ) : (
             <div
               className="presentation-viewer-slide-text"

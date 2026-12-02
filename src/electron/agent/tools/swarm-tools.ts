@@ -134,6 +134,12 @@ export class SwarmTools {
       task.assignedAgentRoleId ||
       task.workerRole ||
       (task.id === swarm.rootTaskId ? "lead" : "agent");
+    // Every member reads this note in its prompt, so each takes on what the writer has read
+    // before the note exists. It only ever adds a mark, so nothing needs undoing if the note
+    // is then not saved.
+    for (const member of swarm.members) {
+      this.daemon.carryUntrustedSources?.(this.taskId, member.taskId);
+    }
     const result = await repo.swarmAppend({
       slug: swarm.slug,
       kind: kind as SwarmNoteKind,

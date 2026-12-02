@@ -1,0 +1,165 @@
+/* "In flight": everything in motion, grouped by who is doing it (right panel, top). */
+
+.in-flight-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.in-flight-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.in-flight-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  color: var(--right-panel-text-muted, var(--color-text-muted));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.in-flight-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.in-flight-avatar--you {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-text-muted) 18%, transparent);
+  color: var(--right-panel-text-secondary, var(--color-text-secondary));
+}
+
+.in-flight-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.in-flight-group-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.in-flight-list,
+.in-flight-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.in-flight-children {
+  margin-left: 14px;
+}
+
+.in-flight-item {
+  min-width: 0;
+}
+
+/* The base right-panel styles pad every button; rows set their own padding. */
+.right-panel button.in-flight-row,
+.in-flight-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: calc(100% + 12px);
+  min-height: 28px;
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.right-panel button.in-flight-row:hover,
+.in-flight-row:hover {
+  background: color-mix(in srgb, var(--right-panel-row-bg, var(--color-bg-glass)) 60%, transparent);
+}
+
+.in-flight-row[aria-current="page"] {
+  background: color-mix(in srgb, var(--right-panel-row-bg, var(--color-bg-glass)) 80%, transparent);
+}
+
+.in-flight-row:focus-visible {
+  outline: 2px solid var(--color-accent, #6366f1);
+  outline-offset: -2px;
+}
+
+.in-flight-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 16px;
+  color: var(--right-panel-text-muted, var(--color-text-muted));
+}
+
+.in-flight-state--needs-you {
+  color: var(--color-warning, #e3aa55);
+}
+
+.in-flight-state--running svg {
+  animation: in-flight-spin 1.4s linear infinite;
+}
+
+@keyframes in-flight-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .in-flight-state--running svg {
+    animation: none;
+  }
+}
+
+.in-flight-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.in-flight-title,
+.in-flight-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.in-flight-title {
+  color: var(--right-panel-text-secondary, var(--color-text-secondary));
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.in-flight-row[aria-current="page"] .in-flight-title {
+  color: var(--right-panel-text-primary, var(--color-text));
+}
+
+.in-flight-detail {
+  color: var(--right-panel-text-muted, var(--color-text-muted));
+  font-size: 11px;
+  line-height: 14px;
+}

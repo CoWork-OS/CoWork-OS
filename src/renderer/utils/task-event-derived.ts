@@ -77,11 +77,22 @@ export interface ToolUsage {
   lastUsed: number;
 }
 
+/** One message in a run of agent messages that the transcript folds into a single row. */
+export interface FoldedAgentMessage {
+  event: TaskEvent;
+  eventIndex?: number;
+}
+
 export interface EventTimelineItem {
   kind: "event";
   event: TaskEvent;
   eventIndex: number;
   timestamp: number;
+  /**
+   * Set by the transcript when this row stands for a run of agent messages: every message in
+   * the run, this row's own first. See `foldAdjacentAgentMessageRows`.
+   */
+  foldedAgentMessages?: FoldedAgentMessage[];
 }
 
 export interface ActionBlockTimelineItem {

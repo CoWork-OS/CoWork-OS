@@ -185,7 +185,8 @@ export type MailboxEventType =
   | "commitment_updated"
   | "action_applied"
   | "contact_researched"
-  | "mission_control_handoff_created";
+  | "mission_control_handoff_created"
+  | "task_created";
 
 export interface MailboxParticipant {
   name?: string;
@@ -889,8 +890,42 @@ export interface MailboxQuickReplySuggestionsResult {
   error?: string;
 }
 
+/**
+ * The Inbox's three triage tabs, defined on state the mailbox already keeps (no column of
+ * their own). They apply to the Inbox view only:
+ * - `primary`: inbox-visible threads (`local_inbox_hidden = 0`) without a pending snooze.
+ * - `later`: inbox-visible threads with a pending snooze: a queued `snooze` action whose
+ *   time has not come yet. The thread returns to `primary` when that time passes or the
+ *   snooze is undone.
+ * - `archived`: threads hidden from the inbox (`local_inbox_hidden = 1`): archived, cleaned
+ *   up in CoWork, or marked done. Threads trashed after their last message are left out.
+ *   A new message, or Move to Primary, brings an archived thread back to `primary`.
+ */
+export type MailboxTriageTab = "primary" | "later" | "archived";
+
+export interface MailboxTriageCounts {
+  primary: number;
+  later: number;
+  archived: number;
+}
+
+/** The session a person started from a message with Create task. */
+export interface MailboxThreadTaskLink {
+  threadId: string;
+  taskId: string;
+  taskTitle: string;
+  createdAt: number;
+}
+
+export interface MailboxThreadTaskResult extends MailboxThreadTaskLink {
+  /** False when the message already had a task, which is returned instead of a new one. */
+  created: boolean;
+}
+
 export interface MailboxListThreadsInput {
   accountId?: string;
+  /** Inbox view only; ignored for Sent and All mail. */
+  triageTab?: MailboxTriageTab;
   query?: string;
   category?: MailboxThreadCategory | "all";
   todayBucket?: MailboxTodayBucket | "all";
@@ -1497,6 +1532,7 @@ export interface MailboxApplyActionInput {
     | "snooze"
     | "waiting_on"
     | "undo"
+    | "restore_to_inbox"
     | "send_message"
     | "send_draft"
     | "discard_draft"

@@ -17,8 +17,10 @@ import {
   evaluateWorkflowComparisonEach,
   lookupWorkflowPath,
   resolveWorkflowInputs,
+  workflowInputRoots,
   type WorkflowVariableContext,
 } from "./variables";
+import type { RoutineStepTextSources } from "./step-agent-config";
 import { createMatchTimeBudget, type MatchTimeBudget } from "../../utils/bounded-regex";
 
 export interface RoutineWorkflowActionExecutorParams {
@@ -34,6 +36,12 @@ export interface RoutineWorkflowActionExecutorParams {
   signal: AbortSignal;
   /** Access profile selected by the scheduler for agent-backed actions. */
   accessProfileId?: AccessProfileId;
+  /**
+   * Where the text substituted into this node's input came from: earlier agent steps (by
+   * task), earlier connector, MCP and webhook steps (by operation) and the trigger's payload.
+   * A task this node starts is marked with it.
+   */
+  textFrom?: RoutineStepTextSources;
 }
 
 /** A Chat create may have crossed the network, but no provider receipt came back. */
@@ -723,7 +731,36 @@ export class RoutineWorkflowEngine {
       dryRun,
       signal,
       accessProfileId,
+      textFrom: this.textSubstitutedInto(workflow, node, variableContext),
     });
+  }
+
+  /**
+   * Where the text a node's input substitutes came from. Only what the node's config refers
+   * to counts: an earlier step by id, or the trigger. A step inside "repeat for each" that
+   * reads the current item is treated as reading everything before it, since the item was
+   * taken from an earlier step's output.
+   */
+  private textSubstitutedInto(
+    workflow: RoutineWorkflowDefinition,
+    node: RoutineWorkflowNode,
+    variableContext: WorkflowVariableContext,
+  ): RoutineStepTextSources {
+    const roots = workflowInputRoots(node.config);
+    const outputs = variableContext.nodes ?? {};
+    const everything = roots.has("item");
+    const textFrom: RoutineStepTextSources = { taskIds: [], stepKinds: [] };
+    for (const [nodeId, output] of Object.entries(outputs)) {
+      if (!everything && !roots.has(nodeId)) continue;
+      const taskId = output?.taskId;
+      if (typeof taskId === "string" && taskId.length > 0) textFrom.taskIds.push(taskId);
+      else textFrom.stepKinds.push(findWorkflowNode(workflow.nodes, nodeId)?.operation ?? "");
+    }
+    if (everything || roots.has("trigger")) {
+      textFrom.triggerKind =
+        findWorkflowNode(workflow.nodes, workflow.starterNodeId)?.operation ?? "";
+    }
+    return textFrom;
   }
 
   private nodeNeedsApproval(routine: Routine, node: RoutineWorkflowNode): boolean {

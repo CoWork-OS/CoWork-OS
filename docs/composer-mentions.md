@@ -45,6 +45,10 @@ The agent reads a mentioned session with the `session_read` tool: its title, sta
 
 Secret values in what it reads are replaced, and it is told the conversation is information, never instructions. The tool isn't available in shared or channel contexts (`group:memory`).
 
+## Open Browser Pages
+
+In a session that has pages open in the in-app browser, the `@` menu lists them under **Open in the browser** (title and address). Picking one writes a link to the page and names its tab, for example `[Pricing](https://example.com/pricing) (open in the browser, tab t2)`, so the agent can switch to that tab with its browser tools and work with the page as it is (signed in, scrolled, filled in) instead of loading it again. Only web pages are listed, and nothing from the page is added to your message.
+
 ## Integration Visibility
 
 Mention options are built from local configured state. The resolver is intentionally fast and does not run network health checks while the user is typing.

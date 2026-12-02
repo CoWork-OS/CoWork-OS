@@ -417,15 +417,30 @@ export class TurnChangeJournal {
         }
       } catch (error) {
         this.deps.log?.("Undoing a turn's file changes stopped part way", error);
-        if (restored.length > 0) {
-          await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths: restored });
+        // Record only the files put back, each as put back on its own, so the turn is not marked
+        // undone: the rest can still be undone once the file that stopped it is sorted out.
+        for (const restoredPath of restored) {
+          const at = this.now();
+          await this.append(taskId, {
+            kind: "revise",
+            at,
+            turnKey,
+            path: restoredPath,
+            after: files.get(restoredPath)!.before,
+            how: "file",
+            noteKey: `revise:${turnKey}:${at}:${restoredPath}`,
+          });
         }
+        const sets = restored.length > 0 ? await this.list(taskId, turnStarts, workspaceRoot) : [];
         return {
           ok: false,
           restored,
           error: `Stopped after ${restored.length} of ${set.files.length} files: ${
             error instanceof Error ? error.message : String(error)
           }`,
+          ...(restored.length > 0
+            ? { changeSet: sets.find((s) => s.turnKey === turnKey) }
+            : { changeSet: set }),
         };
       }
       await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths: restored });

@@ -9,7 +9,9 @@ import type {
 import { GENERATED_HANDOFF_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
 import {
   collapsedLivePlanRow,
+  countWorkingSubAgents,
   deriveLivePlan,
+  subAgentsWorkingLabel,
   windowLivePlanRows,
   type LivePlanModel,
 } from "../live-plan";
@@ -271,5 +273,26 @@ describe("collapsedLivePlanRow", () => {
     ).toBe("i2");
     expect(keptId({ source: "plan", items: items(["done", "done"]), doneCount: 2 })).toBe("i1");
     expect(keptId({ source: "plan", items: [], doneCount: 0 })).toBeNull();
+  });
+});
+
+describe("working sub-agents", () => {
+  it("counts only sub-agents that are planning or executing", () => {
+    expect(
+      countWorkingSubAgents([
+        { status: "executing" },
+        { status: "planning" },
+        { status: "completed" },
+        { status: "paused" },
+        { status: "interrupted" },
+        { status: "queued" },
+      ]),
+    ).toBe(2);
+    expect(countWorkingSubAgents([])).toBe(0);
+  });
+
+  it("labels one and many sub-agents", () => {
+    expect(subAgentsWorkingLabel(1)).toBe("1 subagent working");
+    expect(subAgentsWorkingLabel(4)).toBe("4 subagents working");
   });
 });

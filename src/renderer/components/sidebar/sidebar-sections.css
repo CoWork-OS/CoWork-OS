@@ -1,0 +1,97 @@
+/* The person's own sidebar sections (SidebarSectionHeader, SessionSectionMenuItems). */
+.sidebar-user-section {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 100%;
+  padding: 0 4px 0 8px;
+}
+
+.sidebar-user-section-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-user-section-toggle:hover {
+  color: var(--color-text);
+}
+
+.sidebar-user-section-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-user-section-count {
+  margin-left: 4px;
+  color: var(--color-text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-user-section-menu {
+  position: absolute;
+  top: 100%;
+  right: 4px;
+  z-index: var(--layer-popover);
+}
+
+.sidebar-user-section-rename {
+  padding: 0 8px;
+}
+
+.sidebar-user-section-input {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-bg-primary, transparent);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 12.5px;
+}
+
+.sidebar-session-section-items {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.sidebar-session-section-label {
+  padding: 4px 10px 2px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sidebar-session-section-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-session-section-check {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+}
+
+.sidebar-session-section-new {
+  padding: 4px 8px;
+}

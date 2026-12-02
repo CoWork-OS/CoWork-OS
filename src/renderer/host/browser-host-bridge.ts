@@ -2438,6 +2438,9 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
   if (typeof value.todayFeedEnabled === "boolean") {
     result.todayFeedEnabled = value.todayFeedEnabled;
   }
+  if (value.rightPanelMode === "docked" || value.rightPanelMode === "floating") {
+    result.rightPanelMode = value.rightPanelMode;
+  }
   if (typeof value.language === "string" && value.language.length <= 64) {
     result.language = value.language;
   }

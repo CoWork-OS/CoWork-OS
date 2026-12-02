@@ -2,6 +2,10 @@
 
 CoWork OS is a free, open-source, GUI-first, CLI-capable local AI super app, everything app, and runtime for task execution, many-agent orchestration, generated knowledge-work artifacts, background operator loops, and multi-surface automation. Its open multi-provider harness keeps tools, skills, memory, agents, approvals, artifacts, and workflows above the model-access layer so supported routes can change without replacing the surrounding work environment.
 
+## Bounded phone voice
+
+The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.
+
 ## Core Architecture
 
 - **Electron main process**: task orchestration, agent runtime, heartbeat orchestration, IPC, and tool execution
@@ -100,7 +104,7 @@ Mermaid keeps all 15 parser grammars and its complete public parser API. The
 production-only build adapter reconstructs the original modular TypeScript from
 the installed parser's source maps and retained upstream forwarding barrels,
 then preserves per-language grammar caches and lazy initialization. It accepts
-only the reviewed Mermaid 12.1.0, parser 2.0.1 and Langium 4.4.0 sources; version,
+only the reviewed Mermaid 12.3.0, parser 2.0.1 and Langium 4.4.2 sources; version,
 source hash or source-shape drift fails the build. Development uses the published
 parser. See the [parser adaptation contract](../scripts/build/mermaid-parser/README.md)
 before upgrading those dependencies.

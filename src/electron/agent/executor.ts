@@ -397,6 +397,7 @@ import {
   normalizeSkillInvocationText,
 } from "./skill-invocation-utils";
 import { createLogger } from "../utils/logger";
+import { initialUntrustedSourcesForTask } from "./security/untrusted-content-source";
 import {
   compactContextWithJev,
   createConfiguredJevProvider,
@@ -8204,6 +8205,22 @@ ${transcript}
       },
     };
     this._runtime = new SessionRuntime(this.createSessionRuntimeDeps(), state);
+    // Taint the run with what its task carries (e.g. a quoted email, what the run that
+    // created it had read, what was delivered to it) before anything reads the runtime, so
+    // it holds from the first model call, after queueing and on resume. The daemon adds the
+    // stored record: this executor may have been built from an older copy of the task.
+    const initialUntrusted =
+      this.task?.id && typeof this.daemon?.untrustedSourcesAtRunStart === "function"
+        ? this.daemon.untrustedSourcesAtRunStart(this.task.id, this.task.agentConfig)
+        : initialUntrustedSourcesForTask(this.task?.agentConfig);
+    if (initialUntrusted.length) {
+      this._runtime.pinSensitiveSources(initialUntrusted);
+      // The count only: source names are in the task record, not in the log.
+      logger.info("Seeded untrusted sources from the task record", {
+        taskId: this.task?.id,
+        sourceCount: initialUntrusted.length,
+      });
+    }
     this.installRuntimeStateProxies();
     return this._runtime;
   }
@@ -10132,6 +10149,7 @@ ${transcript}
         error: error?.message || String(error),
         userMessage: fallback,
         failureClass: this.classifyFailure(error),
+        ...this.providerErrorFacts(error),
       });
       logger.error(`${this.logTag} Chat-mode follow-up failed:`, error);
     }
@@ -11604,6 +11622,26 @@ ${transcript}
 
   private assessContinuationWindow(): ReturnType<typeof ProgressScoreEngine.assessWindow> {
     return ProgressScoreEngine.assessWindow(this.getWindowEventsSinceLastReset());
+  }
+
+  /**
+   * The provider error's reason and HTTP status, plus the provider in use, so the UI can say
+   * what went wrong and what to do. Never the message text or anything from the request.
+   */
+  private providerErrorFacts(error: unknown): Record<string, string | number> {
+    try {
+      const classification = classifyProviderError(error);
+      const providerType = this.task.agentConfig?.providerType;
+      return {
+        providerReason: classification.reason,
+        ...(typeof classification.status === "number"
+          ? { providerStatus: classification.status }
+          : {}),
+        ...(typeof providerType === "string" && providerType ? { providerType } : {}),
+      };
+    } catch {
+      return {};
+    }
   }
 
   private emitTerminalFailureOnce(payload: Record<string, unknown>): boolean {
@@ -33176,6 +33214,8 @@ ${this.formatGoalStatusMessage()}`;
         stack: error.stack,
         failureClass,
         budgetUsage: this.getBudgetUsage(),
+        // What the provider said, for the plain-language diagnosis shown under the error.
+        ...this.providerErrorFacts(error),
       };
       // Add actionHint for API key / provider config errors so the UI
       // can show a direct "Open Settings" button.

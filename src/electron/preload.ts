@@ -7580,6 +7580,7 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;
@@ -7615,6 +7616,7 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;

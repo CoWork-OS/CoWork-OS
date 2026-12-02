@@ -18,6 +18,8 @@ import {
   COMMAND_OUTPUT_STYLES,
   CommandOutputStyle,
   RunningSendMode,
+  RIGHT_PANEL_MODES,
+  RightPanelMode,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { getUserDataDir } from "../utils/user-data-dir";
@@ -40,6 +42,7 @@ const DEFAULT_SETTINGS: AppearanceSettings = {
   subAgentStatsEnabled: false,
   autoOpenTurnOutput: false,
   runningSendMode: "steer",
+  rightPanelMode: "docked",
   disclaimerAccepted: false,
   onboardingCompleted: false,
   onboardingCompletedAt: undefined,
@@ -162,7 +165,8 @@ export class AppearanceManager {
             typeof stored.costReceiptEnabled !== "boolean" ||
             typeof stored.subAgentStatsEnabled !== "boolean" ||
             typeof stored.autoOpenTurnOutput !== "boolean" ||
-            !isValidRunningSendMode(stored.runningSendMode)
+            !isValidRunningSendMode(stored.runningSendMode) ||
+            !isValidRightPanelMode(stored.rightPanelMode)
           ) {
             needsWrite = true;
           }
@@ -227,6 +231,10 @@ export class AppearanceManager {
         settings.runningSendMode = DEFAULT_SETTINGS.runningSendMode;
         needsWrite = true;
       }
+      if (!isValidRightPanelMode(settings.rightPanelMode)) {
+        settings.rightPanelMode = DEFAULT_SETTINGS.rightPanelMode;
+        needsWrite = true;
+      }
     } catch (error) {
       console.error("[AppearanceManager] Failed to load settings:", error);
       settings = { ...DEFAULT_SETTINGS };
@@ -253,6 +261,7 @@ export class AppearanceManager {
             subAgentStatsEnabled: settings.subAgentStatsEnabled,
             autoOpenTurnOutput: settings.autoOpenTurnOutput,
             runningSendMode: settings.runningSendMode,
+            rightPanelMode: settings.rightPanelMode,
           }),
         );
       } catch {
@@ -382,6 +391,9 @@ export class AppearanceManager {
         runningSendMode: isValidRunningSendMode(settings.runningSendMode)
           ? settings.runningSendMode
           : existingSettings.runningSendMode,
+        rightPanelMode: isValidRightPanelMode(settings.rightPanelMode)
+          ? settings.rightPanelMode
+          : existingSettings.rightPanelMode,
       };
 
       const repository = SecureSettingsRepository.getInstance();
@@ -472,6 +484,10 @@ function isValidCommandOutputStyle(value: unknown): value is CommandOutputStyle 
 
 function isValidRunningSendMode(value: unknown): value is RunningSendMode {
   return value === "steer" || value === "queue";
+}
+
+function isValidRightPanelMode(value: unknown): value is RightPanelMode {
+  return RIGHT_PANEL_MODES.includes(value as RightPanelMode);
 }
 
 function syncDevLogSettingsFile(captureEnabled: boolean): void {

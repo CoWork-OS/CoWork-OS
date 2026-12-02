@@ -134,6 +134,7 @@ function appearance(themeMode: ThemeMode): AppearanceSettings {
     subAgentStatsEnabled: false,
     autoOpenTurnOutput: false,
     runningSendMode: "steer",
+    rightPanelMode: "docked",
   };
 }
 

@@ -19,6 +19,8 @@ import {
   SessionChecklistState,
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
+import { InFlightSection } from "./InFlightSection";
+import { EMPTY_IN_FLIGHT, type InFlightModel } from "../utils/in-flight";
 import { useAgentContext } from "../hooks/useAgentContext";
 import { useThrottledValue } from "../hooks/useThrottledValue";
 import {
@@ -879,6 +881,8 @@ interface RightPanelProps {
   onSubAgentsFocusConsumed?: () => void;
   highlightOutputPath?: string | null;
   onHighlightConsumed?: () => void;
+  /** Everything in flight across sessions, shown at the top of the panel. */
+  inFlight?: InFlightModel;
 }
 
 function getRightPanelTaskSignature(task: Task | undefined): string {
@@ -1936,6 +1940,7 @@ function RightPanelComponent({
   onSubAgentsFocusConsumed,
   highlightOutputPath = null,
   onHighlightConsumed,
+  inFlight = EMPTY_IN_FLIGHT,
 }: RightPanelProps) {
   recordRendererRender(
     "RightPanel",
@@ -2687,6 +2692,9 @@ function RightPanelComponent({
 
   return (
     <div className="right-panel cli-panel">
+      {onSelectTask ? (
+        <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
+      ) : null}
       {showSessionRecovery && task?.status !== "interrupted" ? (
         <SessionProgressCard
           task={task}
@@ -2866,7 +2874,8 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.highlightOutputPath === next.highlightOutputPath &&
     prev.onSelectTask === next.onSelectTask &&
     prev.onOpenAgent === next.onOpenAgent &&
-    prev.onHighlightConsumed === next.onHighlightConsumed
+    prev.onHighlightConsumed === next.onHighlightConsumed &&
+    prev.inFlight === next.inFlight
   );
 }
 

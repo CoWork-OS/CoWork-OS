@@ -1,5 +1,5 @@
 import { isTopModal, useModalDialog } from "./ModalDialog";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -7,12 +7,27 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  MessageSquarePlus,
   Minus,
   Plus,
   ScanSearch,
   X,
 } from "lucide-react";
 import "./image-lightbox.css";
+import { ImagePinLayer } from "./ImageComments/ImagePinLayer";
+import { ImageCommentsPanel } from "./ImageComments/ImageCommentsPanel";
+import { useImageVersions } from "./ImageComments/useImageVersions";
+import "./ImageComments/image-comments.css";
+import {
+  buildImageEditRequest,
+  buildImagePinAnnotations,
+  imageVersionOf,
+  MAX_IMAGE_PINS,
+  nextImageVersionName,
+  usableImagePins,
+  type ImagePin,
+  type ImageVersion,
+} from "../../shared/image-versions";
 
 type ImageLightboxProps = {
   /** Image source. When empty the lightbox shows a loading state. */
@@ -25,7 +40,28 @@ type ImageLightboxProps = {
   onClose: () => void;
   onShowInFinder?: () => void;
   onOpenExternal?: () => void;
+  /**
+   * Pinned comments for an image in a session's workspace: click the image to pin what should
+   * change, then ask for all of it as one edit saved as a new version.
+   */
+  comments?: {
+    taskId: string;
+    /** The image file (absolute, inside the workspace). */
+    filePath: string;
+    workspacePath: string;
+    workspaceId?: string;
+  };
 };
+
+/** The path to name in a request: relative to the workspace when it's inside it. */
+function workspaceRelative(filePath: string, workspacePath: string): string {
+  const root = workspacePath.replace(/[\\/]+$/, "");
+  return filePath.startsWith(`${root}/`) ? filePath.slice(root.length + 1) : filePath;
+}
+
+function fileNameOf(filePath: string): string {
+  return filePath.split(/[\\/]/).pop() || filePath;
+}
 
 type Offset = { x: number; y: number };
 
@@ -66,7 +102,42 @@ export function ImageLightbox({
   onClose,
   onShowInFinder,
   onOpenExternal,
+  comments,
 }: ImageLightboxProps) {
+  const [commentMode, setCommentMode] = useState(false);
+  const [pins, setPins] = useState<ImagePin[]>([]);
+  const [activePinId, setActivePinId] = useState<string | null>(null);
+  const [commentStatus, setCommentStatus] = useState("");
+  const [sendingComments, setSendingComments] = useState(false);
+  const [shownVersion, setShownVersion] = useState<{
+    path: string;
+    name: string;
+    src: string;
+  } | null>(null);
+  const [imageBox, setImageBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const showVersion = useCallback((version: ImageVersion, versionSrc: string) => {
+    setShownVersion({ path: version.path, name: version.name, src: versionSrc });
+    setPins([]);
+    setActivePinId(null);
+  }, []);
+  const imageVersions = useImageVersions(comments?.filePath, comments?.workspacePath, (version) => {
+    if (!comments) return;
+    void Promise.resolve(window.electronAPI.readFileForViewer(version.path, comments.workspacePath))
+      .then((result) => {
+        if (result?.success && result.data?.fileType === "image" && result.data.content) {
+          showVersion(version, result.data.content);
+          setCommentStatus(`The new version is ready: ${version.name}.`);
+        }
+      })
+      .catch(() => undefined);
+  });
+  const displaySrc = shownVersion?.src || src;
+  const currentImagePath = shownVersion?.path || comments?.filePath || "";
   const rootRef = useRef<HTMLDivElement | null>(null);
   useModalDialog(rootRef, onClose);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -81,7 +152,7 @@ export function ImageLightbox({
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const label = fileName || alt || "Image";
+  const label = shownVersion?.name || fileName || alt || "Image";
 
   // Mirror of `scale` so event handlers can compute the next zoom without stale closures.
   const scaleRef = useRef(1);
@@ -95,7 +166,89 @@ export function ImageLightbox({
   useEffect(() => {
     resetView();
     setNatural(null);
-  }, [src, resetView]);
+  }, [displaySrc, resetView]);
+
+  // Pins sit over the image as shown (fitted, since zooming is off while commenting).
+  const measureImageBox = useCallback(() => {
+    const img = imgRef.current;
+    const stage = stageRef.current;
+    if (!img || !stage) return;
+    const imgRect = img.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    setImageBox({
+      left: imgRect.left - stageRect.left,
+      top: imgRect.top - stageRect.top,
+      width: imgRect.width,
+      height: imgRect.height,
+    });
+  }, []);
+  useLayoutEffect(() => {
+    if (!commentMode) return;
+    measureImageBox();
+    // The image settles after its pop-in animation and any layout change.
+    const timer = window.setTimeout(measureImageBox, 260);
+    window.addEventListener("resize", measureImageBox);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", measureImageBox);
+    };
+  }, [commentMode, natural, displaySrc, measureImageBox]);
+
+  const toggleCommentMode = () => {
+    resetView();
+    setCommentMode((current) => !current);
+  };
+
+  const addPin = (x: number, y: number) => {
+    if (pins.length >= MAX_IMAGE_PINS) return;
+    const id = `pin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    setPins((current) => [...current, { id, x, y, text: "" }]);
+    setActivePinId(id);
+    setCommentStatus("");
+  };
+
+  const sendComments = async () => {
+    if (!comments || sendingComments) return;
+    const usable = usableImagePins(pins);
+    if (usable.length === 0) return;
+    const family = imageVersionOf(fileNameOf(currentImagePath));
+    if (!family) {
+      setCommentStatus("This kind of image can't be edited here.");
+      return;
+    }
+    setSendingComments(true);
+    setCommentStatus("");
+    try {
+      const versions = await imageVersions.refresh();
+      const request = buildImageEditRequest({
+        imagePath: workspaceRelative(currentImagePath, comments.workspacePath),
+        pins: usable,
+        nextName: nextImageVersionName(family.stem, versions),
+      });
+      if (typeof window.electronAPI?.createAnnotation === "function") {
+        for (const annotation of buildImagePinAnnotations({
+          taskId: comments.taskId,
+          workspaceId: comments.workspaceId,
+          filePath: currentImagePath,
+          pins: usable,
+        })) {
+          // Each pin is tracked on the image; the request still goes out without them.
+          await Promise.resolve(window.electronAPI.createAnnotation(annotation)).catch(
+            () => undefined,
+          );
+        }
+      }
+      await window.electronAPI.sendMessage(comments.taskId, request);
+      setPins([]);
+      setActivePinId(null);
+      setCommentStatus("Asked for the change. The new version shows here when it's saved.");
+      imageVersions.watchForNewVersion();
+    } catch {
+      setCommentStatus("Couldn't send your comments. Try again.");
+    } finally {
+      setSendingComments(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -141,6 +294,9 @@ export function ImageLightbox({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isTopModal(rootRef.current) || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable]"))
+        return;
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
         zoomTo(scaleRef.current * ZOOM_STEP);
@@ -161,7 +317,7 @@ export function ImageLightbox({
     const stage = stageRef.current;
     if (!stage) return;
     const handleWheel = (event: WheelEvent) => {
-      if (!src) return;
+      if (!displaySrc || commentMode) return;
       event.preventDefault();
       // Trackpad pinch arrives as ctrl+wheel with small deltas; mouse wheels use larger ones.
       const intensity = event.ctrlKey ? 0.01 : 0.002;
@@ -170,7 +326,7 @@ export function ImageLightbox({
     };
     stage.addEventListener("wheel", handleWheel, { passive: false });
     return () => stage.removeEventListener("wheel", handleWheel);
-  }, [src, zoomTo]);
+  }, [displaySrc, commentMode, zoomTo]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLImageElement>) => {
     if (event.button !== 0 || scale <= MIN_SCALE) return;
@@ -200,6 +356,7 @@ export function ImageLightbox({
   };
 
   const handleDoubleClick = (event: React.MouseEvent<HTMLImageElement>) => {
+    if (commentMode) return;
     if (scale > MIN_SCALE) {
       resetView();
       return;
@@ -210,9 +367,9 @@ export function ImageLightbox({
   };
 
   const handleCopyImage = async () => {
-    if (!src) return;
+    if (!displaySrc) return;
     try {
-      const blob = await (await fetch(src)).blob();
+      const blob = await (await fetch(displaySrc)).blob();
       const pngBlob = blob.type === "image/png" ? blob : await convertToPng(blob).catch(() => null);
       if (!pngBlob) throw new Error("Unsupported image format");
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
@@ -235,7 +392,7 @@ export function ImageLightbox({
   return createPortal(
     <div
       ref={rootRef}
-      className="image-lightbox"
+      className={`image-lightbox${commentMode && comments ? " with-comments" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={label}
@@ -259,7 +416,19 @@ export function ImageLightbox({
           )}
         </div>
         <div className="image-lightbox-actions">
-          {src && (
+          {comments && displaySrc && (
+            <button
+              type="button"
+              className={`image-lightbox-btn${commentMode ? " active" : ""}`}
+              onClick={toggleCommentMode}
+              aria-pressed={commentMode}
+              title={commentMode ? "Hide comments" : "Comment on this image"}
+              aria-label="Comment on this image"
+            >
+              <MessageSquarePlus size={16} />
+            </button>
+          )}
+          {displaySrc && (
             <button
               type="button"
               className="image-lightbox-btn"
@@ -270,11 +439,11 @@ export function ImageLightbox({
               {copied ? <Check size={16} /> : <Copy size={16} />}
             </button>
           )}
-          {src && (
+          {displaySrc && (
             <a
               className="image-lightbox-btn"
-              href={src}
-              download={fileName || "image.png"}
+              href={displaySrc}
+              download={shownVersion?.name || fileName || "image.png"}
               title="Download"
               aria-label={`Download ${label}`}
             >
@@ -317,10 +486,10 @@ export function ImageLightbox({
       </div>
 
       <div className="image-lightbox-stage" ref={stageRef}>
-        {src ? (
+        {displaySrc ? (
           <img
             ref={imgRef}
-            src={src}
+            src={displaySrc}
             alt={alt || label}
             className="image-lightbox-img"
             data-zoomed={scale > MIN_SCALE ? "true" : undefined}
@@ -343,9 +512,41 @@ export function ImageLightbox({
         ) : (
           <div className="image-lightbox-spinner" aria-label="Loading image" />
         )}
+        {comments && commentMode && displaySrc && imageBox && (
+          <ImagePinLayer
+            box={imageBox}
+            pins={pins}
+            activePinId={activePinId}
+            canAdd={!sendingComments && pins.length < MAX_IMAGE_PINS}
+            onAdd={addPin}
+            onSelect={setActivePinId}
+          />
+        )}
       </div>
 
-      {src && (
+      {comments && commentMode && (
+        <ImageCommentsPanel
+          pins={pins}
+          activePinId={activePinId}
+          onSelectPin={setActivePinId}
+          onChangePin={(id, text) =>
+            setPins((current) => current.map((pin) => (pin.id === id ? { ...pin, text } : pin)))
+          }
+          onRemovePin={(id) => {
+            setPins((current) => current.filter((pin) => pin.id !== id));
+            setActivePinId((current) => (current === id ? null : current));
+          }}
+          onSend={() => void sendComments()}
+          sending={sendingComments}
+          status={commentStatus}
+          versions={imageVersions.versions}
+          currentName={fileNameOf(currentImagePath)}
+          workspacePath={comments.workspacePath}
+          onSelectVersion={showVersion}
+        />
+      )}
+
+      {displaySrc && !commentMode && (
         <div className="image-lightbox-zoombar" onClick={(event) => event.stopPropagation()}>
           <button
             type="button"

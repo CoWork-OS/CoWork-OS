@@ -116,6 +116,7 @@ import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { SLIDE_ELEMENT_KINDS } from "../shared/presentation-elements";
 import { PulseService } from "./telemetry/pulse-service";
 import {
   HeartbeatService,
@@ -6237,6 +6238,21 @@ if (isMacSafeStorageMigrationWorker) {
       if (!data.targetRef || typeof data.targetRef !== "object") {
         throw new Error("Annotation targetRef is required");
       }
+      // The target goes into the agent's next prompt: keep it small, and the slide element
+      // fields to their own shapes.
+      if (JSON.stringify(data.targetRef).length > 32_000) {
+        throw new Error("Annotation targetRef is too large");
+      }
+      const targetRef = { ...data.targetRef };
+      if (targetRef.elementName !== undefined) {
+        targetRef.elementName =
+          typeof targetRef.elementName === "string"
+            ? targetRef.elementName.replace(/\p{Cc}|\p{Cf}/gu, " ").slice(0, 80)
+            : undefined;
+      }
+      if (targetRef.elementKind !== undefined && !SLIDE_ELEMENT_KINDS.has(targetRef.elementKind)) {
+        delete targetRef.elementKind;
+      }
 
       const annotation = await getAnnotationRepo().create({
         taskId,
@@ -6244,7 +6260,7 @@ if (isMacSafeStorageMigrationWorker) {
         surfaceType: surfaceType as Any,
         surfaceId: typeof data.surfaceId === "string" ? data.surfaceId : undefined,
         body,
-        targetRef: data.targetRef,
+        targetRef,
         stylePatch:
           data.stylePatch && typeof data.stylePatch === "object" ? data.stylePatch : undefined,
         artifactId: typeof data.artifactId === "string" ? data.artifactId : undefined,

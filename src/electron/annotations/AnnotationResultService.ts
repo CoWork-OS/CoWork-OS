@@ -25,6 +25,7 @@ type AnchorFields = {
   sheetName?: string;
   cellRange?: string;
   page?: number;
+  slideIndex?: number;
   blockId?: string;
   selector?: string;
 };
@@ -49,6 +50,7 @@ export function describeAnnotationAnchor(annotation: Annotation): string {
       ? `${target.sheetName}!${target.cellRange}`
       : target.cellRange ||
         (typeof target.page === "number" ? `page ${target.page}` : "") ||
+        (typeof target.slideIndex === "number" ? `slide ${target.slideIndex}` : "") ||
         (target.blockId ? `block ${target.blockId}` : "") ||
         target.selector ||
         "";

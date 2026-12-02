@@ -1,0 +1,94 @@
+.spreadsheet-format-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px 18px;
+  overflow-x: auto;
+  border-bottom: 1px solid #edf0f2;
+  background: #fff;
+}
+
+.spreadsheet-format-btn,
+.spreadsheet-format-color {
+  display: inline-flex;
+  width: 30px;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #374151;
+  cursor: pointer;
+}
+
+.spreadsheet-format-btn svg,
+.spreadsheet-format-color svg {
+  flex-shrink: 0;
+}
+
+.spreadsheet-format-btn:hover:not(:disabled),
+.spreadsheet-format-color:hover {
+  background: #f3f4f6;
+}
+
+.spreadsheet-format-btn.active {
+  border-color: #d1d5db;
+  background: #eef2f7;
+  color: #111827;
+}
+
+.spreadsheet-format-btn:disabled,
+.spreadsheet-format-color[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.spreadsheet-format-color {
+  position: relative;
+  width: 36px;
+  gap: 2px;
+}
+
+.spreadsheet-format-color input[type="color"] {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+}
+
+.spreadsheet-format-color input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.spreadsheet-format-color input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
+.spreadsheet-format-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  flex-shrink: 0;
+  background: #e5e7eb;
+}
+
+.spreadsheet-format-number {
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+}

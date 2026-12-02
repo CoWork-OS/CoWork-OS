@@ -1,0 +1,235 @@
+/* Pinned comments on an image in the lightbox (dark surface). */
+.image-lightbox-btn.active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.image-lightbox.with-comments .image-lightbox-stage {
+  padding-right: 348px;
+}
+
+.image-lightbox.with-comments .image-lightbox-img {
+  cursor: crosshair;
+  animation: none;
+  transition: none;
+}
+
+.image-pin-layer {
+  position: absolute;
+  z-index: 1;
+}
+
+.image-pin-layer.can-add {
+  cursor: crosshair;
+}
+
+.image-pin {
+  position: absolute;
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 999px 999px 999px 2px;
+  background: #2563eb;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transform: translate(-2px, -24px);
+}
+
+.image-pin.active {
+  background: #f59e0b;
+}
+
+.image-comments-panel {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  width: 316px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: #18181b;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.image-comments-title {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.image-comments-hint,
+.image-comments-status {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.image-comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.image-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.image-comment.active {
+  border-color: rgba(245, 158, 11, 0.6);
+}
+
+.image-comment-number {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.image-comment.active .image-comment-number {
+  background: #f59e0b;
+}
+
+.image-comment-input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  border: none;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.image-comment-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.image-comment-remove {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+}
+
+.image-comment-remove:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.image-comments-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: #fff;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.image-comments-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.image-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.image-versions-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.image-version-thumb {
+  display: flex;
+  width: 64px;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+}
+
+.image-version-thumb img,
+.image-version-thumb-empty {
+  width: 64px;
+  height: 48px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  object-fit: cover;
+}
+
+.image-version-thumb.current img {
+  border-color: #fff;
+}
+
+.image-version-label {
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .image-lightbox.with-comments .image-lightbox-stage {
+    padding-right: 12px;
+    padding-bottom: 300px;
+  }
+
+  .image-comments-panel {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: 280px;
+  }
+}

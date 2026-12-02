@@ -8,6 +8,8 @@ type MarkdownImagePreviewProps = {
   workspacePath?: string;
   /** Render nothing (instead of a loading/error note) until the image is ready. */
   quiet?: boolean;
+  /** The session the image is shown in: its lightbox can take pinned comments. */
+  taskId?: string;
 };
 
 const REMOTE_IMAGE_RE = /^https?:\/\//i;
@@ -46,7 +48,9 @@ export function MarkdownImagePreview({
   title,
   workspacePath,
   quiet = false,
+  taskId,
 }: MarkdownImagePreviewProps) {
+  const [resolvedPath, setResolvedPath] = useState("");
   const trimmedSrc = src.trim();
   const localPath = useMemo(
     () => (isLocalImageSrc(trimmedSrc) ? normalizeFileSrc(trimmedSrc) : null),
@@ -76,6 +80,7 @@ export function MarkdownImagePreview({
     setError("");
     setDisplaySrc("");
     setFileName("");
+    setResolvedPath("");
 
     window.electronAPI
       .readFileForViewer(localPath, workspacePath)
@@ -87,6 +92,7 @@ export function MarkdownImagePreview({
         }
         setDisplaySrc(response.data.content);
         setFileName(response.data.fileName || "");
+        setResolvedPath(typeof response.data.path === "string" ? response.data.path : "");
       })
       .catch((err: Any) => {
         if (!cancelled) setError(err?.message || "Image preview unavailable.");
@@ -138,6 +144,11 @@ export function MarkdownImagePreview({
           fileName={label}
           alt={alt || label}
           onClose={() => setIsExpanded(false)}
+          comments={
+            taskId && workspacePath && resolvedPath
+              ? { taskId, filePath: resolvedPath, workspacePath }
+              : undefined
+          }
         />
       )}
     </>

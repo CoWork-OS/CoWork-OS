@@ -152,6 +152,12 @@ Presentation artifacts do not expose direct slide-edit controls in v1. Edits hap
 
 This keeps the deck review experience responsive without introducing a partial PowerPoint clone.
 
+### Pointing At A Part Of A Slide
+
+To ask for a change to one thing on a slide, choose **Point** in the full-screen deck and click the title, text box, picture, table or chart. The composer shows what you pointed at ("Asking about slide 3: Title “Q3 results”"); your next message goes with the slide number, the element's name in the file, its kind, its text and where it sits, and the change the agent makes can be undone from the session.
+
+The preview reads where each element sits from the slide's own XML (`a:off` / `a:ext`), and for placeholders that don't set a position, from the slide's layout and then its master. At most 100 elements per slide and 250 slides are read; group shapes count as one element.
+
 ## Implementation Files
 
 - `src/shared/presentation-formats.ts`

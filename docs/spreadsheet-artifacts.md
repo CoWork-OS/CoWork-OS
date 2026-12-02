@@ -40,6 +40,7 @@ The in-app spreadsheet viewer is intentionally more capable than a static previe
 - show a short `Copied` confirmation after copy
 - edit cells inline by double-clicking or typing into the formula row
 - add rows and columns
+- format the selected cells from the formatting bar: bold (Cmd/Ctrl+B), italic (Cmd/Ctrl+I), text and fill colour, left/center/right alignment, a number format (General, Number, Whole number, Currency, Percent, Date) and **Clear formatting**. Formatting shows at once and is saved into `.xlsx` workbooks; other formatting in the file, such as borders and fonts, is kept. CSV and TSV files have no formatting, so the bar isn't shown for them.
 - save edits back to the workbook
 - change zoom with the toolbar selector
 

@@ -4951,6 +4951,10 @@ export interface FileAnnotationTargetRef {
   fileType?: string;
   page?: number;
   slideIndex?: number;
+  /** The shape a slide annotation points at, by its name in the file ("Title 1"). */
+  elementName?: string;
+  /** What kind of slide shape it is (title, text, picture, table, chart...). */
+  elementKind?: string;
   sheetName?: string;
   cellRange?: string;
   rect?: AnnotationRectRef;
@@ -8585,6 +8589,7 @@ export const IPC_CHANNELS = {
   SESSION_CLEANUP_SETTINGS_GET: "sessionCleanup:getSettings",
   SESSION_CLEANUP_SETTINGS_SAVE: "sessionCleanup:saveSettings",
   SESSION_CLEANUP_RUN: "sessionCleanup:run",
+  IMAGE_VERSIONS_LIST: "image:versions-list",
   LIFECYCLE_HOOKS_STATUS: "lifecycleHooks:status",
   LIFECYCLE_HOOKS_SET_APPROVAL: "lifecycleHooks:setApproval",
   TASK_PULL_REQUESTS: "task:pullRequests",

@@ -2249,11 +2249,12 @@ function MainContentComponent({
   const markdownOptions = useMemo(
     () => ({
       workspacePath: workspace?.path,
+      taskId: task?.id,
       onOpenViewer: openFileInPanel,
       onOpenWebLinkInSidebar,
       resolveInlineCodeFilePath,
     }),
-    [workspace?.path, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
+    [workspace?.path, task?.id, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
   );
   const markdownComponents = useMemo(
     () => buildMarkdownComponents(markdownOptions),

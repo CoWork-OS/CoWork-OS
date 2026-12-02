@@ -14,6 +14,7 @@ import {
   type SpreadsheetPreviewValueType,
 } from "../../shared/spreadsheet-preview";
 import { formatSpreadsheetValue } from "../../shared/spreadsheet-number-format";
+import { cleanCssHexColor, cleanNumberFormat } from "../../shared/spreadsheet-format";
 import {
   coerceNumericText,
   coerceSpreadsheetDateText,
@@ -448,9 +449,124 @@ function writePreviewCellInput(target: ExcelJS.Cell, cell: SpreadsheetPreviewCel
   target.value = value === "" ? null : coerceNumericText(value);
 }
 
+function cssColorToArgb(color: string): string {
+  return `FF${color.slice(1).toUpperCase()}`;
+}
+
+/**
+ * Writes the formatting the toolbar sets (bold, italic, text and fill colour, horizontal
+ * alignment, number format) where the preview differs from the workbook cell. The preview may
+ * come from the window, so each value is checked first, and a value that fails the check
+ * leaves the cell as it is. Borders, fonts and other formatting the preview doesn't carry are
+ * kept. The cell gets its own style object, so cells sharing a style aren't changed with it.
+ */
+function writePreviewCellFormat(
+  target: ExcelJS.Cell,
+  cell: SpreadsheetPreviewCell,
+  options: { keepNumberFormat?: boolean } = {},
+): void {
+  const style: Partial<ExcelJS.Style> = { ...target.style };
+  let changed = false;
+
+  const font: Partial<ExcelJS.Font> = { ...target.font };
+  let fontChanged = false;
+  const bold = cell.bold === true;
+  if (Boolean(font.bold) !== bold) {
+    font.bold = bold;
+    fontChanged = true;
+  }
+  const italic = cell.italic === true;
+  if (Boolean(font.italic) !== italic) {
+    font.italic = italic;
+    fontChanged = true;
+  }
+  const currentFontColor = argbToCssColor(font.color?.argb)?.toLowerCase();
+  const wantedFontColor =
+    cell.fontColor === undefined ? undefined : cleanCssHexColor(cell.fontColor);
+  if (cell.fontColor === undefined || wantedFontColor) {
+    if (currentFontColor !== wantedFontColor) {
+      if (wantedFontColor) font.color = { argb: cssColorToArgb(wantedFontColor) };
+      else if (currentFontColor) delete font.color;
+      fontChanged = fontChanged || Boolean(wantedFontColor || currentFontColor);
+    }
+  }
+  if (fontChanged) {
+    style.font = font as ExcelJS.Font;
+    changed = true;
+  }
+
+  const currentFill =
+    target.fill?.type === "pattern"
+      ? argbToCssColor(target.fill.fgColor?.argb)?.toLowerCase()
+      : undefined;
+  const wantedFill =
+    cell.backgroundColor === undefined ? undefined : cleanCssHexColor(cell.backgroundColor);
+  if ((cell.backgroundColor === undefined || wantedFill) && currentFill !== wantedFill) {
+    if (wantedFill) {
+      style.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: cssColorToArgb(wantedFill) },
+      };
+      changed = true;
+    } else if (currentFill) {
+      delete style.fill;
+      changed = true;
+    }
+  }
+
+  const currentAlignment = target.alignment?.horizontal;
+  const wantedAlignment =
+    cell.horizontalAlignment === undefined
+      ? undefined
+      : SAFE_HORIZONTAL_ALIGNMENTS.has(cell.horizontalAlignment)
+        ? cell.horizontalAlignment
+        : null;
+  if (wantedAlignment !== null && currentAlignment !== wantedAlignment) {
+    // An alignment the preview can't name is left alone rather than cleared.
+    if (wantedAlignment || SAFE_HORIZONTAL_ALIGNMENTS.has(String(currentAlignment ?? ""))) {
+      const alignment: Partial<ExcelJS.Alignment> = { ...target.alignment };
+      if (wantedAlignment)
+        alignment.horizontal = wantedAlignment as ExcelJS.Alignment["horizontal"];
+      else delete alignment.horizontal;
+      style.alignment = alignment as ExcelJS.Alignment;
+      changed = true;
+    }
+  }
+
+  if (!options.keepNumberFormat && cell.numFmt !== undefined) {
+    const wanted = cleanNumberFormat(cell.numFmt);
+    const current = target.numFmt && !/^general$/i.test(target.numFmt) ? target.numFmt : "General";
+    if (wanted && wanted !== current) {
+      style.numFmt = wanted;
+      changed = true;
+    }
+  }
+
+  if (changed) target.style = style as ExcelJS.Style;
+}
+
+const SAFE_HORIZONTAL_ALIGNMENTS = new Set([
+  "left",
+  "center",
+  "right",
+  "justify",
+  "fill",
+  "centerContinuous",
+  "distributed",
+]);
+
 export async function writeSpreadsheetPreviewToFile(
   filePath: string,
   preview: SpreadsheetPreview,
+  options: {
+    /**
+     * Write the toolbar's formatting from the preview. Only for a preview the main process
+     * built and changed itself (a workbook session); a whole preview sent from the window
+     * keeps the file's formatting as it is.
+     */
+    writeFormatting?: boolean;
+  } = {},
 ): Promise<SpreadsheetPreview> {
   const workbook = new (await loadExcelJS()).Workbook();
   try {
@@ -490,9 +606,20 @@ export async function writeSpreadsheetPreviewToFile(
       for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
         const cellPreview = rowPreview[columnIndex - 1];
         const cell = row.getCell(columnIndex);
-        if (cellPreview && isPreviewCellUnchanged(cellPreview, cell, date1904)) continue;
-        if (cellPreview) writePreviewCellInput(cell, cellPreview);
-        else cell.value = null;
+        if (!cellPreview) {
+          cell.value = null;
+          continue;
+        }
+        const numFmtBefore = cell.numFmt;
+        if (!isPreviewCellUnchanged(cellPreview, cell, date1904)) {
+          writePreviewCellInput(cell, cellPreview);
+        }
+        if (options.writeFormatting) {
+          writePreviewCellFormat(cell, cellPreview, {
+            // A date typed into the cell just got its date format: keep it.
+            keepNumberFormat: cell.numFmt !== numFmtBefore,
+          });
+        }
       }
       row.commit();
     }

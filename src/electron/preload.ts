@@ -2918,6 +2918,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, { taskId }) as Promise<
       Array<{ tabId: string; title: string; url: string; active: boolean }>
     >,
+  listImageVersions: (filePath: string, workspacePath: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.IMAGE_VERSIONS_LIST, { filePath, workspacePath }) as Promise<
+      import("../shared/image-versions").ImageVersion[]
+    >,
   getLifecycleHooks: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
       import("../shared/lifecycle-hooks").LifecycleHooksStatus
@@ -5296,6 +5300,7 @@ export interface FileViewerResult {
         notes?: string;
         imageUrl?: string;
         imageDataUrl?: string;
+        elements?: import("../shared/presentation-elements").SlideElement[];
       }>;
       renderStatus: "cached" | "rendering" | "rendered" | "text_only" | "failed";
       renderMessage?: string;
@@ -6550,6 +6555,11 @@ export interface ElectronAPI {
   listBrowserTabs: (
     taskId: string,
   ) => Promise<Array<{ tabId: string; title: string; url: string; active: boolean }>>;
+  /** An image's versions (`name.png`, `name-v2.png`...) in its folder and the workspace folder. */
+  listImageVersions: (
+    filePath: string,
+    workspacePath: string,
+  ) => Promise<import("../shared/image-versions").ImageVersion[]>;
   /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
   getLifecycleHooks: (
     workspaceId: string,

@@ -168,6 +168,8 @@ interface SidebarProps {
    */
   attentionWaiting?: ReadonlyMap<string, string>;
   onSelectTask: (id: string | null) => void;
+  /** Opens a session in a tab of its own: the row menu, Cmd/Ctrl-click and middle-click. */
+  onOpenTaskInNewTab?: (id: string, options?: { activate?: boolean }) => void;
   onOpenAgents?: () => void;
   onOpenBot?: (bot: BotRole) => void | Promise<void>;
   onReopenBot?: (task: Task) => void | Promise<void>;
@@ -944,6 +946,7 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
       (prev.completionAttentionTaskIds || []).join(",") ===
         (next.completionAttentionTaskIds || []).join(",")) &&
     prev.onSelectTask === next.onSelectTask &&
+    prev.onOpenTaskInNewTab === next.onOpenTaskInNewTab &&
     prev.onOpenBot === next.onOpenBot &&
     prev.onReopenBot === next.onReopenBot &&
     prev.onBotUpdated === next.onBotUpdated &&
@@ -981,6 +984,7 @@ function SidebarComponent({
   completionAttentionTaskIds = [],
   attentionWaiting,
   onSelectTask,
+  onOpenTaskInNewTab,
   onOpenAgents,
   onOpenBot,
   onReopenBot,
@@ -2692,6 +2696,22 @@ function SidebarComponent({
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >
+              {onOpenTaskInNewTab && (
+                <button
+                  type="button"
+                  className="sidebar-workspace-menu-option"
+                  role="menuitem"
+                  data-menu-option="open-in-new-tab"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenuOpenTaskId(null);
+                    onOpenTaskInNewTab(task.id);
+                  }}
+                >
+                  <AppWindow size={16} />
+                  <span>Open in new tab</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="sidebar-workspace-menu-option"
@@ -2758,10 +2778,20 @@ function SidebarComponent({
       <div
         className={`task-item cli-task-item ${activity || resultSnippet ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
         data-task-id={node.synthetic ? undefined : task.id}
-        onClick={() => {
+        onClick={(event) => {
           if (node.synthetic) return;
           if (renameTaskId === task.id) return;
+          // Cmd/Ctrl-click opens the session in a tab behind this one; add Shift to switch to it.
+          if (onOpenTaskInNewTab && (event.metaKey || event.ctrlKey)) {
+            onOpenTaskInNewTab(task.id, { activate: event.shiftKey });
+            return;
+          }
           onSelectTask(task.id);
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1 || node.synthetic || !onOpenTaskInNewTab) return;
+          event.preventDefault();
+          onOpenTaskInNewTab(task.id);
         }}
         style={
           {

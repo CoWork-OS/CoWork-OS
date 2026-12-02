@@ -4,8 +4,10 @@ import {
   isNextAttentionShortcut,
   isShortcutListShortcut,
   sessionPositionFromShortcut,
+  sessionTabShortcutFromEvent,
   type KeyChord,
 } from "../keyboard-shortcuts";
+import { matchBrowserShortcut } from "../../../../shared/browser-shortcuts";
 
 function chord(overrides: Partial<KeyChord>): KeyChord {
   return {
@@ -93,5 +95,80 @@ describe("session position chord", () => {
       sessionPositionFromShortcut(chord({ code: "Digit2", ctrlKey: true, shiftKey: true }), true),
     ).toBeNull();
     expect(sessionPositionFromShortcut(chord({ code: "Numpad2", ctrlKey: true }), true)).toBeNull();
+  });
+});
+
+describe("tab strip chords", () => {
+  const mac = (overrides: Partial<KeyChord>) =>
+    sessionTabShortcutFromEvent(chord({ metaKey: true, altKey: true, ...overrides }), true);
+  const other = (overrides: Partial<KeyChord>) =>
+    sessionTabShortcutFromEvent(chord({ ctrlKey: true, ...overrides }), false);
+
+  it("uses Option+Cmd on Mac", () => {
+    expect(mac({ code: "ArrowRight", key: "ArrowRight" })).toEqual({ type: "next" });
+    expect(mac({ code: "ArrowLeft", key: "ArrowLeft" })).toEqual({ type: "previous" });
+    expect(mac({ code: "KeyW", key: "∑" })).toEqual({ type: "close" });
+    expect(mac({ code: "Digit3", key: "£" })).toEqual({ type: "position", position: 3 });
+    expect(mac({ code: "Digit3", shiftKey: true })).toBeNull();
+    expect(
+      sessionTabShortcutFromEvent(chord({ code: "KeyW", key: "w", metaKey: true }), true),
+    ).toBeNull();
+  });
+
+  it("uses Ctrl+PageDown/PageUp and Ctrl+Shift elsewhere", () => {
+    expect(other({ key: "PageDown", code: "PageDown" })).toEqual({ type: "next" });
+    expect(other({ key: "PageUp", code: "PageUp" })).toEqual({ type: "previous" });
+    expect(other({ code: "KeyW", key: "W", shiftKey: true })).toEqual({ type: "close" });
+    expect(other({ code: "Digit9", key: "(", shiftKey: true })).toEqual({
+      type: "position",
+      position: 9,
+    });
+    expect(other({ code: "KeyW", key: "w" })).toBeNull();
+    expect(other({ code: "Digit2", key: "2" })).toBeNull();
+    expect(other({ code: "Digit2", key: "2", altKey: true, shiftKey: true })).toBeNull();
+  });
+
+  it("does not take the rail, sidebar-session or browser keys", () => {
+    const railMac = chord({ code: "Digit1", key: "1", metaKey: true });
+    const sessionMac = chord({ code: "Digit1", key: "1", ctrlKey: true });
+    const railOther = chord({ code: "Digit1", key: "1", ctrlKey: true });
+    const sessionOther = chord({ code: "Digit1", key: "1", altKey: true });
+    expect(sessionTabShortcutFromEvent(railMac, true)).toBeNull();
+    expect(sessionTabShortcutFromEvent(sessionMac, true)).toBeNull();
+    expect(sessionTabShortcutFromEvent(railOther, false)).toBeNull();
+    expect(sessionTabShortcutFromEvent(sessionOther, false)).toBeNull();
+    expect(
+      sessionPositionFromShortcut(chord({ code: "Digit1", metaKey: true, altKey: true }), true),
+    ).toBeNull();
+    const tabChords: Array<[KeyChord, string]> = [
+      [chord({ code: "ArrowRight", key: "ArrowRight", metaKey: true, altKey: true }), "darwin"],
+      [chord({ code: "KeyW", key: "∑", metaKey: true, altKey: true }), "darwin"],
+      [chord({ code: "Digit2", key: "™", metaKey: true, altKey: true }), "darwin"],
+      [chord({ code: "PageDown", key: "PageDown", ctrlKey: true }), "win32"],
+      [chord({ code: "KeyW", key: "W", ctrlKey: true, shiftKey: true }), "win32"],
+      [chord({ code: "Digit2", key: "@", ctrlKey: true, shiftKey: true }), "win32"],
+    ];
+    for (const [keys, platform] of tabChords) {
+      expect(
+        matchBrowserShortcut(
+          {
+            key: keys.key,
+            code: keys.code,
+            ctrl: keys.ctrlKey,
+            meta: keys.metaKey,
+            shift: keys.shiftKey,
+            alt: keys.altKey,
+          },
+          platform,
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it("is listed with the other shortcuts", () => {
+    const ids = buildKeyboardShortcuts(false).map((s) => s.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["session-tab-next", "session-tab-number", "session-tab-close"]),
+    );
   });
 });

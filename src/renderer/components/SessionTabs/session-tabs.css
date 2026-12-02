@@ -1,0 +1,261 @@
+/* ---------- Tabs in the title bar ----------
+   With two or more tabs, the strip takes the right part of the space the open session's
+   header uses (the header keeps the left part, unchanged), or all of it on pages without a
+   header. Empty strip space stays a window-drag region; tabs and buttons are not. */
+
+.title-bar:has(> .session-tab-strip) {
+  --session-tabs-left: calc(
+    var(--sidebar-rail-width, 48px) +
+      clamp(var(--sidebar-width-min), var(--sidebar-width), var(--sidebar-width-max))
+  );
+  --session-tabs-right: max(240px, calc(100% - var(--title-bar-main-right, 100%) + 12px));
+  --session-tabs-header-share: 0.42;
+}
+
+/* Panel hidden, or a view without the panel (Settings): start after the history buttons. */
+.title-bar:has(> .title-bar-context-collapsed),
+.title-bar:not(:has(> .title-bar-context)) {
+  --session-tabs-left: 188px;
+}
+
+html.platform-win32 .title-bar:has(> .title-bar-context-collapsed),
+html.platform-win32 .title-bar:not(:has(> .title-bar-context)) {
+  --session-tabs-left: 120px;
+}
+
+.title-bar:has(> .session-tab-strip) > .title-bar-context:not(:empty) {
+  right: calc(
+    100% - var(--session-tabs-left) -
+      (100% - var(--session-tabs-left) - var(--session-tabs-right)) *
+      var(--session-tabs-header-share)
+  );
+}
+
+.session-tab-strip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--session-tabs-left);
+  right: var(--session-tabs-right);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 8px;
+  -webkit-app-region: drag;
+}
+
+.title-bar-context:not(:empty) ~ .session-tab-strip {
+  left: calc(
+    var(--session-tabs-left) + (100% - var(--session-tabs-left) - var(--session-tabs-right)) *
+      var(--session-tabs-header-share)
+  );
+}
+
+.title-bar-context:empty ~ .session-tab-strip {
+  padding-left: 16px;
+}
+
+.session-tab-list {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+
+.session-tab-list::-webkit-scrollbar {
+  display: none;
+}
+
+.session-tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 180px;
+  align-items: center;
+  min-width: 96px;
+  max-width: 200px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--color-text-muted);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.session-tab:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-secondary);
+}
+
+.session-tab-active,
+.session-tab-active:hover {
+  background-color: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
+.session-tab-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-tab-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.session-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tab-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.8;
+}
+
+.session-tab-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.session-tab-mark-running {
+  background: var(--color-accent);
+  animation: session-tab-running 1.6s ease-in-out infinite;
+}
+
+.session-tab-mark-needs-you {
+  background: var(--color-warning);
+}
+
+@keyframes session-tab-running {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-tab-mark-running {
+    animation: none;
+  }
+}
+
+.session-tab-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.session-tab:hover .session-tab-close,
+.session-tab-active .session-tab-close,
+.session-tab-close:focus-visible {
+  opacity: 0.75;
+}
+
+.session-tab-close:hover {
+  background-color: var(--color-bg-hover);
+  opacity: 1;
+}
+
+.session-tab-new {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.session-tab-new:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-secondary);
+}
+
+.session-tab-new:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Calm theme: its own surfaces and accent. */
+html.visual-calm .session-tab {
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .session-tab:hover {
+  background-color: var(--calm-surface-hover);
+  color: var(--calm-text-secondary);
+}
+
+html.visual-calm .session-tab-active,
+html.visual-calm .session-tab-active:hover {
+  background-color: var(--calm-sidebar-active);
+  box-shadow: var(--calm-sidebar-active-shadow);
+  color: var(--calm-text);
+}
+
+html.visual-calm .session-tab-mark-running {
+  background: var(--calm-agent);
+}
+
+html.visual-calm .session-tab-mark-needs-you {
+  background: var(--calm-warning-text);
+}
+
+html.visual-calm .session-tab-new {
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .session-tab-new:hover,
+html.visual-calm .session-tab-close:hover {
+  background-color: var(--calm-surface-hover);
+}
+
+html.visual-calm .session-tab-button:focus-visible,
+html.visual-calm .session-tab-new:focus-visible {
+  outline-color: var(--calm-accent);
+}

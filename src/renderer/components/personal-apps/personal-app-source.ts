@@ -6,10 +6,10 @@ import {
 } from "../../../shared/personal-app-source";
 
 async function readPdf(file: File): Promise<string> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined") {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "pdfjs-dist/build/pdf.worker.mjs",
       import.meta.url,
     ).toString();
   }

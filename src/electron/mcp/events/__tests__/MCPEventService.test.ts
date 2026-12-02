@@ -357,6 +357,23 @@ describe("MCPEventService", () => {
     // The signature still covers webhook-id: a wrong secret is rejected whatever the id.
     expect((await post({ ...spec, eventId: "evt-4" }, false, "msg_other")).status).toBe(401);
     expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
+
+    // A signed event that is not a valid occurrence is answered 400, not 503, so a Standard
+    // Webhooks sender does not retry it. The trigger engine is never called.
+    const { eventId: _omitted, ...withoutEventId } = event;
+    const invalid: Array<[string, Record<string, unknown>]> = [
+      ["missing eventId", withoutEventId],
+      ["non-string eventId", { ...event, eventId: 42 }],
+      ["wrong name", { ...event, name: "comment.deleted" }],
+      ["bad timestamp", { ...event, timestamp: "not-a-date" }],
+      ["non-object data", { ...event, data: "text" }],
+      ["array data", { ...event, data: [] }],
+    ];
+    for (const [label, value] of invalid) {
+      const res = await post(value, true, "msg_invalid");
+      expect(res.status, label).toBe(400);
+    }
+    expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
     db.close();
   });
 

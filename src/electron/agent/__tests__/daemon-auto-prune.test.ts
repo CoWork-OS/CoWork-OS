@@ -95,10 +95,12 @@ describe("daemon auto-prune cleanup ordering", () => {
         MemoryWorkspacePurgeService: { purgeTaskFiles },
         log: { warn: vi.fn(), info: vi.fn() },
       });
+      const forgetUnsavedUntrustedSources = vi.fn();
       await methods.runSessionAutoPrune.call(
         {
           sessionRetentionService: methods.sessionRetentionService,
           pruneSessionsWithCleanup: methods.pruneSessionsWithCleanup,
+          forgetUnsavedUntrustedSources,
           dbManager: { getDatabase: () => ({}) },
           workspaceRepo: { findById: () => ({ path: "/synthetic/repo" }) },
           worktreeManager: {
@@ -118,6 +120,8 @@ describe("daemon auto-prune cleanup ordering", () => {
       );
       expect(cleanupDeletedWorktree).toHaveBeenCalledTimes(resume ? 0 : 1);
       expect(purgeTaskFiles).toHaveBeenCalledTimes(resume ? 0 : 1);
+      // Sources still waiting for the deleted task's record go with it.
+      expect(forgetUnsavedUntrustedSources).toHaveBeenCalledTimes(resume ? 0 : 1);
       expect(tasks.length).toBe(resume ? 1 : 0);
     },
   );

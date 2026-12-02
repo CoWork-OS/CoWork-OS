@@ -629,6 +629,8 @@ async function main(): Promise<void> {
         });
         return { id: task.id };
       },
+      takeOnUntrustedSources: (taskId, sources) =>
+        agentDaemon.takeOnUntrustedSources(taskId, sources),
       sendTaskMessage: async (params) => {
         await automationRuntime.assertOwnership();
         const task = await taskRepo.findById(params.taskId);

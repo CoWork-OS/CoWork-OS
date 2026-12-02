@@ -277,6 +277,28 @@ describeWithSqlite("memory tools", () => {
       expect(recall).toHaveBeenCalledOnce();
       recall.mockRestore();
     });
+
+    it("takes on the sources of a task whose conversation it quotes, not those behind a memory item", async () => {
+      const daemon = makeDaemon() as Any;
+      daemon.carryUntrustedSources = vi.fn();
+      const hit = { kind: "event", title: "", snippet: "text", score: 1, createdAt: Date.now() };
+      const recall = vi.spyOn(MemoryRecallService.getDefault(), "recall").mockResolvedValue({
+        hits: [
+          { ...hit, ref: "event:1", lane: "conversations", provenance: { taskId: "task-other" } },
+          { ...hit, ref: "event:2", lane: "conversations", provenance: { taskId: "task-other" } },
+          { ...hit, ref: "archive:1", lane: "archive", provenance: { taskId: "task-archived" } },
+          { ...hit, ref: "memory:1", lane: "memory", provenance: { store: "memory" } },
+        ],
+        lanes: ["conversations", "archive", "memory"],
+        laneErrors: {},
+        missing: [],
+      } as Any);
+      const result = await new MemoryTools(workspace, daemon, "task-1").recall({ query: "deploy" });
+      expect(result.totalFound).toBe(4);
+      // An excerpt of another conversation is that run's text; a reviewed memory item is not.
+      expect(daemon.carryUntrustedSources.mock.calls).toEqual([["task-other", "task-1"]]);
+      recall.mockRestore();
+    });
   });
 
   describe("memory_remember", () => {

@@ -465,10 +465,10 @@ function writePreviewCellFormat(
   cell: SpreadsheetPreviewCell,
   options: { keepNumberFormat?: boolean } = {},
 ): void {
-  const style: Partial<ExcelJS.Style> = { ...(target.style || {}) };
+  const style: Partial<ExcelJS.Style> = { ...target.style };
   let changed = false;
 
-  const font: Partial<ExcelJS.Font> = { ...(target.font || {}) };
+  const font: Partial<ExcelJS.Font> = { ...target.font };
   let fontChanged = false;
   const bold = cell.bold === true;
   if (Boolean(font.bold) !== bold) {
@@ -525,7 +525,7 @@ function writePreviewCellFormat(
   if (wantedAlignment !== null && currentAlignment !== wantedAlignment) {
     // An alignment the preview can't name is left alone rather than cleared.
     if (wantedAlignment || SAFE_HORIZONTAL_ALIGNMENTS.has(String(currentAlignment ?? ""))) {
-      const alignment: Partial<ExcelJS.Alignment> = { ...(target.alignment || {}) };
+      const alignment: Partial<ExcelJS.Alignment> = { ...target.alignment };
       if (wantedAlignment)
         alignment.horizontal = wantedAlignment as ExcelJS.Alignment["horizontal"];
       else delete alignment.horizontal;

@@ -18,11 +18,18 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: #374151;
   cursor: pointer;
+}
+
+.spreadsheet-format-btn svg,
+.spreadsheet-format-color svg {
+  flex-shrink: 0;
 }
 
 .spreadsheet-format-btn:hover:not(:disabled),

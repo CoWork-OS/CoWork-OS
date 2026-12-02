@@ -47,7 +47,10 @@ export function nextImageVersionName(
 
 /** A path or name as it goes inside backticks in a request: no backticks or control characters. */
 function quotable(value: string): string {
-  return value.replace(/\p{Cc}|\p{Cf}/gu, " ").replace(/`/g, "'").slice(0, 300);
+  return value
+    .replace(/\p{Cc}|\p{Cf}/gu, " ")
+    .replace(/`/g, "'")
+    .slice(0, 300);
 }
 
 function percent(value: number): number {

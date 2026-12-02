@@ -10,6 +10,8 @@ import {
   type PptxExtractedSlide,
   type PptxStructuredExtract,
 } from "./pptx-extractor";
+import { extractPptxSlideElements, type PptxSlideElements } from "./pptx-slide-elements";
+import type { SlideElement } from "../../shared/presentation-elements";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_RENDER_TIMEOUT_MS = 45_000;
@@ -25,6 +27,8 @@ export interface PptxPreviewSlide {
   notes?: string;
   imageUrl?: string;
   imageDataUrl?: string;
+  /** Where each part of the slide sits, for pointing at one. */
+  elements?: SlideElement[];
 }
 
 export interface PptxPresentationPreview {
@@ -116,16 +120,25 @@ export class PptxPreviewService {
     const cacheDir = this.getCacheDir(resolvedPath, stats);
     const cachedImages = await this.readCachedImages(cacheDir, resolvedPath, stats);
     let structured = await this.extractStructuredContent(resolvedPath, cachedImages.size);
+    const elements = await extractPptxSlideElements(resolvedPath);
     if (cachedImages.size > 0) {
       return this.toPreview(
         structured,
         cachedImages,
         input.renderMode === "fast" ? "cached" : "rendered",
+        undefined,
+        elements,
       );
     }
 
     if (input.renderMode === "fast") {
-      return this.toPreview(structured, new Map(), "rendering", "Rendering slide previews...");
+      return this.toPreview(
+        structured,
+        new Map(),
+        "rendering",
+        "Rendering slide previews...",
+        elements,
+      );
     }
 
     const renderResult = await this.renderSlideImages(resolvedPath, stats, cacheDir);
@@ -137,6 +150,7 @@ export class PptxPreviewService {
       renderResult.images,
       renderResult.images.size > 0 ? "rendered" : "text_only",
       renderResult.message,
+      elements,
     );
   }
 
@@ -167,6 +181,7 @@ export class PptxPreviewService {
     images: Map<number, PreviewImage>,
     renderStatus: PptxPreviewRenderStatus,
     renderMessage?: string,
+    elements?: PptxSlideElements,
   ): PptxPresentationPreview {
     const slides: PptxExtractedSlide[] =
       structured.slides.length > 0
@@ -186,6 +201,9 @@ export class PptxPreviewService {
         notes: slide.notes,
         imageUrl: images.get(slide.index)?.imageUrl,
         imageDataUrl: images.get(slide.index)?.imageDataUrl,
+        ...(elements?.slides.get(slide.index)?.length
+          ? { elements: elements.slides.get(slide.index) }
+          : {}),
       })),
       renderStatus,
       renderMessage,

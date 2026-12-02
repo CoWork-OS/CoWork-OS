@@ -1,4 +1,5 @@
 import type { SpreadsheetPreview, SpreadsheetPreviewCell } from "./spreadsheet-preview";
+import type { SpreadsheetCellFormat } from "./spreadsheet-format";
 
 export type SpreadsheetWorkbookFormat = "xlsx" | "xlsm" | "csv" | "tsv";
 
@@ -157,6 +158,16 @@ export type SpreadsheetPatch =
       type: "renameSheet";
       sheetId: string;
       name: string;
+    }
+  | {
+      /** Bold, italic, colours, alignment or number format for a range of cells. */
+      type: "setFormat";
+      sheetId: string;
+      startRow: number;
+      startColumn: number;
+      endRow: number;
+      endColumn: number;
+      format: SpreadsheetCellFormat;
     };
 
 export interface SpreadsheetApplyPatchesResult {

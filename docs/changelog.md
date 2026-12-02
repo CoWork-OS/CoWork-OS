@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Format spreadsheet cells**: a formatting bar in the spreadsheet viewer sets bold, italic, text and fill colour, alignment and number formats for the selected cells, saved into the workbook. See [Spreadsheet Artifacts](spreadsheet-artifacts.md#spreadsheet-interaction).
+- **Point at a part of a slide**: in a full-screen deck, **Point** and click a title, text box, picture, table or chart, then say what to change there; the agent gets the slide and that element. See [Presentation Artifacts and PPTX Preview](pptx-generation-and-preview.md).
+- **Comments pinned on an image**: in an image from the session, pin comments where things should change and ask for them as one edit, saved as a new version; earlier versions stay in a strip beside it. See [Getting Started](getting-started.md#task-view-right).
 - **Your own sidebar sections**: move sessions into sections you name from their **…** menu; sections fold, and can be renamed, reordered or removed. See [Getting Started](getting-started.md).
 - **Old sessions**: **Settings > Storage** archives idle sessions and deletes long-archived ones automatically, or now after a preview; pinned and running sessions are never touched. See [Getting Started](getting-started.md).
 - **@-mention an open browser page**: the `@` menu lists pages open in the session's browser; picking one links it and names its tab. See [Composer Mentions](composer-mentions.md#open-browser-pages).

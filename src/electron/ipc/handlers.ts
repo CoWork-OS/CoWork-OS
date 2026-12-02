@@ -717,6 +717,7 @@ import {
 import { createLogger, setLogObserver } from "../utils/logger";
 import { isApprovedImportFile } from "../security/file-import-approvals";
 import { FileProvenanceRegistry } from "../security/file-provenance-registry";
+import { listImageVersions } from "../file-hub/image-versions";
 
 type FileViewerRequestOptions = {
   workspacePath?: string;
@@ -1259,6 +1260,7 @@ async function validateJevBaseUrl(
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.IMAGE_VERSIONS_LIST, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
@@ -6121,6 +6123,22 @@ export async function setupIpcHandlers(
     });
     return next;
   });
+  // An image's versions, for the version strip under pinned comments: names in the image's
+  // folder and the workspace folder, for a workspace CoWork knows.
+  ipcMain.handle(IPC_CHANNELS.IMAGE_VERSIONS_LIST, async (_event, data: unknown) => {
+    checkRateLimit(IPC_CHANNELS.IMAGE_VERSIONS_LIST);
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const filePath = typeof body.filePath === "string" ? body.filePath : "";
+    const workspacePath = typeof body.workspacePath === "string" ? body.workspacePath : "";
+    if (!filePath || !workspacePath || filePath.length > 4096 || workspacePath.length > 4096)
+      return [];
+    const known = (await workspaceRepo.findAll()).some(
+      (workspace) => path.resolve(workspace.path) === path.resolve(workspacePath),
+    );
+    if (!known) return [];
+    return listImageVersions(filePath, workspacePath);
+  });
+
   ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
     checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
     sessionCleanupOwnerOnly(event);

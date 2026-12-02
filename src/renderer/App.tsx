@@ -1901,6 +1901,7 @@ const SelectedTaskWorkspaceView = memo(
                 <PresentationArtifactViewer
                   {...artifactViewerProps}
                   refreshKey={artifactRefreshKey}
+                  taskId={task?.id}
                 />
               ) : spreadsheetArtifact.kind === "webpage" ? (
                 <WebArtifactViewer {...artifactViewerProps} refreshKey={artifactRefreshKey} />

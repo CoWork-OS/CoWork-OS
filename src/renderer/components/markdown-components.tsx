@@ -53,6 +53,8 @@ type CodeBlockProps = HTMLAttributes<HTMLElement> & {
 
 type MarkdownComponentsOptions = {
   workspacePath?: string;
+  /** The session the markdown is shown in (images in it can take pinned comments). */
+  taskId?: string;
   onOpenViewer?: (path: string) => void;
   onOpenWebLinkInSidebar?: (url: string) => void;
   /** Show an inline thumbnail after links to local image files (default true). */
@@ -1244,6 +1246,7 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
         alt={typeof alt === "string" ? alt : ""}
         title={typeof title === "string" ? title : undefined}
         workspacePath={workspacePath}
+        taskId={options.taskId}
       />
     ),
     p: MarkdownParagraph,

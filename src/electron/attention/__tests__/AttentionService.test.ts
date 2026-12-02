@@ -545,6 +545,57 @@ describe("AttentionService checked sources and suggestion origins", () => {
   });
 });
 
+describe("AttentionService morning prep", () => {
+  const idea = (id: string, workspaceId = "ws") => ({
+    workspaceId,
+    suggestion: {
+      id,
+      type: "follow_up",
+      title: `Idea ${id}`,
+      description: "",
+      actionPrompt: "Do it",
+      confidence: 0.5,
+      createdAt: NOW,
+      expiresAt: NOW + 1,
+    } as ProactiveSuggestion,
+  });
+
+  it("marks the suggestions prep ran, matching workspace and suggestion", async () => {
+    const snapshot = await new AttentionService(
+      sources({
+        listSuggestions: async () => [idea("s1"), idea("s2"), idea("s3", "other")],
+        listPreparedSuggestions: async () => [
+          { suggestionId: "s1", workspaceId: "ws", taskId: "p-old", state: "failed", at: NOW - 50 },
+          { suggestionId: "s1", workspaceId: "ws", taskId: "p1", state: "ready", at: NOW - 10 },
+          // Same suggestion id, another workspace: not this item.
+          { suggestionId: "s3", workspaceId: "ws", taskId: "p3", state: "running", at: NOW },
+        ],
+      }),
+    ).snapshot();
+    const byId = new Map(snapshot.items.map((item) => [item.id, item]));
+    expect(byId.get("suggestion:s1")?.prepared).toEqual({
+      taskId: "p1",
+      state: "ready",
+      at: NOW - 10,
+    });
+    expect(byId.get("suggestion:s2")?.prepared).toBeUndefined();
+    expect(byId.get("suggestion:s3")?.prepared).toBeUndefined();
+  });
+
+  it("still lists suggestions when prep can't be read", async () => {
+    const snapshot = await new AttentionService(
+      sources({
+        listSuggestions: async () => [idea("s1")],
+        listPreparedSuggestions: async () => {
+          throw new Error("settings locked");
+        },
+      }),
+    ).snapshot();
+    expect(snapshot.items.map((item) => item.id)).toEqual(["suggestion:s1"]);
+    expect(snapshot.failedSources).toEqual([]);
+  });
+});
+
 describe("createDebouncedSignal", () => {
   it("collapses a burst into one call", () => {
     vi.useFakeTimers();

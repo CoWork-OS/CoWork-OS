@@ -5158,6 +5158,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MAIL_REPLY_DRAFTS_SET_ENABLED, enabled),
   dismissMailReplyDraftsOffer: () =>
     ipcRenderer.invoke(IPC_CHANNELS.MAIL_REPLY_DRAFTS_DISMISS_OFFER),
+  // Morning prep on Today (opt-in)
+  getTodayPrepSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.TODAY_PREP_GET_SETTINGS) as Promise<{
+      enabled: boolean;
+      time: string;
+    }>,
+  setTodayPrepSettings: (patch: { enabled?: boolean; time?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TODAY_PREP_SET_SETTINGS, patch) as Promise<
+      { ok: true; settings: { enabled: boolean; time: string } } | { ok: false }
+    >,
   actOnSuggestion: (workspaceId: string, suggestionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_ACT, workspaceId, suggestionId),
 
@@ -9116,6 +9126,12 @@ export interface ElectronAPI {
   discardMailReplyDraft: (draftId: string) => Promise<MailReplyDraftCardOutcome>;
   setMailReplyDraftsEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;
   dismissMailReplyDraftsOffer: () => Promise<{ ok: boolean }>;
+  /** Morning prep on Today: on/off and its local time ("HH:MM"). */
+  getTodayPrepSettings: () => Promise<{ enabled: boolean; time: string }>;
+  setTodayPrepSettings: (patch: {
+    enabled?: boolean;
+    time?: string;
+  }) => Promise<{ ok: true; settings: { enabled: boolean; time: string } } | { ok: false }>;
   dismissCalendarProposal: (proposalId: string) => Promise<{ ok: boolean }>;
   holdCalendarTimeForSuggestion: (data: {
     workspaceId: string;

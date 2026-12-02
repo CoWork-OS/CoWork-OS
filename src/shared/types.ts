@@ -9384,6 +9384,9 @@ export const IPC_CHANNELS = {
   MAIL_REPLY_DRAFT_DISCARD: "mailReplyDrafts:discard",
   MAIL_REPLY_DRAFTS_SET_ENABLED: "mailReplyDrafts:setEnabled",
   MAIL_REPLY_DRAFTS_DISMISS_OFFER: "mailReplyDrafts:dismissOffer",
+  // Morning prep on Today (opt-in)
+  TODAY_PREP_GET_SETTINGS: "todayPrep:getSettings",
+  TODAY_PREP_SET_SETTINGS: "todayPrep:setSettings",
 
   // Shared "needs you" queue (shared/attention.ts): the snapshot, and a signal when it changed
   ATTENTION_LIST: "attention:list",

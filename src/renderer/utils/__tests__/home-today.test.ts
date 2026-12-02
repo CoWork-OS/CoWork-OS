@@ -753,3 +753,48 @@ describe("homeCheckedLine", () => {
     ).toBeNull();
   });
 });
+
+describe("morning prep on suggestion cards", () => {
+  const at = new Date(2026, 9, 12, 7, 2).getTime();
+  const clock = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  it("leads with the finished result, keeps Start one click away and its prompt shown", () => {
+    const card = cardForAttention(
+      { ...suggestion("s1", true), prepared: { taskId: "p1", state: "ready", at } },
+      NOW,
+    );
+    expect(card?.prep).toEqual({
+      state: "ready",
+      text: `Researched at ${clock}, read-only. Nothing was changed or sent.`,
+      open: { label: "Open result", action: { type: "open-session", taskId: "p1" } },
+    });
+    expect(card?.primary).toEqual({
+      label: "Open result",
+      action: { type: "open-session", taskId: "p1" },
+    });
+    expect(card?.secondary).toMatchObject({
+      label: "Start",
+      action: { type: "start-suggestion", prompt: "Do s1" },
+    });
+    expect(card?.preview).toEqual({ label: "Start will run", text: "Do s1" });
+    expect(card?.more?.[0]).toMatchObject({ label: "Not now" });
+  });
+
+  it("keeps Start first while prep runs or after it failed", () => {
+    for (const state of ["running", "failed"] as const) {
+      const card = cardForAttention(
+        { ...suggestion("s2", true), prepared: { taskId: "p2", state, at } },
+        NOW,
+      );
+      expect(card?.primary.label).toBe("Start");
+      expect(card?.secondary?.label).toBe("Not now");
+      expect(card?.preview?.label).toBe("Will run");
+      expect(card?.prep?.state).toBe(state);
+      expect(card?.prep?.open?.action).toEqual({ type: "open-session", taskId: "p2" });
+    }
+  });
+
+  it("shows nothing about prep for a suggestion it didn't run", () => {
+    expect(cardForAttention(suggestion("s3", true), NOW)?.prep).toBeUndefined();
+  });
+});

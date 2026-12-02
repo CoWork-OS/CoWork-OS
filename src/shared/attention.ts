@@ -10,6 +10,7 @@
 import { isApprovalDecisionQuestionId } from "./approval-draft-presentation";
 import type { CalendarProposal } from "./calendar-proposals";
 import type { MailReplyDraftCard } from "./mail-reply-drafts";
+import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
@@ -106,6 +107,8 @@ export interface AttentionItem {
   basedOn?: { taskId: string; title?: string };
   /** The user's thumbs on it (suggestions only). */
   rating?: "up" | "down";
+  /** This morning's read-only prep of it, when morning prep ran it (suggestions only). */
+  prepared?: { taskId: string; state: TodayPrepState; at: number };
   createdAt: number;
   dueAt?: number;
   /** Wants a decision soon; non-urgent items are offers, not requests. */

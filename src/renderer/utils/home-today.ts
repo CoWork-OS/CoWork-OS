@@ -131,6 +131,8 @@ export interface HomeTodayCard {
   from?: { who: string; text: string; open?: HomeTodayButton };
   /** A suggestion the user can rate, with the rating it has. */
   rating?: { workspaceId: string; suggestionId: string; value?: "up" | "down" };
+  /** Morning prep of this suggestion: how it stands, and a way to open its session. */
+  prep?: { state: "running" | "ready" | "failed"; text: string; open?: HomeTodayButton };
 }
 
 export interface HomeTodayHandledRow {
@@ -485,6 +487,23 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
       if (item.ref.type !== "suggestion" || !item.prompt) return null;
       const { suggestionId, workspaceId } = item.ref;
       const type = item.suggestionType;
+      const start: HomeTodayButton = {
+        label: "Start",
+        action: {
+          type: "start-suggestion",
+          workspaceId,
+          suggestionId,
+          title: clip(plain(item.title), 140),
+          prompt: item.prompt,
+        },
+      };
+      const notNow: HomeTodayButton = {
+        label: "Not now",
+        action: { type: "snooze-suggestion", workspaceId, suggestionId },
+      };
+      const prep = item.prepared ? prepFor(item.prepared) : undefined;
+      // A finished prep leads with its result; Start still runs the prompt shown.
+      const ready = prep?.state === "ready";
       return {
         ...base,
         icon: type ?? "insight",
@@ -506,22 +525,12 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
           suggestionId,
           ...(item.rating ? { value: item.rating } : {}),
         },
-        preview: { label: "Will run", text: item.prompt },
-        primary: {
-          label: "Start",
-          action: {
-            type: "start-suggestion",
-            workspaceId,
-            suggestionId,
-            title: clip(plain(item.title), 140),
-            prompt: item.prompt,
-          },
-        },
-        secondary: {
-          label: "Not now",
-          action: { type: "snooze-suggestion", workspaceId, suggestionId },
-        },
+        ...(prep ? { prep } : {}),
+        preview: { label: ready ? "Start will run" : "Will run", text: item.prompt },
+        primary: ready && prep.open ? prep.open : start,
+        secondary: ready ? start : notNow,
         more: [
+          ...(ready ? [notNow] : []),
           // A suggestion about making time can hold a free stretch on the calendar.
           ...(item.calendarHold
             ? [
@@ -647,6 +656,33 @@ function mailReplyCard(
       },
     ],
   };
+}
+
+/** The line a prepared suggestion's card shows, and the button that opens its session. */
+function prepFor(
+  prepared: NonNullable<AttentionItem["prepared"]>,
+): NonNullable<HomeTodayCard["prep"]> {
+  const at = formatClock(prepared.at);
+  switch (prepared.state) {
+    case "ready":
+      return {
+        state: "ready",
+        text: `Researched at ${at}, read-only. Nothing was changed or sent.`,
+        open: openSession(prepared.taskId, "Open result"),
+      };
+    case "running":
+      return {
+        state: "running",
+        text: `Being prepared since ${at}, read-only.`,
+        open: openSession(prepared.taskId, "Watch"),
+      };
+    case "failed":
+      return {
+        state: "failed",
+        text: `Couldn't prepare it at ${at}.`,
+        open: openSession(prepared.taskId, "See why"),
+      };
+  }
 }
 
 /** A waiting session the renderer knows about, as an attention item. */

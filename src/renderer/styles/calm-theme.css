@@ -2141,6 +2141,30 @@ html.visual-calm .calm-today-card-from-open:hover:not(:disabled) {
   text-decoration: underline;
 }
 
+/* Morning prep of a suggestion: how its read-only run stands. */
+html.visual-calm .calm-today-card-prep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--calm-accent-subtle);
+  font: 500 13px/1.45 var(--font-ui);
+  color: var(--calm-text);
+}
+
+html.visual-calm .calm-today-card-prep.is-running {
+  background: var(--calm-surface-muted);
+  color: var(--calm-text-secondary);
+}
+
+html.visual-calm .calm-today-card-prep.is-failed {
+  background: var(--calm-warning-bg);
+  color: var(--calm-warning-text);
+}
+
 /* Thumbs on a suggestion, at the end of its actions. */
 html.visual-calm .calm-today-card-rating {
   display: inline-flex;

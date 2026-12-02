@@ -29,6 +29,7 @@ import {
 } from "../../shared/attention";
 import type { CalendarProposal } from "../../shared/calendar-proposals";
 import type { MailReplyDraftCard } from "../../shared/mail-reply-drafts";
+import type { TodayPrepCard } from "../../shared/today-prep";
 import type { MemoryCurationChange } from "../../shared/memory-review-types";
 import type { ApprovalRequest, InputRequest, ProactiveSuggestion, Task } from "../../shared/types";
 
@@ -59,6 +60,8 @@ export interface AttentionSources {
   isCalendarConnected?: () => boolean;
   /** Whether reply drafts are on: the only time the queue reads mail threads. */
   isMailChecked?: () => boolean;
+  /** Suggestions morning prep ran today, with how each prep task stands. */
+  listPreparedSuggestions?: () => Promise<TodayPrepCard[]>;
   /** What this machine is called in the UI, e.g. "This Mac". */
   localLabel: string;
   now?: () => number;
@@ -132,6 +135,7 @@ export class AttentionService {
       calendarProposals,
       mailDrafts,
       offerMailDrafts,
+      preparedSuggestions,
     ] = await Promise.all([
       read("approvals", this.sources.listPendingApprovals, [] as ApprovalRequest[]),
       read("questions", this.sources.listPendingInputRequests, [] as InputRequest[]),
@@ -167,6 +171,10 @@ export class AttentionService {
         this.sources.shouldOfferMailReplyDrafts?.() ?? Promise.resolve(false),
         SOURCE_TIMEOUT_MS.mail,
       ).catch(() => false),
+      // Prep only decorates suggestions; without it they still show, unprepared.
+      (this.sources.listPreparedSuggestions?.() ?? Promise.resolve([])).catch(
+        () => [] as TodayPrepCard[],
+      ),
     ]);
 
     const newestFirst = <T extends { requestedAt: number }>(rows: T[]) =>
@@ -239,7 +247,7 @@ export class AttentionService {
       ...(offerMailDrafts ? [attentionMailReplyOffer(now, context)] : []),
     ];
     await this.offerCalendarHold(items);
-    const named = withBasedOnTitles(items, recentTasks);
+    const named = withPrepared(withBasedOnTitles(items, recentTasks), preparedSuggestions);
 
     const ranked = rankAttention(named).slice(0, LIMITS.total);
     const owners = await this.ownersFor(
@@ -404,5 +412,21 @@ function withBasedOnTitles(items: AttentionItem[], recentTasks: readonly Task[])
       return rest;
     }
     return { ...item, basedOn: { taskId: item.basedOn.taskId, title: title.slice(0, 120) } };
+  });
+}
+
+/** Marks the suggestions morning prep ran, newest prep first when one ran twice. */
+function withPrepared(items: AttentionItem[], prepared: readonly TodayPrepCard[]): AttentionItem[] {
+  if (prepared.length === 0) return items;
+  const byId = new Map<string, TodayPrepCard>();
+  for (const card of [...prepared].sort((a, b) => a.at - b.at)) {
+    byId.set(`${card.workspaceId}::${card.suggestionId}`, card);
+  }
+  return items.map((item) => {
+    if (item.ref.type !== "suggestion") return item;
+    const card = byId.get(`${item.ref.workspaceId}::${item.ref.suggestionId}`);
+    return card
+      ? { ...item, prepared: { taskId: card.taskId, state: card.state, at: card.at } }
+      : item;
   });
 }

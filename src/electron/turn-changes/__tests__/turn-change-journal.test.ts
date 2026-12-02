@@ -283,6 +283,55 @@ describe("TurnChangeJournal", () => {
     ]);
   });
 
+  it("keeps a turn undoable after an undo stops part way", async () => {
+    for (const name of ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]) write(name, "v1");
+    for (const name of ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]) await toolWrite(name, "v2");
+    // Edited by hand after the list was made but before the undo reached it.
+    // The first check of 3.txt is the list; the second is the undo's check right before writing.
+    type Check = (filePath: string, expected: unknown) => Promise<boolean>;
+    const internals = journal as unknown as { matchesNow: Check };
+    const realMatches = internals.matchesNow.bind(journal);
+    let checks = 0;
+    internals.matchesNow = async (filePath, expected) => {
+      if (filePath.endsWith("3.txt") && ++checks === 2) write("3.txt", "by hand");
+      return realMatches(filePath, expected);
+    };
+    const result = await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
+    internals.matchesNow = realMatches;
+    expect(result.ok).toBe(false);
+    expect(result.restored).toEqual([file("1.txt"), file("2.txt")]);
+    expect(["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"].map(read)).toEqual([
+      "v1",
+      "v1",
+      "by hand",
+      "v2",
+      "v2",
+    ]);
+
+    // Not marked undone: the files put back drop out, the hand-edited one is blocked.
+    const [set] = await journal.list(taskId, [], workspace);
+    expect(set.undoneAt).toBeUndefined();
+    expect(set.files.map((f) => [f.displayPath, f.blocked])).toEqual([
+      ["3.txt", "changed_since"],
+      ["4.txt", undefined],
+      ["5.txt", undefined],
+    ]);
+    expect(result.changeSet).toEqual(set);
+    expect(await journal.untoldUndos(taskId)).toEqual([
+      { turnKey: expect.stringContaining("revise:"), paths: [file("1.txt")] },
+      { turnKey: expect.stringContaining("revise:"), paths: [file("2.txt")] },
+    ]);
+
+    // Once the hand edit is reverted, the rest of the turn can be undone.
+    write("3.txt", "v2");
+    const retry = await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
+    expect(retry).toMatchObject({
+      ok: true,
+      restored: [file("3.txt"), file("4.txt"), file("5.txt")],
+    });
+    expect(["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"].map(read)).toEqual(Array(5).fill("v1"));
+  });
+
   it("tells the agent about each undo once it is marked as told", async () => {
     write("a.txt", "v1");
     await toolWrite("a.txt", "v2");

@@ -85,9 +85,9 @@ const base64ToUint8Array = (base64: string): Uint8Array => {
 
 /** Renders the first page of a PDF to a small PNG data URL. */
 async function renderPdfFirstPage(dataBase64: string): Promise<string | null> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/legacy/build/pdf.worker.mjs",
+    "pdfjs-dist/build/pdf.worker.mjs",
     import.meta.url,
   ).toString();
   const loadingTask = pdfjs.getDocument({ data: base64ToUint8Array(dataBase64) });

@@ -69,9 +69,9 @@ export function PDFDocumentSurface({
     pageTextItems.current = [];
     const renderer = createPdfDocumentRenderer({
       openDocument: async () => {
-        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+        const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-          "pdfjs-dist/legacy/build/pdf.worker.mjs",
+          "pdfjs-dist/build/pdf.worker.mjs",
           import.meta.url,
         ).toString();
         return pdfjs.getDocument({ data: base64ToUint8Array(pdfDataBase64) });

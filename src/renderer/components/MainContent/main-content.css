@@ -5913,28 +5913,6 @@ button.collab-timeline-thought-agent:hover {
   margin: 4px 0 14px;
 }
 
-.conversation-artifact-stack-show-more {
-  display: inline-flex;
-  width: 100%;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--color-border-subtle, var(--color-border));
-  border-radius: 8px;
-  background: var(--color-bg-primary);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.conversation-artifact-stack-show-more:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
-}
-
 .inline-image-preview {
   display: flex;
   flex-direction: column;

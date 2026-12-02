@@ -79,15 +79,8 @@ import {
   type CommandOutputSession,
   type SharedTaskEventUiState,
 } from "../../utils/task-event-derived";
-import {
-  Check as CheckIcon,
-  ChevronDown,
-  Ellipsis,
-  Loader2,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
-import { InlineImagePreview } from "../InlineImagePreview";
+import { Check as CheckIcon, Ellipsis, Loader2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { GeneratedOutputStack } from "./GeneratedOutputStack";
 import { useVirtualList } from "../../hooks/useVirtualList";
 import { isActivityBlockInLatestTurn } from "../../utils/task-turn-timing";
 import { TASK_FEED_MEASUREMENT_LAYOUT_VERSION } from "./main-content-constants";
@@ -95,7 +88,6 @@ import type { SettingsTab } from "./main-content-types";
 import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
-  getVisibleGeneratedImageCards,
   type GeneratedImageStack,
 } from "./artifact-logic";
 import { collectTurnOutputSummaries } from "./turn-outputs";
@@ -2087,34 +2079,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "image-stack") {
                 if (!workspace?.path) return null;
-                const expanded = expandedArtifactStacks.has(row.key);
-                const { visibleImages, hiddenCount } = getVisibleGeneratedImageCards(
-                  row.images,
-                  expanded,
-                );
                 return (
-                  <div className="conversation-artifact-stack">
-                    {visibleImages.map((image) => (
-                      <div key={image.path} className="conversation-artifact-image">
-                        <InlineImagePreview
-                          filePath={image.path}
-                          workspacePath={workspace.path}
-                          onOpenViewer={setViewerFilePath}
-                        />
-                      </div>
-                    ))}
-                    {hiddenCount > 0 && (
-                      <button
-                        type="button"
-                        className="conversation-artifact-stack-show-more"
-                        onClick={() => expandArtifactStack(row.key)}
-                        aria-label={`Show ${hiddenCount} more generated images`}
-                      >
-                        <span>Show {hiddenCount} more</span>
-                        <ChevronDown size={17} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
+                  <GeneratedOutputStack
+                    items={row.images}
+                    workspacePath={workspace.path}
+                    expanded={expandedArtifactStacks.has(row.key)}
+                    onExpand={() => expandArtifactStack(row.key)}
+                    onOpenViewer={setViewerFilePath}
+                  />
                 );
               }
 

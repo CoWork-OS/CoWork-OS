@@ -566,10 +566,11 @@ export class MCPEventService {
     // `webhook-id` identifies the delivered message and is covered by the signature. The MCP
     // Events spec (SEP-3415) says it MUST NOT be derived from `eventId`, so it is not compared
     // with it. Event identity, and so deduplication, comes from `eventId` (see `accept`).
-    // An invalid occurrence will never become valid, so answer 400. A 5xx makes a Standard
-    // Webhooks sender retry it until it gives up.
+    // An invalid occurrence will never become valid, and SEP-3415 senders retry every other
+    // non-2xx response. 410 Gone tells the sender not to retry this delivery, and it does not
+    // affect the subscription itself.
     if (!this.isValidOccurrence(row, value)) {
-      return this.reply(res, 400, { error: "Invalid event" });
+      return this.reply(res, 410, { error: "Invalid event" });
     }
     await this.accept(row, value);
     if (typeof value.cursor === "string") {

@@ -358,8 +358,9 @@ describe("MCPEventService", () => {
     expect((await post({ ...spec, eventId: "evt-4" }, false, "msg_other")).status).toBe(401);
     expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
 
-    // A signed event that is not a valid occurrence is answered 400, not 503, so a Standard
-    // Webhooks sender does not retry it. The trigger engine is never called.
+    // A signed event that is not a valid occurrence is answered 410 Gone, not 503 or 400. SEP-3415
+    // senders retry other non-2xx responses and treat 410 as a rejected delivery that is not
+    // retried. The trigger engine is never called.
     const { eventId: _omitted, ...withoutEventId } = event;
     const invalid: Array<[string, Record<string, unknown>]> = [
       ["missing eventId", withoutEventId],
@@ -371,7 +372,7 @@ describe("MCPEventService", () => {
     ];
     for (const [label, value] of invalid) {
       const res = await post(value, true, "msg_invalid");
-      expect(res.status, label).toBe(400);
+      expect(res.status, label).toBe(410);
     }
     expect(triggers.evaluateEvent).toHaveBeenCalledTimes(3);
     db.close();

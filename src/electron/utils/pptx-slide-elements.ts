@@ -50,17 +50,27 @@ function child(node: XmlElement | undefined, localName: string): XmlElement | un
   return node ? children(node, localName)[0] : undefined;
 }
 
+/** Deepest nesting walked; a slide nested deeper than this is cut off there. */
+const MAX_XML_DEPTH = 200;
+/** XML parts bigger than this are skipped, and parsing stops after this much in all. */
+const MAX_PART_CHARS = 2 * 1024 * 1024;
+const MAX_TOTAL_CHARS = 24 * 1024 * 1024;
+
 function descendants(node: XmlElement, localName: string): XmlElement[] {
   const found: XmlElement[] = [];
-  const walk = (current: XmlElement) => {
+  // Iterative, depth-capped walk: a deeply nested part can't exhaust the stack.
+  const stack: Array<{ element: XmlElement; depth: number }> = [{ element: node, depth: 0 }];
+  while (stack.length > 0) {
+    const { element: current, depth } = stack.pop()!;
+    if (depth >= MAX_XML_DEPTH) continue;
+    const childrenHere: XmlElement[] = [];
     for (let next = current.firstChild; next; next = next.nextSibling) {
-      if (next.nodeType !== 1) continue;
-      const element = next as XmlElement;
-      if (element.localName === localName) found.push(element);
-      walk(element);
+      if (next.nodeType === 1) childrenHere.push(next as XmlElement);
     }
-  };
-  walk(node);
+    for (let index = childrenHere.length - 1; index >= 0; index -= 1)
+      stack.push({ element: childrenHere[index], depth: depth + 1 });
+    for (const element of childrenHere) if (element.localName === localName) found.push(element);
+  }
   return found;
 }
 
@@ -205,14 +215,22 @@ function inherited(
   return undefined;
 }
 
-async function readZipText(zip: JSZip, name: string): Promise<string | undefined> {
-  const file = zip.file(name);
-  return file ? file.async("string") : undefined;
+/** Reads parts within a size budget; an oversized part reads as missing. */
+function zipTextReader(zip: JSZip) {
+  let total = 0;
+  return async (name: string): Promise<string | undefined> => {
+    const file = zip.file(name);
+    if (!file || total >= MAX_TOTAL_CHARS) return undefined;
+    const text = await file.async("string");
+    if (text.length > MAX_PART_CHARS) return undefined;
+    total += text.length;
+    return text;
+  };
 }
 
 /** The part a slide (or layout) relationship of `relType` points at, as a zip path. */
 async function relatedPart(
-  zip: JSZip,
+  readZipText: (name: string) => Promise<string | undefined>,
   partName: string,
   relType: "slideLayout" | "slideMaster",
 ): Promise<string | undefined> {
@@ -221,7 +239,7 @@ async function relatedPart(
     "_rels",
     `${path.posix.basename(partName)}.rels`,
   );
-  const rels = parseXml((await readZipText(zip, relsName)) || "");
+  const rels = parseXml((await readZipText(relsName)) || "");
   if (!rels) return undefined;
   for (const rel of descendants(rels, "Relationship")) {
     const type = rel.getAttribute("Type") || "";
@@ -243,7 +261,8 @@ function slideSize(presentation: XmlElement | undefined): { width: number; heigh
 
 /** Reads every slide's elements from an opened .pptx archive. */
 export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlideElements> {
-  const size = slideSize(parseXml((await readZipText(zip, "ppt/presentation.xml")) || ""));
+  const readZipText = zipTextReader(zip);
+  const size = slideSize(parseXml((await readZipText("ppt/presentation.xml")) || ""));
   const slideNames = Object.keys(zip.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
     .map((name) => ({ name, index: Number(name.match(/slide(\d+)\.xml$/i)?.[1] || 0) }))
@@ -254,7 +273,7 @@ export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlide
     if (!partName) return undefined;
     let cached = placementCache.get(partName);
     if (!cached) {
-      cached = placeholderPlacements(parseXml((await readZipText(zip, partName)) || ""));
+      cached = placeholderPlacements(parseXml((await readZipText(partName)) || ""));
       placementCache.set(partName, cached);
     }
     return cached;
@@ -262,11 +281,13 @@ export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlide
 
   const slides = new Map<number, SlideElement[]>();
   for (const { name, index } of slideNames) {
-    const root = parseXml((await readZipText(zip, name)) || "");
+    const root = parseXml((await readZipText(name)) || "");
     const tree = root ? descendants(root, "spTree")[0] : undefined;
     if (!tree) continue;
-    const layoutName = await relatedPart(zip, name, "slideLayout");
-    const masterName = layoutName ? await relatedPart(zip, layoutName, "slideMaster") : undefined;
+    const layoutName = await relatedPart(readZipText, name, "slideLayout");
+    const masterName = layoutName
+      ? await relatedPart(readZipText, layoutName, "slideMaster")
+      : undefined;
     const sources = [await placementsOf(layoutName), await placementsOf(masterName)].filter(
       (source): source is ReturnType<typeof placeholderPlacements> => Boolean(source),
     );

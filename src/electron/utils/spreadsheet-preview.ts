@@ -559,6 +559,14 @@ const SAFE_HORIZONTAL_ALIGNMENTS = new Set([
 export async function writeSpreadsheetPreviewToFile(
   filePath: string,
   preview: SpreadsheetPreview,
+  options: {
+    /**
+     * Write the toolbar's formatting from the preview. Only for a preview the main process
+     * built and changed itself (a workbook session); a whole preview sent from the window
+     * keeps the file's formatting as it is.
+     */
+    writeFormatting?: boolean;
+  } = {},
 ): Promise<SpreadsheetPreview> {
   const workbook = new (await loadExcelJS()).Workbook();
   try {
@@ -606,10 +614,12 @@ export async function writeSpreadsheetPreviewToFile(
         if (!isPreviewCellUnchanged(cellPreview, cell, date1904)) {
           writePreviewCellInput(cell, cellPreview);
         }
-        writePreviewCellFormat(cell, cellPreview, {
-          // A date typed into the cell just got its date format: keep it.
-          keepNumberFormat: cell.numFmt !== numFmtBefore,
-        });
+        if (options.writeFormatting) {
+          writePreviewCellFormat(cell, cellPreview, {
+            // A date typed into the cell just got its date format: keep it.
+            keepNumberFormat: cell.numFmt !== numFmtBefore,
+          });
+        }
       }
       row.commit();
     }

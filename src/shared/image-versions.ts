@@ -45,6 +45,11 @@ export function nextImageVersionName(
   return `${stem}-v${highest + 1}`;
 }
 
+/** A path or name as it goes inside backticks in a request: no backticks or control characters. */
+function quotable(value: string): string {
+  return value.replace(/\p{Cc}|\p{Cf}/gu, " ").replace(/`/g, "'").slice(0, 300);
+}
+
 function percent(value: number): number {
   return Math.round(Math.min(1, Math.max(0, value)) * 100);
 }
@@ -74,16 +79,18 @@ export function buildImageEditRequest(input: {
   nextName: string;
 }): string {
   const pins = usableImagePins(input.pins);
+  const imagePath = quotable(input.imagePath);
+  const nextName = quotable(input.nextName);
   const lines = pins.map(
     (pin, index) =>
       `${index + 1}. At pin ${index + 1} (${percent(pin.x)}% from the left, ${percent(pin.y)}% from the top): ${pin.text}`,
   );
   return [
-    `Edit the image \`${input.imagePath}\` with these changes, made together as one edit and keeping everything else the same:`,
+    `Edit the image \`${imagePath}\` with these changes, made together as one edit and keeping everything else the same:`,
     "",
     ...lines,
     "",
-    `Use generate_image with \`${input.imagePath}\` as the reference image, and save the result with the filename \`${input.nextName}\` so the earlier version stays as it is.`,
+    `Use generate_image with \`${imagePath}\` as the reference image, and save the result with the filename \`${nextName}\` so the earlier version stays as it is.`,
   ].join("\n");
 }
 

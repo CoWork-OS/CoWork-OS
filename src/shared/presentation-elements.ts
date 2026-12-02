@@ -30,6 +30,17 @@ export interface SlideElement {
   height: number;
 }
 
+export const SLIDE_ELEMENT_KINDS: ReadonlySet<string> = new Set<SlideElementKind>([
+  "title",
+  "text",
+  "picture",
+  "table",
+  "chart",
+  "shape",
+  "group",
+  "object",
+]);
+
 export const MAX_SLIDE_ELEMENTS = 100;
 export const MAX_SLIDE_ELEMENT_TEXT = 160;
 

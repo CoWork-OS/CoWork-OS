@@ -478,7 +478,9 @@ export class SpreadsheetWorkbookSessionService {
               record.preview,
               record.session.format === "tsv" ? "\t" : ",",
             )
-          : await writeSpreadsheetPreviewToFile(record.filePath, record.preview);
+          : await writeSpreadsheetPreviewToFile(record.filePath, record.preview, {
+              writeFormatting: record.session.capabilities.canEditFormatting,
+            });
       record.preview = savedPreview;
       this.refreshSessionFromPreview(record);
       const stats = await fs.stat(record.filePath);

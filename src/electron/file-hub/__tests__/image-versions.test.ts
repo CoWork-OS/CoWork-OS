@@ -52,6 +52,14 @@ describe("image version names", () => {
     expect(request).toContain("`poster-v2`");
     expect(request).not.toContain(String.fromCharCode(0));
 
+    const quoted = buildImageEditRequest({
+      imagePath: "a`b.png",
+      pins: [{ id: "x", x: 0, y: 0, text: "brighter" }],
+      nextName: "a`b-v2",
+    });
+    expect(quoted).toContain("`a'b.png`");
+    expect(quoted).toContain("`a'b-v2`");
+
     const annotations = buildImagePinAnnotations({
       taskId: "t1",
       filePath: "/w/art/poster.png",

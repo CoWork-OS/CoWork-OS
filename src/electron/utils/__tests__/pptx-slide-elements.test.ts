@@ -88,6 +88,25 @@ describe("pptx slide elements", () => {
     }
   });
 
+  it("still reads a slide with very deep nesting", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-pptx-deep-"));
+    try {
+      const zip = await JSZip.loadAsync(await buildDeck());
+      const deep = `${"<a:p>".repeat(20_000)}${"</a:p>".repeat(20_000)}`;
+      const slide = (await zip.file("ppt/slides/slide1.xml")!.async("string")).replace(
+        "<a:t>Q3 results</a:t>",
+        `<a:t>Q3 results</a:t></a:r></a:p>${deep}<a:p><a:r><a:t>x</a:t>`,
+      );
+      zip.file("ppt/slides/slide1.xml", slide);
+      const file = path.join(dir, "deep.pptx");
+      await fs.writeFile(file, await zip.generateAsync({ type: "nodebuffer" }));
+      const { slides } = await extractPptxSlideElements(file);
+      expect(slides.get(1)?.map((element) => element.name)).toContain("Picture 3");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("has no elements for a file it can't read", async () => {
     const { slides } = await extractPptxSlideElements("/nonexistent/deck.pptx");
     expect(slides.size).toBe(0);

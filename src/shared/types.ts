@@ -38,6 +38,13 @@ export const COMMAND_OUTPUT_STYLES = ["terminal", "minimal"] as const;
 export type CommandOutputStyle = (typeof COMMAND_OUTPUT_STYLES)[number];
 
 /**
+ * Where the task panel lives: "docked" takes a column at the right of the workspace,
+ * "floating" opens as a card under its title-bar button and takes no layout width.
+ */
+export const RIGHT_PANEL_MODES = ["docked", "floating"] as const;
+export type RightPanelMode = (typeof RIGHT_PANEL_MODES)[number];
+
+/**
  * What Enter does with a message sent while the agent is working: "steer" gives it to the
  * running loop at its next step, "queue" holds it until the run finishes. Cmd/Ctrl+Enter does
  * the other one.
@@ -59,6 +66,7 @@ export interface AppearanceSettings {
   runningSendMode?: RunningSendMode; // Enter while the agent works: steer now or send after the run (default: steer)
   autoOpenTurnOutput?: boolean; // Open a turn's single new document/sheet/deck/page in the right panel when the turn finishes (default: off)
   subAgentStatsEnabled?: boolean; // Show sub-agent totals in the right panel (default: off)
+  rightPanelMode?: RightPanelMode; // Task panel docked as a column or floating under its button (default: docked)
   language?: string; // Persisted language preference (e.g. 'en', 'ja', 'zh')
   disclaimerAccepted?: boolean;
   onboardingCompleted?: boolean;

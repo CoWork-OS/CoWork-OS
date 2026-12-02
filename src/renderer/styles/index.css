@@ -1469,8 +1469,9 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  min-width: min(420px, max(0px, calc(100% - 398px)));
-  max-width: max(0px, calc(100% - 398px));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
+  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
+  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
   min-height: 0;
   height: 100%;
 }

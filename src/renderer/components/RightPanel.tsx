@@ -883,6 +883,8 @@ interface RightPanelProps {
   onHighlightConsumed?: () => void;
   /** Everything in flight across sessions, shown at the top of the panel. */
   inFlight?: InFlightModel;
+  /** Strip pinned to the top of the card (the dock/float grip); pass a memoized node. */
+  header?: React.ReactNode;
 }
 
 function getRightPanelTaskSignature(task: Task | undefined): string {
@@ -1941,6 +1943,7 @@ function RightPanelComponent({
   highlightOutputPath = null,
   onHighlightConsumed,
   inFlight = EMPTY_IN_FLIGHT,
+  header = null,
 }: RightPanelProps) {
   recordRendererRender(
     "RightPanel",
@@ -2692,6 +2695,7 @@ function RightPanelComponent({
 
   return (
     <div className="right-panel cli-panel">
+      {header}
       {onSelectTask ? (
         <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
       ) : null}
@@ -2875,7 +2879,8 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.onSelectTask === next.onSelectTask &&
     prev.onOpenAgent === next.onOpenAgent &&
     prev.onHighlightConsumed === next.onHighlightConsumed &&
-    prev.inFlight === next.inFlight
+    prev.inFlight === next.inFlight &&
+    prev.header === next.header
   );
 }
 

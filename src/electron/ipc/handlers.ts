@@ -161,6 +161,12 @@ import { MailboxService } from "../mailbox/MailboxService";
 import { AgentMailAdminService } from "../agentmail/AgentMailAdminService";
 import { AgentMailRealtimeService } from "../agentmail/AgentMailRealtimeService";
 import { createMailboxStatementPort } from "../mailbox/mailbox-statement-port";
+import {
+  createMailboxThreadTask,
+  findMailboxThreadTask,
+  type MailboxThreadTaskDeps,
+} from "../mailbox/mailbox-thread-task";
+import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { ManagedSessionService } from "../managed/ManagedSessionService";
 import {
   ManagedSessionRequirementCorrectionRequestSchema,
@@ -1395,6 +1401,33 @@ function assertTrustedMailboxSender(event: Any): void {
   if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
     throw new Error("Mailbox access is restricted to the main app window");
   }
+}
+
+/** A mailbox id from the renderer: a non-empty string of at most 200 characters. */
+function readMailboxIpcId(value: unknown, label: string): string;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options: { optional: true },
+): string | undefined;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options?: { optional?: boolean },
+): string | undefined {
+  if (value === undefined || value === null) {
+    if (options?.optional) return undefined;
+    throw new Error(`Missing mailbox ${label} id`);
+  }
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(`Invalid mailbox ${label} id`);
+  }
+  return value;
 }
 
 function looksLikeCodeMultitaskRequest(text: string): boolean {
@@ -4000,7 +4033,40 @@ export async function setupIpcHandlers(
       sortBy:
         data?.sortBy === "recent" ? "recent" : data?.sortBy === "priority" ? "priority" : undefined,
       limit: typeof data?.limit === "number" ? data.limit : undefined,
+      triageTab:
+        data?.triageTab === "primary" ||
+        data?.triageTab === "later" ||
+        data?.triageTab === "archived"
+          ? data.triageTab
+          : undefined,
     });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const accountId = readMailboxIpcId(data?.accountId, "account", { optional: true });
+    return mailboxService.getTriageCounts({ accountId });
+  });
+
+  const mailboxThreadTaskDeps: MailboxThreadTaskDeps = {
+    mailbox: mailboxService,
+    getTask: async (taskId) => (await agentDaemon.getTaskById(taskId)) || null,
+    createTask: (params) => agentDaemon.createTask(params),
+    agentConfig: () =>
+      taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+  };
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return findMailboxThreadTask(mailboxThreadTaskDeps, threadId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    // Only the thread id crosses IPC: the prompt is built in main from the mailbox database.
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return createMailboxThreadTask(mailboxThreadTaskDeps, threadId);
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_GET_THREAD, async (event, threadId: string) => {

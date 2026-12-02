@@ -374,6 +374,7 @@ import {
 } from "../security/workspace-permission-manifest";
 import { permissionScopeFingerprint } from "../security/permission-utils";
 import { buildPermissionSecurityContext } from "./security/export-permission-context";
+import { mergeInitialUntrustedSources } from "./security/untrusted-content-source";
 import { evaluateNetworkPolicy } from "../security/network-policy";
 import { PlaybookService } from "../memory/PlaybookService";
 import { buildMemoryExecutionReceipt } from "../memory/repo/memory-repo-execution-receipt";
@@ -6887,6 +6888,11 @@ export class AgentDaemon extends EventEmitter {
       );
       if (childConnectorsOff.length > 0) next.connectorsOff = childConnectorsOff;
       else delete next.connectorsOff;
+      // Untrusted content the parent's own prompt carries (an Inbox email) taints every child
+      // too: the parent may hand that text on. A caller may add sources, never drop these.
+      const childUntrustedSources = mergeInitialUntrustedSources(parent?.agentConfig, next);
+      if (childUntrustedSources.length > 0) next.initialUntrustedSources = childUntrustedSources;
+      else delete next.initialUntrustedSources;
       // ACP has its own execution and consent boundary. A native CoWork
       // profile must not silently promote the adapter to approve-all.
       return Object.keys(next).length > 0 ? next : undefined;

@@ -407,6 +407,9 @@ import type {
   MailboxSenderCleanupDigest,
   MailboxThreadDetail,
   MailboxThreadListItem,
+  MailboxThreadTaskLink,
+  MailboxThreadTaskResult,
+  MailboxTriageCounts,
 } from "../shared/mailbox";
 import type {
   ActivityActorType,
@@ -2367,6 +2370,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_SYNC, { limit, source }),
   listMailboxThreads: (query?: MailboxListThreadsInput) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_LIST_THREADS, query),
+  getMailboxTriageCounts: (query?: { accountId?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, query) as Promise<MailboxTriageCounts>,
+  getMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, {
+      threadId,
+    }) as Promise<MailboxThreadTaskLink | null>,
+  createMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, {
+      threadId,
+    }) as Promise<MailboxThreadTaskResult>,
   getMailboxThread: (threadId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_GET_THREAD, threadId),
   listMailboxEvents: (limit?: number, threadId?: string) =>
@@ -6203,6 +6216,11 @@ export interface ElectronAPI {
   getMailboxClientState: () => Promise<MailboxClientState>;
   syncMailbox: (limit?: number, source?: "auto" | "manual") => Promise<MailboxSyncResult>;
   listMailboxThreads: (query?: MailboxListThreadsInput) => Promise<MailboxThreadListItem[]>;
+  getMailboxTriageCounts: (query?: { accountId?: string }) => Promise<MailboxTriageCounts>;
+  /** The session started from this message with Create task, if it still exists. */
+  getMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskLink | null>;
+  /** Starts a session for the message, or returns the one already started from it. */
+  createMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskResult>;
   getMailboxThread: (threadId: string) => Promise<MailboxThreadDetail | null>;
   listMailboxEvents: (limit?: number, threadId?: string) => Promise<MailboxEvent[]>;
   listMailboxAutomations: (query?: {

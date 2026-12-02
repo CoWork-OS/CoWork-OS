@@ -4159,7 +4159,7 @@ export class ToolRegistry {
     );
     register(
       "speculative_runs",
-      async ({ request }) => this.speculativeRunTools.listRuns(request.input),
+      async ({ request }) => this.listSpeculativeRuns(request.input),
       readParallelSchedulerSpec,
     );
     register(
@@ -4914,17 +4914,20 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return withTaskGetHints(
-      this.daemon.queryTaskHistory({
-        period,
-        from: input.from,
-        to: input.to,
-        limit: input.limit,
-        workspaceId: input.workspace_id,
-        query: input.query,
-        includeMessages: input.include_messages,
-      }),
-    );
+    const history = this.daemon.queryTaskHistory({
+      period,
+      from: input.from,
+      to: input.to,
+      limit: input.limit,
+      workspaceId: input.workspace_id,
+      query: input.query,
+      includeMessages: input.include_messages,
+    });
+    // The listed tasks' prompts and last messages are returned to this run.
+    if (history.success) {
+      this.takeOnUntrustedSourcesOfAll(history.tasks.map((task: Any) => task?.id));
+    }
+    return withTaskGetHints(history);
   }
 
   /**
@@ -4945,17 +4948,20 @@ export class ToolRegistry {
     ) {
       throw new Error("Sessions can't be read from a bot's session.");
     }
-    return readMentionedSession(input, {
+    const read = await readMentionedSession(input, {
       mentionedSessionIds: () => this.mentionedSessionSource?.() ?? new Set<string>(),
       currentTaskId: this.taskId,
       getTask: (id) => this.daemon.getTaskById(id),
       getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
       getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
     });
+    // The other session's messages are returned to this run.
+    this.takeOnUntrustedSourcesOfAll([input?.sessionId]);
+    return read;
   }
 
   private async taskGet(input: { taskId?: string; task_id?: string; id?: string }): Promise<Any> {
-    return getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
+    const recalled = await getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
       getTask: (id) => this.daemon.getTaskById(id),
       getChildTasks: (id) => this.daemon.getChildTasks(id),
       getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
@@ -4970,6 +4976,9 @@ export class ToolRegistry {
       },
       getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
     });
+    // Only when the other task's summary or last reply was actually returned.
+    if (recalled?.success === true) this.takeOnUntrustedSourcesOfAll([recalled.id]);
+    return recalled;
   }
 
   /**
@@ -4997,7 +5006,7 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return this.daemon.queryTaskEvents({
+    const result = await this.daemon.queryTaskEvents({
       period,
       from: input.from,
       to: input.to,
@@ -5006,6 +5015,11 @@ export class ToolRegistry {
       types: input.types,
       includePayload: input.include_payload,
     });
+    // Other tasks' messages and tool output are returned to this run.
+    if (result.success) {
+      this.takeOnUntrustedSourcesOfAll(result.events.map((event: Any) => event?.taskId));
+    }
+    return result;
   }
 
   private async requestUserInput(input: {
@@ -6305,7 +6319,7 @@ ${skillDescriptions}`;
     if (name === "withdraw_task_proposal") {
       return await this.taskProposalTools.withdrawTaskProposal(input);
     }
-    if (name === "speculative_runs") return await this.speculativeRunTools.listRuns(input);
+    if (name === "speculative_runs") return await this.listSpeculativeRuns(input);
     if (name === "thread_subscribe") return await this.threadTools.subscribe(input);
     if (name === "thread_unsubscribe") return await this.threadTools.unsubscribe(input);
     if (name === "manage_connector_events") return await this.manageConnectorEvents(input);
@@ -13096,6 +13110,10 @@ ${skillDescriptions}`;
       { total: 0, pending: 0, spawned: 0, running: 0, completed: 0, failed: 0 },
     );
 
+    // Each node's output or error text is returned to this run.
+    for (const node of snapshot.nodes) {
+      if (node.output || node.summary || node.error) this.takeOnOutputOfNode(node);
+    }
     return {
       success: true,
       run: {
@@ -13858,6 +13876,66 @@ ${skillDescriptions}`;
   /**
    * Internal method to wait for an agent to complete
    */
+  /**
+   * Text written by another run (a sub-agent's result, status or events) is about to be
+   * returned to this run as a tool result: this run takes on that run's untrusted sources.
+   * A remote agent has no task here and is skipped.
+   */
+  private takeOnUntrustedSourcesOf(otherTaskId: string | null | undefined): void {
+    if (otherTaskId && typeof this.daemon.carryUntrustedSources === "function") {
+      this.daemon.carryUntrustedSources(otherTaskId, this.taskId);
+    }
+  }
+
+  /** `speculative_runs`: each run's report was written by its worker task. */
+  private async listSpeculativeRuns(input: Record<string, unknown> | undefined) {
+    const result = await this.speculativeRunTools.listRuns(input);
+    if (Array.isArray(result.runs)) {
+      this.takeOnUntrustedSourcesOfAll(
+        result.runs.map((run: Any) => (run?.summary || run?.testEvidence ? run.taskId : undefined)),
+      );
+    }
+    return result;
+  }
+
+  /**
+   * A delegated node's output is returned to this run: it takes on the sources of the local
+   * task that wrote it, or, for a remote agent (no task here), records that agent's reply as
+   * an untrusted source of its own.
+   */
+  private takeOnOutputOfNode(
+    node:
+      | Pick<OrchestrationGraphNode, "taskId" | "remoteTaskId" | "acpAgentId" | "dispatchTarget">
+      | null
+      | undefined,
+  ): void {
+    if (!node) return;
+    if (node.taskId) this.takeOnUntrustedSourcesOf(node.taskId);
+    else if (typeof this.daemon.markRemoteAgentReply === "function") {
+      this.daemon.markRemoteAgentReply(this.taskId, node);
+    }
+  }
+
+  /** Whether a wait on a delegated node came back with text the node wrote. */
+  private static returnedNodeText(result: {
+    status: string;
+    resultSummary?: string;
+    error?: string;
+  }): boolean {
+    if (result.resultSummary) return true;
+    return Boolean(result.error) && result.status !== "timeout" && result.status !== "running";
+  }
+
+  /** The same for every other task whose text one result quotes, each task once. */
+  private takeOnUntrustedSourcesOfAll(taskIds: Iterable<unknown>): void {
+    const seen = new Set<string>([this.taskId]);
+    for (const taskId of taskIds) {
+      if (typeof taskId !== "string" || !taskId || seen.has(taskId)) continue;
+      seen.add(taskId);
+      this.takeOnUntrustedSourcesOf(taskId);
+    }
+  }
+
   private async waitForAgentInternal(
     taskId: string,
     timeoutSeconds: number,
@@ -13874,6 +13952,9 @@ ${skillDescriptions}`;
         : undefined;
     if (delegatedNode) {
       const result = await this.daemon.waitForDelegatedNode(this.taskId, taskId, timeoutSeconds);
+      if (ToolRegistry.returnedNodeText(result)) {
+        this.takeOnOutputOfNode(result.node || delegatedNode);
+      }
       if (result.node) {
         this.daemon.logEvent(this.taskId, result.success ? "agent_completed" : "agent_failed", {
           childTaskId: result.node.taskId || result.node.remoteTaskId || taskId,
@@ -13923,6 +14004,7 @@ ${skillDescriptions}`;
       if (["completed", "failed", "cancelled"].includes(task.status)) {
         const isSuccess = task.status === "completed";
 
+        this.takeOnUntrustedSourcesOf(resolvedTaskId);
         // Log result event to parent
         this.daemon.logEvent(this.taskId, isSuccess ? "agent_completed" : "agent_failed", {
           childTaskId: resolvedTaskId,
@@ -14027,6 +14109,7 @@ ${skillDescriptions}`;
       };
     }
     // The same terminal result was pushed as an event, which also logged agent_completed/failed.
+    this.takeOnOutputOfNode(pushedNode);
     return {
       success: result.success,
       status: result.status,
@@ -14090,6 +14173,7 @@ ${skillDescriptions}`;
     const handle = handleOf(node);
     if (!handle) {
       const terminal = isTerminal(node.status);
+      if (node.summary || node.output) this.takeOnOutputOfNode(node);
       return {
         task_id: node.id,
         title: node.title,
@@ -14101,6 +14185,9 @@ ${skillDescriptions}`;
 
     const remainingSeconds = Math.max(1, Math.round((deadline - Date.now()) / 1000));
     const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, remainingSeconds);
+    if (ToolRegistry.returnedNodeText(result)) {
+      this.takeOnOutputOfNode(result.node || node);
+    }
     return {
       task_id: handle,
       title: node.title,
@@ -14314,6 +14401,9 @@ ${skillDescriptions}`;
       for (const id of task_ids) {
         const delegatedNode = await this.daemon.findDelegatedNode(this.taskId, id);
         if (delegatedNode && !delegatedNode.taskId) {
+          if (delegatedNode.summary || delegatedNode.output || delegatedNode.error) {
+            this.takeOnOutputOfNode(delegatedNode);
+          }
           delegatedNodes.push({
             task_id: delegatedNode.publicHandle || delegatedNode.remoteTaskId || delegatedNode.id,
             title: delegatedNode.title,
@@ -14346,6 +14436,7 @@ ${skillDescriptions}`;
       for (const run of graphRuns) {
         for (const node of run.nodes) {
           if (!node.publicHandle || node.taskId) continue;
+          if (node.summary || node.output || node.error) this.takeOnOutputOfNode(node);
           delegatedNodes.push({
             task_id: node.publicHandle,
             title: node.title,
@@ -14361,6 +14452,10 @@ ${skillDescriptions}`;
       }
     }
 
+    // Each listed agent's result or error text is returned to this run.
+    for (const task of tasks) {
+      if (task.resultSummary || task.error) this.takeOnUntrustedSourcesOf(task.id);
+    }
     const agents = [
       ...tasks.map((task) => ({
         task_id: task.id,
@@ -14998,6 +15093,7 @@ ${skillDescriptions}`;
     const types = requestedTypes && requestedTypes.length > 0 ? requestedTypes : defaultTypes;
     const events = this.daemon.getTaskEvents(resolved.taskId, { limit, types });
     const summarized = events.map((event) => this.summarizeAgentEvent(event));
+    if (summarized.length > 0) this.takeOnUntrustedSourcesOf(resolved.taskId);
 
     return {
       success: true,

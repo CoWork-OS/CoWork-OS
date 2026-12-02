@@ -24,6 +24,36 @@ export function resolveWorkflowInputs(
   return resolveValue(input, context) as Record<string, unknown>;
 }
 
+/**
+ * The roots a node's input reads from, before it is resolved: `trigger`, `run`, `item`,
+ * `index`, or the id of an earlier node. Walks the same shapes `resolveWorkflowInputs` does.
+ */
+export function workflowInputRoots(input: WorkflowInputValue): Set<string> {
+  const roots = new Set<string>();
+  const addPath = (path: unknown) => {
+    const [root] = String(path || "")
+      .split(".")
+      .filter(Boolean);
+    if (root) roots.add(root);
+  };
+  const walk = (value: WorkflowInputValue): void => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+    } else if (isReference(value)) {
+      addPath(value.$ref);
+      if (value.default !== undefined) walk(value.default);
+    } else if (isTemplate(value)) {
+      for (const match of String(value.$template || "").matchAll(/{{\s*([^{}]+?)\s*}}/g)) {
+        addPath(match[1].trim());
+      }
+    } else if (value && typeof value === "object") {
+      Object.values(value).forEach((child) => walk(child as WorkflowInputValue));
+    }
+  };
+  walk(input);
+  return roots;
+}
+
 function resolveValue(value: WorkflowInputValue, context: WorkflowVariableContext): unknown {
   if (Array.isArray(value)) return value.map((item) => resolveValue(item, context));
   if (isReference(value)) {

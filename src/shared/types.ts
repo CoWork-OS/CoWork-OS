@@ -2585,11 +2585,14 @@ export interface AgentConfig {
   /** Internal automatic source sample; stripped at task admission. */
   responsibilitySignal?: import("./bot-responsibility").BotResponsibilitySignal;
   /**
-   * Untrusted content the task's own first prompt carries, such as the email an Inbox
-   * Create task quotes. The executor seeds these into the run's recent sensitive sources
+   * Untrusted content stored with the task: what its own first prompt carries (the email an
+   * Inbox Create task quotes), what the run that created it had read, and what its own runs
+   * have read since (added by the main process at the moment of each read, up to a fixed
+   * number of entries). The executor seeds these into the run's recent sensitive sources
    * whenever it builds the run, so the taint holds from the first model call, while the
-   * task waits in the queue, and after a restart. Only `trustLevel: "untrusted"` entries
-   * are honoured: this field can add taint, never remove or vouch for anything.
+   * task waits in the queue, and after a restart; tasks derived from this one inherit them.
+   * Only `trustLevel: "untrusted"` entries are honoured, and a stored entry is never removed
+   * by a later write: this field can add taint, never remove or vouch for anything.
    */
   initialUntrustedSources?: SensitiveSourceRef[];
   /** Internal durable reservation consumed atomically when this task is stored. */

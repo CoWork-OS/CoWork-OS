@@ -351,6 +351,7 @@ import { setupSpeculativeRunHandlers } from "./ipc/speculative-run-handlers";
 import { setupRoutineHandlers } from "./ipc/routine-handlers";
 import { RoutineService } from "./routines/service";
 import { createRoutineWorkflowActionExecutor } from "./routines/workflow/action-executor";
+import { routineStepAgentConfig } from "./routines/workflow/step-agent-config";
 import { GoogleWorkspaceWorkflowStarterWatcher } from "./routines/workflow/google-starter-watcher";
 import { DailyBriefingService } from "./briefing/DailyBriefingService";
 import { syncDailyBriefingCronJob, DAILY_BRIEFING_MARKER } from "./briefing/briefing-scheduler";
@@ -3449,6 +3450,8 @@ if (isMacSafeStorageMigrationWorker) {
             });
             return { id: task.id };
           },
+          takeOnUntrustedSources: (taskId, sources) =>
+            agentDaemon.takeOnUntrustedSources(taskId, sources),
           sendTaskMessage: async (params) => {
             await automationRuntime.assertOwnership();
             const task = taskRepo.findById(params.taskId);
@@ -4531,15 +4534,16 @@ if (isMacSafeStorageMigrationWorker) {
             resolveTaskResultText({
               events: await routineEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
             }),
+          // Access profile, chat mode and the untrusted sources of the text the step quotes.
+          stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
           createAgentTask: async (params) => {
             const task = await agentDaemon.createTask({
               title: params.title,
               prompt: params.prompt,
               workspaceId: params.workspaceId,
               agentConfig: {
+                ...params.agentConfig,
                 backgroundSchedulerFence: automationRuntime.captureFence(),
-                ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
-                ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
               },
               source: "api",
             });

@@ -2,8 +2,9 @@ import {
   WorkflowChatDeliveryUnconfirmedError,
   type RoutineWorkflowActionExecutorParams,
 } from "./engine";
-import type { AccessProfileId } from "../../../shared/access-profiles";
+import type { AgentConfig } from "../../../shared/types";
 import { getWorkflowOperation } from "./catalog";
+import type { RoutineStepAgentTask, RoutineStepTextSources } from "./step-agent-config";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { GoogleWorkspaceSettingsManager } from "../../settings/google-workspace-manager";
 import { gmailRequest } from "../../utils/gmail-api";
@@ -23,12 +24,18 @@ import { executeSignedWebhook } from "./signed-webhook";
 import type { Routine } from "../types";
 
 export interface RoutineWorkflowActionExecutorDeps {
+  /**
+   * The agent config of a step's task: access profile, chat mode for a read-only summary and
+   * the untrusted sources of the text its prompt quotes. Required, so every runtime that can
+   * start a step's task says how it is marked; both use `routineStepAgentConfig`.
+   */
+  stepAgentConfig: (step: RoutineStepAgentTask) => AgentConfig;
+  /** Starts the task with the config `stepAgentConfig` returned (plus the runtime's own). */
   createAgentTask: (params: {
     title: string;
     prompt: string;
     workspaceId: string;
-    accessProfileId?: AccessProfileId;
-    readOnlySummary?: boolean;
+    agentConfig: AgentConfig;
   }) => Promise<{ id: string }>;
   assertAutomationOwner?: () => Promise<void>;
   getTaskReply?: (taskId: string) => Promise<string | undefined>;
@@ -158,12 +165,26 @@ async function executeAgentBackedAction(
 ): Promise<Record<string, unknown>> {
   const inboxBrief = params.node.operation === "ai.recap_unread_emails";
   const prompt = buildAgentActionPrompt(params.node.operation, params.input);
+  // An inbox brief puts the unread emails it fetched into the prompt itself.
+  const textFrom: RoutineStepTextSources = {
+    taskIds: params.textFrom?.taskIds ?? [],
+    stepKinds: [
+      ...(params.textFrom?.stepKinds ?? []),
+      ...(inboxBrief ? [params.node.operation] : []),
+    ],
+    ...(params.textFrom?.triggerKind !== undefined
+      ? { triggerKind: params.textFrom.triggerKind }
+      : {}),
+  };
   const task = await deps.createAgentTask({
     title: `${params.routine.name}: ${params.node.name}`,
     prompt,
     workspaceId: params.routine.workspaceId,
-    ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
-    ...(inboxBrief ? { readOnlySummary: true } : {}),
+    agentConfig: deps.stepAgentConfig({
+      ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
+      ...(inboxBrief ? { readOnlySummary: true } : {}),
+      textFrom,
+    }),
   });
   if (params.signal.aborted) {
     await deps.cancelAgentTask?.(task.id).catch(() => undefined);

@@ -3,7 +3,7 @@
  */
 
 import type { ChannelType } from "../gateway/channels/types";
-import type { AgentConfig } from "../../shared/types";
+import type { AgentConfig, SensitiveSourceRef } from "../../shared/types";
 import type { AccessProfileId } from "../../shared/access-profiles";
 import type { CronOutcomeCountMap, CronOutcomeCounts } from "../../shared/cron-outcomes";
 
@@ -236,7 +236,30 @@ export interface CronEvent {
 /**
  * Dependencies required by the cron service
  */
-export interface CronServiceDeps {
+/**
+ * Thread follow-ups. A runtime that can send a job's prompt into an existing task must also
+ * be able to mark that task with the untrusted sources the job carries, so the two are given
+ * together or not at all: a construction site that wires only the sender does not compile.
+ */
+export type CronThreadFollowUpDeps =
+  | { sendTaskMessage?: undefined; takeOnUntrustedSources?: undefined }
+  | {
+      sendTaskMessage: (params: {
+        taskId: string;
+        message: string;
+        allowUserInput?: boolean;
+        agentConfig?: AgentConfig;
+      }) => Promise<{ queued: boolean }>;
+      /**
+       * Adds the untrusted sources a job carries to the task its prompt is about to be sent
+       * to (AgentDaemon.takeOnUntrustedSources). Only ever adds a mark.
+       */
+      takeOnUntrustedSources: (taskId: string, sources: SensitiveSourceRef[]) => void;
+    };
+
+export type CronServiceDeps = CronServiceBaseDeps & CronThreadFollowUpDeps;
+
+export interface CronServiceBaseDeps {
   /** Runtime admission check before resolving sources, executing or delivering a job. */
   beforeExecuteJob?: (
     job: CronJob,
@@ -280,12 +303,6 @@ export interface CronServiceDeps {
     allowUserInput?: boolean; // Whether task can pause awaiting user input
     agentConfig?: AgentConfig; // Optional agent config override (gateway context, tool restrictions, etc.)
   }) => Promise<{ id: string }>;
-  sendTaskMessage?: (params: {
-    taskId: string;
-    message: string;
-    allowUserInput?: boolean;
-    agentConfig?: AgentConfig;
-  }) => Promise<{ queued: boolean }>;
   executeWorkflow?: (params: {
     routineId: string;
     jobId: string;

@@ -25,6 +25,7 @@ import { channelMessageTriggerEvent } from "../triggers/gateway-message-event";
 import { RoutineService } from "../routines/service";
 import { HooksSettingsManager } from "../hooks/settings";
 import { createRoutineWorkflowActionExecutor } from "../routines/workflow/action-executor";
+import { routineStepAgentConfig } from "../routines/workflow/step-agent-config";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { loadPolicies } from "../admin/policies";
 import {
@@ -217,15 +218,14 @@ export function createHeadlessBotAutomation(input: {
         resolveTaskResultText({
           events: await taskEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
         }),
+      // Access profile, chat mode and the untrusted sources of the text the step quotes.
+      stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
       createAgentTask: (params) =>
         createTask({
           title: params.title,
           prompt: params.prompt,
           workspaceId: params.workspaceId,
-          agentConfig: {
-            ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
-            ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
-          },
+          agentConfig: params.agentConfig,
         }),
       getTaskSnapshot: async (taskId) => (await tasks.findById(taskId)) ?? null,
       cancelAgentTask: (taskId) => agentDaemon.cancelTask(taskId),

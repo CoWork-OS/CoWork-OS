@@ -2190,6 +2190,8 @@ export async function setupIpcHandlers(
     createChildTask: (params) => agentDaemon.createChildTask(params as Any),
     cancelTask: (taskId: string) => agentDaemon.cancelTask(taskId),
     wrapUpTask: (taskId: string) => agentDaemon.wrapUpTask(taskId),
+    carryUntrustedSources: (fromTaskId, toTaskId) =>
+      agentDaemon.carryUntrustedSources(fromTaskId, toTaskId),
     createOrchestrationGraphRun: (params) => agentDaemon.createOrchestrationGraphRun(params as Any),
     appendOrchestrationGraphNodes: (params) =>
       agentDaemon.appendOrchestrationGraphNodes(params as Any),
@@ -6122,6 +6124,7 @@ export async function setupIpcHandlers(
     // Delete from database. An explicit user delete also removes the memory derived from
     // the task (archive memories, KG facts, Playbook evidence) in the same transaction.
     await taskRepo.delete(id, { purgeDerivedMemory: true });
+    agentDaemon.forgetUnsavedUntrustedSources(id);
     agentDaemon.releaseCapturedQueuedAttachmentRefs(id, queuedAttachmentRefs);
     // Its record of file changes for Undo (the kept copies expire on their own).
     await agentDaemon

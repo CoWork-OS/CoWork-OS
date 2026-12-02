@@ -503,9 +503,20 @@ export class MemoryTools {
       ...result.laneErrors,
       ...(botResult?.error ? { [BOT_RECALL_SCOPE]: String(botResult.error) } : {}),
     };
-    const results = result.hits
-      .filter((hit) => !since || !hit.createdAt || hit.createdAt >= since)
-      .map((hit) => this.formatHit(hit, full));
+    const shownHits = result.hits.filter(
+      (hit) => !since || !hit.createdAt || hit.createdAt >= since,
+    );
+    // An excerpt of another task's conversation is that run's text: this run takes on what
+    // that run had read. Reviewed memory items are not conversation text and carry nothing.
+    const quotedTaskIds = new Set(
+      shownHits
+        .map((hit) => (hit.lane === "conversations" ? hit.provenance?.taskId : undefined))
+        .filter((taskId): taskId is string => typeof taskId === "string"),
+    );
+    for (const fromTaskId of quotedTaskIds) {
+      this.daemon.carryUntrustedSources?.(fromTaskId, this.taskId);
+    }
+    const results = shownHits.map((hit) => this.formatHit(hit, full));
     if (botResult && Array.isArray(botResult.results)) {
       results.unshift(...(botResult.results as Record<string, unknown>[]));
     }
@@ -590,6 +601,10 @@ export class MemoryTools {
       .filter((hit) => !since || hit.timestamp >= since)
       .sort((a, b) => (query ? b.score - a.score : 0) || b.timestamp - a.timestamp)
       .slice(0, limit);
+    // Excerpts of the bot's other conversations are those runs' text.
+    for (const fromTaskId of new Set(hits.map((hit) => hit.taskId))) {
+      this.daemon.carryUntrustedSources?.(fromTaskId, this.taskId);
+    }
     const results = hits.map((hit) => ({
       id: `event:${hit.id}`,
       lane: BOT_RECALL_SCOPE,

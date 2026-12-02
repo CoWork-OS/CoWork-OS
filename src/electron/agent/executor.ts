@@ -8205,14 +8205,20 @@ ${transcript}
       },
     };
     this._runtime = new SessionRuntime(this.createSessionRuntimeDeps(), state);
-    // Taint the run with what its own prompt carries (e.g. a quoted email) before anything
-    // reads the runtime, so it holds from the first model call, after queueing and on resume.
-    const initialUntrusted = initialUntrustedSourcesForTask(this.task?.agentConfig);
+    // Taint the run with what its task carries (e.g. a quoted email, what the run that
+    // created it had read, what was delivered to it) before anything reads the runtime, so
+    // it holds from the first model call, after queueing and on resume. The daemon adds the
+    // stored record: this executor may have been built from an older copy of the task.
+    const initialUntrusted =
+      this.task?.id && typeof this.daemon?.untrustedSourcesAtRunStart === "function"
+        ? this.daemon.untrustedSourcesAtRunStart(this.task.id, this.task.agentConfig)
+        : initialUntrustedSourcesForTask(this.task?.agentConfig);
     if (initialUntrusted.length) {
       this._runtime.pinSensitiveSources(initialUntrusted);
+      // The count only: source names are in the task record, not in the log.
       logger.info("Seeded untrusted sources from the task record", {
         taskId: this.task?.id,
-        sources: initialUntrusted.map((source) => source.path),
+        sourceCount: initialUntrusted.length,
       });
     }
     this.installRuntimeStateProxies();

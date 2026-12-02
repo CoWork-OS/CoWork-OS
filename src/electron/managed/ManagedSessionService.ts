@@ -102,6 +102,7 @@ import {
 } from "./session-handoff-io";
 import { isComputerUseToolName } from "../../shared/computer-use-contract";
 import type { AgentDaemon } from "../agent/daemon";
+import { handoffPackageSource } from "../agent/security/untrusted-content-source";
 import type { LLMTool } from "../agent/llm/types";
 import { ToolRegistry } from "../agent/tools/registry";
 
@@ -2213,6 +2214,15 @@ export class ManagedSessionService {
     // Lineage only to a session of the same workspace on this installation.
     const resumedFromSessionId =
       sourceSession && sourceSession.workspaceId === workspace.id ? sourceSession.id : undefined;
+    // The same rule for what the source session had read: the task the package names is
+    // carried from only when it exists here, in this workspace. The id comes from the package.
+    const namedSourceTask = manifest.source.taskId
+      ? await this.taskRepo.findById(manifest.source.taskId)
+      : undefined;
+    const localSourceTaskId =
+      namedSourceTask && namedSourceTask.workspaceId === workspace.id
+        ? namedSourceTask.id
+        : undefined;
     if (parsed.dryRun) {
       return {
         packageId: manifest.packageId,
@@ -2241,6 +2251,14 @@ export class ManagedSessionService {
       {
         resumedFromSessionId,
         beforeStart: async (task, created) => {
+          // The first message quotes the package, a file that may come from anywhere: the
+          // new session is always marked with the package itself, before it runs. When the
+          // source session is a task of this workspace, it also takes on what that had read.
+          this.agentDaemon.recordSensitiveSourceRead(
+            task.id,
+            handoffPackageSource(manifest.packageId),
+          );
+          this.agentDaemon.carryUntrustedSources(localSourceTaskId, task.id);
           try {
             this.seedHandoffContract(task, manifest, restored);
           } catch (error) {

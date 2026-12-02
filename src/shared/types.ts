@@ -2584,6 +2584,14 @@ export interface AgentConfig {
   responsibilityRun?: import("./bot-responsibility").BotResponsibilityRun;
   /** Internal automatic source sample; stripped at task admission. */
   responsibilitySignal?: import("./bot-responsibility").BotResponsibilitySignal;
+  /**
+   * Untrusted content the task's own first prompt carries, such as the email an Inbox
+   * Create task quotes. The executor seeds these into the run's recent sensitive sources
+   * whenever it builds the run, so the taint holds from the first model call, while the
+   * task waits in the queue, and after a restart. Only `trustLevel: "untrusted"` entries
+   * are honoured: this field can add taint, never remove or vouch for anything.
+   */
+  initialUntrustedSources?: SensitiveSourceRef[];
   /** Internal durable reservation consumed atomically when this task is stored. */
   backgroundDispatchTicket?: string;
   /** Internal scheduler admission fence; stripped after atomic task creation. */
@@ -8363,6 +8371,9 @@ export const IPC_CHANNELS = {
   MAILBOX_CLIENT_STATE: "mailbox:clientState",
   MAILBOX_SYNC: "mailbox:sync",
   MAILBOX_LIST_THREADS: "mailbox:listThreads",
+  MAILBOX_TRIAGE_COUNTS: "mailbox:triageCounts",
+  MAILBOX_THREAD_TASK_GET: "mailbox:threadTaskGet",
+  MAILBOX_THREAD_TASK_CREATE: "mailbox:threadTaskCreate",
   MAILBOX_GET_THREAD: "mailbox:getThread",
   MAILBOX_LIST_EVENTS: "mailbox:listEvents",
   MAILBOX_GET_DIGEST: "mailbox:getDigest",

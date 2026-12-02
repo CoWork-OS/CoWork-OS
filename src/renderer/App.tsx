@@ -9562,6 +9562,10 @@ export function App() {
                     setMissionControlInitialIssueId(issueId);
                     setCurrentView("missionControl");
                   }}
+                  onOpenTask={(taskId) => {
+                    void selectTaskAfterDraftFlush(taskId);
+                    setCurrentView("main");
+                  }}
                 />
               ) : currentView === "agents" ? (
                 <main className="main-content">

@@ -60,3 +60,58 @@ export function recordUntrustedContentRead(
     // A missing runtime (finished task, test daemon) must not fail the read itself.
   }
 }
+
+const MAX_INITIAL_UNTRUSTED_SOURCES = 12;
+
+/**
+ * The untrusted sources a task's own prompt carries (`AgentConfig.initialUntrustedSources`),
+ * reduced to well-formed untrusted refs. Anything that is not marked untrusted is dropped,
+ * so the field can only add taint to a run.
+ */
+export function initialUntrustedSourcesForTask(
+  agentConfig: { initialUntrustedSources?: unknown } | null | undefined,
+): SensitiveSourceRef[] {
+  const raw = agentConfig?.initialUntrustedSources;
+  if (!Array.isArray(raw)) return [];
+  const sources: SensitiveSourceRef[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const ref = entry as Partial<SensitiveSourceRef>;
+    if (ref.trustLevel !== "untrusted") continue;
+    const path = typeof ref.path === "string" ? ref.path.trim().slice(0, 300) : "";
+    if (!path) continue;
+    sources.push({
+      path,
+      sourceKind: "unknown",
+      trustLevel: "untrusted",
+      ...(typeof ref.sourceLabel === "string" ? { sourceLabel: ref.sourceLabel.slice(0, 40) } : {}),
+      ...(typeof ref.recordedAt === "number" && Number.isFinite(ref.recordedAt)
+        ? { recordedAt: ref.recordedAt }
+        : {}),
+      ...(ref.metadata && typeof ref.metadata === "object" ? { metadata: ref.metadata } : {}),
+    });
+    if (sources.length >= MAX_INITIAL_UNTRUSTED_SOURCES) break;
+  }
+  return sources;
+}
+
+/**
+ * The task-carried untrusted sources a task derived from `parent` starts with: the parent's,
+ * plus any the derived task's own config adds. Used where a child or delegate is created, so
+ * text from the parent's prompt never reaches a run that looks clean.
+ */
+export function mergeInitialUntrustedSources(
+  parent: { initialUntrustedSources?: unknown } | null | undefined,
+  child: { initialUntrustedSources?: unknown } | null | undefined,
+): SensitiveSourceRef[] {
+  const merged: SensitiveSourceRef[] = [];
+  for (const source of [
+    ...initialUntrustedSourcesForTask(parent),
+    ...initialUntrustedSourcesForTask(child),
+  ]) {
+    if (merged.some((item) => item.path === source.path)) continue;
+    merged.push(source);
+    if (merged.length >= MAX_INITIAL_UNTRUSTED_SOURCES) break;
+  }
+  return merged;
+}

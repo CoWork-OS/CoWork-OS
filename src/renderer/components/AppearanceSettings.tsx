@@ -35,6 +35,8 @@ interface AppearanceSettingsProps {
   homeNextActionsEnabled: boolean;
   onHomeResearchVaultEnabledChange: (enabled: boolean) => void;
   onHomeNextActionsEnabledChange: (enabled: boolean) => void;
+  todayFeedEnabled: boolean;
+  onTodayFeedEnabledChange: (enabled: boolean) => void;
   costReceiptEnabled: boolean;
   onCostReceiptEnabledChange: (enabled: boolean) => void;
   subAgentStatsEnabled: boolean;
@@ -66,6 +68,8 @@ export function AppearanceSettings({
   homeNextActionsEnabled,
   onHomeResearchVaultEnabledChange,
   onHomeNextActionsEnabledChange,
+  todayFeedEnabled,
+  onTodayFeedEnabledChange,
   costReceiptEnabled,
   onCostReceiptEnabledChange,
   subAgentStatsEnabled,
@@ -492,6 +496,24 @@ export function AppearanceSettings({
             onChange={(event) => onHomeNextActionsEnabledChange(event.target.checked)}
           />
           <span>Show next actions</span>
+        </label>
+      </div>
+
+      <div className="appearance-section">
+        <h4>Today (preview)</h4>
+        <p className="settings-description">
+          Changes to the Calm home's Today list. Off by default.
+        </p>
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            checked={todayFeedEnabled}
+            onChange={(event) => onTodayFeedEnabledChange(event.target.checked)}
+          />
+          <span>
+            Say what was checked, list everything waiting, start work without leaving Today, and
+            rate suggestions
+          </span>
         </label>
       </div>
 

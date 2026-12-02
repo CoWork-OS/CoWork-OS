@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { AttentionItem, AttentionSourceName } from "../../shared/attention";
+import { hasHostMethod } from "../host/browser-capabilities";
 import type { HomeTodayHandledRow } from "../utils/home-today";
 import { useAttentionSnapshot } from "./useAttentionSnapshot";
 
@@ -35,6 +36,9 @@ export interface HomeTodaySignals {
   attention: AttentionItem[];
   /** Sources the last load could not read; their items are missing, not resolved. */
   failedSources: AttentionSourceName[];
+  /** Sources the last load read, and when. */
+  checkedSources: AttentionSourceName[];
+  checkedAt: number | null;
   /** Card ids acted on in this view; hidden until the next load confirms they're gone. */
   resolved: ReadonlySet<string>;
   /** Rows the user's own actions left behind, newest first. */
@@ -44,6 +48,15 @@ export interface HomeTodaySignals {
   snoozeSuggestion: (workspaceId: string, suggestionId: string) => Promise<void>;
   /** Stops showing a suggestion; ranking learns from it. */
   dismissSuggestion: (workspaceId: string, suggestionId: string) => Promise<void>;
+  /**
+   * Thumbs on a suggestion (null takes it back); ranks suggestions of the same kind. Absent
+   * where the host can't record it.
+   */
+  rateSuggestion?: (
+    workspaceId: string,
+    suggestionId: string,
+    rating: "up" | "down" | null,
+  ) => Promise<boolean>;
   /** Keeps a follow-up suggestion as a commitment; false when it could not be saved. */
   addSuggestionAsCommitment: (workspaceId: string, suggestionId: string) => Promise<boolean>;
   completeCommitment: (commitmentId: string) => Promise<boolean>;
@@ -118,6 +131,16 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
   const dismissSuggestion = useCallback(async (workspaceId: string, suggestionId: string) => {
     await window.electronAPI.dismissSuggestion(workspaceId, suggestionId);
   }, []);
+
+  const rateSuggestion = useCallback(
+    async (workspaceId: string, suggestionId: string, rating: "up" | "down" | null) => {
+      const result = await window.electronAPI.rateSuggestion(workspaceId, suggestionId, rating);
+      return result?.success === true;
+    },
+    [],
+  );
+  const canRate =
+    hasHostMethod("rateSuggestion") && typeof window.electronAPI?.rateSuggestion === "function";
 
   const addSuggestionAsCommitment = useCallback(
     async (workspaceId: string, suggestionId: string) => {
@@ -215,11 +238,14 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
   return {
     attention: snapshot.items,
     failedSources: snapshot.failedSources,
+    checkedSources: snapshot.checkedSources,
+    checkedAt: snapshot.checkedAt,
     resolved,
     actedRows,
     markSuggestionStarted,
     snoozeSuggestion,
     dismissSuggestion,
+    ...(canRate ? { rateSuggestion } : {}),
     addSuggestionAsCommitment,
     completeCommitment,
     undoMemoryChange,

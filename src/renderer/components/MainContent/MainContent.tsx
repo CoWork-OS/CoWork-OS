@@ -283,6 +283,7 @@ import { EMPTY_HOME_SESSIONS, type HomeSessions } from "../../utils/home-session
 import {
   EMPTY_HOME_TODAY,
   buildHomeToday,
+  homeCheckedLine,
   formatHomeDate,
   homeGreeting,
   homeStatusLine,
@@ -732,6 +733,8 @@ interface MainContentProps {
   uiDensity?: "focused" | "full" | "power";
   homeResearchVaultEnabled?: boolean;
   homeNextActionsEnabled?: boolean;
+  /** Calm Today preview: checked line, waiting list, start in background, ratings. */
+  todayFeedEnabled?: boolean;
   /** Open a finished turn's single new document, sheet, deck or page in the right panel. */
   autoOpenTurnOutput?: boolean;
   /** What Enter does while the agent works; Cmd/Ctrl+Enter does the other. */
@@ -1019,6 +1022,7 @@ function MainContentComponent({
   uiDensity = "focused",
   homeResearchVaultEnabled = false,
   homeNextActionsEnabled = false,
+  todayFeedEnabled = false,
   autoOpenTurnOutput = false,
   runningSendMode = DEFAULT_RUNNING_SEND_MODE,
   windowCaptureRequest = null,
@@ -9143,6 +9147,30 @@ function MainContentComponent({
                     promptInputRef.current?.focus();
                   }}
                   onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
+                  feedEnabled={todayFeedEnabled}
+                  checkedLine={
+                    todayFeedEnabled
+                      ? homeCheckedLine({
+                          checkedSources: homeTodaySignals.checkedSources,
+                          failedSources: homeTodaySignals.failedSources,
+                          checkedAt: homeTodaySignals.checkedAt,
+                        })
+                      : null
+                  }
+                  onStartInBackground={async (title, prompt) => {
+                    if (!onCreateTask) return null;
+                    let createdId: string | null = null;
+                    const created = await onCreateTask(title, prompt, {
+                      ...(newTaskAccessProfileId
+                        ? { accessProfileId: newTaskAccessProfileId }
+                        : {}),
+                      openAfterCreate: false,
+                      onCreated: (taskId) => {
+                        createdId = taskId;
+                      },
+                    });
+                    return created === false ? null : createdId;
+                  }}
                 />
               ) : (
                 renderCalmSuggestionChips()
@@ -11055,6 +11083,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.uiDensity === next.uiDensity &&
     prev.homeResearchVaultEnabled === next.homeResearchVaultEnabled &&
     prev.homeNextActionsEnabled === next.homeNextActionsEnabled &&
+    prev.todayFeedEnabled === next.todayFeedEnabled &&
     prev.autoOpenTurnOutput === next.autoOpenTurnOutput &&
     prev.runningSendMode === next.runningSendMode &&
     prev.windowCaptureRequest === next.windowCaptureRequest &&

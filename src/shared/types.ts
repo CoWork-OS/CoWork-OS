@@ -66,6 +66,7 @@ export interface AppearanceSettings {
   runningSendMode?: RunningSendMode; // Enter while the agent works: steer now or send after the run (default: steer)
   autoOpenTurnOutput?: boolean; // Open a turn's single new document/sheet/deck/page in the right panel when the turn finishes (default: off)
   subAgentStatsEnabled?: boolean; // Show sub-agent totals in the right panel (default: off)
+  todayFeedEnabled?: boolean; // Calm home Today: what was checked, list of waiting items, start in background, rate suggestions (default: off)
   rightPanelMode?: RightPanelMode; // Task panel docked as a column or floating under its button (default: docked)
   language?: string; // Persisted language preference (e.g. 'en', 'ja', 'zh')
   disclaimerAccepted?: boolean;
@@ -8035,6 +8036,8 @@ export interface ProactiveSuggestion {
   actionPrompt?: string;
   sourceTaskId?: string;
   sourceEntity?: string;
+  /** The user's thumbs on it from Today, when there is one. */
+  userRating?: "up" | "down";
   confidence: number;
   suggestionClass?:
     | "focus_support"
@@ -9367,6 +9370,7 @@ export const IPC_CHANNELS = {
   SUGGESTIONS_DISMISS: "suggestions:dismiss",
   SUGGESTIONS_SNOOZE: "suggestions:snooze",
   SUGGESTIONS_EDIT: "suggestions:edit",
+  SUGGESTIONS_RATE: "suggestions:rate",
   SUGGESTIONS_ACT: "suggestions:act",
   /** Keep a follow-up suggestion as a commitment. */
   SUGGESTIONS_ADD_COMMITMENT: "suggestions:addCommitment",

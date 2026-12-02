@@ -1,4 +1,9 @@
-import { rankAttention, type AttentionItem, type AttentionKind } from "../../shared/attention";
+import {
+  rankAttention,
+  type AttentionItem,
+  type AttentionKind,
+  type AttentionSourceName,
+} from "../../shared/attention";
 import { meetingPrepPrompt, type CalendarProposal } from "../../shared/calendar-proposals";
 import type { SuggestionType } from "../../shared/types";
 import type { HomeSessionSummary, HomeSessions } from "./home-sessions";
@@ -119,6 +124,13 @@ export interface HomeTodayCard {
   offer?: boolean;
   /** A drafted reply's id and text, which the card can edit. */
   mailDraft?: { draftId: string; bodyText: string };
+  /**
+   * Where the card came from, in the source's own words: who wrote, what they said, and a way
+   * to open it when there is one. Shown only with the Today preview on.
+   */
+  from?: { who: string; text: string; open?: HomeTodayButton };
+  /** A suggestion the user can rate, with the rating it has. */
+  rating?: { workspaceId: string; suggestionId: string; value?: "up" | "down" };
 }
 
 export interface HomeTodayHandledRow {
@@ -480,6 +492,20 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
         state: item.state,
         title: clip(plain(item.title), 140),
         why: clip(plain(item.detail || ""), 180),
+        ...(item.basedOn?.title
+          ? {
+              from: {
+                who: "From a session",
+                text: clip(item.basedOn.title, 120),
+                open: openSession(item.basedOn.taskId, "Open"),
+              },
+            }
+          : {}),
+        rating: {
+          workspaceId,
+          suggestionId,
+          ...(item.rating ? { value: item.rating } : {}),
+        },
         preview: { label: "Will run", text: item.prompt },
         primary: {
           label: "Start",
@@ -598,8 +624,12 @@ function mailReplyCard(
       primary: { label: "Undo send", action: { type: "undo-mail-send", draftId } },
     };
   }
+  const snippet = item.mailDraft.snippet?.trim();
   return {
     ...common,
+    ...(snippet
+      ? { from: { who: clip(item.mailDraft.sender, 80), text: clip(snippet, 240) } }
+      : {}),
     preview,
     mailDraft: { draftId, bodyText },
     primary: {
@@ -747,4 +777,48 @@ export function homeStatusLine(today: HomeToday): string | null {
   }
   const needs = count === 1 ? "1 thing needs you." : `${count} things need you.`;
   return handled ? `${needs} The rest is handled.` : needs;
+}
+
+/** How each source reads in the "Checked …" line; sources that read the same are named once. */
+const CHECKED_NAMES: Partial<Record<AttentionSourceName, string>> = {
+  approvals: "your sessions",
+  questions: "your sessions",
+  sessions: "your sessions",
+  flows: "automations",
+  commitments: "commitments",
+  suggestions: "suggestions",
+  calendar: "calendar",
+  mail: "mail",
+};
+
+function listWords(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+function sourceWords(sources: readonly AttentionSourceName[]): string[] {
+  return [...new Set(sources.flatMap((name) => CHECKED_NAMES[name] ?? []))];
+}
+
+/**
+ * What Today read and when, e.g. "Checked your sessions, commitments and calendar at 9:41 AM."
+ * Sources that couldn't be read are named too, so a short list never passes for a clear day.
+ * Null before the first load.
+ */
+export function homeCheckedLine(input: {
+  checkedSources: readonly AttentionSourceName[];
+  failedSources: readonly AttentionSourceName[];
+  checkedAt: number | null;
+}): string | null {
+  if (input.checkedAt === null) return null;
+  const checked = sourceWords(input.checkedSources);
+  const failed = sourceWords(input.failedSources).filter((word) => !checked.includes(word));
+  const parts: string[] = [];
+  if (checked.length > 0) {
+    parts.push(`Checked ${listWords(checked)} at ${formatClock(input.checkedAt)}.`);
+  }
+  if (failed.length > 0) {
+    parts.push(`Couldn't read ${listWords(failed)}, so some things may be missing.`);
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
 }

@@ -193,7 +193,14 @@ describe("attention capability boundary", () => {
     const { unsupported } = installHost({ listAttention, onAttentionChanged });
     mount(() => useAttentionLoader(true));
     await vi.advanceTimersByTimeAsync(0);
-    expect(hooks.states[0]).toEqual({ fromQueue: true, items: [], failedSources: ["suggestions"] });
+    expect(hooks.states[0]).toEqual({
+      fromQueue: true,
+      items: [],
+      failedSources: ["suggestions"],
+      // An older host sends neither, so nothing claims to have been checked.
+      checkedSources: [],
+      checkedAt: null,
+    });
     expect(onAttentionChanged).toHaveBeenCalledOnce();
     signal();
     await vi.advanceTimersByTimeAsync(250);

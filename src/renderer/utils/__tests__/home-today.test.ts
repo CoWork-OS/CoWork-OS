@@ -12,6 +12,7 @@ import {
   buildHomeToday,
   cardForAttention,
   commitmentDueState,
+  homeCheckedLine,
   homeGreeting,
   homeStatusLine,
 } from "../home-today";
@@ -667,5 +668,88 @@ describe("homeStatusLine", () => {
       }),
     ).toBe("2 things need you. The rest is handled.");
     expect(homeStatusLine(EMPTY_HOME_TODAY)).toBeNull();
+  });
+});
+
+describe("Today preview card details", () => {
+  it("names the session a suggestion came from, opens it, and carries its rating", () => {
+    const card = cardForAttention(
+      {
+        ...suggestion("s1", true),
+        basedOn: { taskId: "t7", title: "Ship the sidebar flags" },
+        rating: "up",
+      },
+      NOW,
+    );
+    expect(card?.from).toEqual({
+      who: "From a session",
+      text: "Ship the sidebar flags",
+      open: { label: "Open", action: { type: "open-session", taskId: "t7" } },
+    });
+    expect(card?.rating).toEqual({ workspaceId: "ws", suggestionId: "s1", value: "up" });
+  });
+
+  it("leaves out the source when the session isn't named, but still allows a rating", () => {
+    const card = cardForAttention({ ...suggestion("s2", true), basedOn: { taskId: "t8" } }, NOW);
+    expect(card?.from).toBeUndefined();
+    expect(card?.rating).toEqual({ workspaceId: "ws", suggestionId: "s2" });
+  });
+
+  it("quotes the latest message a drafted reply answers", () => {
+    const item = attentionFromMailReplyDraft(
+      {
+        draftId: "d9",
+        threadId: "th9",
+        accountId: "acc",
+        provider: "gmail",
+        subject: "Router pilot",
+        to: ["Sam"],
+        copies: 0,
+        attachments: 0,
+        sender: "Sam",
+        snippet: "Where should the articles live?",
+        bodyText: "Let's keep them in the docs site.",
+        createdAt: NOW - HOUR,
+      },
+      { localLabel: "This Mac" },
+    );
+    expect(cardForAttention(item, NOW)?.from).toEqual({
+      who: "Sam",
+      text: "Where should the articles live?",
+    });
+  });
+});
+
+describe("homeCheckedLine", () => {
+  const at = new Date(2026, 9, 12, 9, 41).getTime();
+  const clock = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  it("names each kind of source once, with the time", () => {
+    expect(
+      homeCheckedLine({
+        checkedSources: ["approvals", "questions", "sessions", "commitments", "memory", "calendar"],
+        failedSources: [],
+        checkedAt: at,
+      }),
+    ).toBe(`Checked your sessions, commitments and calendar at ${clock}.`);
+  });
+
+  it("says what couldn't be read", () => {
+    expect(
+      homeCheckedLine({
+        checkedSources: ["sessions", "suggestions"],
+        failedSources: ["calendar", "mail"],
+        checkedAt: at,
+      }),
+    ).toBe(
+      `Checked your sessions and suggestions at ${clock}. ` +
+        "Couldn't read calendar and mail, so some things may be missing.",
+    );
+  });
+
+  it("is empty before the first load", () => {
+    expect(
+      homeCheckedLine({ checkedSources: ["sessions"], failedSources: [], checkedAt: null }),
+    ).toBeNull();
   });
 });

@@ -467,6 +467,84 @@ describe("AttentionService", () => {
   });
 });
 
+describe("AttentionService checked sources and suggestion origins", () => {
+  const suggestionFrom = (id: string, sourceTaskId?: string) => ({
+    workspaceId: "ws",
+    suggestion: {
+      id,
+      type: "follow_up",
+      title: `Idea ${id}`,
+      description: "",
+      actionPrompt: "Do it",
+      confidence: 0.5,
+      createdAt: NOW,
+      expiresAt: NOW + 1,
+      ...(sourceTaskId ? { sourceTaskId } : {}),
+      userRating: "down",
+    } as ProactiveSuggestion,
+  });
+
+  it("counts calendar and mail as checked only when they are connected", async () => {
+    const off = await new AttentionService(sources()).snapshot();
+    expect(off.checkedSources).toEqual([
+      "approvals",
+      "questions",
+      "sessions",
+      "flows",
+      "commitments",
+      "suggestions",
+      "memory",
+    ]);
+
+    const on = await new AttentionService(
+      sources({ isCalendarConnected: () => true, isMailChecked: () => true }),
+    ).snapshot();
+    expect(on.checkedSources).toContain("calendar");
+    expect(on.checkedSources).toContain("mail");
+  });
+
+  it("leaves a source that failed out of the checked ones", async () => {
+    const snapshot = await new AttentionService(
+      sources({
+        isCalendarConnected: () => true,
+        listCalendarProposals: async () => {
+          throw new Error("offline");
+        },
+        listDueCommitments: async () => {
+          throw new Error("locked");
+        },
+      }),
+    ).snapshot();
+    expect(snapshot.failedSources).toEqual(expect.arrayContaining(["calendar", "commitments"]));
+    expect(snapshot.checkedSources).not.toContain("calendar");
+    expect(snapshot.checkedSources).not.toContain("commitments");
+  });
+
+  it("treats a connection check that throws as not connected", async () => {
+    const snapshot = await new AttentionService(
+      sources({
+        isCalendarConnected: () => {
+          throw new Error("settings unreadable");
+        },
+      }),
+    ).snapshot();
+    expect(snapshot.checkedSources).not.toContain("calendar");
+  });
+
+  it("names a suggestion's session only when that session was already read", async () => {
+    const snapshot = await new AttentionService(
+      sources({
+        listRecentTasks: async () => [task("t1", { title: "Ship the flags" })],
+        listSuggestions: async () => [suggestionFrom("s1", "t1"), suggestionFrom("s2", "gone")],
+      }),
+    ).snapshot();
+    const byId = new Map(snapshot.items.map((item) => [item.id, item]));
+    expect(byId.get("suggestion:s1")?.basedOn).toEqual({ taskId: "t1", title: "Ship the flags" });
+    expect(byId.get("suggestion:s2")?.basedOn).toBeUndefined();
+    expect(byId.get("suggestion:s1")?.rating).toBe("down");
+  });
+});
+
 describe("createDebouncedSignal", () => {
   it("collapses a burst into one call", () => {
     vi.useFakeTimers();

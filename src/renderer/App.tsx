@@ -18,6 +18,7 @@ import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/Browse
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import {
   memo,
+  type RefObject,
   useState,
   useEffect,
   useLayoutEffect,
@@ -43,6 +44,8 @@ import { useMeetingRecorder } from "./hooks/useMeetingRecorder";
 import { useComposerDraft } from "./hooks/useComposerDraft";
 import { useThreadModelSelection } from "./hooks/useThreadModelSelection";
 import { useAttentionSnapshot } from "./hooks/useAttentionSnapshot";
+import { useInFlight } from "./hooks/useInFlight";
+import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
 import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
@@ -130,15 +133,8 @@ import {
   NotificationPanel,
   type NotificationPanelNotification,
 } from "./components/NotificationPanel";
-import {
-  createNavigationHistory,
-  getNavigationAvailability,
-  isSameNavigationEntry,
-  recordNavigationEntry,
-  stepNavigationHistory,
-  toNavigationEntry,
-  type NavigationEntry,
-} from "./utils/navigation-history";
+import type { NavigationEntry } from "./utils/navigation-history";
+import { useSessionTabs } from "./hooks/useSessionTabs";
 
 import { approvalResponseDisposition } from "./utils/approval-response-result";
 import {
@@ -176,6 +172,7 @@ import {
   BotNotificationPolicy,
   type MessageSurfaceOrigin,
   type RunningSendMode,
+  type RightPanelMode,
   wantsAttentionAlert,
 } from "../shared/types";
 import type { ComposerDraft, DraftAttachmentRef } from "../shared/composer-drafts";
@@ -186,6 +183,15 @@ import {
   getResizableSidebarWidthConstraints,
   RESIZABLE_SIDEBAR_MIN_WIDTH,
 } from "./utils/resizable-sidebar-layout";
+import {
+  canDockBesideWorkbench,
+  getDockedRightPanelReservedWidth,
+  isDockedPanelCrowdedOut,
+  resolveRightPanelPlacement,
+  RIGHT_PANEL_WIDTH,
+} from "./utils/right-panel-dock";
+import { useElementWidth } from "./hooks/useElementWidth";
+import { RightPanelFrame } from "./components/RightPanelFrame/RightPanelFrame";
 import {
   getLatestTaskSnapshotAfterCreate,
   shouldApplyReconciledTaskSnapshot,
@@ -335,6 +341,12 @@ const MainContent = preloadableLazy(() =>
 );
 const RightPanel = preloadableLazy(() =>
   import("./components/RightPanel").then((module) => module.RightPanel),
+);
+// Shown only with two or more tabs open, so it loads on first use.
+const SessionTabStrip = lazy(() =>
+  import("./components/SessionTabs/SessionTabStrip").then((module) => ({
+    default: module.SessionTabStrip,
+  })),
 );
 const SideChatPanel = lazy(() =>
   import("./components/SideChatPanel").then((module) => ({ default: module.SideChatPanel })),
@@ -886,6 +898,14 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
 ]);
 /** Views that show the rail: the shell views, plus Settings without the panel. */
 const RAIL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([...SIDEBAR_SHELL_VIEWS, "settings"]);
+const isAppView = (view: string): view is AppView =>
+  view === "browser" || RAIL_VIEWS.has(view as AppView);
+/** A tab's session is gone once it no longer exists or was archived. */
+const isSessionGone = async (taskId: string): Promise<boolean> => {
+  if (typeof window.electronAPI?.getTask !== "function") return false;
+  const task = (await window.electronAPI.getTask(taskId)) as Task | null;
+  return !task || task.sessionArchived === true;
+};
 type RemoteTaskView = {
   deviceId: string;
   deviceName: string;
@@ -939,6 +959,8 @@ type SelectedTaskWorkspaceViewProps = {
   onReleaseDraftAttachment: (refId: string) => Promise<void>;
   childTasks: Task[];
   childEvents: TaskEvent[];
+  /** The shared queue's reason when it lists the selected session as waiting on you. */
+  attentionLabel?: string;
   activeInputRequest: InputRequest | null;
   pendingInputRequests: InputRequest[];
   selectedModel: string;
@@ -966,6 +988,13 @@ type SelectedTaskWorkspaceViewProps = {
   onReleaseTaskEventDetail: (eventId: string, taskId: string) => void;
   effectiveRightCollapsed: boolean;
   onCloseRightPanel: () => void;
+  /** Saved task panel mode; a docked panel may still float when a file leaves no room. */
+  rightPanelMode: RightPanelMode;
+  onRightPanelModeChange: (mode: RightPanelMode) => void;
+  /** Closes the panel without the toggle's side effects (it also closes the terminal). */
+  onCollapseRightPanel: () => void;
+  /** Title-bar button a floating panel opens under. */
+  rightPanelAnchorRef: RefObject<HTMLButtonElement | null>;
   terminalTabsOpen: boolean;
   /** Tab the terminal panel should show, set when a code block's output asks for it. */
   terminalFocusRequest: TerminalTabFocusRequest | null;
@@ -979,6 +1008,8 @@ type SelectedTaskWorkspaceViewProps = {
     revision: number,
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
+  /** Everything in flight across sessions, for the right panel. */
+  inFlight: InFlightModel;
   rightPanelInput: {
     task: Task | undefined;
     workspace: Workspace | null;
@@ -1129,6 +1160,7 @@ const SelectedTaskWorkspaceView = memo(
     onReleaseDraftAttachment,
     childTasks,
     childEvents,
+    attentionLabel,
     activeInputRequest,
     pendingInputRequests,
     selectedModel,
@@ -1156,6 +1188,10 @@ const SelectedTaskWorkspaceView = memo(
     onReleaseTaskEventDetail,
     effectiveRightCollapsed,
     onCloseRightPanel,
+    rightPanelMode,
+    onRightPanelModeChange,
+    onCollapseRightPanel,
+    rightPanelAnchorRef,
     terminalTabsOpen,
     terminalFocusRequest,
     browserWorkbenchRequest,
@@ -1166,6 +1202,7 @@ const SelectedTaskWorkspaceView = memo(
     onSideChatDraftValueChange,
     onSideChatDraftAccepted,
     rightPanelInput,
+    inFlight,
     onSelectChildTask,
     onSelectBotConversation,
     onNewBotConversation,
@@ -1239,6 +1276,8 @@ const SelectedTaskWorkspaceView = memo(
     const [spreadsheetOptimisticWorkingStartedAt, setSpreadsheetOptimisticWorkingStartedAt] =
       useState<number | null>(null);
     const splitLayoutRef = useRef<HTMLDivElement | null>(null);
+    // Width a docked task panel takes beside the workbench sidebar (0 when it isn't there).
+    const reservedRightWidthRef = useRef(0);
     const [spreadsheetSidebarWidth, setSpreadsheetSidebarWidth] = useState(
       readPersistedSpreadsheetSidebarWidth,
     );
@@ -1256,15 +1295,25 @@ const SelectedTaskWorkspaceView = memo(
     // to a column beside them, instead of opening the right panel as well.
     const prepareArtifactSidebar = useCallback(() => {
       if (!document.documentElement.classList.contains("visual-calm")) {
-        onRevealRightSidebar?.();
+        // Reveal only a panel that gets its own column; a floating one (or a docked one with
+        // no room beside the file) would open over the file.
+        const width = splitLayoutRef.current?.getBoundingClientRect().width || window.innerWidth;
+        if (rightPanelMode === "docked" && canDockBesideWorkbench(width, RIGHT_PANEL_WIDTH)) {
+          onRevealRightSidebar?.();
+        }
         return;
       }
       const containerWidth =
         splitLayoutRef.current?.getBoundingClientRect().width || window.innerWidth;
+      const reserved = reservedRightWidthRef.current;
       setSpreadsheetSidebarWidth(
-        clampResizableSidebarWidth(containerWidth - CALM_CHAT_COLUMN_WIDTH, containerWidth),
+        clampResizableSidebarWidth(
+          containerWidth - CALM_CHAT_COLUMN_WIDTH - reserved,
+          containerWidth,
+          reserved,
+        ),
       );
-    }, [onRevealRightSidebar]);
+    }, [onRevealRightSidebar, rightPanelMode]);
     // Files open in the side panel, as tabs; `spreadsheetArtifact` is the one showing.
     const [artifactTabs, setArtifactTabs] = useState<ArtifactTab[]>([]);
     // Whether the file showing has unsaved changes (reported by its viewer).
@@ -1561,13 +1610,66 @@ const SelectedTaskWorkspaceView = memo(
         // Ignore storage failures; resizing should still work for the current session.
       }
     }, [spreadsheetSidebarWidth]);
+    const splitLayoutWidth = useElementWidth(splitLayoutRef);
+    const workbenchOpen = Boolean(
+      (spreadsheetArtifact || visibleBrowserWorkbench || spawnedAgentSidebar || sideChat) &&
+      workspace?.path &&
+      !remoteTaskView,
+    );
+    const botRailActive = Boolean(task?.agentConfig?.botConversation) && !remoteTaskView;
+    const rightPanelLayoutInput = {
+      savedMode: rightPanelMode,
+      workbenchOpen,
+      containerWidth: splitLayoutWidth || window.innerWidth,
+      panelWidth: RIGHT_PANEL_WIDTH,
+    };
+    const rightPanelPlacement = resolveRightPanelPlacement(rightPanelLayoutInput);
+    const dockedPanelCrowdedOut = isDockedPanelCrowdedOut(rightPanelLayoutInput);
+    const showRightPanel = !effectiveRightCollapsed && !remoteTaskView && !botRailActive;
+    const rightPanelBesideWorkbench =
+      showRightPanel && workbenchOpen && rightPanelPlacement === "docked";
+    const canDockRightPanel =
+      !workbenchOpen ||
+      canDockBesideWorkbench(splitLayoutWidth || window.innerWidth, RIGHT_PANEL_WIDTH);
+    const reservedRightWidth = rightPanelBesideWorkbench
+      ? getDockedRightPanelReservedWidth(RIGHT_PANEL_WIDTH)
+      : 0;
+    reservedRightWidthRef.current = reservedRightWidth;
+    // When a file leaves no room for a docked panel, close it rather than drop it over the
+    // file; the title-bar button then opens it floating. Once there is room again (wider
+    // window, file closed) a panel closed this way comes back. Runs before paint, so the
+    // panel never flashes over the file.
+    const dockedPanelCrowdedOutRef = useRef(dockedPanelCrowdedOut);
+    const panelClosedForRoomRef = useRef(false);
+    useLayoutEffect(() => {
+      const wasCrowdedOut = dockedPanelCrowdedOutRef.current;
+      dockedPanelCrowdedOutRef.current = dockedPanelCrowdedOut;
+      if (dockedPanelCrowdedOut && !wasCrowdedOut && showRightPanel) {
+        panelClosedForRoomRef.current = true;
+        onCollapseRightPanel();
+        return;
+      }
+      // The user opened it (floating) or closed it themselves: it is theirs again.
+      if (showRightPanel) panelClosedForRoomRef.current = false;
+      if (!dockedPanelCrowdedOut && wasCrowdedOut && panelClosedForRoomRef.current) {
+        panelClosedForRoomRef.current = false;
+        if (!showRightPanel && !remoteTaskView) onRevealRightSidebar?.();
+      }
+    }, [
+      dockedPanelCrowdedOut,
+      onCollapseRightPanel,
+      onRevealRightSidebar,
+      remoteTaskView,
+      showRightPanel,
+    ]);
     const clampSpreadsheetSidebarWidth = useCallback((width: number) => {
       const containerWidth =
         splitLayoutRef.current?.getBoundingClientRect().width || window.innerWidth;
-      return clampResizableSidebarWidth(width, containerWidth);
+      return clampResizableSidebarWidth(width, containerWidth, reservedRightWidthRef.current);
     }, []);
     const sidebarWidthConstraints = getResizableSidebarWidthConstraints(
       splitLayoutRef.current?.getBoundingClientRect().width || window.innerWidth,
+      reservedRightWidth,
     );
     useLayoutEffect(() => {
       if (
@@ -1582,6 +1684,7 @@ const SelectedTaskWorkspaceView = memo(
       setSpreadsheetSidebarWidth((current) => clampSpreadsheetSidebarWidth(current));
     }, [
       clampSpreadsheetSidebarWidth,
+      reservedRightWidth,
       spawnedAgentSidebar,
       spreadsheetArtifact,
       visibleBrowserWorkbench,
@@ -1605,12 +1708,19 @@ const SelectedTaskWorkspaceView = memo(
         event.currentTarget.setPointerCapture?.(event.pointerId);
         const resizeHandle = event.currentTarget;
         const pointerId = event.pointerId;
-        const clampWidth = (width: number) => clampResizableSidebarWidth(width, rect.width);
+        // The sidebar grows leftward from its own right edge, which is the container's edge
+        // unless a docked task panel sits to its right.
+        const sidebarRight =
+          (resizeHandle.nextElementSibling as HTMLElement | null)?.getBoundingClientRect().right ??
+          rect.right;
+        const reserved = reservedRightWidthRef.current;
+        const clampWidth = (width: number) =>
+          clampResizableSidebarWidth(width, rect.width, reserved);
         setIsSpreadsheetResizing(true);
-        setSpreadsheetSidebarWidth(clampWidth(rect.right - event.clientX));
+        setSpreadsheetSidebarWidth(clampWidth(sidebarRight - event.clientX));
 
         const handlePointerMove = (moveEvent: PointerEvent) => {
-          setSpreadsheetSidebarWidth(clampWidth(rect.right - moveEvent.clientX));
+          setSpreadsheetSidebarWidth(clampWidth(sidebarRight - moveEvent.clientX));
         };
         let finished = false;
         const handlePointerUp = () => {
@@ -1903,6 +2013,7 @@ const SelectedTaskWorkspaceView = memo(
                 <PresentationArtifactViewer
                   {...artifactViewerProps}
                   refreshKey={artifactRefreshKey}
+                  taskId={task?.id}
                 />
               ) : spreadsheetArtifact.kind === "webpage" ? (
                 <WebArtifactViewer {...artifactViewerProps} refreshKey={artifactRefreshKey} />
@@ -1934,11 +2045,11 @@ const SelectedTaskWorkspaceView = memo(
       );
     }
 
-    const hasSpreadsheetSidebar = Boolean(
-      (spreadsheetArtifact || visibleBrowserWorkbench || spawnedAgentSidebar || sideChat) &&
-      workspace?.path &&
-      !remoteTaskView,
-    );
+    const hasSpreadsheetSidebar = workbenchOpen;
+    // The workbench sidebar's CSS min/max widths leave room for a docked panel beside it.
+    const workspaceViewStyle = rightPanelBesideWorkbench
+      ? ({ "--workbench-reserved-right": `${reservedRightWidth}px` } as React.CSSProperties)
+      : undefined;
     return (
       <>
         {workbenchDocks}
@@ -1946,7 +2057,8 @@ const SelectedTaskWorkspaceView = memo(
           ref={splitLayoutRef}
           className={`selected-workspace-view ${hasSpreadsheetSidebar ? "has-spreadsheet-sidebar" : ""} ${
             isSpreadsheetResizing ? "is-resizing" : ""
-          }`}
+          } ${rightPanelBesideWorkbench ? "has-docked-panel-beside" : ""}`}
+          style={workspaceViewStyle}
         >
           <div className="selected-workspace-main-row">
             <Suspense fallback={<TaskViewSkeleton />}>
@@ -1978,6 +2090,7 @@ const SelectedTaskWorkspaceView = memo(
                 onReleaseDraftAttachment={onReleaseDraftAttachment}
                 childTasks={remoteTaskView ? [] : childTasks}
                 childEvents={remoteTaskView ? [] : childEvents}
+                attentionLabel={remoteTaskView ? undefined : attentionLabel}
                 onSelectChildTask={onSelectChildTask}
                 onSelectBotConversation={onSelectBotConversation}
                 onNewBotConversation={onNewBotConversation}
@@ -2139,9 +2252,8 @@ const SelectedTaskWorkspaceView = memo(
                   </Suspense>
                 </div>
               </>
-            ) : task?.agentConfig?.botConversation &&
-              !remoteTaskView &&
-              !effectiveRightCollapsed ? (
+            ) : null}
+            {task && botRailActive && !workbenchOpen && !effectiveRightCollapsed ? (
               <Suspense fallback={<RightPanelFallback />}>
                 <BotDetailsRail
                   // One rail per bot: switching bots must not show the last bot's settings or
@@ -2165,33 +2277,46 @@ const SelectedTaskWorkspaceView = memo(
                   onSelectTask={onSelectTask}
                 />
               </Suspense>
-            ) : !effectiveRightCollapsed && !remoteTaskView ? (
-              <Suspense fallback={<RightPanelFallback />}>
-                <RightPanel
-                  task={rightPanelInput.task}
-                  workspace={rightPanelInput.workspace}
-                  events={rightPanelInput.events}
-                  sharedTaskEventUi={rightPanelInput.sharedTaskEventUi}
-                  hasActiveChildren={rightPanelInput.hasActiveChildren}
-                  childTasks={rightPanelInput.childTasks}
-                  childEvents={rightPanelInput.childEvents}
-                  childUsageByTaskId={rightPanelInput.childUsageByTaskId}
-                  onSelectTask={onSelectTask}
-                  onOpenAgent={openSpawnedAgentSidebar}
-                  onOpenSpreadsheetArtifact={openSpreadsheetArtifact}
-                  onOpenDocumentArtifact={openDocumentArtifact}
-                  onOpenPresentationArtifact={openPresentationArtifact}
-                  onOpenWebArtifact={openWebArtifact}
-                  onOpenSecurityFindings={openSecurityFindings}
-                  rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-                  costReceiptEnabled={costReceiptEnabled}
-                  subAgentStatsEnabled={subAgentStatsEnabled}
-                  subAgentsFocusRequest={subAgentsFocusRequest}
-                  onSubAgentsFocusConsumed={onSubAgentsFocusConsumed}
-                  highlightOutputPath={rightPanelInput.highlightOutputPath}
-                  onHighlightConsumed={onHighlightConsumed}
-                />
-              </Suspense>
+            ) : showRightPanel ? (
+              <RightPanelFrame
+                mode={rightPanelPlacement === "floating" ? "floating" : "docked"}
+                canDock={canDockRightPanel}
+                anchorRef={rightPanelAnchorRef}
+                containerRef={splitLayoutRef}
+                onModeChange={onRightPanelModeChange}
+                onClose={onCloseRightPanel}
+              >
+                {(rightPanelHeader) => (
+                  <Suspense fallback={<RightPanelFallback />}>
+                    <RightPanel
+                      header={rightPanelHeader}
+                      task={rightPanelInput.task}
+                      workspace={rightPanelInput.workspace}
+                      events={rightPanelInput.events}
+                      sharedTaskEventUi={rightPanelInput.sharedTaskEventUi}
+                      hasActiveChildren={rightPanelInput.hasActiveChildren}
+                      childTasks={rightPanelInput.childTasks}
+                      childEvents={rightPanelInput.childEvents}
+                      childUsageByTaskId={rightPanelInput.childUsageByTaskId}
+                      onSelectTask={onSelectTask}
+                      onOpenAgent={openSpawnedAgentSidebar}
+                      onOpenSpreadsheetArtifact={openSpreadsheetArtifact}
+                      onOpenDocumentArtifact={openDocumentArtifact}
+                      onOpenPresentationArtifact={openPresentationArtifact}
+                      onOpenWebArtifact={openWebArtifact}
+                      onOpenSecurityFindings={openSecurityFindings}
+                      rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+                      costReceiptEnabled={costReceiptEnabled}
+                      subAgentStatsEnabled={subAgentStatsEnabled}
+                      subAgentsFocusRequest={subAgentsFocusRequest}
+                      onSubAgentsFocusConsumed={onSubAgentsFocusConsumed}
+                      highlightOutputPath={rightPanelInput.highlightOutputPath}
+                      onHighlightConsumed={onHighlightConsumed}
+                      inFlight={inFlight}
+                    />
+                  </Suspense>
+                )}
+              </RightPanelFrame>
             ) : null}
           </div>
           {!remoteTaskView && terminalTabsOpen && (
@@ -2230,6 +2355,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.onReleaseDraftAttachment === next.onReleaseDraftAttachment &&
     prev.childTasks === next.childTasks &&
     prev.childEvents === next.childEvents &&
+    prev.attentionLabel === next.attentionLabel &&
     prev.onSelectBotConversation === next.onSelectBotConversation &&
     prev.onNewBotConversation === next.onNewBotConversation &&
     getInputRequestSignature(prev.activeInputRequest) ===
@@ -2254,6 +2380,10 @@ const SelectedTaskWorkspaceView = memo(
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.effectiveRightCollapsed === next.effectiveRightCollapsed &&
+    prev.rightPanelMode === next.rightPanelMode &&
+    prev.onRightPanelModeChange === next.onRightPanelModeChange &&
+    prev.onCollapseRightPanel === next.onCollapseRightPanel &&
+    prev.rightPanelAnchorRef === next.rightPanelAnchorRef &&
     prev.terminalTabsOpen === next.terminalTabsOpen &&
     prev.terminalFocusRequest === next.terminalFocusRequest &&
     prev.browserWorkbenchRequest?.requestId === next.browserWorkbenchRequest?.requestId &&
@@ -2263,7 +2393,8 @@ const SelectedTaskWorkspaceView = memo(
     prev.sideChatDraftSnapshot === next.sideChatDraftSnapshot &&
     prev.onSideChatDraftValueChange === next.onSideChatDraftValueChange &&
     prev.onSideChatDraftAccepted === next.onSideChatDraftAccepted &&
-    prev.rightPanelInput === next.rightPanelInput,
+    prev.rightPanelInput === next.rightPanelInput &&
+    prev.inFlight === next.inFlight,
 );
 
 const MAX_RENDERER_CHILD_EVENTS = 300;
@@ -2645,6 +2776,8 @@ export function App() {
     if (!same) attentionWaitingRef.current = next;
     return attentionWaitingRef.current;
   }, [attentionSnapshot.items]);
+  // Everything running, waiting on the user or blocked, for the right panel's "In flight".
+  const inFlight = useInFlight(tasks, attentionSnapshot.items);
   // Browser sessions only: the tab title and favicon show how many sessions wait on you.
   useBrowserTabAttention({
     queueWaiting: attentionWaiting,
@@ -2779,6 +2912,10 @@ export function App() {
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
+  const rightPanelModeRef = useRef<RightPanelMode>("docked");
+  rightPanelModeRef.current = rightPanelMode;
+  const rightPanelToggleRef = useRef<HTMLButtonElement | null>(null);
   const [terminalTabsOpen, setTerminalTabsOpen] = useState(false);
   const [terminalFocusRequest, setTerminalFocusRequest] = useState<TerminalTabFocusRequest | null>(
     null,
@@ -3886,7 +4023,11 @@ export function App() {
             ? "integrations"
             : tab === "search"
               ? "search"
-              : "llm",
+              : tab === "system"
+                ? "system"
+                : tab === "browser"
+                  ? "browser"
+                  : "llm",
       );
       setCurrentView("settings");
     };
@@ -3935,6 +4076,7 @@ export function App() {
         setTodayFeedEnabled(settings.todayFeedEnabled === true);
         setCostReceiptEnabled(settings.costReceiptEnabled === true);
         setSubAgentStatsEnabled(settings.subAgentStatsEnabled === true);
+        setRightPanelMode(settings.rightPanelMode === "floating" ? "floating" : "docked");
         setAutoOpenTurnOutput(settings.autoOpenTurnOutput === true);
         setRunningSendMode(
           isRunningSendMode(settings.runningSendMode)
@@ -5245,12 +5387,14 @@ export function App() {
             isSelectedTask,
             panelCollapsed: rightSidebarCollapsedRef.current,
           });
-          if (panelBehavior.autoOpenPanel) {
+          // A floating panel would open over the conversation, so it only gets the badge.
+          const panelFloats = rightPanelModeRef.current === "floating";
+          if (panelBehavior.autoOpenPanel && !panelFloats) {
             setRightSidebarCollapsed(false);
             if (primaryOutputPath) {
               setRightPanelHighlight({ taskId: event.taskId, path: primaryOutputPath });
             }
-          } else if (panelBehavior.markUnseenOutput) {
+          } else if (panelBehavior.markUnseenOutput || panelBehavior.autoOpenPanel) {
             setUnseenOutputTaskIds((prev) => addUniqueTaskId(prev, event.taskId));
           }
         }
@@ -7830,6 +7974,13 @@ export function App() {
     });
   };
 
+  const handleCollapseRightPanel = useCallback(() => setRightSidebarCollapsed(true), []);
+
+  const handleRightPanelModeChange = useCallback((mode: RightPanelMode) => {
+    setRightPanelMode(mode);
+    void window.electronAPI?.saveAppearanceSettings?.({ rightPanelMode: mode });
+  }, []);
+
   const handleSubAgentStatsEnabledChange = (enabled: boolean) => {
     setSubAgentStatsEnabled(enabled);
     void window.electronAPI?.saveAppearanceSettings?.({
@@ -8960,45 +9111,7 @@ export function App() {
     `${selectedTaskId ?? ""}:${remoteTaskView ? "remote" : "local"}:${effectiveRightCollapsed}`,
   );
 
-  // Back/forward over app views and the open session.
-  const navigationHistoryRef = useRef(createNavigationHistory<AppView>());
-  const pendingNavigationRef = useRef<{
-    entry: NavigationEntry<AppView>;
-    startedAt: number;
-  } | null>(null);
-  const [navigationAvailability, setNavigationAvailability] = useState({
-    canGoBack: false,
-    canGoForward: false,
-  });
-  const syncNavigationAvailability = useCallback(() => {
-    const next = getNavigationAvailability(navigationHistoryRef.current);
-    setNavigationAvailability((current) =>
-      current.canGoBack === next.canGoBack && current.canGoForward === next.canGoForward
-        ? current
-        : next,
-    );
-  }, []);
-
-  useEffect(() => {
-    // Record settled locations only: opening a session switches the view first
-    // and selects the task after the composer draft flushes.
-    const timer = window.setTimeout(() => {
-      const location = toNavigationEntry<AppView>(currentView, selectedTaskId, "main");
-      const pending = pendingNavigationRef.current;
-      if (pending) {
-        if (isSameNavigationEntry(pending.entry, location)) {
-          pendingNavigationRef.current = null;
-          return;
-        }
-        if (Date.now() - pending.startedAt < 1500) return;
-        pendingNavigationRef.current = null;
-      }
-      navigationHistoryRef.current = recordNavigationEntry(navigationHistoryRef.current, location);
-      syncNavigationAvailability();
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [currentView, selectedTaskId, syncNavigationAvailability]);
-
+  // Back/forward over app views and the open session, kept per tab (see useSessionTabs).
   const applyNavigationEntryRef = useRef<(entry: NavigationEntry<AppView>) => void>(() => {});
   useEffect(() => {
     applyNavigationEntryRef.current = (entry) => {
@@ -9011,16 +9124,26 @@ export function App() {
       }
     };
   });
-  const handleNavigateHistory = useCallback(
-    (delta: -1 | 1) => {
-      const step = stepNavigationHistory(navigationHistoryRef.current, delta);
-      if (!step) return;
-      navigationHistoryRef.current = step.history;
-      pendingNavigationRef.current = { entry: step.entry, startedAt: Date.now() };
-      syncNavigationAvailability();
-      applyNavigationEntryRef.current(step.entry);
-    },
-    [syncNavigationAvailability],
+  const sessionTabs = useSessionTabs<AppView>({
+    currentView,
+    selectedTaskId,
+    mainView: "main",
+    isKnownView: isAppView,
+    applyEntryRef: applyNavigationEntryRef,
+    tasks,
+    isTaskGone: isSessionGone,
+  });
+  const navigationAvailability = sessionTabs;
+  const handleNavigateHistory = sessionTabs.navigateHistory;
+  const { openInNewTab: openInNewSessionTab } = sessionTabs;
+  const handleOpenTaskInNewTab = useCallback(
+    (taskId: string, options?: { activate?: boolean }) =>
+      openInNewSessionTab({ view: "main", taskId }, options),
+    [openInNewSessionTab],
+  );
+  const handleOpenHomeInNewTab = useCallback(
+    () => openInNewSessionTab({ view: "main", taskId: null }, { activate: true }),
+    [openInNewSessionTab],
   );
 
   const closeSettings = useCallback(() => {
@@ -9189,6 +9312,19 @@ export function App() {
             className={`title-bar-context${leftSidebarCollapsed ? " title-bar-context-collapsed" : ""}`}
           />
         )}
+        {sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
+          <Suspense fallback={null}>
+            <SessionTabStrip
+              store={sessionTabs.store}
+              tasks={tasks}
+              botTasks={botConversationTasks}
+              attentionWaiting={attentionWaiting}
+              onSelectTab={sessionTabs.selectTab}
+              onCloseTab={sessionTabs.closeTab}
+              onNewTab={handleOpenHomeInNewTab}
+            />
+          </Suspense>
+        )}
         <div className="title-bar-spacer" />
         <div className="title-bar-actions">
           {showTitleBarNotifications && (
@@ -9269,6 +9405,7 @@ export function App() {
             (uiDensity === "full" || Boolean(selectedTaskId)) &&
             hasHostMethod("readFileForViewer") && (
               <button
+                ref={rightPanelToggleRef}
                 type="button"
                 className="title-bar-btn title-bar-panel-toggle"
                 onClick={handleRightSidebarToggle}
@@ -9386,6 +9523,7 @@ export function App() {
                 completionAttentionTaskIds={unseenCompletedTaskIds}
                 attentionWaiting={attentionWaiting}
                 onSelectTask={handleSelectTaskFromShell}
+                onOpenTaskInNewTab={handleOpenTaskInNewTab}
                 onOpenAgents={() => setCurrentView("agents")}
                 onOpenBot={handleOpenBot}
                 onReopenBot={handleReopenBot}
@@ -9575,6 +9713,10 @@ export function App() {
                     setMissionControlInitialIssueId(issueId);
                     setCurrentView("missionControl");
                   }}
+                  onOpenTask={(taskId) => {
+                    void selectTaskAfterDraftFlush(taskId);
+                    setCurrentView("main");
+                  }}
                 />
               ) : currentView === "agents" ? (
                 <main className="main-content">
@@ -9734,6 +9876,7 @@ export function App() {
                   onReleaseDraftAttachment={handleReleaseDraftAttachment}
                   childTasks={childTasks}
                   childEvents={childEvents}
+                  attentionLabel={selectedTaskId ? attentionWaiting.get(selectedTaskId) : undefined}
                   activeInputRequest={activeInputRequest}
                   pendingInputRequests={pendingInputRequests}
                   selectedModel={threadModel.modelKey}
@@ -9761,6 +9904,10 @@ export function App() {
                   onReleaseTaskEventDetail={handleReleaseTaskEventDetail}
                   effectiveRightCollapsed={effectiveRightCollapsed}
                   onCloseRightPanel={handleRightSidebarToggle}
+                  rightPanelMode={rightPanelMode}
+                  onRightPanelModeChange={handleRightPanelModeChange}
+                  onCollapseRightPanel={handleCollapseRightPanel}
+                  rightPanelAnchorRef={rightPanelToggleRef}
                   terminalTabsOpen={terminalTabsOpen}
                   terminalFocusRequest={terminalFocusRequest}
                   browserWorkbenchRequest={browserWorkbenchRequest}
@@ -9771,6 +9918,7 @@ export function App() {
                   onSideChatDraftValueChange={handleSideChatDraftValueChange}
                   onSideChatDraftAccepted={handleSideChatDraftAccepted}
                   rightPanelInput={visibleRightPanelInput}
+                  inFlight={inFlight}
                   onSelectChildTask={handleSelectChildTaskFromMainContent}
                   onSelectBotConversation={handleSelectBotConversation}
                   onNewBotConversation={handleNewBotConversation}

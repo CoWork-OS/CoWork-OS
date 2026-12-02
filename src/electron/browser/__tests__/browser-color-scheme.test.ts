@@ -135,6 +135,7 @@ function appearance(themeMode: ThemeMode): AppearanceSettings {
     todayFeedEnabled: false,
     autoOpenTurnOutput: false,
     runningSendMode: "steer",
+    rightPanelMode: "docked",
   };
 }
 

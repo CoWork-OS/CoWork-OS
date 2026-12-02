@@ -71,7 +71,10 @@ describe("bot details rail dismissal", () => {
     // panel preference that was active before the bot surface opened.
     expect(appSource).toContain("onCloseRightPanel={handleRightSidebarToggle}");
     expect(appSource).toContain("onClose={onCloseRightPanel}");
-    expect(appSource).toMatch(/botConversation &&\s*!remoteTaskView &&\s*!effectiveRightCollapsed/);
+    expect(appSource).toMatch(
+      /botRailActive = Boolean\(task\?\.agentConfig\?\.botConversation\) && !remoteTaskView;/,
+    );
+    expect(appSource).toMatch(/botRailActive &&\s*!workbenchOpen &&\s*!effectiveRightCollapsed/);
     expect(appSource).toContain("isBotConversationSurface");
     expect(appSource).toContain("botConversationPanelMemoryRef");
     expect(appSource).toContain("previousCollapsed");

@@ -1,0 +1,152 @@
+/* Thumbnail strip for a turn's generated images and videos.
+   Sizes mirror OUTPUT_STRIP_* in output-strip-logic.ts (the feed's height estimate). */
+
+.output-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.output-strip-item {
+  display: block;
+  width: 120px;
+  margin: 0;
+  padding: 0;
+}
+
+.output-strip-tile {
+  display: flex;
+  width: 120px;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary, var(--color-text-muted));
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.output-strip-thumb {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  width: 120px;
+  height: 90px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border-subtle, var(--color-border));
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+  box-sizing: border-box;
+}
+
+.output-strip-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.output-strip-failed {
+  padding: 0 8px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.output-strip-play {
+  position: absolute;
+  display: flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: none;
+}
+
+.output-strip-label {
+  display: block;
+  overflow: hidden;
+  height: 18px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.output-strip-more-count {
+  color: var(--color-text-secondary, var(--color-text-muted));
+  font-family: var(--font-ui);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.output-strip-tile:hover .output-strip-thumb {
+  border-color: var(--color-border);
+}
+
+.output-strip-tile:hover .output-strip-label {
+  color: var(--color-text);
+}
+
+.output-strip-more:hover .output-strip-thumb {
+  background: var(--color-bg-hover);
+}
+
+.output-strip-tile:focus-visible {
+  outline: none;
+}
+
+.output-strip-tile:focus-visible .output-strip-thumb {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .output-strip-thumb {
+    transition: border-color 0.15s var(--ease-out, ease-out);
+  }
+
+  .output-strip-media {
+    animation: output-strip-fade-in 0.18s var(--ease-out, ease-out);
+  }
+
+  .output-strip-tile[data-status="loading"] .output-strip-thumb {
+    animation: output-strip-pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes output-strip-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes output-strip-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.6;
+  }
+}

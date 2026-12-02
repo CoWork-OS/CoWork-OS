@@ -1589,6 +1589,7 @@ html.visual-calm .calm-task .live-plan-fold button {
 }
 
 html.visual-calm .calm-task button.live-plan-item-body:hover,
+html.visual-calm .calm-task button.live-plan-subagents:hover,
 html.visual-calm .calm-task .live-plan-fold button:hover,
 html.visual-calm .calm-task .live-plan-item.is-active .live-plan-item-body,
 html.visual-calm .calm-task .live-plan-item.is-active .live-plan-glyph-slot {
@@ -1596,6 +1597,7 @@ html.visual-calm .calm-task .live-plan-item.is-active .live-plan-glyph-slot {
 }
 
 html.visual-calm .calm-task .live-plan-glyph-slot,
+html.visual-calm .calm-task .live-plan-subagents,
 html.visual-calm .calm-task .live-plan-fold button,
 html.visual-calm .calm-task .live-plan-item.is-done .live-plan-item-body,
 html.visual-calm .calm-task .live-plan-item.is-skipped .live-plan-item-body {

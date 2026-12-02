@@ -27,6 +27,8 @@ function makeDaemon(title: string) {
   const fixture = {
     getOrchestrationGraphRepository: () => ({
       findNodeById: async () => ({ teamItemId: "item-1", teamRunId: "run-1", taskId: "task-1" }),
+      // The node's owner is looked up to carry what its task read (nothing, here).
+      findSnapshotByRunId: async () => ({ run: { rootTaskId: "root-1" }, nodes: [], edges: [] }),
     }),
     dbManager: { getDatabase: () => ({}) },
     emitTeamRunEvent: vi.fn(),

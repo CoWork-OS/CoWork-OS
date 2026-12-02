@@ -116,6 +116,7 @@ import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { SLIDE_ELEMENT_KINDS } from "../shared/presentation-elements";
 import { PulseService } from "./telemetry/pulse-service";
 import {
   HeartbeatService,
@@ -135,6 +136,11 @@ import { RecurringApprovalService } from "./security/recurring-approval-reposito
 import { ProactiveSuggestionsService } from "./agent/ProactiveSuggestionsService";
 import { AgentDaemon } from "./agent/daemon";
 import { setActiveTurnChangeJournal } from "./turn-changes/turn-change-journal";
+import { createSandbox } from "./agent/sandbox/sandbox-factory";
+import {
+  LifecycleHooksService,
+  setLifecycleHooksService,
+} from "./lifecycle-hooks/LifecycleHooksService";
 import { approvalPromptsDisabled } from "./agent/approval-policy";
 import { composerFollowUpProvenance } from "./agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "./agent/task-prompt-provenance";
@@ -345,6 +351,7 @@ import { setupSpeculativeRunHandlers } from "./ipc/speculative-run-handlers";
 import { setupRoutineHandlers } from "./ipc/routine-handlers";
 import { RoutineService } from "./routines/service";
 import { createRoutineWorkflowActionExecutor } from "./routines/workflow/action-executor";
+import { routineStepAgentConfig } from "./routines/workflow/step-agent-config";
 import { GoogleWorkspaceWorkflowStarterWatcher } from "./routines/workflow/google-starter-watcher";
 import { DailyBriefingService } from "./briefing/DailyBriefingService";
 import { syncDailyBriefingCronJob, DAILY_BRIEFING_MARKER } from "./briefing/briefing-scheduler";
@@ -2952,6 +2959,26 @@ if (isMacSafeStorageMigrationWorker) {
       agentDaemon = new AgentDaemon(dbManager, { recurringApprovalService });
       // File tools record what each turn changes, so the user can undo a turn.
       setActiveTurnChangeJournal(agentDaemon.getTurnChangeJournal());
+      // Workspace lifecycle hooks (.cowork/policy/hooks.json): only hooks the person approved
+      // run, inside the OS sandbox.
+      setLifecycleHooksService(
+        new LifecycleHooksService({
+          loadApprovals: () =>
+            (SecureSettingsRepository.isInitialized()
+              ? SecureSettingsRepository.getInstance().load<{
+                  approvals?: Record<string, string[]>;
+                }>("lifecycle-hooks")?.approvals
+              : undefined) ?? {},
+          saveApprovals: (approvals) => {
+            if (!SecureSettingsRepository.isInitialized())
+              throw new Error("Settings storage isn't ready yet.");
+            SecureSettingsRepository.getInstance().save("lifecycle-hooks", { approvals });
+          },
+          createSandbox: (workspace) =>
+            createSandbox(workspace, workspace.permissions?.sandboxType || "auto"),
+          log: (message, error) => console.warn(`[LifecycleHooks] ${message}`, error),
+        }),
+      );
       automationRuntime.registerRecovery(
         new BotWorkControlRecovery(
           dbManager.getDatabase(),
@@ -3423,6 +3450,8 @@ if (isMacSafeStorageMigrationWorker) {
             });
             return { id: task.id };
           },
+          takeOnUntrustedSources: (taskId, sources) =>
+            agentDaemon.takeOnUntrustedSources(taskId, sources),
           sendTaskMessage: async (params) => {
             await automationRuntime.assertOwnership();
             const task = taskRepo.findById(params.taskId);
@@ -4505,15 +4534,16 @@ if (isMacSafeStorageMigrationWorker) {
             resolveTaskResultText({
               events: await routineEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
             }),
+          // Access profile, chat mode and the untrusted sources of the text the step quotes.
+          stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
           createAgentTask: async (params) => {
             const task = await agentDaemon.createTask({
               title: params.title,
               prompt: params.prompt,
               workspaceId: params.workspaceId,
               agentConfig: {
+                ...params.agentConfig,
                 backgroundSchedulerFence: automationRuntime.captureFence(),
-                ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
-                ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
               },
               source: "api",
             });
@@ -6212,6 +6242,21 @@ if (isMacSafeStorageMigrationWorker) {
       if (!data.targetRef || typeof data.targetRef !== "object") {
         throw new Error("Annotation targetRef is required");
       }
+      // The target goes into the agent's next prompt: keep it small, and the slide element
+      // fields to their own shapes.
+      if (JSON.stringify(data.targetRef).length > 32_000) {
+        throw new Error("Annotation targetRef is too large");
+      }
+      const targetRef = { ...data.targetRef };
+      if (targetRef.elementName !== undefined) {
+        targetRef.elementName =
+          typeof targetRef.elementName === "string"
+            ? targetRef.elementName.replace(/\p{Cc}|\p{Cf}/gu, " ").slice(0, 80)
+            : undefined;
+      }
+      if (targetRef.elementKind !== undefined && !SLIDE_ELEMENT_KINDS.has(targetRef.elementKind)) {
+        delete targetRef.elementKind;
+      }
 
       const annotation = await getAnnotationRepo().create({
         taskId,
@@ -6219,7 +6264,7 @@ if (isMacSafeStorageMigrationWorker) {
         surfaceType: surfaceType as Any,
         surfaceId: typeof data.surfaceId === "string" ? data.surfaceId : undefined,
         body,
-        targetRef: data.targetRef,
+        targetRef,
         stylePatch:
           data.stylePatch && typeof data.stylePatch === "object" ? data.stylePatch : undefined,
         artifactId: typeof data.artifactId === "string" ? data.artifactId : undefined,

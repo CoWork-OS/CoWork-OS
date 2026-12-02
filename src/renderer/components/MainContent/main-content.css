@@ -3671,6 +3671,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The individual rows behind a folded "3 agent messages" line. */
+.agent-message-group {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
 .agent-message-delivery {
   color: var(--color-text-muted);
   font-size: 11px;
@@ -5904,28 +5911,6 @@ button.collab-timeline-thought-agent:hover {
 
 .conversation-artifact-stack {
   margin: 4px 0 14px;
-}
-
-.conversation-artifact-stack-show-more {
-  display: inline-flex;
-  width: 100%;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--color-border-subtle, var(--color-border));
-  border-radius: 8px;
-  background: var(--color-bg-primary);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.conversation-artifact-stack-show-more:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
 }
 
 .inline-image-preview {
@@ -14104,6 +14089,35 @@ button.live-plan-item-body:hover,
   font-size: 12px;
 }
 
+/* Sub-agents running under the current step: a quiet line on the step's text column. */
+.live-plan-subagents {
+  display: block;
+  margin: -2px 0 2px 23px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 12.5px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  animation: live-plan-glyph-in 200ms var(--ease-out);
+  transition: color 160ms ease;
+}
+
+button.live-plan-subagents {
+  cursor: pointer;
+}
+
+button.live-plan-subagents:hover {
+  color: var(--color-text);
+}
+
+button.live-plan-subagents:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
 /* Three small dots on the glyph column stand in for the folded rows. */
 .live-plan-fold-dots {
   width: 15px;
@@ -14116,6 +14130,7 @@ button.live-plan-item-body:hover,
 
 @media (prefers-reduced-motion: reduce) {
   .live-plan,
+  .live-plan-subagents,
   .live-plan-glyph-ring.is-turning,
   .live-plan-item.just-changed .live-plan-glyph,
   .live-plan-item.just-changed.is-done .live-plan-glyph-check {

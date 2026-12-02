@@ -38,6 +38,13 @@ export const COMMAND_OUTPUT_STYLES = ["terminal", "minimal"] as const;
 export type CommandOutputStyle = (typeof COMMAND_OUTPUT_STYLES)[number];
 
 /**
+ * Where the task panel lives: "docked" takes a column at the right of the workspace,
+ * "floating" opens as a card under its title-bar button and takes no layout width.
+ */
+export const RIGHT_PANEL_MODES = ["docked", "floating"] as const;
+export type RightPanelMode = (typeof RIGHT_PANEL_MODES)[number];
+
+/**
  * What Enter does with a message sent while the agent is working: "steer" gives it to the
  * running loop at its next step, "queue" holds it until the run finishes. Cmd/Ctrl+Enter does
  * the other one.
@@ -60,6 +67,7 @@ export interface AppearanceSettings {
   autoOpenTurnOutput?: boolean; // Open a turn's single new document/sheet/deck/page in the right panel when the turn finishes (default: off)
   subAgentStatsEnabled?: boolean; // Show sub-agent totals in the right panel (default: off)
   todayFeedEnabled?: boolean; // Calm home Today: what was checked, list of waiting items, start in background, rate suggestions (default: off)
+  rightPanelMode?: RightPanelMode; // Task panel docked as a column or floating under its button (default: docked)
   language?: string; // Persisted language preference (e.g. 'en', 'ja', 'zh')
   disclaimerAccepted?: boolean;
   onboardingCompleted?: boolean;
@@ -2585,6 +2593,17 @@ export interface AgentConfig {
   responsibilityRun?: import("./bot-responsibility").BotResponsibilityRun;
   /** Internal automatic source sample; stripped at task admission. */
   responsibilitySignal?: import("./bot-responsibility").BotResponsibilitySignal;
+  /**
+   * Untrusted content stored with the task: what its own first prompt carries (the email an
+   * Inbox Create task quotes), what the run that created it had read, and what its own runs
+   * have read since (added by the main process at the moment of each read, up to a fixed
+   * number of entries). The executor seeds these into the run's recent sensitive sources
+   * whenever it builds the run, so the taint holds from the first model call, while the
+   * task waits in the queue, and after a restart; tasks derived from this one inherit them.
+   * Only `trustLevel: "untrusted"` entries are honoured, and a stored entry is never removed
+   * by a later write: this field can add taint, never remove or vouch for anything.
+   */
+  initialUntrustedSources?: SensitiveSourceRef[];
   /** Internal durable reservation consumed atomically when this task is stored. */
   backgroundDispatchTicket?: string;
   /** Internal scheduler admission fence; stripped after atomic task creation. */
@@ -4952,6 +4971,10 @@ export interface FileAnnotationTargetRef {
   fileType?: string;
   page?: number;
   slideIndex?: number;
+  /** The shape a slide annotation points at, by its name in the file ("Title 1"). */
+  elementName?: string;
+  /** What kind of slide shape it is (title, text, picture, table, chart...). */
+  elementKind?: string;
   sheetName?: string;
   cellRange?: string;
   rect?: AnnotationRectRef;
@@ -8318,6 +8341,7 @@ export const IPC_CHANNELS = {
   BROWSER_WORKBENCH_DIAGNOSTICS_GET: "browserWorkbench:diagnosticsGet",
   BROWSER_WORKBENCH_TRACE: "browserWorkbench:trace",
   BROWSER_WORKBENCH_SNAPSHOT_GET: "browserWorkbench:snapshotGet",
+  BROWSER_WORKBENCH_TABS_LIST: "browserWorkbench:tabsList",
   BROWSER_WORKBENCH_DRIVING: "browserWorkbench:driving",
   BROWSER_WORKBENCH_INSPECT_AREA: "browserWorkbench:inspectArea",
   BROWSER_WORKBENCH_STYLE_PREVIEW: "browserWorkbench:stylePreview",
@@ -8365,6 +8389,9 @@ export const IPC_CHANNELS = {
   MAILBOX_CLIENT_STATE: "mailbox:clientState",
   MAILBOX_SYNC: "mailbox:sync",
   MAILBOX_LIST_THREADS: "mailbox:listThreads",
+  MAILBOX_TRIAGE_COUNTS: "mailbox:triageCounts",
+  MAILBOX_THREAD_TASK_GET: "mailbox:threadTaskGet",
+  MAILBOX_THREAD_TASK_CREATE: "mailbox:threadTaskCreate",
   MAILBOX_GET_THREAD: "mailbox:getThread",
   MAILBOX_LIST_EVENTS: "mailbox:listEvents",
   MAILBOX_GET_DIGEST: "mailbox:getDigest",
@@ -8584,6 +8611,12 @@ export const IPC_CHANNELS = {
   TASK_TRACE_LIST: "taskTrace:list",
   TASK_TRACE_GET: "taskTrace:get",
   TASK_LEARNING_PROGRESS: "task:learningProgress",
+  SESSION_CLEANUP_SETTINGS_GET: "sessionCleanup:getSettings",
+  SESSION_CLEANUP_SETTINGS_SAVE: "sessionCleanup:saveSettings",
+  SESSION_CLEANUP_RUN: "sessionCleanup:run",
+  IMAGE_VERSIONS_LIST: "image:versions-list",
+  LIFECYCLE_HOOKS_STATUS: "lifecycleHooks:status",
+  LIFECYCLE_HOOKS_SET_APPROVAL: "lifecycleHooks:setApproval",
   TASK_PULL_REQUESTS: "task:pullRequests",
   TASK_PULL_REQUEST_STATUS: "task:pullRequestStatus",
   TASK_LEARNING_EVENT: "task:learningEvent",

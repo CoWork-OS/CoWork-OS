@@ -42,14 +42,13 @@ Inbox Agent helps you move from "read everything" to "act on what matters":
 
 | Surface                 | Current Behavior                                                                                                                                                       |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Classic mode            | One canvas split into the thread list, the reader, and the Agent side panel.                                                                                           |
-| Today mode              | Groups current threads into `Needs action`, `Dates & plans`, `Good to know`, and `More to browse`.                                                                   |
-| Focus filters           | Pills under the category tabs for unread, to-reply, suggested-action, and open-commitment counts; only non-zero (or active) ones show. Click to filter.                |
+| Classic layout          | One canvas split into the thread list, the reader, and the Agent side panel.                                                                                           |
+| Today layout            | Groups current threads into `Needs action`, `Dates & plans`, `Good to know`, and `More to browse`. Switch layouts under **Filter**.                                    |
+| Triage tabs             | `Primary`, `Later`, and `Archived` under the search box, each with its count (Inbox only; see [Triage tabs](#triage-tabs)). **Unread only** sits beside them.         |
 | Mailbox menu            | The list title (`Inbox ▾`) switches between `Inbox`, `Sent`, and `All mail`, and between accounts when more than one is connected.                                     |
-| Category filters        | Filter by priority, calendar, follow-up, promotions, updates, and saved views.                                                                                         |
-| Display options         | The sliders button holds sort (`Recent` / `Priority`), topic filters (travel, packages, receipts, bills, newsletters, shopping, work), and Reclassify backlog.         |
-| Thread rows             | Sender, message count, time, subject, and snippet, with an unread dot and quiet tags (needs reply, high/critical, sensitive, cleanup, attachments, account).           |
-| Reader                  | Toolbar actions (archive, trash, read state, snooze, mark done, reply, forward, Draft reply), summary, compose, AI draft, attachments, and the conversation.           |
+| Filter                  | One button for category (priority, calendar, follow-up, promotions, updates), focus (needs reply, suggested actions, open commitments), topic, sort, layout, and Reclassify backlog. It shows how many filters are on and can clear them. |
+| Thread rows             | Sender, message count, time, subject, and snippet, with an unread dot and quiet tags (needs reply, high/critical, sensitive, cleanup, attachments, account). The row's `…` menu has Create task and the triage moves. |
+| Reader                  | Toolbar actions (archive, trash, read state, snooze, mark done or Move to Primary, reply, forward, Create task, Draft reply), summary, compose, AI draft, attachments, and the conversation. **Remind me tomorrow** is in the `…` menu. |
 | Agent tab               | Next step, prep thread, extract todos, schedule, refresh intel, handoff, rules, auto-forward, label similar, suggestions, commitments, quick replies, and automations. |
 | Ask Inbox               | Right-sidebar chat for mailbox questions. Shows the question, live agentic steps, final answer, and matched email evidence with source labels.                         |
 | Sender cleanup          | Ranks noisy senders by recent volume, cleanup candidates, read/action rate signals, and estimated weekly reduction.                                                    |
@@ -86,6 +85,24 @@ Current compose boundary:
 - the thread is reclassified and no longer needs a reply
 
 `Open commitments` are extracted follow-up items, not the same thing as unread mail. If a commitment was already handled, use `Mark done` on the thread or update the commitment state in the commitments section.
+
+`Mark done` also moves the thread to **Archived**, in CoWork only: nothing changes on the mail server.
+
+## Triage tabs
+
+The Inbox list has three tabs. They are defined on state the mailbox already keeps:
+
+- **Primary**: threads shown in the inbox that have no pending snooze.
+- **Later**: threads shown in the inbox with a pending snooze (a queued snooze action whose time has not come). **Snooze** puts a thread off until 9:00 tomorrow; it returns to Primary then, or at once with **Move to Primary**, which undoes the snooze.
+- **Archived**: threads hidden from the inbox: archived, cleaned up in CoWork, or marked done. Trashed threads are left out. **Move to Primary** shows a thread in the inbox again (mail archived on the server stays archived there), and a new message brings it back on its own.
+
+Counts cover the selected account and ignore the other filters. The tabs apply to the Inbox view; Sent and All mail list everything.
+
+## Create task
+
+**Create task** (reader toolbar or a row's `…` menu) starts a session for the email and says so beside the button, with **Open**. A second click opens the same session instead of starting another; the email records which session came from it.
+
+The email is untrusted: the main process builds the session's first prompt from the mailbox, never from text the renderer sends. The prompt asks for help with the email, then quotes it under the untrusted-content banner, every line prefixed with `>` between EMAIL markers (other line separators are turned into line breaks and invisible format characters are removed), so nothing in it reads as an instruction. For a sensitive email the subject and body are left out. The session is titled `Email from <sender address>`, never with the subject. It is not marked as typed by you, so it gets no admin-only tools. Its task record lists the mailbox thread as an untrusted source, and the run is tainted with it from its first model call, also when it waits in the queue or resumes after a restart. At most three tasks can be starting from email at once, and ten a minute. Create task is not available in the browser version of the app.
 
 ## Reply drafts on Today
 

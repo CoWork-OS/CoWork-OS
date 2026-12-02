@@ -828,8 +828,10 @@ describe("AgentDaemon.createChildTask", () => {
 
   it("enforces the read-only helper boundary while preserving the researcher role", async () => {
     const createChildTask = vi.fn().mockResolvedValue({ id: "child-task-1" });
+    const carryUntrustedSources = vi.fn();
     const daemonLike = {
       createChildTask,
+      carryUntrustedSources,
       taskRepo: {
         findById: vi.fn().mockReturnValue({
           id: "child-task-1",
@@ -868,6 +870,8 @@ describe("AgentDaemon.createChildTask", () => {
     );
 
     expect(result.status).toBe("completed");
+    // The helper's report goes back to the parent, which takes on what the helper read.
+    expect(carryUntrustedSources).toHaveBeenCalledWith("child-task-1", "parent-1");
     expect(createChildTask).toHaveBeenCalledWith(
       expect.objectContaining({
         workerRole: "researcher",
@@ -890,6 +894,7 @@ describe("AgentDaemon.createChildTask", () => {
     const createChildTask = vi.fn().mockResolvedValue({ id: "child-task-1" });
     const daemonLike = {
       createChildTask,
+      carryUntrustedSources: vi.fn(),
       taskRepo: {
         findById: vi.fn().mockReturnValue({
           id: "child-task-1",

@@ -88,6 +88,7 @@ function makeDaemon(options: { bot?: boolean } = {}) {
       { type: "user_message", timestamp: 5, payload: { message: "hi" } },
     ]),
     listRecentSensitiveSources: vi.fn(() => []),
+    carryUntrustedSources: vi.fn(),
   } as Any;
 }
 
@@ -235,8 +236,12 @@ describeWithGit("memory tools in a bot's tasks", () => {
               },
             ],
     );
-    const tools = new MemoryTools(workspace, makeDaemon(), "task-1");
+    const daemon = makeDaemon();
+    const tools = new MemoryTools(workspace, daemon, "task-1");
     const result = (await tools.recall({ query: "invoice", scopes: ["bot"], since: "3d" })) as Any;
+    // The excerpt shown is the other conversation's text: this run takes on what that run
+    // had read. A conversation with no excerpt shown carries nothing.
+    expect(daemon.carryUntrustedSources.mock.calls).toEqual([["task-old", "task-1"]]);
     // With a window, each conversation is read deeper than `limit`, so older matches
     // cannot crowd out the ones inside the window before the filter runs.
     expect(mocks.searchConversation).toHaveBeenCalledWith(

@@ -4,6 +4,7 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import {
   LIVE_PLAN_MAX_ROWS,
   collapsedLivePlanRow,
+  subAgentsWorkingLabel,
   windowLivePlanRows,
   type LivePlanItem,
   type LivePlanItemStatus,
@@ -148,6 +149,10 @@ interface LivePlanProps {
   /** The activity group a row jumps to, when it has one. */
   getItemTarget?: (item: LivePlanItem) => string | undefined;
   onSelectTarget?: (target: string) => void;
+  /** Sub-agents working right now; listed under the current step. */
+  workingSubAgents?: number;
+  /** Opens the side panel's Subagents section. */
+  onViewSubAgents?: () => void;
 }
 
 export const LivePlan = memo(function LivePlan({
@@ -157,6 +162,8 @@ export const LivePlan = memo(function LivePlan({
   markdownComponents,
   getItemTarget,
   onSelectTarget,
+  workingSubAgents = 0,
+  onViewSubAgents,
 }: LivePlanProps) {
   // Hold the last plan for one fold-away transition when the task stops running.
   const [held, setHeld] = useState<{
@@ -199,6 +206,9 @@ export const LivePlan = memo(function LivePlan({
   const collapsedRow = isCollapsed ? collapsedLivePlanRow(shown) : null;
   const rows = collapsedRow ? [collapsedRow] : windowLivePlanRows(shown, expanded);
   const summary = `Plan, ${shown.doneCount} of ${total} done`;
+  // A finished plan folding away has nothing still running under it.
+  const subAgentsLabel =
+    !leaving && workingSubAgents > 0 ? subAgentsWorkingLabel(workingSubAgents) : null;
 
   return (
     <section
@@ -283,6 +293,20 @@ export const LivePlan = memo(function LivePlan({
                     {content}
                   </div>
                 )}
+                {isCurrent &&
+                  subAgentsLabel &&
+                  (onViewSubAgents ? (
+                    <button
+                      type="button"
+                      className="live-plan-subagents"
+                      onClick={onViewSubAgents}
+                      title="Show the sub agents in the side panel"
+                    >
+                      {subAgentsLabel}
+                    </button>
+                  ) : (
+                    <span className="live-plan-subagents">{subAgentsLabel}</span>
+                  ))}
               </li>
             );
           })}

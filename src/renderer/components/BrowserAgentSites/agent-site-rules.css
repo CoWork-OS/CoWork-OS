@@ -1,0 +1,80 @@
+/* Settings > Browser: what CoWork may do on each site (AgentSiteRulesEditor). */
+.agent-sites {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 20px;
+}
+
+.agent-sites-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.agent-sites-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.agent-sites-table th {
+  padding: 4px 6px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  text-align: left;
+}
+
+.agent-sites-table td {
+  padding: 4px 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.agent-sites-site {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.agent-sites-select {
+  min-width: 84px;
+}
+
+.agent-sites-remove {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.agent-sites-remove:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.agent-sites-add {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-sites-input {
+  flex: 1 1 auto;
+  max-width: 320px;
+}
+
+.agent-sites-error {
+  margin: 0;
+  color: var(--color-error);
+  font-size: 12px;
+}
+
+.agent-sites-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -60,6 +60,27 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     keywords: ["rail", "navigate", "inbox", "home", "number"],
   },
   {
+    id: "session-tab-next",
+    title: "Next or previous tab",
+    keys: mod("⌥⌘→ / ⌥⌘←", "Ctrl+PageDown / Ctrl+PageUp"),
+    where: "Anywhere, with two or more tabs open",
+    keywords: ["tabs", "switch", "session", "page"],
+  },
+  {
+    id: "session-tab-number",
+    title: "Go to tab 1–8, or the last tab",
+    keys: mod("⌥⌘1 … ⌥⌘9", "Ctrl+Shift+1 … Ctrl+Shift+9"),
+    where: "Anywhere, with two or more tabs open",
+    keywords: ["tabs", "jump", "number"],
+  },
+  {
+    id: "session-tab-close",
+    title: "Close tab",
+    keys: mod("⌥⌘W", "Ctrl+Shift+W"),
+    where: "Anywhere, with two or more tabs open",
+    keywords: ["tabs", "session"],
+  },
+  {
     id: "new-session",
     title: "New session",
     keys: { mac: "⌘N" },
@@ -316,6 +337,38 @@ export function sessionPositionFromShortcut(event: KeyChord, isMac: boolean): nu
   if (!held || event.shiftKey) return null;
   const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
   return digit ? Number(digit) : null;
+}
+
+export type SessionTabShortcut =
+  | { type: "next" }
+  | { type: "previous" }
+  | { type: "close" }
+  | { type: "position"; position: number };
+
+/**
+ * The tab strip's keys: Option+Cmd+arrows, digits and W on macOS; Ctrl+PageDown/PageUp,
+ * Ctrl+Shift+digit and Ctrl+Shift+W elsewhere. They avoid Cmd/Ctrl+digit (the rail),
+ * Ctrl or Alt+digit (sidebar sessions), Cmd+W (the window's Close menu item) and the
+ * built-in browser's keys, which never use Option/Alt or Ctrl+Shift+W.
+ */
+export function sessionTabShortcutFromEvent(
+  event: KeyChord,
+  isMac: boolean,
+): SessionTabShortcut | null {
+  if (isMac) {
+    if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey) return null;
+    if (event.code === "ArrowRight") return { type: "next" };
+    if (event.code === "ArrowLeft") return { type: "previous" };
+    if (event.code === "KeyW") return { type: "close" };
+  } else {
+    if (!event.ctrlKey || event.metaKey || event.altKey) return null;
+    if (!event.shiftKey && event.key === "PageDown") return { type: "next" };
+    if (!event.shiftKey && event.key === "PageUp") return { type: "previous" };
+    if (!event.shiftKey) return null;
+    if (event.code === "KeyW") return { type: "close" };
+  }
+  const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
+  return digit ? { type: "position", position: Number(digit) } : null;
 }
 
 export interface KeyChord {

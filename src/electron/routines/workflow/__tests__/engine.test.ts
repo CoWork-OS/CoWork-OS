@@ -69,6 +69,76 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
     expect(executeAction.mock.calls[1][0].input.text).toBe("Summary: Quarterly details");
   });
 
+  it("tells an action where the text substituted into its input came from", async () => {
+    const executeAction = vi.fn(async ({ node, input }) =>
+      node.operation === "ai.summarize"
+        ? { text: `Summary: ${input.input}`, taskId: "summary-task" }
+        : node.operation === "sheets.get_contents"
+          ? { values: [["A row from a shared sheet."]] }
+          : { received: input.text },
+    );
+    const engine = new Engine(new Repository(db), { executeAction });
+    const workflow = sequenceWorkflow();
+    // A connector step whose output a later agent step quotes, and one nobody quotes.
+    workflow.nodes.push(
+      {
+        id: "sheet",
+        kind: "action",
+        operation: "sheets.get_contents",
+        name: "Sheet",
+        config: { spreadsheetId: "sheet-1", range: "Sheet1!A:B" },
+      },
+      {
+        id: "unused",
+        kind: "action",
+        operation: "sheets.get_contents",
+        name: "Unused",
+        config: { spreadsheetId: "sheet-2", range: "Sheet1!A:B" },
+      },
+      {
+        id: "digest",
+        kind: "agent",
+        operation: "agent.run",
+        name: "Digest",
+        config: {
+          prompt: { $template: "Digest {{sheet.values}} with {{summary.text}}" },
+          fixed: "Text the routine's author wrote.",
+        },
+      },
+    );
+    workflow.edges.push(
+      { id: "third", sourceNodeId: "agent", targetNodeId: "sheet" },
+      { id: "fourth", sourceNodeId: "sheet", targetNodeId: "unused" },
+      { id: "fifth", sourceNodeId: "unused", targetNodeId: "digest" },
+    );
+
+    const run = await engine.start({
+      routine,
+      workflow,
+      workflowVersionId: "version-1",
+      trigger: { body: "Quarterly details" },
+      idempotencyKey: "sequence-sources",
+    });
+    expect(run.status).toBe("completed");
+    const textFrom = (nodeId: string) =>
+      executeAction.mock.calls.find(([call]) => call.node.id === nodeId)![0].textFrom;
+
+    // The first agent step quotes the trigger's payload, and nothing else.
+    expect(textFrom("summary")).toEqual({
+      taskIds: [],
+      stepKinds: [],
+      triggerKind: "starter.manual",
+    });
+    // The second quotes the first step's task.
+    expect(textFrom("agent")).toEqual({ taskIds: ["summary-task"], stepKinds: [] });
+    // The last quotes an agent step and a connector step, by kind; not the step it never
+    // refers to, and not the trigger.
+    expect(textFrom("digest")).toEqual({
+      taskIds: ["summary-task"],
+      stepKinds: ["sheets.get_contents"],
+    });
+  });
+
   it("routes condition branches and skips the inactive branch", async () => {
     const executeAction = vi.fn(async ({ node }) => ({ chosen: node.id }));
     const repository = new Repository(db);

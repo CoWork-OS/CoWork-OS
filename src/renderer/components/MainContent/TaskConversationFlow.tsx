@@ -3,6 +3,10 @@ import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-sur
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { INITIAL_PROMPT_TURN_ID, JUMP_TO_TURN_EVENT } from "../../utils/turn-bookmarks";
+import { SESSION_FIND_PROMPT_KEY } from "../../utils/session-find";
 import {
   ReplacedVersionNote,
   ReplyVersionSwitcher,
@@ -49,6 +53,9 @@ import type { TaskCitation } from "./task-citations";
 import { AutoMailComposeFrame, MailComposeFrame } from "../MailComposeFrame";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
 import { normalizeApprovalActionCard } from "../../../shared/approval-action-card";
+import { ApprovalReceiptLine } from "./ApprovalReceiptLine";
+import { foldAdjacentAgentMessageRows, summarizeAgentMessageGroup } from "./agent-message-fold";
+import { deriveApprovalReceipts, getApprovalReceiptSignature } from "../../utils/approval-receipts";
 import { MemoryUsedAffordance } from "../memory/MemoryUsedAffordance";
 import { type AgentContext } from "../../hooks/useAgentContext";
 import {
@@ -72,15 +79,8 @@ import {
   type CommandOutputSession,
   type SharedTaskEventUiState,
 } from "../../utils/task-event-derived";
-import {
-  Check as CheckIcon,
-  ChevronDown,
-  Ellipsis,
-  Loader2,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
-import { InlineImagePreview } from "../InlineImagePreview";
+import { Check as CheckIcon, Ellipsis, Loader2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { GeneratedOutputStack } from "./GeneratedOutputStack";
 import { useVirtualList } from "../../hooks/useVirtualList";
 import { isActivityBlockInLatestTurn } from "../../utils/task-turn-timing";
 import { TASK_FEED_MEASUREMENT_LAYOUT_VERSION } from "./main-content-constants";
@@ -88,7 +88,6 @@ import type { SettingsTab } from "./main-content-types";
 import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
-  getVisibleGeneratedImageCards,
   type GeneratedImageStack,
 } from "./artifact-logic";
 import { collectTurnOutputSummaries } from "./turn-outputs";
@@ -185,6 +184,9 @@ import {
   getAttachmentNamesWithoutImagePreviews,
   getTruncatedTaskEventDetailId,
 } from "./task-event-render-detail";
+
+/** Verbose and replay views fold nothing away; one shared set keeps their memos stable. */
+const NO_FOLDED_EVENT_IDS: ReadonlySet<string> = new Set();
 
 function getTaskEventPayloadRenderSignature(event: TaskEvent): string {
   const detailId = getTruncatedTaskEventDetailId(event);
@@ -888,6 +890,65 @@ const TaskConversationRenderedRows = memo(
       if (revealFindRow(key))
         requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
     }, [catchUp, mainBodyRef, revealFindRow]);
+    // A bookmark picked from the session's "…" menu: scroll to that turn, loading older
+    // history first when it isn't loaded yet.
+    const [pendingJump, setPendingJump] = useState<string | null>(null);
+    useEffect(() => {
+      const onJump = (event: Event) => {
+        const detail = (event as CustomEvent<{ taskId?: string; eventId?: string }>).detail;
+        if (detail?.taskId === taskId && detail.eventId) setPendingJump(detail.eventId);
+      };
+      window.addEventListener(JUMP_TO_TURN_EVENT, onJump);
+      return () => window.removeEventListener(JUMP_TO_TURN_EVENT, onJump);
+    }, [taskId]);
+    useEffect(() => {
+      if (!pendingJump) return;
+      if (pendingJump === INITIAL_PROMPT_TURN_ID) {
+        // The session's first message sits above the whole history.
+        if (hasMoreTimelineHistory && onLoadMoreTimelineHistory) {
+          if (!isLoadingTimelineHistory) void onLoadMoreTimelineHistory({ loadAll: true });
+          return;
+        }
+        setPendingJump(null);
+        const prompt = mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-session-find-root="${CSS.escape(SESSION_FIND_PROMPT_KEY)}"]`,
+        );
+        if (prompt) prompt.scrollIntoView({ block: "start" });
+        else mainBodyRef.current?.scrollTo({ top: 0 });
+        return;
+      }
+      const row = renderableFeedRows.find(
+        (candidate) =>
+          candidate.kind === "timeline" &&
+          candidate.item.kind === "event" &&
+          candidate.item.event.id === pendingJump,
+      );
+      if (!row) {
+        if (hasMoreTimelineHistory && !isLoadingTimelineHistory && onLoadMoreTimelineHistory) {
+          void onLoadMoreTimelineHistory({ loadAll: true });
+        } else if (!hasMoreTimelineHistory) {
+          setPendingJump(null);
+        }
+        return;
+      }
+      setPendingJump(null);
+      const find = () =>
+        mainBodyRef.current?.querySelector<HTMLElement>(
+          `[data-task-feed-row="${CSS.escape(row.key)}"]`,
+        ) ?? null;
+      const element = find();
+      if (element) element.scrollIntoView({ block: "start" });
+      else if (revealFindRow(row.key))
+        requestAnimationFrame(() => find()?.scrollIntoView({ block: "start" }));
+    }, [
+      pendingJump,
+      renderableFeedRows,
+      hasMoreTimelineHistory,
+      isLoadingTimelineHistory,
+      onLoadMoreTimelineHistory,
+      mainBodyRef,
+      revealFindRow,
+    ]);
     useLayoutEffect(() => {
       setSessionFindHost(
         sessionFind.open
@@ -1185,6 +1246,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const defaultTranscriptMode = props.defaultTranscriptMode;
   const transcriptMode = props.transcriptMode;
   const lastAssistantMessage = props.lastAssistantMessage;
+  // Turns the person bookmarked, to jump back to from the session's "…" menu.
+  const turnBookmarks = useTurnBookmarks(props.task?.id);
   // Replies redone from Retry: their versions, and which version each one shows.
   const replyVersions = useMemo(() => buildReplyVersions(events), [events]);
   const [shownReplyVersion, setShownReplyVersion] = useState<Record<string, number>>({});
@@ -1229,7 +1292,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const setStepFeedbackText = props.setStepFeedbackText;
   const setViewerFilePath = props.setViewerFilePath;
   const formatTime = props.formatTime;
-  const shouldRenderTimelineEventInStepFeed = props.shouldRenderTimelineEventInStepFeed;
+  const shouldRenderTimelineEventInStepFeedProp = props.shouldRenderTimelineEventInStepFeed;
   const toolCallPairing = props.toolCallPairing;
   const hasEventDetails = props.hasEventDetails;
   const isEventExpanded = props.isEventExpanded;
@@ -1256,6 +1319,19 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const timelineRef = props.timelineRef;
   const toggleEventExpanded = props.toggleEventExpanded;
   const verboseSteps = props.verboseSteps;
+  // An answered approval draws as a one-line receipt in place of its "You chose" answer. In
+  // the compact transcript the rows the receipt stands in for (the "choose below" prompt and
+  // the outcome row) fold away; verbose and replay views keep every event.
+  const approvalReceipts = useMemo(() => deriveApprovalReceipts(events), [events]);
+  const foldedApprovalEventIds = useMemo(
+    () => (verboseSteps || isReplayMode ? NO_FOLDED_EVENT_IDS : approvalReceipts.foldedEventIds),
+    [approvalReceipts, isReplayMode, verboseSteps],
+  );
+  const shouldRenderTimelineEventInStepFeed = useCallback(
+    (event: TaskEvent) =>
+      !foldedApprovalEventIds.has(event.id) && shouldRenderTimelineEventInStepFeedProp(event),
+    [foldedApprovalEventIds, shouldRenderTimelineEventInStepFeedProp],
+  );
   const voiceEnabled = props.voiceEnabled;
   const wrappingUp = props.wrappingUp;
   const onWrapUp = props.onWrapUp;
@@ -1699,6 +1775,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           return !suppressedInitialPrompt || hasCommandOutputs;
         }
 
+        // The prompt that introduced an answered approval card folded into its receipt.
+        if (foldedApprovalEventIds.has(event.id)) return hasCommandOutputs;
+
         if (isAssistantMessage || isCompletionSummaryMessage) return true;
 
         const parallelGroup = parallelGroupsByAnchorEventId.get(event.id);
@@ -1713,6 +1792,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     [
       commandOutputSessionsByInsertIndex,
       feedRows,
+      foldedApprovalEventIds,
       initialPromptEventId,
       isConversationOnlySurface,
       isTaskWorking,
@@ -1750,10 +1830,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         : undefined,
     [displayFeedRows, events, hasMoreTimelineHistory, turnDisclosuresEnabled],
   );
+  // A run of messages between agents reads as one row; verbose and replay views list each.
+  const foldedDisplayFeedRows = useMemo(
+    () =>
+      verboseSteps || isReplayMode
+        ? displayFeedRows
+        : foldAdjacentAgentMessageRows(displayFeedRows),
+    [displayFeedRows, isReplayMode, verboseSteps],
+  );
   const turnProjectedFeedRows = useMemo(
     () =>
       turnDisclosuresEnabled
-        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(displayFeedRows), {
+        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(foldedDisplayFeedRows), {
             isTaskWorking,
             taskStartedAt: task?.createdAt ?? 0,
             statsByTurnId: turnWorkStats,
@@ -1763,10 +1851,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 isCurrent: false,
               }),
           }).rows
-        : displayFeedRows,
+        : foldedDisplayFeedRows,
     [
       disclosureIntents,
-      displayFeedRows,
+      foldedDisplayFeedRows,
       isTaskWorking,
       task?.createdAt,
       turnDisclosuresEnabled,
@@ -1924,11 +2012,31 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   : "",
                 parallelGroupsByAnchorEventId.has(event.id) ? 1 : 0,
                 suppressedParallelEventIds.has(event.id) ? 1 : 0,
+                getApprovalReceiptSignature(approvalReceipts.receiptByEventId.get(event.id)),
+                // A folded run of agent messages redraws when it opens or any message changes.
+                item.foldedAgentMessages
+                  ? [
+                      getDisclosureIntent(
+                        disclosureIntents,
+                        "activity",
+                        `agent-messages:${event.id}`,
+                      ),
+                      ...item.foldedAgentMessages.map(
+                        (entry) =>
+                          `${entry.event.id}:${getDisclosureIntent(
+                            disclosureIntents,
+                            "activity",
+                            entry.event.id,
+                          )}:${getTaskEventPayloadRenderSignature(entry.event)}`,
+                      ),
+                    ].join("|")
+                  : "",
                 // Bot messages show the bot's name and character, which load after the rows.
                 botName ?? "",
                 botMascot ?? "",
                 // A redone reply: its version, how many there are, and the one picked to show.
                 replyVersionSignature(event.id),
+                event.id && turnBookmarks.isBookmarked(event.id) ? "bookmarked" : "",
               ].join(":");
             };
 
@@ -1971,34 +2079,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "image-stack") {
                 if (!workspace?.path) return null;
-                const expanded = expandedArtifactStacks.has(row.key);
-                const { visibleImages, hiddenCount } = getVisibleGeneratedImageCards(
-                  row.images,
-                  expanded,
-                );
                 return (
-                  <div className="conversation-artifact-stack">
-                    {visibleImages.map((image) => (
-                      <div key={image.path} className="conversation-artifact-image">
-                        <InlineImagePreview
-                          filePath={image.path}
-                          workspacePath={workspace.path}
-                          onOpenViewer={setViewerFilePath}
-                        />
-                      </div>
-                    ))}
-                    {hiddenCount > 0 && (
-                      <button
-                        type="button"
-                        className="conversation-artifact-stack-show-more"
-                        onClick={() => expandArtifactStack(row.key)}
-                        aria-label={`Show ${hiddenCount} more generated images`}
-                      >
-                        <span>Show {hiddenCount} more</span>
-                        <ChevronDown size={17} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
+                  <GeneratedOutputStack
+                    items={row.images}
+                    workspacePath={workspace.path}
+                    expanded={expandedArtifactStacks.has(row.key)}
+                    onExpand={() => expandArtifactStack(row.key)}
+                    onOpenViewer={setViewerFilePath}
+                  />
                 );
               }
 
@@ -2221,7 +2309,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       workspace?.path,
                       openFileInPanel,
                       agentContext,
-                      { summaryMode: !verboseSteps },
+                      {
+                        summaryMode: !verboseSteps,
+                        approvalReceipt: approvalReceipts.receiptByEventId.get(
+                          lastVisibleRenderEvent.id,
+                        ),
+                      },
                     )
                   : undefined;
                 const lastStepLabel =
@@ -2494,7 +2587,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               workspace?.path,
                               openFileInPanel,
                               agentContext,
-                              { summaryMode: !verboseSteps },
+                              {
+                                summaryMode: !verboseSteps,
+                                approvalReceipt: approvalReceipts.receiptByEventId.get(
+                                  renderEvent.id,
+                                ),
+                              },
                             )
                           );
                           const eventRecapLine = getAgentLifecycleRecapLine(renderEvent);
@@ -2895,6 +2993,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         </CollapsibleUserBubble>
                       )}
                       <MessageCopyButton text={messageText} />
+                      {event.id && task?.id && !isBotConversation && (
+                        <TurnBookmarkButton
+                          active={turnBookmarks.isBookmarked(event.id)}
+                          onToggle={() => turnBookmarks.toggle(event.id, messageText)}
+                        />
+                      )}
                     </div>
                     {renderCommandOutputs(commandOutputsAfterEvent)}
                   </Fragment>
@@ -2909,6 +3013,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 const agentMessageProtocolReceipt = isBotConversation
                   ? parseAgentMessageProtocolResult(messageText)
                   : null;
+                // An answered approval folds to one line: the decision and what it covered.
+                const approvalReceipt = approvalReceipts.receiptByEventId.get(event.id);
+                if (approvalReceipt) {
+                  return (
+                    <Fragment key={event.id || `event-${item.eventIndex}`}>
+                      <div className="chat-message assistant-message">
+                        <ApprovalReceiptLine receipt={approvalReceipt} />
+                      </div>
+                      {renderCommandOutputs(commandOutputsAfterEvent)}
+                    </Fragment>
+                  );
+                }
                 // An answered calendar approval stays in the conversation as the event and the
                 // decision, in place of the plain "You chose: Allow once" line.
                 const answeredActionCard =
@@ -3282,6 +3398,72 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 );
               }
 
+              const foldedAgentMessages = item.foldedAgentMessages;
+              if (foldedAgentMessages && foldedAgentMessages.length > 1) {
+                const groupId = `agent-messages:${event.id}`;
+                const groupExpanded = resolveDisclosureExpanded({
+                  intent: getDisclosureIntent(disclosureIntents, "activity", groupId),
+                  isCurrent: false,
+                });
+                const groupEvents = foldedAgentMessages.map((entry) => entry.event);
+                const groupSummary = summarizeAgentMessageGroup(groupEvents);
+                // Folded, the row still shows the newest message; open, each row shows its own.
+                const latestRecap = groupExpanded
+                  ? null
+                  : getAgentLifecycleRecapLine(groupEvents[groupEvents.length - 1]);
+                const groupPosition = stepFeedTimelineIndexPosition.get(timelineIndex);
+                return (
+                  <Fragment key={event.id || `event-${item.eventIndex}`}>
+                    <StepFeed
+                      title={groupSummary.title}
+                      titleTooltip={groupSummary.title}
+                      subtitle={latestRecap}
+                      subtitleTooltip={latestRecap ?? undefined}
+                      timeLabel={formatTime(event.timestamp)}
+                      hideTime
+                      indicator={resolveTimelineIndicator(event, {
+                        isTaskCompleted: !isTaskWorking,
+                      })}
+                      showConnectorAbove={typeof groupPosition === "number" && groupPosition > 0}
+                      showConnectorBelow={
+                        typeof groupPosition === "number" && groupPosition < stepFeedEventCount - 1
+                      }
+                      expandable
+                      expanded={groupExpanded}
+                      onToggle={() => toggleDisclosureIntent("activity", groupId, false)}
+                      replay={isReplayMode}
+                      details={
+                        groupExpanded ? (
+                          <div className="agent-message-group">
+                            {foldedAgentMessages.map((entry) =>
+                              renderFeedRow({
+                                ...row,
+                                key: `event:${entry.event.id}`,
+                                item: {
+                                  kind: "event",
+                                  event: entry.event,
+                                  eventIndex: entry.eventIndex,
+                                  timestamp: entry.event.timestamp,
+                                },
+                              }),
+                            )}
+                          </div>
+                        ) : undefined
+                      }
+                    />
+                    {groupExpanded
+                      ? null
+                      : renderCommandOutputs(
+                          foldedAgentMessages.flatMap((entry) =>
+                            entry.eventIndex === undefined
+                              ? []
+                              : (commandOutputSessionsByInsertIndex.get(entry.eventIndex) ?? []),
+                          ),
+                        )}
+                  </Fragment>
+                );
+              }
+
               const parallelGroup = parallelGroupsByAnchorEventId.get(event.id);
               if (suppressedParallelEventIds.has(event.id) && !parallelGroup) {
                 if (commandOutputsAfterEvent && commandOutputsAfterEvent.length > 0) {
@@ -3346,7 +3528,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 workspace?.path,
                 openFileInPanel,
                 agentContext,
-                { summaryMode: !verboseSteps },
+                {
+                  summaryMode: !verboseSteps,
+                  approvalReceipt: approvalReceipts.receiptByEventId.get(renderEvent2.id),
+                },
               );
               const eventRecapLine = getAgentLifecycleRecapLine(renderEvent2);
 
@@ -3460,6 +3645,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     [
       agentContext,
       activityGroupsById,
+      approvalReceipts,
+      shouldRenderTimelineEventInStepFeed,
       turnChangeSets,
       undoTurn,
       childEvents,

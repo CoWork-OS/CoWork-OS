@@ -1,6 +1,7 @@
 import type {
   PlanStep,
   SessionChecklistState,
+  Task,
   TaskEvent,
   TaskStatusStripState,
 } from "../../shared/types";
@@ -197,4 +198,19 @@ export function collapsedLivePlanRow(plan: LivePlanModel): LivePlanRow | null {
     index = items.findIndex((item) => item.status !== "done" && item.status !== "skipped");
   if (index < 0) index = items.length - 1;
   return { kind: "item", item: items[index], index };
+}
+
+/** Child statuses that mean a sub-agent is doing work right now. */
+const WORKING_SUB_AGENT_STATUSES = new Set<Task["status"]>(["planning", "executing"]);
+
+/** How many of a task's sub-agents are working right now. */
+export function countWorkingSubAgents(childTasks: ReadonlyArray<Pick<Task, "status">>): number {
+  let count = 0;
+  for (const child of childTasks) if (WORKING_SUB_AGENT_STATUSES.has(child.status)) count += 1;
+  return count;
+}
+
+/** The line under the current step while sub-agents run: "1 subagent working". */
+export function subAgentsWorkingLabel(count: number): string {
+  return `${count} ${count === 1 ? "subagent" : "subagents"} working`;
 }

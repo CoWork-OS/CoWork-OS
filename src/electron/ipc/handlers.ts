@@ -2,6 +2,11 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import {
+  loadSessionRetentionSettings,
+  saveSessionRetentionSettings,
+} from "../sessions/session-retention-settings";
+import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
@@ -57,6 +62,7 @@ import {
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
 import { TaskPullRequestIndex } from "../git/task-pull-requests";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
 import { normalizeConnectorRules } from "../../shared/connector-rules";
 import {
   ApprovalRepository,
@@ -155,6 +161,12 @@ import { MailboxService } from "../mailbox/MailboxService";
 import { AgentMailAdminService } from "../agentmail/AgentMailAdminService";
 import { AgentMailRealtimeService } from "../agentmail/AgentMailRealtimeService";
 import { createMailboxStatementPort } from "../mailbox/mailbox-statement-port";
+import {
+  createMailboxThreadTask,
+  findMailboxThreadTask,
+  type MailboxThreadTaskDeps,
+} from "../mailbox/mailbox-thread-task";
+import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { ManagedSessionService } from "../managed/ManagedSessionService";
 import {
   ManagedSessionRequirementCorrectionRequestSchema,
@@ -711,6 +723,7 @@ import {
 import { createLogger, setLogObserver } from "../utils/logger";
 import { isApprovedImportFile } from "../security/file-import-approvals";
 import { FileProvenanceRegistry } from "../security/file-provenance-registry";
+import { listImageVersions } from "../file-hub/image-versions";
 
 type FileViewerRequestOptions = {
   workspacePath?: string;
@@ -1251,6 +1264,11 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.IMAGE_VERSIONS_LIST, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
@@ -1384,6 +1402,33 @@ function assertTrustedMailboxSender(event: Any): void {
   if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
     throw new Error("Mailbox access is restricted to the main app window");
   }
+}
+
+/** A mailbox id from the renderer: a non-empty string of at most 200 characters. */
+function readMailboxIpcId(value: unknown, label: string): string;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options: { optional: true },
+): string | undefined;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options?: { optional?: boolean },
+): string | undefined {
+  if (value === undefined || value === null) {
+    if (options?.optional) return undefined;
+    throw new Error(`Missing mailbox ${label} id`);
+  }
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(`Invalid mailbox ${label} id`);
+  }
+  return value;
 }
 
 function looksLikeCodeMultitaskRequest(text: string): boolean {
@@ -2146,6 +2191,8 @@ export async function setupIpcHandlers(
     createChildTask: (params) => agentDaemon.createChildTask(params as Any),
     cancelTask: (taskId: string) => agentDaemon.cancelTask(taskId),
     wrapUpTask: (taskId: string) => agentDaemon.wrapUpTask(taskId),
+    carryUntrustedSources: (fromTaskId, toTaskId) =>
+      agentDaemon.carryUntrustedSources(fromTaskId, toTaskId),
     createOrchestrationGraphRun: (params) => agentDaemon.createOrchestrationGraphRun(params as Any),
     appendOrchestrationGraphNodes: (params) =>
       agentDaemon.appendOrchestrationGraphNodes(params as Any),
@@ -3989,7 +4036,40 @@ export async function setupIpcHandlers(
       sortBy:
         data?.sortBy === "recent" ? "recent" : data?.sortBy === "priority" ? "priority" : undefined,
       limit: typeof data?.limit === "number" ? data.limit : undefined,
+      triageTab:
+        data?.triageTab === "primary" ||
+        data?.triageTab === "later" ||
+        data?.triageTab === "archived"
+          ? data.triageTab
+          : undefined,
     });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const accountId = readMailboxIpcId(data?.accountId, "account", { optional: true });
+    return mailboxService.getTriageCounts({ accountId });
+  });
+
+  const mailboxThreadTaskDeps: MailboxThreadTaskDeps = {
+    mailbox: mailboxService,
+    getTask: async (taskId) => (await agentDaemon.getTaskById(taskId)) || null,
+    createTask: (params) => agentDaemon.createTask(params),
+    agentConfig: () =>
+      taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+  };
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return findMailboxThreadTask(mailboxThreadTaskDeps, threadId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    // Only the thread id crosses IPC: the prompt is built in main from the mailbox database.
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return createMailboxThreadTask(mailboxThreadTaskDeps, threadId);
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_GET_THREAD, async (event, threadId: string) => {
@@ -6045,6 +6125,7 @@ export async function setupIpcHandlers(
     // Delete from database. An explicit user delete also removes the memory derived from
     // the task (archive memories, KG facts, Playbook evidence) in the same transaction.
     await taskRepo.delete(id, { purgeDerivedMemory: true });
+    agentDaemon.forgetUnsavedUntrustedSources(id);
     agentDaemon.releaseCapturedQueuedAttachmentRefs(id, queuedAttachmentRefs);
     // Its record of file changes for Undo (the kept copies expire on their own).
     await agentDaemon
@@ -6062,6 +6143,104 @@ export async function setupIpcHandlers(
       });
     }
   };
+
+  // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
+  // and a preview or run of both now. The owner's decision; pinned and running sessions are
+  // never touched.
+  const sessionCleanupOwnerOnly = (event: IpcMainInvokeEvent) => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can change session cleanup.");
+  };
+  // Turning deleting on, or making it sooner, starts its waiting period again.
+  const archivedCleanupArmedAt = (
+    current: { enabled?: boolean; afterDays?: number; armedAt?: number } | undefined,
+    nextDays: number,
+  ): number | undefined => {
+    if (nextDays <= 0) return undefined;
+    const wasOn = current?.enabled === true && typeof current.armedAt === "number";
+    if (wasOn && typeof current?.afterDays === "number" && nextDays >= current.afterDays)
+      return current.armedAt;
+    return Date.now();
+  };
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
+    sessionCleanupOwnerOnly(event);
+    const settings = loadSessionRetentionSettings();
+    return normalizeSessionCleanupSettings({
+      archiveAfterDays: settings.autoArchive?.enabled ? settings.autoArchive.afterDays : 0,
+      deleteArchivedAfterDays: settings.archivedCleanup?.enabled
+        ? settings.archivedCleanup.afterDays
+        : 0,
+    });
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, async (event, value: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE);
+    sessionCleanupOwnerOnly(event);
+    const next = normalizeSessionCleanupSettings(value);
+    const current = loadSessionRetentionSettings();
+    saveSessionRetentionSettings({
+      ...current,
+      autoArchive: {
+        ...current.autoArchive,
+        enabled: next.archiveAfterDays > 0,
+        afterDays: next.archiveAfterDays || current.autoArchive?.afterDays,
+      },
+      archivedCleanup: {
+        ...current.archivedCleanup,
+        enabled: next.deleteArchivedAfterDays > 0,
+        afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+        armedAt: archivedCleanupArmedAt(current.archivedCleanup, next.deleteArchivedAfterDays),
+      },
+    });
+    return next;
+  });
+  // An image's versions, for the version strip under pinned comments: names in the image's
+  // folder and the workspace folder, for a workspace CoWork knows.
+  ipcMain.handle(IPC_CHANNELS.IMAGE_VERSIONS_LIST, async (_event, data: unknown) => {
+    checkRateLimit(IPC_CHANNELS.IMAGE_VERSIONS_LIST);
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const filePath = typeof body.filePath === "string" ? body.filePath : "";
+    const workspacePath = typeof body.workspacePath === "string" ? body.workspacePath : "";
+    if (!filePath || !workspacePath || filePath.length > 4096 || workspacePath.length > 4096)
+      return [];
+    const known = (await workspaceRepo.findAll()).some(
+      (workspace) => path.resolve(workspace.path) === path.resolve(workspacePath),
+    );
+    if (!known) return [];
+    return listImageVersions(filePath, workspacePath);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
+    sessionCleanupOwnerOnly(event);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const choice = normalizeSessionCleanupSettings(body);
+    const dryRun = body.dryRun !== false;
+    const result = await agentDaemon.runSessionCleanup({
+      archiveAfterDays: choice.archiveAfterDays,
+      deleteArchivedAfterDays: choice.deleteArchivedAfterDays,
+      dryRun,
+    });
+    return { ...result, dryRun };
+  });
+
+  // The session's open web pages, for @-mentioning one in the message box: title and address
+  // only (no page content), web pages only, for someone who may view the task.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, async (event, data: unknown) => {
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId)) return [];
+    await authorizeTaskForEvent(event, taskId, "view");
+    const tabs = getBrowserWorkbenchService().getTabs(taskId, "default");
+    return (Array.isArray(tabs) ? tabs : [])
+      .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
+      .slice(0, 50)
+      .map((tab) => ({
+        tabId: String(tab.tabId ?? "").slice(0, 100),
+        title: String(tab.title || "").slice(0, 200),
+        url: String(tab.url).slice(0, 2000),
+        active: tab.active === true,
+      }));
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");
@@ -6333,6 +6512,40 @@ export async function setupIpcHandlers(
     );
     return replies.some((event) => event.id === eventId);
   };
+
+  // Settings > Lifecycle hooks: the workspace's hooks file and approving each hook by its exact
+  // content. Approving re-reads the file in main, so only content shown can be approved.
+  const lifecycleHooksWorkspace = async (value: unknown) => {
+    const id = validateInput(WorkspaceIdSchema, value, "workspace id");
+    const workspace = await workspaceRepo.findById(id);
+    if (!workspace) throw new Error("This folder is no longer in CoWork.");
+    return workspace;
+  };
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, async (event, workspaceId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS);
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can review hooks.");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.status(await lifecycleHooksWorkspace(workspaceId));
+  });
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL);
+    // Approving a command to run is the owner's decision in the desktop window.
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can approve hooks.");
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint : "";
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error("Invalid hook fingerprint");
+    if (typeof body.approved !== "boolean") throw new Error("Invalid approval");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.setApproval(
+      await lifecycleHooksWorkspace(body.workspaceId),
+      fingerprint,
+      body.approved,
+    );
+  });
 
   // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
   // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the

@@ -23,6 +23,10 @@ import type {
   SpreadsheetWorkbookSession,
 } from "../../shared/spreadsheet-workbook";
 import {
+  applySpreadsheetCellFormat,
+  normalizeSpreadsheetCellFormat,
+} from "../../shared/spreadsheet-format";
+import {
   buildDelimitedSpreadsheetPreview,
   buildSpreadsheetPreviewFromFile,
   spreadsheetPreviewToTsv,
@@ -46,6 +50,9 @@ const MAX_PATCHES_PER_APPLY = 10_000;
 const MAX_RANGE_PATCH_CELLS = 50_000;
 const MAX_WORKSHEET_ROWS = 1_048_576;
 const MAX_WORKSHEET_COLUMNS = 16_384;
+/** The editable preview's own limits: formatting past them couldn't be saved. */
+const MAX_FORMAT_PREVIEW_ROWS = 2000;
+const MAX_FORMAT_PREVIEW_COLUMNS = 200;
 
 const BASE_CAPABILITIES: SpreadsheetCapabilities = {
   canEditCells: true,
@@ -281,6 +288,34 @@ function assertPatchWithinLimits(patch: SpreadsheetPatch): void {
         throw new Error("Spreadsheet sheet name is invalid");
       }
       break;
+    case "setFormat": {
+      const bounds = [patch.startRow, patch.startColumn, patch.endRow, patch.endColumn];
+      if (!bounds.every((value) => Number.isInteger(value))) {
+        throw new Error("Spreadsheet format range is invalid");
+      }
+      if (
+        patch.startRow < 1 ||
+        patch.startColumn < 1 ||
+        patch.endRow < patch.startRow ||
+        patch.endColumn < patch.startColumn ||
+        patch.endRow > MAX_WORKSHEET_ROWS ||
+        patch.endColumn > MAX_WORKSHEET_COLUMNS
+      ) {
+        throw new Error("Spreadsheet format range is outside worksheet bounds");
+      }
+      if (
+        (patch.endRow - patch.startRow + 1) * (patch.endColumn - patch.startColumn + 1) >
+        MAX_RANGE_PATCH_CELLS
+      ) {
+        throw new Error("Spreadsheet format range is too large");
+      }
+      if (!normalizeSpreadsheetCellFormat(patch.format)) {
+        throw new Error("Spreadsheet format change is invalid");
+      }
+      break;
+    }
+    default:
+      throw new Error("Unknown spreadsheet change");
   }
 }
 
@@ -322,6 +357,8 @@ export class SpreadsheetWorkbookSessionService {
       capabilities: {
         ...BASE_CAPABILITIES,
         canEditCells: format !== "xlsm" && !preview.readOnlyReason,
+        // Formatting is written into .xlsx files; CSV and TSV have none to keep.
+        canEditFormatting: format === "xlsx" && !preview.readOnlyReason,
         canEditStructure:
           format !== "xlsm" &&
           !preview.readOnlyReason &&
@@ -388,6 +425,9 @@ export class SpreadsheetWorkbookSessionService {
         ) {
           throw new Error("Structural edits are unavailable for this spreadsheet");
         }
+        if (patch.type === "setFormat" && !record.session.capabilities.canEditFormatting) {
+          throw new Error("Formatting can't be changed in this spreadsheet");
+        }
       }
       for (const patch of patches) {
         this.applyPatch(record, patch);
@@ -438,7 +478,9 @@ export class SpreadsheetWorkbookSessionService {
               record.preview,
               record.session.format === "tsv" ? "\t" : ",",
             )
-          : await writeSpreadsheetPreviewToFile(record.filePath, record.preview);
+          : await writeSpreadsheetPreviewToFile(record.filePath, record.preview, {
+              writeFormatting: record.session.capabilities.canEditFormatting,
+            });
       record.preview = savedPreview;
       this.refreshSessionFromPreview(record);
       const stats = await fs.stat(record.filePath);
@@ -629,6 +671,22 @@ export class SpreadsheetWorkbookSessionService {
       case "renameSheet": {
         sheet.name = patch.name;
         record.preview.activeSheetName = patch.name;
+        break;
+      }
+      case "setFormat": {
+        const format = normalizeSpreadsheetCellFormat(patch.format);
+        if (!format) break;
+        // Only the cells the editable preview holds can be written back.
+        const endRow = Math.min(patch.endRow, MAX_FORMAT_PREVIEW_ROWS);
+        const endColumn = Math.min(patch.endColumn, MAX_FORMAT_PREVIEW_COLUMNS);
+        if (endRow < patch.startRow || endColumn < patch.startColumn) break;
+        ensureSheetBounds(sheet, endRow, endColumn);
+        for (let row = patch.startRow; row <= endRow; row += 1) {
+          for (let column = patch.startColumn; column <= endColumn; column += 1) {
+            const cell = sheet.rows[row - 1]?.[column - 1];
+            if (cell) applySpreadsheetCellFormat(cell, format);
+          }
+        }
         break;
       }
     }

@@ -407,6 +407,9 @@ import type {
   MailboxSenderCleanupDigest,
   MailboxThreadDetail,
   MailboxThreadListItem,
+  MailboxThreadTaskLink,
+  MailboxThreadTaskResult,
+  MailboxTriageCounts,
 } from "../shared/mailbox";
 import type {
   ActivityActorType,
@@ -2367,6 +2370,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_SYNC, { limit, source }),
   listMailboxThreads: (query?: MailboxListThreadsInput) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_LIST_THREADS, query),
+  getMailboxTriageCounts: (query?: { accountId?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, query) as Promise<MailboxTriageCounts>,
+  getMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, {
+      threadId,
+    }) as Promise<MailboxThreadTaskLink | null>,
+  createMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, {
+      threadId,
+    }) as Promise<MailboxThreadTaskResult>,
   getMailboxThread: (threadId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_GET_THREAD, threadId),
   listMailboxEvents: (limit?: number, threadId?: string) =>
@@ -2896,6 +2909,42 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getSessionCleanupSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, settings) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_RUN, request) as Promise<
+      import("../shared/session-cleanup").SessionCleanupResult
+    >,
+  listBrowserTabs: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, { taskId }) as Promise<
+      Array<{ tabId: string; title: string; url: string; active: boolean }>
+    >,
+  listImageVersions: (filePath: string, workspacePath: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.IMAGE_VERSIONS_LIST, { filePath, workspacePath }) as Promise<
+      import("../shared/image-versions").ImageVersion[]
+    >,
+  getLifecycleHooks: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
+      import("../shared/lifecycle-hooks").LifecycleHooksStatus
+    >,
+  setLifecycleHookApproval: (workspaceId: string, fingerprint: string, approved: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, {
+      workspaceId,
+      fingerprint,
+      approved,
+    }) as Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>,
   getTaskPullRequests: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUESTS, taskId) as Promise<
       import("../shared/pull-request-follow-up").PullRequestRef[]
@@ -5266,6 +5315,7 @@ export interface FileViewerResult {
         notes?: string;
         imageUrl?: string;
         imageDataUrl?: string;
+        elements?: import("../shared/presentation-elements").SlideElement[];
       }>;
       renderStatus: "cached" | "rendering" | "rendered" | "text_only" | "failed";
       renderMessage?: string;
@@ -6168,6 +6218,11 @@ export interface ElectronAPI {
   getMailboxClientState: () => Promise<MailboxClientState>;
   syncMailbox: (limit?: number, source?: "auto" | "manual") => Promise<MailboxSyncResult>;
   listMailboxThreads: (query?: MailboxListThreadsInput) => Promise<MailboxThreadListItem[]>;
+  getMailboxTriageCounts: (query?: { accountId?: string }) => Promise<MailboxTriageCounts>;
+  /** The session started from this message with Create task, if it still exists. */
+  getMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskLink | null>;
+  /** Starts a session for the message, or returns the one already started from it. */
+  createMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskResult>;
   getMailboxThread: (threadId: string) => Promise<MailboxThreadDetail | null>;
   listMailboxEvents: (limit?: number, threadId?: string) => Promise<MailboxEvent[]>;
   listMailboxAutomations: (query?: {
@@ -6503,6 +6558,38 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** Settings > Storage: automatic archiving and deleting old archived sessions. */
+  getSessionCleanupSettings: () => Promise<
+    import("../shared/session-cleanup").SessionCleanupSettings
+  >;
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;
+  /** Preview (dryRun) or run session cleanup now with these day counts. */
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) => Promise<import("../shared/session-cleanup").SessionCleanupResult>;
+  /** The session's open web pages in the in-app browser (title and address). */
+  listBrowserTabs: (
+    taskId: string,
+  ) => Promise<Array<{ tabId: string; title: string; url: string; active: boolean }>>;
+  /** An image's versions (`name.png`, `name-v2.png`...) in its folder and the workspace folder. */
+  listImageVersions: (
+    filePath: string,
+    workspacePath: string,
+  ) => Promise<import("../shared/image-versions").ImageVersion[]>;
+  /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
+  getLifecycleHooks: (
+    workspaceId: string,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
+  /** Approve or revoke one lifecycle hook by its content fingerprint. */
+  setLifecycleHookApproval: (
+    workspaceId: string,
+    fingerprint: string,
+    approved: boolean,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
   /** Pull requests this session opened (from its own tool results). */
   getTaskPullRequests: (
     taskId: string,
@@ -7495,6 +7582,7 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
     todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;
@@ -7531,6 +7619,7 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
     todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;

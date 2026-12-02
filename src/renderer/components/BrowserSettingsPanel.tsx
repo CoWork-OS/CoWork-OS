@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import { AgentSiteRulesEditor } from "./BrowserAgentSites/AgentSiteRulesEditor";
 import { Globe2, Trash2 } from "lucide-react";
 import type {
   BrowserAgentPermission,
@@ -282,6 +283,10 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
           value={settings.agentUploads}
           options={AGENT_OPTIONS}
           onChange={(agentUploads) => update({ agentUploads })}
+        />
+        <AgentSiteRulesEditor
+          rules={settings.agentSites ?? []}
+          onChange={(agentSites) => update({ agentSites })}
         />
         <Toggle
           label="Developer mode"

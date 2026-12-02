@@ -39,6 +39,12 @@ import { FileTypeIcon } from "./FileTypeIcon";
 import "./artifact-viewers.css";
 import { AttachmentTile } from "./AttachmentTile";
 import { buildSpreadsheetPointerAnnotation, spreadsheetRangeAddress } from "./spreadsheet-pointer";
+import { SpreadsheetFormatBar } from "./SpreadsheetFormatting/SpreadsheetFormatBar";
+import {
+  allCellsHave,
+  applySpreadsheetCellFormat,
+  type SpreadsheetCellFormat,
+} from "../../shared/spreadsheet-format";
 
 type SpreadsheetArtifactViewerMode = "sidebar" | "fullscreen";
 type SpreadsheetSettingsTab =
@@ -244,7 +250,25 @@ function withCellValue(
   return next;
 }
 
+/** Most cells one formatting change may cover (the main process allows the same). */
+const MAX_FORMAT_CELLS = 50_000;
+
 function appendPatch(patches: SpreadsheetPatch[], patch: SpreadsheetPatch): SpreadsheetPatch[] {
+  if (patch.type === "setFormat") {
+    // Dragging through a colour picker sends a change per step: keep one per range.
+    const last = patches[patches.length - 1];
+    if (
+      last?.type === "setFormat" &&
+      last.sheetId === patch.sheetId &&
+      last.startRow === patch.startRow &&
+      last.startColumn === patch.startColumn &&
+      last.endRow === patch.endRow &&
+      last.endColumn === patch.endColumn
+    ) {
+      return [...patches.slice(0, -1), { ...patch, format: { ...last.format, ...patch.format } }];
+    }
+    return [...patches, patch];
+  }
   if (patch.type !== "setCell") return [...patches, patch];
   const next = patches.filter(
     (entry) =>
@@ -523,6 +547,58 @@ export function SpreadsheetArtifactViewer({
     setPendingPatches((current) => appendPatch(current, patch));
   };
 
+  const canFormat =
+    !isSpreadsheetReadOnly && workbookSession?.capabilities.canEditFormatting === true;
+  const formatAnchorCell = selectedCell
+    ? activeSheet?.rows[selectedCell.row - 1]?.[selectedCell.column - 1] || null
+    : null;
+  const selectedCellsForFormat = useMemo(() => {
+    if (!activeSheet || !normalizedSelectedRange) return [];
+    const cells: Array<SpreadsheetPreviewCell | null> = [];
+    const { start, end } = normalizedSelectedRange;
+    for (let row = start.row; row <= end.row && cells.length < 2000; row += 1) {
+      for (let column = start.column; column <= end.column && cells.length < 2000; column += 1) {
+        cells.push(activeSheet.rows[row - 1]?.[column - 1] || null);
+      }
+    }
+    return cells;
+  }, [activeSheet, normalizedSelectedRange]);
+
+  // Formatting from the toolbar: shown at once, saved with the workbook.
+  const applyFormat = (format: SpreadsheetCellFormat) => {
+    if (saving || !canFormat || !activeSheetId || !normalizedSelectedRange) return;
+    const { start, end } = normalizedSelectedRange;
+    if ((end.row - start.row + 1) * (end.column - start.column + 1) > MAX_FORMAT_CELLS) {
+      setSaveMessage("Select fewer cells to format");
+      return;
+    }
+    queuePatch({
+      type: "setFormat",
+      sheetId: activeSheetId,
+      startRow: start.row,
+      startColumn: start.column,
+      endRow: end.row,
+      endColumn: end.column,
+      format,
+    });
+    setEditablePreview((current) => {
+      if (!current) return current;
+      const next = clonePreview(current);
+      const sheet = next.sheets[activeSheetIndex] || next.sheets[0];
+      if (!sheet) return current;
+      ensureSheetBounds(sheet, end.row, end.column);
+      for (let row = start.row; row <= end.row; row += 1) {
+        for (let column = start.column; column <= end.column; column += 1) {
+          const cell = sheet.rows[row - 1][column - 1] || createCell(row, column);
+          applySpreadsheetCellFormat(cell, format);
+          sheet.rows[row - 1][column - 1] = cell;
+        }
+      }
+      return next;
+    });
+    setDirty(true);
+  };
+
   const cellPatch = (position: CellPosition, value: string): SpreadsheetPatch | null =>
     activeSheetId
       ? {
@@ -787,7 +863,17 @@ export function SpreadsheetArtifactViewer({
 
   const handleGridKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editingCell) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (event.key.toLowerCase() === "b" || event.key.toLowerCase() === "i") &&
+      canFormat
+    ) {
+      event.preventDefault();
+      const key = event.key.toLowerCase() === "b" ? "bold" : "italic";
+      applyFormat({ [key]: !allCellsHave(selectedCellsForFormat, key) });
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
       event.preventDefault();
       void copySelectionToClipboard();
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
@@ -1146,6 +1232,19 @@ export function SpreadsheetArtifactViewer({
         </button>
         {saveMessage && <div className="spreadsheet-viewer-save-message">{saveMessage}</div>}
       </div>
+
+      {canFormat && (
+        <SpreadsheetFormatBar
+          disabled={saving || !normalizedSelectedRange}
+          bold={allCellsHave(selectedCellsForFormat, "bold")}
+          italic={allCellsHave(selectedCellsForFormat, "italic")}
+          alignment={formatAnchorCell?.horizontalAlignment}
+          numFmt={formatAnchorCell?.numFmt}
+          fontColor={formatAnchorCell?.fontColor}
+          backgroundColor={formatAnchorCell?.backgroundColor}
+          onApply={applyFormat}
+        />
+      )}
 
       {editablePreview?.readOnlyReason && (
         <div className="spreadsheet-viewer-calculation-notice" role="status">

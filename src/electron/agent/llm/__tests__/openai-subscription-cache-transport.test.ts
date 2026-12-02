@@ -238,8 +238,11 @@ describe("ChatGPT subscription prompt caching through the installed transport", 
     expect(request).toEqual(snapshot);
     expect(requests).toHaveLength(2);
     const [a, b] = requests.map(({ body }) => body);
-    expect(a.instructions).toBe("Stable instructions");
-    expect(b.instructions).toBe(a.instructions);
+    // pi-ai sends the system prompt as a leading developer item, not top-level
+    // `instructions`, which GPT-6.2+ places after the input and so breaks cache reuse.
+    expect(a).not.toHaveProperty("instructions");
+    expect(a.input[1]).toEqual({ role: "developer", content: "Stable instructions" });
+    expect(b.input[1]).toEqual(a.input[1]);
     expect(a.input.slice(0, -1)).toEqual(b.input.slice(0, a.input.length - 1));
     // pi-ai declares tools as Codex does: an additional_tools item at the head of the input.
     expect(a.input[0]).toMatchObject({ type: "additional_tools", role: "developer" });
@@ -284,11 +287,13 @@ describe("ChatGPT subscription prompt caching through the installed transport", 
     for (const { body, headers } of requests.slice(1)) {
       expect(body).not.toHaveProperty("prompt_cache_key");
       expect(headers["session-id"]).toBeUndefined();
-      expect(body.instructions).toBe(request.system);
-      // Only the tool declaration and the user turn: no instruction item is left behind.
+      expect(body).not.toHaveProperty("instructions");
+      expect(body.input[1]).toEqual({ role: "developer", content: request.system });
+      // The tool declaration, the full system prompt and the user turn: no separate
+      // turn-context item is left behind.
       expect(
         body.input.map((item: { type?: string; role?: string }) => item.type ?? item.role),
-      ).toEqual(["additional_tools", "user"]);
+      ).toEqual(["additional_tools", "developer", "user"]);
     }
   });
 });

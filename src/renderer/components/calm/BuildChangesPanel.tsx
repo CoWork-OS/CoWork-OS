@@ -81,7 +81,11 @@ export function BuildChangesPanel({
                 <span className={`build-changes-status status-${change.status}`}>
                   {STATUS_MARK[change.status]}
                 </span>
-                <TruncatedText className="build-changes-file-name" mode="start" text={change.path} />
+                <TruncatedText
+                  className="build-changes-file-name"
+                  mode="start"
+                  text={change.path}
+                />
                 <span className="build-changes-file-counts">
                   {change.added > 0 && <span className="diff-count-added">+{change.added}</span>}
                   {change.removed > 0 && (

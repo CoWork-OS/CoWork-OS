@@ -749,6 +749,8 @@ const TASK_METHODS = [
   "findByCreatedAtRange",
   "searchByTerms",
   "findTemporaryTaskIds",
+  "isInTemporarySession",
+  "findStartedTaskIds",
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",

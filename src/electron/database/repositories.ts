@@ -64,6 +64,11 @@ import { updateTaskTitleIfUnchanged } from "./task-title-sql";
 import { BUILD_PROMPT_MARKER } from "../../shared/build-task";
 import { isTerminalTaskStatus } from "../../shared/task-status";
 import { purgeTaskDerivedRows } from "../memory/memory-purge-sql";
+import {
+  deleteOrchestrationRecordsRootedAt,
+  hasRunningOrchestrationRunRootedAt,
+} from "./orchestration-records-sql";
+import { findTaskIdsStartedBy, isTaskInTemporarySession } from "./temporary-session-sql";
 import { removeWorkspaceWithHistory } from "./workspace-removal-sql";
 import { deleteWorkspaceMemoriesOlderThan } from "../memory/memory-retention-sql";
 import {
@@ -1851,6 +1856,22 @@ export class TaskStore {
     ).map((task) => task.id);
   }
 
+  /**
+   * True when the task is a temporary session or was started by one. Sub-agents do not carry
+   * the `temporary` flag themselves.
+   */
+  isInTemporarySession(id: string): boolean {
+    return isTaskInTemporarySession(this.db, id);
+  }
+
+  /**
+   * Ids of the tasks a task started itself, oldest first: its child tasks, and the tasks
+   * orchestration runs rooted at it dispatched.
+   */
+  findStartedTaskIds(id: string): string[] {
+    return findTaskIdsStartedBy(this.db, id);
+  }
+
   /** Guard retention deletion and lineage state under the same SQLite write lock. */
   deleteIfSessionPrunable(
     id: string,
@@ -1863,6 +1884,16 @@ export class TaskStore {
         const lineage = this.findBySessionId(sessionId);
         const rows = lineage.length > 0 ? lineage : [task];
         if (rows.some((row) => !isTerminalTaskStatus(row.status))) return "active" as const;
+        // A run one of them started that is still going is running work too. Retention
+        // never stops work, so the session waits for a later pass.
+        if (
+          hasRunningOrchestrationRunRootedAt(
+            this.db,
+            rows.map((row) => row.id),
+          )
+        ) {
+          return "active" as const;
+        }
         if (rows.some((row) => row.pinned === true)) return "pinned" as const;
         this.delete(id);
         return "deleted" as const;
@@ -1872,10 +1903,12 @@ export class TaskStore {
 
   /**
    * Delete a task and everything that references it. Conversation records derived from the
-   * task (durable context, transcript span index rows) always go with it. Learned memory
-   * derived from it (archive memories, KG facts, Playbook evidence) is deleted only when
-   * `purgeDerivedMemory` is set, which an explicit user delete does (SEC-15); automatic
-   * session retention leaves learned memory to memory retention and only unlinks it.
+   * task (durable context, transcript span index rows, and the orchestration runs rooted at
+   * it, whose nodes hold the prompts and results of the work it delegated) always go with
+   * it. Learned memory derived from it (archive memories, KG facts, Playbook evidence) is
+   * deleted only when `purgeDerivedMemory` is set, which an explicit user delete does
+   * (SEC-15); automatic session retention leaves learned memory to memory retention and
+   * only unlinks it. The tasks it started are kept and lose their parent link.
    */
   delete(id: string, options: { purgeDerivedMemory?: boolean } = {}): void {
     // Commit rows the database worker has not written yet, so none arrive after deletion.
@@ -1984,6 +2017,10 @@ export class TaskStore {
       // Delete agent_team_runs where this task is the root (cascades to items/thoughts)
       const deleteTeamRuns = this.db.prepare("DELETE FROM agent_team_runs WHERE root_task_id = ?");
       deleteTeamRuns.run(taskId);
+
+      // Orchestration runs rooted at this task have no foreign key to it. The run must be
+      // closed before this (the caller's job): deleting does not stop what it dispatched.
+      deleteOrchestrationRecordsRootedAt(this.db, taskId, invalidateTaskRowReads);
 
       // Nullify source_task_id in agent_team_items (for runs we did not delete)
       const clearTeamItemSource = this.db.prepare(

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "../../../shared/types";
-import { temporarySessionsToDelete } from "../useTemporarySessionCleanup";
+import {
+  temporarySessionsToDelete,
+  withoutDeletedTemporarySession,
+} from "../useTemporarySessionCleanup";
 import { sessionMentionCandidates } from "../../utils/session-mentions";
 import { buildSessionItems } from "../../components/CommandMenu/command-menu-model";
 
@@ -27,6 +30,22 @@ describe("temporary sessions", () => {
     const left = new Set(["a", "b", "c", "d", "gone"]);
     expect(temporarySessionsToDelete(left, tasks, null)).toEqual(["a", "d"]);
     expect(temporarySessionsToDelete(left, tasks, "a")).toEqual(["d"]);
+  });
+
+  it("leave the list with the sub-agent tasks they started", () => {
+    const child = (id: string, parentTaskId: string) =>
+      ({ ...t(id, "completed", false), parentTaskId }) as Task;
+    const tasks = [
+      child("grandchild", "child"),
+      t("a", "completed"),
+      child("child", "a"),
+      t("b", "completed", false),
+      child("other", "b"),
+    ];
+    expect(withoutDeletedTemporarySession(tasks, "a").map((task) => task.id)).toEqual([
+      "b",
+      "other",
+    ]);
   });
 
   it("can't be mentioned or found in the command menu", () => {

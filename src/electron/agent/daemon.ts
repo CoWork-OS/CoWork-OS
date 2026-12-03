@@ -6468,6 +6468,21 @@ export class AgentDaemon extends EventEmitter {
     return this.getOrchestrationGraphRepository().listSnapshotsByRootTaskId(rootTaskId);
   }
 
+  /**
+   * Close the orchestration runs rooted at a task and stop what they dispatched. cancelTask
+   * does this for a task that is still working; a finished task can still have a run going
+   * (a background sub-agent), and deleting a session closes it with this.
+   */
+  async cancelOrchestrationRunsForRootTask(rootTaskId: string): Promise<void> {
+    const { unresolvedNodeIds } =
+      await this.orchestrationGraphEngine.cancelRunForRootTask(rootTaskId);
+    if (unresolvedNodeIds.length > 0) {
+      log.warn(
+        `[cancel] ${unresolvedNodeIds.length} delegated node(s) under ${rootTaskId} did not confirm they stopped`,
+      );
+    }
+  }
+
   findOrchestrationGraphByTeamRunId(teamRunId: string) {
     return this.getOrchestrationGraphRepository().findSnapshotByTeamRunId(teamRunId);
   }

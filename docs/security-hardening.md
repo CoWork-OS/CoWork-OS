@@ -335,6 +335,10 @@ real isolate.
   leading `-` as an option, where `-oProxyCommand=` executes its value via
   `/bin/sh`. Both fields are now charset-validated, and `testConnection`
   validates at all (it previously went straight to `spawn`).
+  The tunnel also used `StrictHostKeyChecking=accept-new`, which silently
+  trusted any key on first contact. It now uses `StrictHostKeyChecking=yes`:
+  the host must be in the user's `known_hosts` or pinned after the person
+  compared its fingerprint in the app (see `docs/remote-access.md`).
 - **Pulse worker.** `summary()` compared against `` `Bearer ${env.ADMIN_TOKEN}` ``,
   so an unconfigured deployment accepted `Authorization: Bearer undefined`. It
   now rejects when the secret is unset and compares digests.

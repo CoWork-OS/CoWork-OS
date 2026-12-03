@@ -6,12 +6,20 @@
  */
 
 import { spawn, spawnSync, ChildProcess } from "child_process";
+import { createHash } from "crypto";
 import { EventEmitter } from "events";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as net from "net";
-import type { SSHTunnelConfig, SSHTunnelStatus, SSHTunnelState } from "../../shared/types";
+import type {
+  SSHHostKeyIssue,
+  SSHHostKeyScanResult,
+  SSHTunnelConfig,
+  SSHTunnelStatus,
+  SSHTunnelState,
+} from "../../shared/types";
+import { parseSshHostKey, SSH_HOST_KEY_TYPES } from "../../shared/ssh-host-key";
 
 /**
  * Reject anything OpenSSH could read as an option rather than a login name.
@@ -32,6 +40,200 @@ export function isSafeSshHost(host: string): boolean {
   return /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(
     host,
   );
+}
+
+export function isValidSshPort(port: unknown): port is number {
+  return typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/**
+ * The name ssh looks up in known_hosts: `host` on port 22, `[host]:port`
+ * otherwise. ssh lowercases the host it was given; IPv6 brackets are removed
+ * so the port form is not double-bracketed.
+ */
+export function knownHostsHostLabel(host: string, port: number): string {
+  const bare = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[(.*)\]$/, "$1");
+  return port === 22 ? bare : `[${bare}]:${port}`;
+}
+
+/**
+ * The single known_hosts line for a pinned key. Callers must have validated
+ * host and port; the key is re-validated here so an unchecked value can never
+ * add a second line, a marker, or a wildcard pattern.
+ */
+export function pinnedKnownHostsLine(host: string, port: number, hostKey: string): string {
+  const parsed = parseSshHostKey(hostKey);
+  if (!parsed || !isSafeSshHost(host.trim()) || !isValidSshPort(port)) {
+    throw new Error("Invalid pinned SSH host key");
+  }
+  return `${knownHostsHostLabel(host, port)} ${parsed.keyType} ${parsed.base64}\n`;
+}
+
+/**
+ * Quote a file path for an ssh `-o` option value. ssh splits the value on
+ * spaces but honours double quotes, so the path is wrapped in them. Paths
+ * containing a quote, `$`, or a control character are refused instead of
+ * escaped. UserKnownHostsFile also expands `%` tokens, so `percent` doubles
+ * them; GlobalKnownHostsFile does not expand and must not be doubled.
+ */
+export function quoteSshOptionPath(filePath: string, options: { percent: boolean }): string {
+  let value = process.platform === "win32" ? filePath.replace(/\\/g, "/") : filePath;
+  if (/["$\\\x00-\x1f\x7f]/.test(value)) {
+    throw new Error("Unsupported characters in SSH known_hosts path");
+  }
+  if (options.percent) value = value.replace(/%/g, "%%");
+  return `"${value}"`;
+}
+
+/**
+ * Map ssh stderr to a host-key failure. With a pinned key, any host-key
+ * failure means the server did not present the pinned key, which is treated
+ * as a change rather than an unknown host.
+ */
+export function classifyHostKeyFailure(stderr: string, pinned: boolean): SSHHostKeyIssue | null {
+  if (
+    /REMOTE HOST IDENTIFICATION HAS CHANGED/.test(stderr) ||
+    /POSSIBLE DNS SPOOFING DETECTED/.test(stderr) ||
+    /Host key for \S+ has changed/.test(stderr)
+  ) {
+    return "changed";
+  }
+  if (/Host key verification failed/.test(stderr) || /No \S+ host key is known for/.test(stderr)) {
+    return pinned ? "changed" : "unknown";
+  }
+  return null;
+}
+
+export function hostKeyIssueMessage(issue: SSHHostKeyIssue, host: string, pinned: boolean): string {
+  if (issue === "unknown") {
+    return (
+      `The SSH host key for ${host} is not trusted yet. ` +
+      "Check its fingerprint and trust it in Settings > Access > Remote Access > SSH Tunnel " +
+      "(Test SSH), or add the host to your own known_hosts file with ssh first."
+    );
+  }
+  return (
+    `The SSH host key for ${host} does not match the trusted key, so the connection was blocked. ` +
+    "The server may have been reinstalled, or someone may be intercepting the connection. " +
+    (pinned
+      ? "Confirm the new key with the server's administrator before removing the trusted key in Settings > Access > Remote Access > SSH Tunnel."
+      : "Confirm the new key with the server's administrator before removing the old entry with ssh-keygen -R.")
+  );
+}
+
+/** Error thrown by connect() when ssh refused the server's host key. */
+export class SSHHostKeyError extends Error {
+  constructor(
+    readonly issue: SSHHostKeyIssue,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SSHHostKeyError";
+  }
+}
+
+/** OpenSSH-style fingerprint: "SHA256:" + unpadded base64 of sha256(key blob). */
+export function sshHostKeyFingerprint(base64: string): string {
+  const digest = createHash("sha256").update(Buffer.from(base64, "base64")).digest("base64");
+  return `SHA256:${digest.replace(/=+$/, "")}`;
+}
+
+/** Preference order when a server offers several host key types. */
+const SCAN_PREFERENCE: readonly string[] = SSH_HOST_KEY_TYPES;
+
+/** Pick the preferred valid key from ssh-keyscan output. Exported for tests. */
+export function pickScannedHostKey(output: string): SSHHostKeyScanResult | null {
+  const found = new Map<string, string>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const fields = line.split(/\s+/);
+    if (fields.length !== 3) continue;
+    const publicKey = `${fields[1]} ${fields[2]}`;
+    const parsed = parseSshHostKey(publicKey);
+    if (parsed && !found.has(parsed.keyType)) found.set(parsed.keyType, parsed.base64);
+  }
+  for (const keyType of SCAN_PREFERENCE) {
+    const base64 = found.get(keyType);
+    if (base64) {
+      return {
+        keyType,
+        publicKey: `${keyType} ${base64}`,
+        fingerprint: sshHostKeyFingerprint(base64),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Read the host key a server presents, so the person can compare it before
+ * trusting it. The result is unverified by definition. Host and port come
+ * from the renderer and are validated here before anything is spawned; the
+ * host also follows "--" so ssh-keyscan can never read it as an option.
+ *
+ * One ssh-keyscan run asks for ed25519, ecdsa and rsa together and the
+ * preferred type is picked from what comes back, so ecdsa or rsa is only used
+ * when the server has no ed25519 key, without paying up to three timeouts.
+ */
+export function scanSshHostKey(
+  target: { host: unknown; sshPort: unknown },
+  options: { timeoutSecs?: number } = {},
+): Promise<SSHHostKeyScanResult> {
+  const host = typeof target.host === "string" ? target.host.trim() : "";
+  if (!host || !isSafeSshHost(host)) {
+    return Promise.reject(
+      new Error("SSH host must be a hostname or IP address, without spaces or leading dashes."),
+    );
+  }
+  if (!isValidSshPort(target.sshPort)) {
+    return Promise.reject(new Error("SSH port must be a whole number from 1 to 65535."));
+  }
+  const timeoutSecs = Math.min(Math.max(Math.floor(options.timeoutSecs ?? 10), 1), 30);
+  const scanHost = host.replace(/^\[(.*)\]$/, "$1");
+  const args = [
+    "-T",
+    String(timeoutSecs),
+    "-p",
+    String(target.sshPort),
+    "-t",
+    "ed25519,ecdsa,rsa",
+    "--",
+    scanHost,
+  ];
+
+  return new Promise((resolve, reject) => {
+    let stdout = "";
+    let settled = false;
+    const child = spawn("ssh-keyscan", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const finish = (error: Error | null, result?: SSHHostKeyScanResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(result!);
+    };
+    // ssh-keyscan's -T bounds each read; this bounds the whole run.
+    const timer = setTimeout(
+      () => {
+        child.kill("SIGKILL");
+        finish(new Error("Timed out reading the SSH host key."));
+      },
+      (timeoutSecs + 5) * 1000,
+    );
+    child.stdout?.on("data", (data) => {
+      if (stdout.length < 64 * 1024) stdout += data.toString();
+    });
+    child.on("error", (error) => finish(new Error(`Could not run ssh-keyscan: ${error.message}`)));
+    child.on("close", () => {
+      const key = pickScannedHostKey(stdout);
+      if (key) finish(null, key);
+      else finish(new Error(`Could not read an SSH host key from ${host}.`));
+    });
+  });
 }
 
 /**
@@ -67,7 +269,10 @@ export class SSHTunnelManager extends EventEmitter {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private healthCheckTimer: NodeJS.Timeout | null = null;
   private lastError: string | null = null;
+  private lastHostKeyIssue: SSHHostKeyIssue | null = null;
   private isShuttingDown = false;
+  /** Private known_hosts directory for a pinned key; lives while ssh runs. */
+  private pinnedKnownHostsDir: string | null = null;
 
   constructor(config: Partial<SSHTunnelConfig>) {
     super();
@@ -93,6 +298,7 @@ export class SSHTunnelManager extends EventEmitter {
       },
       connectedAt: this.connectedAt ?? undefined,
       error: this.lastError ?? undefined,
+      ...(this.lastHostKeyIssue ? { hostKeyIssue: this.lastHostKeyIssue } : {}),
       reconnectAttempts: this.reconnectAttempts > 0 ? this.reconnectAttempts : undefined,
       pid: this.sshProcess?.pid,
       localEndpoint:
@@ -170,9 +376,11 @@ export class SSHTunnelManager extends EventEmitter {
 
       this.sshProcess = null;
     }
+    this.removePinnedKnownHosts();
 
     this.connectedAt = null;
     this.lastError = null;
+    this.lastHostKeyIssue = null;
     this.setState("disconnected");
     this.emit("disconnected", "User requested disconnect");
     console.log("[SSHTunnel] Disconnected");
@@ -181,7 +389,12 @@ export class SSHTunnelManager extends EventEmitter {
   /**
    * Test SSH connectivity without establishing a tunnel
    */
-  async testConnection(): Promise<{ success: boolean; error?: string; latencyMs?: number }> {
+  async testConnection(): Promise<{
+    success: boolean;
+    error?: string;
+    latencyMs?: number;
+    hostKeyIssue?: SSHHostKeyIssue;
+  }> {
     const startTime = Date.now();
 
     // connect() validates before spawning; this path must too. It is reachable
@@ -191,8 +404,17 @@ export class SSHTunnelManager extends EventEmitter {
       return { success: false, error: this.lastError || "Invalid SSH tunnel configuration" };
     }
 
+    let pinnedDir: string | null = null;
+    let args: string[];
+    try {
+      pinnedDir = this.writePinnedKnownHosts();
+      args = this.buildSSHArgs(true, pinnedDir); // Test mode
+    } catch (error) {
+      removeDirQuietly(pinnedDir);
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+
     return new Promise((resolve) => {
-      const args = this.buildSSHArgs(true); // Test mode
       console.log("[SSHTunnel] Testing connection:", this.maskCommand(args));
 
       const testProcess = spawn("ssh", args, {
@@ -202,6 +424,7 @@ export class SSHTunnelManager extends EventEmitter {
 
       const timeout = setTimeout(() => {
         testProcess.kill("SIGTERM");
+        removeDirQuietly(pinnedDir);
         resolve({ success: false, error: "Connection timeout" });
       }, this.config.connectionTimeoutMs || 30000);
 
@@ -213,11 +436,21 @@ export class SSHTunnelManager extends EventEmitter {
 
       testProcess.on("close", (code) => {
         clearTimeout(timeout);
+        removeDirQuietly(pinnedDir);
         const latencyMs = Date.now() - startTime;
 
         if (code === 0) {
           resolve({ success: true, latencyMs });
         } else {
+          const hostKeyIssue = classifyHostKeyFailure(stderrOutput, this.isPinned());
+          if (hostKeyIssue) {
+            resolve({
+              success: false,
+              error: hostKeyIssueMessage(hostKeyIssue, this.config.host.trim(), this.isPinned()),
+              hostKeyIssue,
+            });
+            return;
+          }
           resolve({
             success: false,
             error: this.parseSSHError(stderrOutput) || `SSH exited with code ${code}`,
@@ -227,6 +460,7 @@ export class SSHTunnelManager extends EventEmitter {
 
       testProcess.on("error", (error) => {
         clearTimeout(timeout);
+        removeDirQuietly(pinnedDir);
         resolve({ success: false, error: error.message });
       });
     });
@@ -259,6 +493,19 @@ export class SSHTunnelManager extends EventEmitter {
     if (!isSafeSshHost(this.config.host.trim())) {
       this.lastError =
         "SSH host must be a hostname or IP address, without spaces or leading dashes.";
+      return false;
+    }
+
+    if (!isValidSshPort(this.config.sshPort)) {
+      this.lastError = "SSH port must be a whole number from 1 to 65535.";
+      return false;
+    }
+
+    // The pinned key becomes a line in a known_hosts file ssh trusts. Reject
+    // anything that is not exactly one allowed key (no extra lines, markers,
+    // or patterns) rather than trying to clean it up.
+    if (this.config.hostKey !== undefined && !parseSshHostKey(this.config.hostKey)) {
+      this.lastError = "The trusted SSH host key is not a valid public key.";
       return false;
     }
 
@@ -313,11 +560,17 @@ export class SSHTunnelManager extends EventEmitter {
   }
 
   private async doConnect(): Promise<void> {
+    this.lastHostKeyIssue = null;
     this.setState("connecting");
 
     return new Promise((resolve, reject) => {
       try {
-        const args = this.buildSSHArgs(false);
+        // A fresh private file per ssh process; the previous one (if any)
+        // belonged to a process that has exited.
+        this.removePinnedKnownHosts();
+        const pinnedDir = this.writePinnedKnownHosts();
+        this.pinnedKnownHostsDir = pinnedDir;
+        const args = this.buildSSHArgs(false, pinnedDir);
         console.log("[SSHTunnel] Connecting:", this.maskCommand(args));
 
         this.sshProcess = spawn("ssh", args, {
@@ -371,11 +624,29 @@ export class SSHTunnelManager extends EventEmitter {
 
         this.sshProcess.on("close", (code, signal) => {
           clearTimeout(connectionTimeout);
+          // Remove only this process's file. After a quick disconnect and
+          // reconnect, a newer ssh process may already own the field, and
+          // deleting its file would make it fail host-key verification.
+          removeDirQuietly(pinnedDir);
+          if (this.pinnedKnownHostsDir === pinnedDir) this.pinnedKnownHostsDir = null;
 
           if (connected) {
             console.log(`[SSHTunnel] Connection closed: code=${code}, signal=${signal}`);
             this.handleDisconnect(code, signal);
           } else if (!this.isShuttingDown) {
+            const hostKeyIssue = classifyHostKeyFailure(stderrBuffer, this.isPinned());
+            if (hostKeyIssue) {
+              const message = hostKeyIssueMessage(
+                hostKeyIssue,
+                this.config.host.trim(),
+                this.isPinned(),
+              );
+              this.lastError = message;
+              this.lastHostKeyIssue = hostKeyIssue;
+              this.setState("error");
+              reject(new SSHHostKeyError(hostKeyIssue, message));
+              return;
+            }
             const error = new Error(
               this.parseSSHError(stderrBuffer) || `SSH failed with code ${code}`,
             );
@@ -408,6 +679,7 @@ export class SSHTunnelManager extends EventEmitter {
             // Port check failed, but SSH might still work via stderr
           });
       } catch (error: Any) {
+        this.removePinnedKnownHosts();
         this.lastError = error.message;
         this.setState("error");
         reject(error);
@@ -415,12 +687,58 @@ export class SSHTunnelManager extends EventEmitter {
     });
   }
 
-  private buildSSHArgs(testMode: boolean): string[] {
+  private isPinned(): boolean {
+    return typeof this.config.hostKey === "string" && this.config.hostKey.length > 0;
+  }
+
+  /**
+   * Write the pinned key to a new private directory (0700) holding one
+   * known_hosts file (0600) with exactly one line. Returns null when no key is
+   * pinned. The caller removes the directory once ssh has exited.
+   */
+  private writePinnedKnownHosts(): string | null {
+    if (!this.isPinned()) return null;
+    const line = pinnedKnownHostsLine(
+      this.config.host,
+      this.config.sshPort,
+      this.config.hostKey as string,
+    );
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-ssh-"));
+    try {
+      fs.chmodSync(dir, 0o700);
+      fs.writeFileSync(path.join(dir, "known_hosts"), line, { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      removeDirQuietly(dir);
+      throw error;
+    }
+    return dir;
+  }
+
+  private removePinnedKnownHosts(): void {
+    removeDirQuietly(this.pinnedKnownHostsDir);
+    this.pinnedKnownHostsDir = null;
+  }
+
+  private buildSSHArgs(testMode: boolean, pinnedKnownHostsDir: string | null = null): string[] {
     const args: string[] = [];
 
     // SSH options
     args.push("-o", "BatchMode=yes"); // No interactive prompts
-    args.push("-o", "StrictHostKeyChecking=accept-new"); // Accept new hosts
+    // Never trust a key ssh has not seen before: the host must be in the
+    // user's known_hosts or pinned in the app after the person confirmed it.
+    args.push("-o", "StrictHostKeyChecking=yes");
+    if (pinnedKnownHostsDir) {
+      // The pin is authoritative: it is the only file ssh consults, both as
+      // the user and global list, and the alias makes the lookup use exactly
+      // the name written in that file regardless of ~/.ssh/config HostName or
+      // HostKeyAlias settings. ssh does not write to it (UpdateHostKeys=no).
+      const file = path.join(pinnedKnownHostsDir, "known_hosts");
+      args.push("-o", `UserKnownHostsFile=${quoteSshOptionPath(file, { percent: true })}`);
+      args.push("-o", `GlobalKnownHostsFile=${quoteSshOptionPath(file, { percent: false })}`);
+      args.push("-o", `HostKeyAlias=${knownHostsHostLabel(this.config.host, this.config.sshPort)}`);
+      args.push("-o", "CheckHostIP=no");
+      args.push("-o", "UpdateHostKeys=no");
+    }
     args.push("-o", "ServerAliveInterval=30"); // Keepalive
     args.push("-o", "ServerAliveCountMax=3"); // Disconnect after 3 missed keepalives
     args.push("-o", "ExitOnForwardFailure=yes"); // Exit if tunnel fails
@@ -678,6 +996,15 @@ export class SSHTunnelManager extends EventEmitter {
       clearInterval(this.healthCheckTimer);
       this.healthCheckTimer = null;
     }
+  }
+}
+
+function removeDirQuietly(dir: string | null): void {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best effort: it holds only a public key.
   }
 }
 

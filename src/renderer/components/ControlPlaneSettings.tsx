@@ -9,7 +9,25 @@ import type {
   ControlPlaneConnectionMode,
   SSHTunnelStatus,
   SSHTunnelConfig,
+  SSHHostKeyIssue,
+  SSHHostKeyScanResult,
 } from "../../shared/types";
+
+/** OpenSSH-style fingerprint of a "<keytype> <base64>" key, or null if it cannot be computed. */
+async function hostKeyFingerprint(publicKey: string): Promise<string | null> {
+  try {
+    const base64 = publicKey.split(" ")[1] || "";
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    let digestBinary = "";
+    for (const byte of digest) digestBinary += String.fromCharCode(byte);
+    return `SHA256:${btoa(digestBinary).replace(/=+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
 
 export function ControlPlaneSettings() {
   const [settings, setSettings] = useState<ControlPlaneSettingsData | null>(null);
@@ -54,6 +72,16 @@ export function ControlPlaneSettings() {
   const [sshKeyPath, setSshKeyPath] = useState("");
   const [sshLocalPort, setSshLocalPort] = useState(18789);
   const [sshRemotePort, setSshRemotePort] = useState(18789);
+  const [sshHostKey, setSshHostKey] = useState("");
+  const [sshHostKeyFingerprint, setSshHostKeyFingerprint] = useState<string | null>(null);
+  const [sshHostKeyReview, setSshHostKeyReview] = useState<{
+    issue: SSHHostKeyIssue;
+    retry: "test" | "connect";
+    message?: string;
+    scanning: boolean;
+    scan?: SSHHostKeyScanResult;
+    scanError?: string;
+  } | null>(null);
   const [testingSshTunnel, setTestingSshTunnel] = useState(false);
   const [sshTestResult, setSshTestResult] = useState<{
     success: boolean;
@@ -74,9 +102,79 @@ export function ControlPlaneSettings() {
       autoReconnect: true,
       reconnectDelayMs: 5000,
       maxReconnectAttempts: 10,
+      hostKey: sshHostKey || undefined,
     }),
-    [sshTunnelEnabled, sshHost, sshUsername, sshPort, sshKeyPath, sshLocalPort, sshRemotePort],
+    [
+      sshTunnelEnabled,
+      sshHost,
+      sshUsername,
+      sshPort,
+      sshKeyPath,
+      sshLocalPort,
+      sshRemotePort,
+      sshHostKey,
+    ],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!sshHostKey) {
+      setSshHostKeyFingerprint(null);
+      return;
+    }
+    void hostKeyFingerprint(sshHostKey).then((fingerprint) => {
+      if (!cancelled) setSshHostKeyFingerprint(fingerprint);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sshHostKey]);
+
+  // A trusted key belongs to one host and port; editing either drops it.
+  const clearSshHostKeyForTargetChange = () => {
+    setSshHostKey("");
+    setSshHostKeyReview(null);
+  };
+
+  // Test and Create Tunnel report host-key failures as a structured outcome.
+  // For an unknown host, read the key it presents so the person can compare it;
+  // for a changed key, only warn.
+  const reviewSshHostKey = async (
+    issue: SSHHostKeyIssue,
+    retry: "test" | "connect",
+    message?: string,
+  ) => {
+    if (issue === "changed") {
+      setSshTestResult(null);
+      setSshHostKeyReview({ issue, retry, message, scanning: false });
+      return;
+    }
+    setSshTestResult({ success: false, message: "This host's SSH key is not trusted yet." });
+    setSshHostKeyReview({ issue, retry, scanning: true });
+    try {
+      const result = await window.electronAPI?.scanSSHHostKey?.({
+        host: sshHost.trim(),
+        sshPort,
+      });
+      setSshHostKeyReview(
+        result?.ok && result.hostKey
+          ? { issue, retry, scanning: false, scan: result.hostKey }
+          : {
+              issue,
+              retry,
+              scanning: false,
+              scanError: result?.error || "Could not read the host key.",
+            },
+      );
+    } catch (error: unknown) {
+      setSshHostKeyReview({
+        issue,
+        retry,
+        scanning: false,
+        scanError: error instanceof Error ? error.message : "Could not read the host key.",
+      });
+    }
+  };
 
   const loadData = useCallback(async (options: { includeStatic?: boolean } = {}) => {
     const includeStatic = options.includeStatic ?? true;
@@ -127,6 +225,7 @@ export function ControlPlaneSettings() {
           setSshUsername(tunnel.username || "");
           setSshPort(tunnel.sshPort || 22);
           setSshKeyPath(tunnel.keyPath || "");
+          setSshHostKey(tunnel.hostKey || "");
           setSshLocalPort(tunnel.localPort || 18789);
           setSshRemotePort(tunnel.remotePort || 18789);
         }
@@ -369,12 +468,18 @@ export function ControlPlaneSettings() {
   };
 
   // SSH Tunnel Handlers
-  const handleTestSshTunnel = async () => {
+  const handleTestSshTunnel = async (overrides: Partial<SSHTunnelConfig> = {}) => {
     setTestingSshTunnel(true);
     setSshTestResult(null);
+    setSshHostKeyReview(null);
     try {
-      const result = await window.electronAPI?.testSSHTunnelConnection?.(getSshTunnelConfig());
-      if (result?.ok) {
+      const result = await window.electronAPI?.testSSHTunnelConnection?.({
+        ...getSshTunnelConfig(),
+        ...overrides,
+      });
+      if (result?.hostKeyIssue) {
+        void reviewSshHostKey(result.hostKeyIssue, "test", result.error);
+      } else if (result?.ok) {
         setSshTestResult({
           success: true,
           message: "SSH connection successful",
@@ -397,11 +502,12 @@ export function ControlPlaneSettings() {
     }
   };
 
-  const handleConnectSshTunnel = async () => {
+  const handleConnectSshTunnel = async (overrides: Partial<SSHTunnelConfig> = {}) => {
     setSaving(true);
     setSshTestResult(null);
+    setSshHostKeyReview(null);
     try {
-      const config = getSshTunnelConfig();
+      const config = { ...getSshTunnelConfig(), ...overrides };
       config.enabled = true;
 
       const result = await window.electronAPI?.connectSSHTunnel?.(config);
@@ -410,6 +516,9 @@ export function ControlPlaneSettings() {
           success: false,
           message: result?.error || "Failed to create SSH tunnel",
         });
+        if (result?.hostKeyIssue) {
+          void reviewSshHostKey(result.hostKeyIssue, "connect", result.error);
+        }
       } else {
         // Update the remote URL to use the local tunnel endpoint
         setRemoteUrl(`ws://127.0.0.1:${sshLocalPort}`);
@@ -425,6 +534,25 @@ export function ControlPlaneSettings() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleTrustSshHostKey = () => {
+    const review = sshHostKeyReview;
+    if (!review?.scan || review.issue !== "unknown") return;
+    const hostKey = review.scan.publicKey;
+    setSshHostKey(hostKey);
+    setSshHostKeyReview(null);
+    if (review.retry === "connect") {
+      void handleConnectSshTunnel({ hostKey });
+    } else {
+      void handleTestSshTunnel({ hostKey });
+    }
+  };
+
+  const handleRemoveSshHostKey = () => {
+    setSshHostKey("");
+    setSshHostKeyReview(null);
+    setSshTestResult(null);
   };
 
   const handleDisconnectSshTunnel = async () => {
@@ -879,7 +1007,10 @@ export function ControlPlaneSettings() {
               <input
                 type="text"
                 value={sshHost}
-                onChange={(e) => setSshHost(e.target.value)}
+                onChange={(e) => {
+                  setSshHost(e.target.value);
+                  if (sshHostKey) clearSshHostKeyForTargetChange();
+                }}
                 placeholder="remote-server.com"
                 className="settings-input"
                 disabled={sshTunnelStatus?.state === "connected"}
@@ -903,7 +1034,10 @@ export function ControlPlaneSettings() {
                 <input
                   type="number"
                   value={sshPort}
-                  onChange={(e) => setSshPort(parseInt(e.target.value) || 22)}
+                  onChange={(e) => {
+                    setSshPort(parseInt(e.target.value) || 22);
+                    if (sshHostKey) clearSshHostKeyForTargetChange();
+                  }}
                   className="settings-input"
                   disabled={sshTunnelStatus?.state === "connected"}
                 />
@@ -945,6 +1079,82 @@ export function ControlPlaneSettings() {
               </div>
             </div>
 
+            <div className="settings-row ssh-host-key">
+              <label>Trusted host key:</label>
+              {sshHostKey ? (
+                <div className="detail-row">
+                  <code>
+                    {sshHostKey.split(" ")[0]} {sshHostKeyFingerprint || ""}
+                  </code>
+                  <button
+                    onClick={handleRemoveSshHostKey}
+                    disabled={sshTunnelStatus?.state === "connected"}
+                    className="btn-secondary"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <p className="hint">
+                  None saved here. The host must already be in your known_hosts file, or you can
+                  trust it after Test SSH.
+                </p>
+              )}
+            </div>
+
+            {sshHostKeyReview?.issue === "unknown" && (
+              <div className="status-card ssh-host-key">
+                {sshHostKeyReview.scanning && <p className="hint">Reading the host key...</p>}
+                {sshHostKeyReview.scanError && (
+                  <div className="test-result error">{sshHostKeyReview.scanError}</div>
+                )}
+                {sshHostKeyReview.scan && (
+                  <>
+                    <p className="hint">
+                      This is the key the server presented just now. It is not verified yet. Compare
+                      it with the key on the server itself, for example by running{" "}
+                      <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> there, and only
+                      trust it if the fingerprints match.
+                    </p>
+                    <div className="status-details">
+                      <div className="detail-row">
+                        <span className="label">Key type:</span>
+                        <code>{sshHostKeyReview.scan.keyType}</code>
+                      </div>
+                      <div className="detail-row">
+                        <span className="label">Fingerprint:</span>
+                        <code>{sshHostKeyReview.scan.fingerprint}</code>
+                        <button
+                          onClick={() => copyToClipboard(sshHostKeyReview.scan?.fingerprint || "")}
+                          className="btn-secondary"
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    </div>
+                    <div className="button-row">
+                      <button onClick={handleTrustSshHostKey} className="btn-primary">
+                        Trust this host
+                      </button>
+                      <button onClick={() => setSshHostKeyReview(null)} className="btn-secondary">
+                        Cancel
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {sshHostKeyReview?.issue === "changed" && (
+              <div className="test-result error">
+                <span>
+                  <strong>Host key changed.</strong>{" "}
+                  {sshHostKeyReview.message ||
+                    "The server presented a different key from the trusted one, so the connection was blocked."}
+                </span>
+              </div>
+            )}
+
             {sshTestResult && (
               <div className={`test-result ${sshTestResult.success ? "success" : "error"}`}>
                 {sshTestResult.success ? (
@@ -970,14 +1180,14 @@ export function ControlPlaneSettings() {
               ) : (
                 <>
                   <button
-                    onClick={handleTestSshTunnel}
+                    onClick={() => void handleTestSshTunnel()}
                     disabled={testingSshTunnel || !sshHost || !sshUsername}
                     className="btn-secondary"
                   >
                     {testingSshTunnel ? "Testing..." : "Test SSH"}
                   </button>
                   <button
-                    onClick={handleConnectSshTunnel}
+                    onClick={() => void handleConnectSshTunnel()}
                     disabled={saving || !sshHost || !sshUsername}
                     className="btn-primary"
                   >
@@ -1108,6 +1318,10 @@ export function ControlPlaneSettings() {
           padding: 0.25rem 0.5rem;
           border-radius: 4px;
           font-size: 0.85rem;
+        }
+
+        .ssh-host-key code {
+          overflow-wrap: anywhere;
         }
 
         .token-display {

@@ -28,6 +28,8 @@ import {
   type FleetConnectionManager,
 } from "../../electron/control-plane/fleet-manager";
 import { RemoteGatewayClient } from "../../electron/control-plane/remote-client";
+import { SSHHostKeyError } from "../../electron/control-plane/ssh-tunnel";
+import { isValidSshHostKey } from "../../shared/ssh-host-key";
 import {
   isTempWorkspaceId,
   LOCAL_MANAGED_DEVICE_ID,
@@ -208,6 +210,9 @@ const SshTunnelSchema = z
     reconnectDelayMs: z.number().int().min(100).max(120_000).optional(),
     maxReconnectAttempts: z.number().int().min(0).max(100).optional(),
     connectionTimeoutMs: z.number().int().min(500).max(120_000).optional(),
+    // A public key, not a secret, but it becomes a trusted known_hosts line:
+    // only exactly one valid "<keytype> <base64>" value is accepted.
+    hostKey: z.string().max(4200).refine(isValidSshHostKey).optional(),
   })
   .strip();
 
@@ -325,6 +330,7 @@ function safeConfigInput(value: z.infer<typeof RemoteConfigSchema>): RemoteGatew
           ? { maxReconnectAttempts: ssh.maxReconnectAttempts }
           : {}),
         ...(ssh.connectionTimeoutMs ? { connectionTimeoutMs: ssh.connectionTimeoutMs } : {}),
+        ...(ssh.hostKey ? { hostKey: ssh.hostKey } : {}),
       }
     : undefined;
   return {
@@ -400,7 +406,14 @@ function displayStatus(status: RemoteGatewayStatus): RemoteGatewayStatus {
             ...(status.sshTunnel.reconnectAttempts !== undefined
               ? { reconnectAttempts: status.sshTunnel.reconnectAttempts }
               : {}),
-            ...(status.sshTunnel.error ? { error: "SSH tunnel failed." } : {}),
+            ...(status.sshTunnel.hostKeyIssue
+              ? {
+                  hostKeyIssue: status.sshTunnel.hostKeyIssue,
+                  error: hostKeyIssueBrowserMessage(status.sshTunnel.hostKeyIssue),
+                }
+              : status.sshTunnel.error
+                ? { error: "SSH tunnel failed." }
+                : {}),
           },
         }
       : {}),
@@ -542,6 +555,7 @@ function mergeRemoteConfig(
       ...(base?.connectionTimeoutMs !== undefined
         ? { connectionTimeoutMs: base.connectionTimeoutMs }
         : {}),
+      ...(base?.hostKey && isValidSshHostKey(base.hostKey) ? { hostKey: base.hostKey } : {}),
       ...(current?.sshTunnel?.keyPath ? { keyPath: current.sshTunnel.keyPath } : {}),
     };
   }
@@ -973,6 +987,20 @@ function requireRemoteDevice(settings: ControlPlaneSettings, deviceId: string): 
 
 function safeError(): { ok: false; error: string } {
   return { ok: false, error: "The device operation failed. Check the saved device configuration." };
+}
+
+/** Fixed copy for host-key failures; ssh's own output is not passed to the browser. */
+function hostKeyIssueBrowserMessage(issue: "unknown" | "changed"): string {
+  return issue === "unknown"
+    ? "The SSH host key for this device is not trusted yet. On the host, open Settings > Access > Remote Access > SSH Tunnel, run Test SSH, check the fingerprint, and trust the host."
+    : "The SSH host key for this device does not match the trusted key, so the connection was blocked. Confirm the new key with the server's administrator before trusting it again.";
+}
+
+function connectError(error: unknown): { ok: false; error: string } {
+  if (error instanceof SSHHostKeyError) {
+    return { ok: false, error: hostKeyIssueBrowserMessage(error.issue) };
+  }
+  return safeError();
 }
 
 function mergeSettingsDevices(
@@ -1432,8 +1460,8 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
           const device = requireRemoteDevice(settings, deviceId as string);
           const status = await (getFleet(true) as FleetConnectionManager).connectDevice(device);
           return { ok: true, status: displayStatus(status) };
-        } catch {
-          return safeError();
+        } catch (error) {
+          return connectError(error);
         }
       },
     },
@@ -1538,8 +1566,8 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
             remote: device.config,
           });
           return { ok: true, status: displayStatus(status) };
-        } catch {
-          return safeError();
+        } catch (error) {
+          return connectError(error);
         }
       },
     },

@@ -59,6 +59,8 @@ import type {
   ManagedDeviceSummary,
   RemoteGatewayConfig,
   RemoteGatewayStatus,
+  SSHHostKeyIssue,
+  SSHHostKeyScanResult,
   SSHTunnelConfig,
   SSHTunnelStatus,
   Task,
@@ -88,8 +90,10 @@ import { TailscaleSettingsManager } from "../tailscale/settings";
 import { RemoteGatewayClient } from "./remote-client";
 import {
   SSHTunnelManager,
+  SSHHostKeyError,
   initSSHTunnelManager,
   getSSHTunnelManager,
+  scanSshHostKey,
   shutdownSSHTunnelManager,
 } from "./ssh-tunnel";
 import {
@@ -4713,7 +4717,10 @@ export function setupControlPlaneHandlers(
   // Connect SSH tunnel
   ipcMain.handle(
     IPC_CHANNELS.SSH_TUNNEL_CONNECT,
-    async (_, config?: SSHTunnelConfig): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      _,
+      config?: SSHTunnelConfig,
+    ): Promise<{ ok: boolean; error?: string; hostKeyIssue?: SSHHostKeyIssue }> => {
       try {
         // Get config from settings if not provided
         const settings = ControlPlaneSettingsManager.loadSettings();
@@ -4749,7 +4756,11 @@ export function setupControlPlaneHandlers(
 
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: errorMessage(error) };
+        return {
+          ok: false,
+          error: errorMessage(error),
+          ...(error instanceof SSHHostKeyError ? { hostKeyIssue: error.issue } : {}),
+        };
       }
     },
   );
@@ -4786,6 +4797,7 @@ export function setupControlPlaneHandlers(
       ok: boolean;
       latencyMs?: number;
       error?: string;
+      hostKeyIssue?: SSHHostKeyIssue;
     }> => {
       try {
         const tunnel = new SSHTunnelManager(config);
@@ -4794,7 +4806,27 @@ export function setupControlPlaneHandlers(
           ok: result.success,
           latencyMs: result.latencyMs,
           error: result.error,
+          ...(result.hostKeyIssue ? { hostKeyIssue: result.hostKeyIssue } : {}),
         };
+      } catch (error) {
+        return { ok: false, error: errorMessage(error) };
+      }
+    },
+  );
+
+  // Read a server's host key so the person can compare and trust it. Host and
+  // port come from the renderer; scanSshHostKey validates both before spawning.
+  ipcMain.handle(
+    IPC_CHANNELS.SSH_TUNNEL_SCAN_HOST_KEY,
+    async (
+      _,
+      target: unknown,
+    ): Promise<{ ok: boolean; hostKey?: SSHHostKeyScanResult; error?: string }> => {
+      try {
+        const input =
+          target && typeof target === "object" ? (target as Record<string, unknown>) : {};
+        const hostKey = await scanSshHostKey({ host: input.host, sshPort: input.sshPort });
+        return { ok: true, hostKey };
       } catch (error) {
         return { ok: false, error: errorMessage(error) };
       }

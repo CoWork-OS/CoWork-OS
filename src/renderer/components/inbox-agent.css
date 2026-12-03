@@ -644,7 +644,8 @@ html.theme-light .ibx-avatar {
   min-width: 0;
   height: 30px;
   margin-left: -6px;
-  padding: 0 6px;
+  /* The chevron ends the title, so its side is trimmed (--optical-icon-trim). */
+  padding: 0 calc(6px - var(--optical-icon-trim)) 0 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;

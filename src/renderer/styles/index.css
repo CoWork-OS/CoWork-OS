@@ -1,6 +1,10 @@
 /* Global layers. Component-local ordering can use small integers within its own stacking context.
    See docs/renderer-layers.md before adding an overlay or body portal. */
 :root {
+  /* An icon's box has empty space around its glyph, so equal padding leaves a
+     button's icon side looking wider. Icon+label buttons take this much off
+     the padding on their icon side to balance them optically. */
+  --optical-icon-trim: 2px;
   --layer-shell: 100;
   --layer-popover: 1000;
   --layer-modal: 2000;
@@ -20000,7 +20004,8 @@ a,
   font-size: 12px;
   color: var(--color-text-muted, #6b7280);
   cursor: pointer;
-  padding: 4px 8px;
+  /* The chevron ends the label, so its side is trimmed (--optical-icon-trim). */
+  padding: 4px calc(8px - var(--optical-icon-trim)) 4px 8px;
   border-radius: var(--radius-sm, 6px);
   border: none;
   background: transparent;

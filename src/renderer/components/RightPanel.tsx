@@ -25,6 +25,7 @@ import { useAgentContext } from "../hooks/useAgentContext";
 import { useThrottledValue } from "../hooks/useThrottledValue";
 import {
   deriveTaskOutputSummaryFromEvents,
+  getUndoneFilePaths,
   hasTaskOutputs,
   resolvePreferredTaskOutputSummary,
 } from "../utils/task-outputs";
@@ -2160,8 +2161,20 @@ function RightPanelComponent({
       return normalized;
     };
 
+    // Files an undo put back drop out of the list, and the completion summary must not re-add them.
+    const undoneKeys = new Set<string>();
+
     events.forEach((event) => {
       const effectiveType = getEffectiveTaskEventType(event);
+      const undone = getUndoneFilePaths(event);
+      if (undone) {
+        for (const undonePath of undone.paths) {
+          const key = normalizePathKey(undonePath);
+          fileMap.delete(key);
+          undoneKeys.add(key);
+        }
+        return;
+      }
       if (effectiveType === "file_created" && event.payload.path) {
         if (event.payload.type === "directory") return;
         const key = normalizePathKey(event.payload.path);
@@ -2170,6 +2183,7 @@ function RightPanelComponent({
           action: "created",
           timestamp: event.timestamp,
         });
+        undoneKeys.delete(key);
       }
       if (
         effectiveType === "file_modified" &&
@@ -2185,6 +2199,7 @@ function RightPanelComponent({
           action: "modified",
           timestamp: event.timestamp,
         });
+        undoneKeys.delete(key);
       }
       if (effectiveType === "file_deleted" && event.payload.path) {
         const key = normalizePathKey(event.payload.path);
@@ -2220,7 +2235,7 @@ function RightPanelComponent({
           : completionOutputSummary.modifiedFallback || [];
       completionOutputPaths.forEach((outputPath, index) => {
         const key = normalizePathKey(outputPath);
-        if (fileMap.has(key)) return;
+        if (fileMap.has(key) || undoneKeys.has(key)) return;
         fileMap.set(key, {
           path: key,
           action: modifiedFallbackSet.has(outputPath) ? "modified" : "created",

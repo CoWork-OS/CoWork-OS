@@ -101,6 +101,7 @@ import * as path from "path";
 import { createLogger } from "../utils/logger";
 import { DatabaseManager } from "../database/schema";
 import { recordHostOperation } from "../database/sqlite-instrumentation";
+import { toWorkspaceRelativePath } from "../turn-changes/workspace-relative-path";
 import {
   getDatabaseClient,
   getReportingReader,
@@ -12320,7 +12321,11 @@ export class AgentDaemon extends EventEmitter {
       (effectiveType === "file_created" && payload.type !== "directory") ||
       effectiveType === "file_modified" ||
       effectiveType === "file_deleted";
-    const isFinal = effectiveType === "task_completed" || effectiveType === "task_cancelled";
+    // Undo and Review's per-file revert run only on a settled session, so the recount is final.
+    const isFinal =
+      effectiveType === "task_completed" ||
+      effectiveType === "task_cancelled" ||
+      effectiveType === "turn_changes_undone";
     if (!isFileMutation && !isFinal) return;
     const task = this.taskRepo.findById(taskId);
     const workspace = task ? this.workspaceRepo.findById(task.workspaceId) : undefined;
@@ -18943,9 +18948,7 @@ export class AgentDaemon extends EventEmitter {
     if (result.restored.length > 0) {
       this.logEvent(taskId, "turn_changes_undone", {
         turnKey,
-        files: result.restored.map((filePath) =>
-          workspacePath ? path.relative(workspacePath, filePath) || filePath : filePath,
-        ),
+        files: result.restored.map((filePath) => toWorkspaceRelativePath(workspacePath, filePath)),
         complete: result.ok,
       });
     }
@@ -18998,7 +19001,7 @@ export class AgentDaemon extends EventEmitter {
     if (result.ok) {
       this.logEvent(taskId, "turn_changes_undone", {
         turnKey,
-        files: [workspacePath ? path.relative(workspacePath, filePath) || filePath : filePath],
+        files: [toWorkspaceRelativePath(workspacePath, filePath)],
         complete: true,
         part: hunk ? "change" : "file",
       });

@@ -1181,8 +1181,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   transform: none;
 }
 
-/* The 30px tile overhangs the icon slot evenly, so its centre is on the axis
-   and the label on the label column. */
+/* The 30px tile centres on the axis by overhanging the icon slot on the left;
+   the label follows one gap after the tile. */
 .sidebar-panel .devices-sidebar-item-icon {
   display: inline-flex;
   flex-shrink: 0;
@@ -1190,7 +1190,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   justify-content: center;
   width: 30px;
   height: 30px;
-  margin: 0 calc((var(--sb-icon) - 30px) / 2);
+  margin-left: calc((var(--sb-icon) - 30px) / 2);
   border-radius: 9px;
   background: var(--sidebar-panel-chip-bg);
   box-shadow: 0 0 0 1px var(--sidebar-panel-border);
@@ -1275,14 +1275,17 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   font-variant-numeric: tabular-nums;
 }
 
+/* A bordered row: the border eats 1px of the row padding, so the 14px glyph,
+   padded to the icon slot, centres on the axis and the text starts on the
+   label column. */
 .sidebar.sidebar-panel .sidebar-bots-search {
-  height: 30px;
-  flex-basis: 30px;
+  height: var(--sb-row);
+  flex-basis: var(--sb-row);
   margin: 4px 0 8px;
-  gap: 7px;
-  padding: 0 4px 0 8px;
+  gap: var(--sb-gap);
+  padding: 0 4px 0 calc(var(--sb-pad) - 1px);
   border: 1px solid var(--sidebar-panel-border);
-  border-radius: 9px;
+  border-radius: var(--sb-radius);
   background: var(--sidebar-panel-chip-bg);
 }
 
@@ -1295,6 +1298,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
+  margin: 0 calc((var(--sb-icon) - 14px) / 2);
 }
 
 .sidebar.sidebar-panel .sidebar-bots-search input {
@@ -1307,6 +1311,41 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   display: none;
   -webkit-appearance: none;
   appearance: none;
+}
+
+/* Bot rows are two-line cards: the avatar starts on the text column, the age
+   ends on its mirror, and the corners match the other rows. */
+.sidebar.sidebar-panel .sidebar-bot-row {
+  gap: var(--sb-gap);
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: var(--sb-pad);
+  border-radius: var(--sb-radius);
+}
+
+/* The 24px edit button centres on the axis; work and reopen step left of it
+   with a 4px gap. They are placed against the row's wrapper, which sits on
+   the panel inset. */
+.sidebar.sidebar-panel .sidebar-bot-edit-button,
+.sidebar.sidebar-panel .sidebar-bot-work-button,
+.sidebar.sidebar-panel .sidebar-bot-row-wrap .sidebar-bot-reopen-button {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.sidebar.sidebar-panel .sidebar-bot-edit-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px);
+}
+
+.sidebar.sidebar-panel .sidebar-bot-work-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px + 28px);
+}
+
+.sidebar.sidebar-panel .sidebar-bot-row-wrap .sidebar-bot-reopen-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px + 56px);
 }
 
 /* Bots select like sessions: the raised chip, without an accent tint or bar. */
@@ -1323,7 +1362,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 /* Bot names keep their space until the edit control is needed. */
 .sidebar-panel .sidebar-bot-row-wrap:not(:has(.sidebar-bot-reopen-button)) .sidebar-bot-row {
-  padding-right: 9px;
+  padding-right: var(--sb-pad);
 }
 
 .sidebar-panel .sidebar-bot-edit-button,

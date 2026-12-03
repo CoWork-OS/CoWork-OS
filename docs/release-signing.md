@@ -202,6 +202,52 @@ newer releases; its users must download a release manually. If a private key
 leaks, remove its set in the next release (signed with the other set) so a
 signature made with the leaked key stops verifying.
 
+## Risks and mitigations
+
+Switching enforcement on is a one-way step for every install that takes the
+release: from then on it refuses any update it cannot verify, and there is no
+user setting to turn that off. A rejected update never damages an install, since
+the running version and the profile are left alone, but it does stop that
+install updating until the release is fixed or the user installs by hand.
+
+| Risk                                                                                                     | What happens                                                                                                             | Mitigation                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keys are embedded but the `RELEASE_SIGNING_PRIVATE_KEY` secret is missing (deleted, renamed, or a build from a fork) | The signing step prints a message and exits `0`, the release has no `.sig` files, and every enforcing install rejects it with `signature_missing` | Check the release for `.sig` assets before announcing it. Restore the secret and publish again (a re-run of the job, or a patch release)                                                                      |
+| The secret holds a different key set from the one embedded                                               | Installs reject with `signature_key_set_unknown` (different id) or `signature_invalid` (same id, different keys)          | Do steps 2 and 3 from the same run of the generator. Compare the fingerprints the generator printed with the `Signing with key set …` line in the release job log                        |
+| A release asset is replaced or renamed by hand after the job signed it                                   | The signature covers the file bytes and the asset name, so the install rejects it                                         | Never edit release assets by hand. Re-run the job                                                                                                                                        |
+| The private keys are lost                                                                                | No further release can be signed for installs that know only that set; their users must install by hand once              | Keep an encrypted offline backup. Embed a second, standby key set early (see [Rotating keys](#rotating-keys)) so a replacement is already trusted                                        |
+| The private keys leak                                                                                    | Someone who can also replace release assets can ship an update that verifies                                              | Limit who can read repository secrets. Remove the leaked set in the next release, signed with the standby set. Installs that never update keep trusting the leaked set                  |
+| The `.sig` cannot be fetched (offline, proxy, GitHub unavailable)                                        | The update is rejected with `signature_missing` although the artifact is fine                                             | The user retries later. Nothing to fix in the release                                                                                                                                    |
+| The rejection message tells every user to download from GitHub, whatever the reason                      | After `signature_invalid`, a manual download fetches the same, possibly modified, file                                    | The user docs say not to install by hand in that case. Tightening the in-app wording per reason is open work                                                                             |
+| The enforced path has only run in tests so far                                                           | A packaging detail (asset names, the downloaded file path on a platform) could make a real install reject a good release  | Follow the rollout checklist below before announcing the first signed release                                                                                                            |
+
+What this control does not cover: source checkouts, npm installs, files a user
+downloads by hand, and Gatekeeper or SmartScreen warnings. npm publishing has
+its own provenance, and code signing is still worth doing.
+
+## Rollout checklist
+
+For the release that first embeds a key set, and the one after it:
+
+1. Generate the key set, embed the public entry and store the secret in one
+   sitting, from one run of the generator. Note the printed fingerprints.
+2. Store the encrypted offline backup before the first signed release, not
+   after.
+3. Publish the release that embeds the keys. Its job log must show
+   `Signing with key set <id> (…)` with the fingerprints from step 1, and the
+   release must list a `.sig` next to every installer, `.blockmap` and `.yml`.
+4. Install that release on one Mac and one Windows machine. Nothing is checked
+   yet on the way in, because the previous version carried no keys.
+5. Publish the next release and update to it from the machines in step 4. This
+   is the first update that is really verified. Expect "Update downloaded. Ready
+   to install." and no rejection.
+6. If you can stage it safely (a fork with its own release feed), confirm a
+   rejection is clean: against a release with no `.sig`, the app must show the
+   "Update rejected" message and still start the current version normally
+   afterwards. Do not publish an unsigned release to the main feed to test this.
+7. Only then announce it. Tell users what the rejection message means and link
+   [What Signed Updates Mean for You](security-guide.md#what-signed-updates-mean-for-you).
+
 ## Related
 
 - [Security Hardening Record](security-hardening.md) — why this control was

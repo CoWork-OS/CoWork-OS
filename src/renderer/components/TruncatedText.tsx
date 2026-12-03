@@ -11,6 +11,11 @@ import "./truncated-text.css";
 export type TruncateMode = "end" | "middle" | "start";
 
 const MAX_EXTENSION_LENGTH = 8;
+/**
+ * Names this short fit their chips, so they stay one piece: split into a head and a tail,
+ * "package.json" read and copied as "p" and "ackage.json" on two lines.
+ */
+const MIN_SPLIT_LENGTH = 24;
 const MAX_TAIL_WORD_LENGTH = 12;
 const FALLBACK_TAIL_LENGTH = 6;
 
@@ -20,6 +25,7 @@ const FALLBACK_TAIL_LENGTH = 6;
  * when that word is short, otherwise the stem's last few characters.
  */
 export function splitForMiddleTruncation(text: string): { head: string; tail: string } {
+  if (text.length < MIN_SPLIT_LENGTH) return { head: text, tail: "" };
   const dot = text.lastIndexOf(".");
   const hasExtension = dot > 0 && text.length - dot - 1 <= MAX_EXTENSION_LENGTH;
   const stem = hasExtension ? text.slice(0, dot) : text;

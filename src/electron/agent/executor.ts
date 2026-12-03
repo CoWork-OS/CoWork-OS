@@ -1975,6 +1975,9 @@ export class TaskExecutor {
       previousStatus === "failed" ||
       previousStatus === "cancelled" ||
       previousStatus === "completed" ||
+      // A session whose first message ran as a follow-up (a fork run in the background) was
+      // never started: restoring "pending" left it waiting forever once its work was done.
+      previousStatus === "pending" ||
       (previousStatus === "blocked" &&
         completedCorrelatedBotReply &&
         this.task.agentConfig?.botConversation === true &&
@@ -2279,9 +2282,11 @@ export class TaskExecutor {
 
     if (this.deferFollowUpCompletionToCollaborativeRun()) return;
 
-    // Restore previous status, but never restore 'executing' (would leave spinner stuck)
+    // Never restore 'executing' (spinner stuck) or 'pending' (a never-started fork stays waiting)
     const safeRestoreStatus =
-      previousStatus && previousStatus !== "executing" ? previousStatus : "completed";
+      previousStatus && previousStatus !== "executing" && previousStatus !== "pending"
+        ? previousStatus
+        : "completed";
     this.daemon.updateTaskStatus(this.task.id, safeRestoreStatus as Any);
     // The window learns a status change only from an event. Without one, a session whose
     // follow-up failed kept "Working", Stop and "Running 1" until its next refresh.

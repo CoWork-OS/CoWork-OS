@@ -152,3 +152,9 @@ html.platform-native-frame .right-panel-dock-ghost::before {
     transition: none;
   }
 }
+
+/* While a page element is being described, the floating panel would sit over the Edit box
+   (both live at the top right); it comes back when the edit is sent or cancelled. */
+body:has(.web-element-edit-panel) .right-panel-frame.is-floating {
+  visibility: hidden;
+}

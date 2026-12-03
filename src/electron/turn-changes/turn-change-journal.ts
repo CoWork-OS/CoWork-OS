@@ -670,14 +670,25 @@ export function getActiveTurnChangeJournal(): TurnChangeJournal | null {
 export async function watchFileChanges(
   taskId: string | undefined,
   filePaths: readonly string[],
+  /**
+   * A file's real earlier bytes (null: it did not exist) when what is on disk is the task's
+   * own scaffolding, such as a bootstrap stub: the change is recorded against these instead.
+   */
+  knownBefore?: ReadonlyMap<string, Buffer | null>,
 ): Promise<{ commit: () => Promise<void> }> {
   const journal = activeJournal;
   if (!journal || !taskId || !TASK_ID_PATTERN.test(taskId)) return { commit: async () => {} };
   const unique = [...new Set(filePaths.map((p) => path.resolve(p)))];
+  const known = new Map([...(knownBefore ?? new Map())].map(([p, b]) => [path.resolve(p), b]));
   const before = new Map<string, FileState>();
   for (const filePath of unique) {
     try {
-      before.set(filePath, await journal.captureState(filePath));
+      before.set(
+        filePath,
+        known.has(filePath)
+          ? await journal.stateOfBytes(known.get(filePath) ?? null, filePath)
+          : await journal.captureState(filePath),
+      );
     } catch {
       // Not recorded, so this file is never undone.
     }

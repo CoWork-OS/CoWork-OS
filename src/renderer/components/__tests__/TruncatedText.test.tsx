@@ -30,6 +30,7 @@ describe("splitForMiddleTruncation", () => {
 
   it("leaves a short name whole", () => {
     expect(splitForMiddleTruncation("a.pdf")).toEqual({ head: "a.pdf", tail: "" });
+    expect(splitForMiddleTruncation("package.json")).toEqual({ head: "package.json", tail: "" });
   });
 });
 

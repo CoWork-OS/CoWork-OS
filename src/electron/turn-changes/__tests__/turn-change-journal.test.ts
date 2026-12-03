@@ -376,6 +376,23 @@ describe("TurnChangeJournal", () => {
     expect(fs.readFileSync(path.join(outside, "a.md"), "utf8")).toBe("v2");
   });
 
+  it("records a write over the task's own scaffolding against the file's real earlier state", async () => {
+    // A bootstrap stub the task wrote before its real write: the file did not exist before.
+    write("notes.md", "# Draft\n\nBootstrap artifact stub.\n");
+    const watch = await watchFileChanges(
+      taskId,
+      [file("notes.md")],
+      new Map([[file("notes.md"), null]]),
+    );
+    write("notes.md", "# Launch notes\n\n- Voice\n");
+    await watch.commit();
+    const [set] = await journal.list(taskId, [], workspace);
+    expect(set.files).toHaveLength(1);
+    expect(set.files[0]).toMatchObject({ displayPath: "notes.md", added: 3, removed: 0 });
+    expect((await journal.undo(taskId, set.turnKey, [], workspace)).ok).toBe(true);
+    expect(trashed.map((p) => path.basename(p))).toEqual(["notes.md"]);
+  });
+
   it("records nothing without an active journal or with an unsafe task id", async () => {
     setActiveTurnChangeJournal(null);
     const watch = await watchFileChanges(taskId, [file("a.txt")]);

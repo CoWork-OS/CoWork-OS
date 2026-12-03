@@ -35,7 +35,11 @@ function getWrittenPaths(event: TaskEvent): { created: string[]; updated: string
   const effectiveType = getEffectiveTaskEventType(event);
   if (effectiveType === "file_created") {
     if (event.payload?.type === "directory") return { created: [], updated: [] };
-    return { created: [normalizeOutputPath(event.payload?.path)], updated: [] };
+    const filePath = normalizeOutputPath(event.payload?.path);
+    // write_file reports every write as file_created; `existed` marks an overwrite.
+    return event.payload?.existed === true
+      ? { created: [], updated: [filePath] }
+      : { created: [filePath], updated: [] };
   }
   if (effectiveType === "artifact_created") {
     return { created: [normalizeOutputPath(event.payload?.path)], updated: [] };
@@ -65,12 +69,16 @@ function summarizeTurn(
       if (path && !isScratchOutputPath(path)) updated.push(path);
     }
   }
-  // A turn that made new files lists those; edits only show when nothing new was made.
+  // New files first, then edited ones: the line's counts, Review and Undo cover both. A file
+  // the turn created and then edited stays new.
   const createdPaths = dedupeOutputPaths(created);
-  const files: TurnOutputFile[] =
-    createdPaths.length > 0
-      ? createdPaths.map((path) => ({ path, action: "created" }))
-      : dedupeOutputPaths(updated).map((path) => ({ path, action: "updated" }));
+  const createdSet = new Set(createdPaths);
+  const files: TurnOutputFile[] = [
+    ...createdPaths.map((path): TurnOutputFile => ({ path, action: "created" })),
+    ...dedupeOutputPaths(updated)
+      .filter((path) => !createdSet.has(path))
+      .map((path): TurnOutputFile => ({ path, action: "updated" })),
+  ];
   if (files.length === 0) return null;
   const opener = events[startIndex];
   const openedByUserMessage = !!opener && getEffectiveTaskEventType(opener) === "user_message";

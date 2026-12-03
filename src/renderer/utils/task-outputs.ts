@@ -82,6 +82,31 @@ export function dedupeOutputPaths(paths: string[]): string[] {
   return result;
 }
 
+/** True when two paths name the same file: equal, or an absolute path ending in the relative one. */
+export function isSameOutputPath(a: string, b: string): boolean {
+  const left = outputPathIdentity(a);
+  const right = outputPathIdentity(b);
+  if (!left.normalized || !right.normalized) return false;
+  if (left.normalized === right.normalized) return true;
+  if (left.absolute === right.absolute) return false;
+  const absolute = left.absolute ? left.normalized : right.normalized;
+  const relative = left.absolute ? right.normalized : left.normalized;
+  return absolute.endsWith(`/${relative}`);
+}
+
+/**
+ * Files a `turn_changes_undone` event put back the way they were: a whole-turn undo, or Review's
+ * Remove file / Revert file. Reverting one change ("change") leaves the file edited, so it has none.
+ */
+export function getUndoneFilePaths(event: TaskEvent): { turnKey: string; paths: string[] } | null {
+  if (getEffectiveTaskEventType(event) !== "turn_changes_undone") return null;
+  const payload = event.payload;
+  if (!payload || payload.part === "change" || !Array.isArray(payload.files)) return null;
+  const paths = toUniqueNormalizedPaths(payload.files);
+  if (paths.length === 0) return null;
+  return { turnKey: typeof payload.turnKey === "string" ? payload.turnKey : "", paths };
+}
+
 function collectDirectoryPaths(events: TaskEvent[] | undefined): Set<string> {
   const directoryPaths = new Set<string>();
   if (!Array.isArray(events) || events.length === 0) return directoryPaths;

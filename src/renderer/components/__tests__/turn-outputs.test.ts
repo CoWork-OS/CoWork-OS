@@ -56,6 +56,54 @@ describe("collectTurnOutputSummaries", () => {
     ]);
   });
 
+  it("drops a file Review removed or reverted from its turn's line, but not a reverted change", () => {
+    const events = [
+      makeEvent("prompt", "user_message", { message: "Write the notes and the page" }),
+      makeEvent("notes", "file_created", { path: "/work/release-notes.md" }),
+      makeEvent("page", "file_created", { path: "/work/index.html" }),
+      makeEvent("readme", "file_modified", { path: "/work/README.md" }),
+      makeEvent("answer", "assistant_message", { message: "Done" }),
+      makeEvent("remove", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["release-notes.md"],
+        complete: true,
+        part: "file",
+      }),
+      makeEvent("hunk", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["index.html"],
+        complete: true,
+        part: "change",
+      }),
+      makeEvent("other-turn", "turn_changes_undone", {
+        turnKey: "someone-else",
+        files: ["README.md"],
+        complete: true,
+        part: "file",
+      }),
+    ];
+
+    expect(collectTurnOutputSummaries(events, { isTaskWorking: false })[0].files).toEqual([
+      { path: "/work/index.html", action: "created" },
+      { path: "/work/README.md", action: "updated" },
+    ]);
+
+    const allRemoved = [
+      ...events,
+      makeEvent("remove-page", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["index.html"],
+        part: "file",
+      }),
+      makeEvent("revert-readme", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["README.md"],
+        part: "file",
+      }),
+    ];
+    expect(collectTurnOutputSummaries(allRemoved, { isTaskWorking: false })).toEqual([]);
+  });
+
   it("leaves the running turn without a summary so the line never moves mid-turn", () => {
     const events = [
       makeEvent("prompt", "user_message"),

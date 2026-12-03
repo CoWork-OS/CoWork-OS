@@ -29,6 +29,37 @@ function makeEvent(
 }
 
 describe("deriveToolUsage", () => {
+  it("drops files Review put back from the Files list, even when the completion summary names them", () => {
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "completed" } as Any,
+      workspace: { path: "/workspace" } as Any,
+      verboseSteps: false,
+      rawEvents: [
+        makeEvent("prompt", 1, "user_message", { message: "Write the notes and the page" }),
+        makeEvent("notes", 2, "file_created", { path: "/workspace/release-notes.md" }),
+        makeEvent("page", 3, "file_created", { path: "/workspace/index.html" }),
+        makeEvent("done", 4, "task_completed", {
+          bestKnownOutcome: {
+            outputSummary: { created: ["release-notes.md", "index.html"], outputCount: 2 },
+          },
+        }),
+        makeEvent("remove", 5, "turn_changes_undone", {
+          turnKey: "prompt",
+          files: ["release-notes.md"],
+          complete: true,
+          part: "file",
+        }),
+        makeEvent("hunk", 6, "turn_changes_undone", {
+          turnKey: "prompt",
+          files: ["index.html"],
+          complete: true,
+          part: "change",
+        }),
+      ],
+    });
+    expect(shared.files.map((file) => file.path)).toEqual(["index.html"]);
+  });
+
   it("lists published guest artifacts without turning guest summary paths into host files", () => {
     const shared = deriveSharedTaskEventUiState({
       task: {

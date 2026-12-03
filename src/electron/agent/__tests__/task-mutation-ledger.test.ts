@@ -55,6 +55,40 @@ describe("TaskMutationLedger", () => {
     expect(metrics.find((metric) => metric.kind === "lines_removed")?.value).toBe(0);
   });
 
+  it("stops counting a new file once it is removed again, with no new write to name it", async () => {
+    const workspace = temporaryDirectory("cowork-mutation-removed-");
+    const storageRoot = temporaryDirectory("cowork-mutation-ledger-");
+    const page = path.join(workspace, "index.html");
+    const notes = path.join(workspace, "release-notes.md");
+    fs.writeFileSync(page, "<h1>Old</h1>\n", "utf8");
+    const ledger = new TaskMutationLedger({ storageRoot });
+
+    await ledger.captureBaseline("task-removed", workspace, page);
+    await ledger.captureBaseline("task-removed", workspace, notes);
+    fs.writeFileSync(page, "<h1>New</h1>\n", "utf8");
+    fs.writeFileSync(notes, "# Notes\n\n- one\n", "utf8");
+    let metrics = await ledger.recordMutation({
+      taskId: "task-removed",
+      workspaceRoot: workspace,
+      candidatePaths: [page, notes],
+      sourceEventId: "writes",
+    });
+    expect(metrics.find((metric) => metric.kind === "files_changed")?.value).toBe(2);
+
+    // Review's Remove file deletes the new file; the undo event recounts with no paths.
+    fs.rmSync(notes);
+    metrics = await ledger.recordMutation({
+      taskId: "task-removed",
+      workspaceRoot: workspace,
+      candidatePaths: [],
+      sourceEventId: "undo",
+      final: true,
+    });
+    expect(metrics.find((metric) => metric.kind === "files_changed")?.value).toBe(1);
+    expect(metrics.find((metric) => metric.kind === "lines_added")?.value).toBe(1);
+    expect(metrics.find((metric) => metric.kind === "lines_removed")?.value).toBe(1);
+  });
+
   it("counts binary files without inventing line totals", async () => {
     const workspace = temporaryDirectory("cowork-mutation-binary-");
     const storageRoot = temporaryDirectory("cowork-mutation-ledger-");

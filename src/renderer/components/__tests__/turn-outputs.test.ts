@@ -80,7 +80,7 @@ describe("collectTurnOutputSummaries", () => {
     expect(collectTurnOutputSummaries(events, { isTaskWorking: false })).toEqual([]);
   });
 
-  it("lists edited files only when the turn created nothing", () => {
+  it("lists new files first, then edited ones", () => {
     const editOnly = [
       makeEvent("prompt", "user_message"),
       makeEvent("edit", "file_modified", { path: "budget.xlsx" }),
@@ -96,6 +96,20 @@ describe("collectTurnOutputSummaries", () => {
     ]);
     expect(collectTurnOutputSummaries(createAndEdit, { isTaskWorking: false })[0].files).toEqual([
       { path: "summary.md", action: "created" },
+      { path: "budget.xlsx", action: "updated" },
+    ]);
+  });
+
+  it("reads an overwrite of an existing file as an edit", () => {
+    const events = [
+      makeEvent("prompt", "user_message"),
+      makeEvent("edit", "file_created", { path: "index.html", existed: true }),
+      makeEvent("new", "file_created", { path: "notes.md" }),
+      makeEvent("again", "file_modified", { path: "notes.md" }),
+    ];
+    expect(collectTurnOutputSummaries(events, { isTaskWorking: false })[0].files).toEqual([
+      { path: "notes.md", action: "created" },
+      { path: "index.html", action: "updated" },
     ]);
   });
 
@@ -287,6 +301,15 @@ describe("TurnOutputsRow", () => {
     expect(describeTurnOutputs([{ path: "budget.xlsx", action: "updated" }])).toBe(
       "Updated 1 file",
     );
+  });
+
+  it("describes a turn that made and edited files as changes", () => {
+    expect(
+      describeTurnOutputs([
+        { path: "index.html", action: "updated" },
+        { path: "notes.md", action: "created" },
+      ]),
+    ).toBe("Changed 2 files");
   });
 });
 

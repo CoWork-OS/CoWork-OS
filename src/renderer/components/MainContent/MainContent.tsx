@@ -9384,7 +9384,7 @@ function MainContentComponent({
               !workspace.isTemp &&
               !isTempWorkspaceId(workspace.id) && (
                 <span className="main-header-crumb" title={workspace.path}>
-                  {workspace.name}
+                  <span className="main-header-crumb-name">{workspace.name}</span>
                   <span className="main-header-crumb-sep" aria-hidden="true">
                     /
                   </span>

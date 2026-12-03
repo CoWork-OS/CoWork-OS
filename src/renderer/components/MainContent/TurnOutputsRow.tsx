@@ -25,9 +25,10 @@ function getFileName(filePath: string): string {
 export function describeTurnOutputs(files: TurnOutputFile[]): string {
   const count = files.length;
   const noun = count === 1 ? "file" : "files";
-  return files.every((file) => file.action === "updated")
-    ? `Updated ${count} ${noun}`
-    : `Created ${count} ${noun}`;
+  if (files.every((file) => file.action === "updated")) return `Updated ${count} ${noun}`;
+  // A turn that both made and edited files: "Created" would call the edited ones new.
+  if (files.some((file) => file.action === "updated")) return `Changed ${count} ${noun}`;
+  return `Created ${count} ${noun}`;
 }
 
 /** Lines added and removed across a turn's files, or null when none had counts. */
@@ -81,8 +82,9 @@ function TurnUndoConfirm({
   return (
     <div className="turn-undo-confirm" role="group" aria-label="Undo this turn's file changes">
       <div className="turn-undo-confirm-title">
-        Put {changeSet.files.length === 1 ? "this file" : `these ${changeSet.files.length} files`}{" "}
-        back as they were before this turn?
+        {changeSet.files.length === 1
+          ? "Put this file back as it was before this turn?"
+          : `Put these ${changeSet.files.length} files back as they were before this turn?`}
       </div>
       <ul className="turn-undo-files">
         {changeSet.files.map((file) => (

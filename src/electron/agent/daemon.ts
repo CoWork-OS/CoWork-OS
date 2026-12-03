@@ -37,6 +37,7 @@ import {
 import { formatSpawnedAgentLabel } from "../../shared/subagent-presentation";
 import type { BackgroundProcessSummary } from "./tools/background-processes";
 import { editQueuedFollowUp, listQueuedTaskInputs } from "./queued-task-input";
+import { findUndeliveredFollowUpIds, withoutPendingFollowUps } from "./fork-history";
 import type { EditQueuedTaskInput, QueuedTaskInput } from "../../shared/queued-task-input";
 import {
   botWorkspaceId,
@@ -5010,20 +5011,39 @@ export class AgentDaemon extends EventEmitter {
       typeof params.startSeq === "number" && Number.isFinite(params.startSeq)
         ? Math.max(0, Math.floor(params.startSeq))
         : 0;
+    // Messages still waiting in the source task's queue belong to the source task: copied,
+    // the fork would run them too (from their receipts and from the runtime snapshot).
+    const waitingMessageIds = findUndeliveredFollowUpIds(params.events, (event) =>
+      this.resolveLegacyEventType(event),
+    );
     for (const event of params.events) {
-      seq += 1;
-      const payload =
+      const eventType = this.resolveLegacyEventType(event);
+      const sourcePayload =
         event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
-          ? {
-              ...(event.payload as Record<string, unknown>),
-              forkedFromTaskId: params.sourceTaskId,
-              forkedFromEventId: event.eventId || event.id,
-            }
-          : {
-              value: event.payload,
-              forkedFromTaskId: params.sourceTaskId,
-              forkedFromEventId: event.eventId || event.id,
-            };
+          ? (event.payload as Record<string, unknown>)
+          : undefined;
+      if (
+        eventType === "user_message" &&
+        typeof sourcePayload?.messageId === "string" &&
+        waitingMessageIds.has(sourcePayload.messageId)
+      ) {
+        continue;
+      }
+      seq += 1;
+      const payload = sourcePayload
+        ? {
+            ...sourcePayload,
+            ...(eventType === "conversation_snapshot"
+              ? withoutPendingFollowUps(sourcePayload)
+              : {}),
+            forkedFromTaskId: params.sourceTaskId,
+            forkedFromEventId: event.eventId || event.id,
+          }
+        : {
+            value: event.payload,
+            forkedFromTaskId: params.sourceTaskId,
+            forkedFromEventId: event.eventId || event.id,
+          };
       this.eventRepo.create({
         taskId: params.targetTaskId,
         timestamp: event.timestamp,

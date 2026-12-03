@@ -2124,9 +2124,13 @@ export class FileTools {
       }
 
       // The file as it is before this write, so the turn's change can be undone.
-      const changeWatch = await watchFileChanges(this.taskId, [
-        mutationPath.targetRealPath || mutationPath.path,
-      ]);
+      const watchedPath = mutationPath.targetRealPath || mutationPath.path;
+      const changeWatch = await watchFileChanges(
+        this.taskId,
+        [watchedPath],
+        // Undo and Review compare with the file before the stub, not with the stub.
+        bootstrapStub ? new Map([[watchedPath, bootstrapStub.previousContent]]) : undefined,
+      );
       await beforeEffect(mutationPath.path);
       // Write file
       try {

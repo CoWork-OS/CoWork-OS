@@ -157,6 +157,26 @@ describe("web page preview extraction", () => {
     expect(built.htmlContent).toContain("window.BUILT = 1;");
   });
 
+  it("finds the Vite project when the file is resolved and the workspace is a symlink", async () => {
+    const realWorkspace = path.join(tempRoot, "real");
+    const project = path.join(realWorkspace, "site");
+    await fs.mkdir(path.join(project, "src"), { recursive: true });
+    await fs.writeFile(
+      path.join(project, "package.json"),
+      JSON.stringify({ devDependencies: { vite: "^7.0.0" } }),
+    );
+    const devEntry = path.join(project, "index.html");
+    await fs.writeFile(
+      devEntry,
+      '<!doctype html><html><body><script type="module" src="/src/main.js"></script></body></html>',
+    );
+    const linkedWorkspace = path.join(tempRoot, "linked");
+    await fs.symlink(realWorkspace, linkedWorkspace);
+
+    const preview = await buildWebPagePreviewFromPath(await fs.realpath(devEntry), linkedWorkspace);
+    expect(preview).toMatchObject({ canPreview: false, needsBuild: true, framework: "vite" });
+  });
+
   it("previews an ordinary HTML page inside a React project as itself", async () => {
     const workspace = path.join(tempRoot, "workspace");
     const project = path.join(workspace, "app2");

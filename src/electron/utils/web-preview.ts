@@ -163,6 +163,10 @@ export async function buildWebPagePreviewFromPath(
       fs.realpath(sourcePath),
       fs.realpath(workspaceRoot),
     ]);
+  } else if (!path.resolve(sourcePath).startsWith(path.resolve(workspaceRoot))) {
+    // A resolved file with an unresolved workspace (/private/var vs /var, a symlinked
+    // folder): the project search never matched, so a Vite page opened blank, not "needs build".
+    workspaceRoot = await fs.realpath(workspaceRoot).catch(() => workspaceRoot);
   }
   const stats = await fs.stat(sourcePath);
   const sourceDir = stats.isDirectory() ? sourcePath : path.dirname(sourcePath);

@@ -1402,7 +1402,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   width: 100%;
   min-height: 40px;
   margin: 4px 0 0;
-  padding: 4px var(--sb-pad);
+  /* The 13px chevron centres on the axis. */
+  padding: 4px calc(var(--sb-axis) - var(--sb-inset) - 6.5px) 4px var(--sb-pad);
   border: 0;
   border-radius: var(--sb-radius);
   background: transparent;
@@ -1432,6 +1433,9 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 .sidebar-panel .sidebar-work-link > svg:first-child {
   flex-shrink: 0;
+  /* Drawn at 15px; filling the 16px slot puts the label on the 40px column. */
+  width: var(--sb-icon);
+  height: var(--sb-icon);
   color: var(--color-text-secondary);
 }
 

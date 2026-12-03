@@ -199,7 +199,11 @@ export function TurnChangesReview({
                     title={file.path}
                     onClick={() => setSelected(file.path)}
                   >
-                    <TruncatedText className="tcr-file-item-name" mode="start" text={file.displayPath} />
+                    <TruncatedText
+                      className="tcr-file-item-name"
+                      mode="start"
+                      text={file.displayPath}
+                    />
                     {typeof file.added === "number" && typeof file.removed === "number" && (
                       <span className="tcr-file-item-lines">
                         <span className="tcr-added-count">+{file.added}</span>{" "}

@@ -57,8 +57,8 @@ describe("TruncatedText", () => {
     expect(renderToStaticMarkup(<TruncatedText mode="end" text="Title" title="Full" />)).toContain(
       'title="Full"',
     );
-    expect(renderToStaticMarkup(<TruncatedText mode="end" text="Title" title={null} />)).not.toContain(
-      "title=",
-    );
+    expect(
+      renderToStaticMarkup(<TruncatedText mode="end" text="Title" title={null} />),
+    ).not.toContain("title=");
   });
 });

@@ -51,8 +51,8 @@ ships with Electron, so there is no external signing tool or dependency.
 
 **Verification is enforced in releases after 0.5.63.**
 `RELEASE_SIGNING_KEY_SETS` in `src/electron/updater/release-signing-key.ts`
-holds key set `2026-12` (public-key fingerprints: Ed25519 `3de9083daca0d612`,
-ML-DSA-87 `ac508dfbe8c48577`). An install that carries it refuses an artifact
+holds key set `2026-12` (public-key fingerprints: Ed25519 `de187aae89a5fefc`,
+ML-DSA-87 `7d840be51b53733b`). An install that carries it refuses an artifact
 whose signatures are missing or invalid, and `installUpdate` throws rather than
 handing an unverified file to `quitAndInstall`.
 

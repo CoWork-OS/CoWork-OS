@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { ImageLightbox } from "./ImageLightbox";
 import { formatFileSize } from "./MainContent/attachments";
 import "./attachment-tile.css";
+import { TruncatedText } from "./TruncatedText";
 
 export type AttachmentTileFile = {
   name: string;
@@ -200,7 +201,7 @@ export function AttachmentTile({ attachment, onRemove, disabled }: AttachmentTil
         )}
       </span>
       <span className="attachment-tile-text">
-        <span className="attachment-tile-name">{name}</span>
+        <TruncatedText className="attachment-tile-name" mode="middle" text={name} />
         <span className="attachment-tile-meta">
           {[typeLabel, sizeLabel].filter(Boolean).join(" · ")}
         </span>

@@ -96,6 +96,7 @@ import { normalizeEmailExternalWebUrl, sanitizeEmailHtml } from "../utils/email-
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
 import "./inbox-agent.css";
+import { TruncatedText } from "./TruncatedText";
 
 type QueueMode = "cleanup" | "follow_up" | null;
 type RightRailTab = "agent_rail" | "ask_inbox";
@@ -3983,7 +3984,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                         }
                       >
                         <Paperclip size={13} />
-                        <span>{attachment.filename}</span>
+                        <TruncatedText mode="middle" text={attachment.filename} title={null} />
                       </button>
                     ))}
                   </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { TruncatedText } from "./TruncatedText";
 
 type InlineDocumentPreviewProps = {
   filePath: string;
@@ -222,9 +223,7 @@ export function InlineDocumentPreview({
             </svg>
           </div>
           <div className="inline-document-name-wrap">
-            <div className="inline-document-filename" title={fileName}>
-              {fileName}
-            </div>
+            <TruncatedText className="inline-document-filename" mode="middle" text={fileName} />
             {subtitle && <div className="inline-document-subtitle">{subtitle}</div>}
           </div>
         </div>

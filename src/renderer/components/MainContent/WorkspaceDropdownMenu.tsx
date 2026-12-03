@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "../../../shared/types";
+import { TruncatedText } from "../TruncatedText";
 
 const FolderIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -343,7 +344,7 @@ export function WorkspaceDropdownMenu({
                         <FolderIcon />
                         <div className="workspace-item-info">
                           <span className="workspace-item-name">{w.name}</span>
-                          <span className="workspace-item-path">{w.path}</span>
+                          <TruncatedText className="workspace-item-path" mode="start" text={w.path} />
                         </div>
                         {active && (
                           <svg

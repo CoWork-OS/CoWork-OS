@@ -9,6 +9,7 @@ import {
   type TurnFileRevertResult,
 } from "../../../shared/turn-changes";
 import "./turn-changes-review.css";
+import { TruncatedText } from "../TruncatedText";
 
 const NOT_TEXT: Record<NonNullable<TurnFileDiff["notText"]>, string> = {
   binary:
@@ -198,7 +199,7 @@ export function TurnChangesReview({
                     title={file.path}
                     onClick={() => setSelected(file.path)}
                   >
-                    <span className="tcr-file-item-name">{file.displayPath}</span>
+                    <TruncatedText className="tcr-file-item-name" mode="start" text={file.displayPath} />
                     {typeof file.added === "number" && typeof file.removed === "number" && (
                       <span className="tcr-file-item-lines">
                         <span className="tcr-added-count">+{file.added}</span>{" "}

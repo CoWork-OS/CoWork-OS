@@ -15,6 +15,7 @@ import {
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { TruncatedText } from "../TruncatedText";
 
 /** Defaults the Options popover shows: this task's folder, model, effort and access. */
 export interface SuggestedTaskOptionsContext {
@@ -185,7 +186,11 @@ export function SuggestedTaskOptionsPopover({
           <Folder size={16} strokeWidth={1.6} aria-hidden="true" />
           <span className="suggested-task-options-folder-text">
             <span className="suggested-task-options-folder-name">{context.workspace.name}</span>
-            <span className="suggested-task-options-folder-path">{context.workspace.path}</span>
+            <TruncatedText
+              className="suggested-task-options-folder-path"
+              mode="start"
+              text={context.workspace.path}
+            />
           </span>
         </div>
       )}

@@ -704,6 +704,29 @@ Going back to 0.5.61 or earlier after a version with the secrets data key has st
 
 If CoWork says **"This profile's database was upgraded by a newer CoWork OS"**, a newer build has already migrated this profile past what the running build supports. Install the newer version again to open it. The message is there so an older build never runs on a schema it doesn't understand.
 
+Two security checks added after 0.5.63 need no migration and don't touch your data. Updates are checked against a release signature once the maintainers switch that on; see the next section if one is rejected. The built-in SSH tunnel no longer trusts a server it hasn't seen: tunnels you've connected before keep working, and a new server needs one confirmation. See [Upgrading from 0.5.63 or Earlier](remote-access.md#upgrading-from-0563-or-earlier).
+
+## An update says "Update rejected: release signature could not be verified"
+
+The update was downloaded but did not pass the signature check, so CoWork did not install it. The version you're running and all your data are untouched, and you can keep working.
+
+The message ends with a reason in brackets. Read it before downloading anything by hand:
+
+- `signature_missing`: the signature file isn't on the release, or couldn't be downloaded. Check your connection and press **Check for Updates** again later.
+- `signature_invalid` or `signature_encoding_invalid`: the file doesn't match what the maintainers signed. Don't install that release by hand, because a manual download fetches the same file. Stay on your current version and [report it](https://github.com/CoWork-OS/CoWork-OS/issues).
+- `signature_key_set_unknown`: the release was signed with a key your version doesn't know, usually because you skipped the release that introduced it. If the release notes mention a key change, install the [latest release](https://github.com/CoWork-OS/CoWork-OS/releases/latest) by hand once.
+
+The full table is in the [Security Guide](security-guide.md#what-signed-updates-mean-for-you). Source checkouts and npm installs never show this message; the check applies to installed desktop builds.
+
+## The SSH tunnel says the host is "not trusted yet" or its key "changed"
+
+The built-in tunnel only connects to a server whose key it already knows.
+
+- **Not trusted yet:** in **Settings > Access > Remote Access**, run **Test SSH**. The app shows the server's key type and fingerprint. Compare it with the key on the server (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there), choose **Trust this host**, then **Create Tunnel** so the key is saved.
+- **Changed:** the server answered with a different key from the one you trusted. This happens after a server reinstall, and it is also what an intercepted connection looks like. Confirm the new key with whoever runs the server before you remove the old one and trust the new one.
+
+Details, limits and the terminal alternative are in [Host Keys in the Built-in Tunnel](remote-access.md#host-keys-in-the-built-in-tunnel).
+
 ## Updates says "Could not confirm you're up to date"
 
 This appears only when running from a source checkout (a `git clone` started with `npm run dev`). CoWork compares your checkout with `origin/main` and shows this message instead of claiming you're current when it can't verify that. The line under it says when the check ran, and whether it timed out. Common causes:

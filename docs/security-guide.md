@@ -906,6 +906,53 @@ the app requires both to verify against public keys embedded in the build. It
 **ships inert until a key set is generated**. See
 [Release Signing](release-signing.md) for the current state and how to enable it.
 
+### What Signed Updates Mean for You
+
+**Today, nothing changes.** No signing key is embedded yet, so updates download
+and install as they did before.
+
+**Once a release ships with signing keys,** installs on that release and every
+later one check each downloaded update before offering **Install & Restart**.
+There is nothing to set up and nothing to migrate.
+
+- The check covers the in-app updater of installed desktop builds. Source
+  checkouts (`git pull`) and npm installs update the way they always did and are
+  not covered by it.
+- Older installs carry no keys, so they still update to the first signed
+  release. No install is left on a version that cannot update.
+- The check reads the file you downloaded plus one small `.sig` file from the
+  same GitHub release. That is one extra download from the place the update
+  already comes from.
+- It is not Apple or Windows code signing. The first-launch warning for a build
+  you install by hand stays the same.
+
+**If an update is rejected,** Settings shows:
+
+> Update rejected: release signature could not be verified (`<reason>`).
+> Download the release manually from GitHub instead.
+
+The downloaded file is not installed. The version you are running, and your
+tasks, settings, memory and saved keys, stay exactly as they were, and you can
+keep working. What to do next depends on the reason in brackets, so read it
+before you follow the last sentence of that message:
+
+| Reason starts with                                | What it means                                                                                                | What to do                                                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature_missing`                               | The `.sig` file is not on the release, or could not be downloaded (offline, a proxy, GitHub unavailable)     | Try again later. If it keeps failing, look for a notice on the [issue tracker](https://github.com/CoWork-OS/CoWork-OS/issues) before installing by hand                  |
+| `signature_invalid`, `signature_encoding_invalid` | The file does not match what the maintainers signed                                                          | **Do not install that release by hand.** A manual download fetches the same file. Stay on your current version and report it                                            |
+| `signature_key_set_unknown`                       | The release names a signing key your version does not know. The usual cause is a key change you skipped past | Look for a key-change notice in the release notes. If there is one, install the [latest release](https://github.com/CoWork-OS/CoWork-OS/releases/latest) by hand once    |
+| anything else                                     | The signature file, or the key list inside the app, is damaged                                               | Report it with the full message                                                                                                                                         |
+
+**Risks and what limits them:**
+
+| Risk                                                         | What limits it                                                                                                                                                         |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Losing data because of the check                             | It only reads the downloaded file. It never touches your profile, database or keychain, and a rejected update leaves the installed app alone                            |
+| A good update is rejected (a release published without its signatures, or the `.sig` download blocked) | You stay on a working version. Retry later; the maintainers fix it by publishing the signatures, not by asking you to switch the check off. There is no switch          |
+| A file you download yourself is not checked                  | The check covers in-app updates only. Get manual downloads from the official releases page, and never install one by hand after a `signature_invalid` rejection         |
+| The signing key is lost or exposed                           | Two key sets can be embedded at once, so the maintainers can change keys. If you skipped the release that introduced the new key, one manual install is needed          |
+| A future break of one signature algorithm                    | Both Ed25519 and ML-DSA-87 must verify, so a forged update has to break both                                                                                           |
+
 ### Supply Chain Considerations
 
 | Risk                         | Mitigation                                                                                                                                                         |

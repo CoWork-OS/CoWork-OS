@@ -2796,6 +2796,8 @@ function SidebarComponent({
         style={
           {
             "--cli-task-padding-left": `${8 + depth * 16}px`,
+            // The sidebar panel indents by its own grid step (sidebar-panel.css).
+            "--cli-task-depth": depth,
           } as React.CSSProperties
         }
         title={taskMode && taskMode !== "standard" ? SESSION_MODE_META[taskMode].label : undefined}

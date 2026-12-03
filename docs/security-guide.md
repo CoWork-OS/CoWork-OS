@@ -987,6 +987,32 @@ git diff HEAD..origin/main
 
 ---
 
+## Post-Quantum Readiness
+
+A large quantum computer would break the public-key algorithms most software
+uses today (RSA and elliptic curves). The risk that matters now is "record now,
+decrypt later": someone stores your encrypted traffic today and reads it once
+such a machine exists. Post-quantum algorithms close that gap.
+
+This is where CoWork OS stands. The connection results were measured from the
+app's runtime (Electron 45.5.0) on 2026-12-03. There is no setting to change.
+
+| Area                                 | Today                     | Detail                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Traffic to model providers           | Post-quantum              | TLS 1.3 agrees on `X25519MLKEM768` (X25519 plus ML-KEM-768, FIPS 203) with Anthropic, OpenAI, ChatGPT sign-in, Google Gemini, OpenRouter and Groq. Recorded traffic stays private even if one of the two algorithms is broken later. Local models (Ollama, LM Studio) never leave your machine.                    |
+| Other services the app connects to   | Depends on the service    | The app offers the same hybrid key exchange on its own HTTPS connections and uses it when the other side supports it. A service that does not support it yet gets classical X25519. In the same measurement `github.com` and `registry.npmjs.org` were still classical.                                           |
+| In-app browser                       | Depends on the site       | The browser is Chromium, which offers hybrid key exchange by default. Whether a page uses it is up to the site.                                                                                                                                                                                                    |
+| Saved secrets                        | Not affected              | API keys, tokens and other secrets are encrypted with AES-256-GCM. Quantum computers do not break 256-bit symmetric encryption. See [Encryption Layers](#encryption-layers).                                                                                                                                       |
+| SSH tunnel to a remote machine       | Depends on both ends      | The tunnel uses your system's OpenSSH. OpenSSH 9.0 and later prefer a hybrid post-quantum key exchange when the remote host supports it. CoWork does not warn you when an older host falls back to a classical one. Host keys are checked strictly: see [Remote Access](remote-access.md#risks-and-limits).         |
+| App updates                          | Built, not switched on    | The update check can require two signatures on every release file, Ed25519 and ML-DSA-87 (post-quantum, FIPS 204). It stays off until signing keys are published, so today updates rely on GitHub's HTTPS. See [What Signed Updates Mean for You](#what-signed-updates-mean-for-you).                              |
+| Sign-ins, tokens and channel logins  | Classical                 | OAuth, JWT and messaging-channel logins use the algorithms each service issues, usually RSA or elliptic curves. These change when the services change them.                                                                                                                                                        |
+
+"Post-quantum ready" means the parts CoWork OS controls are either protected
+already or built to switch over. It does not mean every connection is
+post-quantum today: that also depends on the service at the other end.
+
+---
+
 ## Security Best Practices
 
 ### For General Use

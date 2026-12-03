@@ -14,6 +14,7 @@ import { FileChipIcon } from "../markdown-components";
 import { useFileActionMenu } from "../FileActionMenu";
 import { useKeepFileCurrent } from "../KeepFileCurrent/keep-file-current-context";
 import type { TurnOutputFile } from "./turn-outputs";
+import { TruncatedText } from "../TruncatedText";
 
 const MAX_VISIBLE_FILES = 3;
 
@@ -86,7 +87,7 @@ function TurnUndoConfirm({
       <ul className="turn-undo-files">
         {changeSet.files.map((file) => (
           <li key={file.path} className="turn-undo-file" title={file.path}>
-            <span className="turn-undo-file-name">{file.displayPath}</span>
+            <TruncatedText className="turn-undo-file-name" mode="start" text={file.displayPath} />
             <span className="turn-undo-file-meta">
               {file.kind === "created" ? "moves to the Trash" : KIND_TEXT[file.kind]}
               {typeof file.added === "number" && typeof file.removed === "number"
@@ -203,7 +204,12 @@ export function TurnOutputsRow({
               title={`${file.path}${keptText ? `\n${keptText}` : ""}\n\nClick to open - Right-click for more options`}
             >
               <FileChipIcon filePath={file.path} />
-              <span className="turn-outputs-file-name">{getFileName(file.path)}</span>
+              <TruncatedText
+                className="turn-outputs-file-name"
+                mode="middle"
+                text={getFileName(file.path)}
+                title={null}
+              />
               {keptText && (
                 <RefreshCw size={11} className="turn-outputs-file-kept" aria-label={keptText} />
               )}

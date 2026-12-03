@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, RotateCw } from "lucide-react";
 import type { SessionProgressState, Task } from "../../shared/types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { TruncatedText } from "./TruncatedText";
 
 interface SessionProgressCardProps {
   task?: Task;
@@ -185,7 +186,11 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
       {progress.latestArtifact ? (
         <div className="session-progress-card-artifact" title={progress.latestArtifact.path}>
           <FileText size={12} aria-hidden="true" />
-          <span>{progress.latestArtifact.path.split(/[\\/]/).pop()}</span>
+          <TruncatedText
+            mode="middle"
+            text={progress.latestArtifact.path.split(/[\\/]/).pop() ?? ""}
+            title={null}
+          />
         </div>
       ) : null}
       {actionError ? (

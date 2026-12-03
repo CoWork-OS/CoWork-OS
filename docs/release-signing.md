@@ -49,18 +49,27 @@ ships with Electron, so there is no external signing tool or dependency.
 
 ## Current state
 
-**Verification is inert until a key set is generated.**
-`RELEASE_SIGNING_KEY_SETS` in `src/electron/updater/release-signing-key.ts` is
-an empty array, so `isReleaseSignatureEnforced()` returns `false`, verification
-reports `unverified`, the updater behaves exactly as before, and it logs a
-warning noting that no key is embedded.
-
-This default was chosen so existing installs do not lose the ability to update
-before a key exists. Once a key set is embedded, an artifact whose signatures
-are missing or invalid is **refused**, and `installUpdate` throws rather than
+**Verification is enforced in releases after 0.5.63.**
+`RELEASE_SIGNING_KEY_SETS` in `src/electron/updater/release-signing-key.ts`
+holds key set `2026-12` (public-key fingerprints: Ed25519 `3de9083daca0d612`,
+ML-DSA-87 `ac508dfbe8c48577`). An install that carries it refuses an artifact
+whose signatures are missing or invalid, and `installUpdate` throws rather than
 handing an unverified file to `quitAndInstall`.
 
+The release job must therefore sign every release from now on, with the
+`RELEASE_SIGNING_PRIVATE_KEY` secret holding the private half of that set. Its
+log line `Signing with key set 2026-12 (…)` must show the two fingerprints
+above.
+
+0.5.63 and earlier carry no key set. For them `isReleaseSignatureEnforced()`
+returns `false`, verification reports `unverified`, and they update as before,
+so they can still reach the first release that carries keys. An empty array
+would put a build back in that state.
+
 ## Enabling it
+
+These steps were done for key set `2026-12`. They are kept as the procedure for
+generating a new set (see [Rotating keys](#rotating-keys)).
 
 ### 1. Generate a key set (once, locally)
 

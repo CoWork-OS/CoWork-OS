@@ -294,8 +294,8 @@ to replace one can replace both.
 
 A detached hybrid signature scheme is now in place and is verified before
 install: each artifact carries an Ed25519 and an ML-DSA-87 (post-quantum)
-signature, and both must verify. It requires no code-signing certificate. **It
-ships inert** until a signing key set is generated — see
+signature, and both must verify. It requires no code-signing certificate. The
+first key set (`2026-12`) is embedded, so releases after 0.5.63 enforce it — see
 [Release Signing](release-signing.md).
 
 ### Plugin packs
@@ -355,8 +355,9 @@ real isolate.
   `PATH` and executed on every push to `main`. A `TODO` in
   `.github/workflows/ci.yml` carries the checksums URL; filling it in is a
   one-line change.
-- **Update signing is inert** until a key set is generated. See
-  [Release Signing](release-signing.md).
+- **Update signing depends on the CI secret.** Enforcing installs reject a
+  release published without its `.sig` files. See
+  [Release Signing](release-signing.md#risks-and-mitigations).
 - **Loopback SSRF remains possible** for agent fetches, by deliberate choice
   documented above.
 - **The email channel's security mode is forced to `open`**, so authorization

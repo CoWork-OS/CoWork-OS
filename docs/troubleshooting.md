@@ -704,7 +704,7 @@ Going back to 0.5.61 or earlier after a version with the secrets data key has st
 
 If CoWork says **"This profile's database was upgraded by a newer CoWork OS"**, a newer build has already migrated this profile past what the running build supports. Install the newer version again to open it. The message is there so an older build never runs on a schema it doesn't understand.
 
-Two security checks added after 0.5.63 need no migration and don't touch your data. Updates are checked against a release signature once the maintainers switch that on; see the next section if one is rejected. The built-in SSH tunnel no longer trusts a server it hasn't seen: tunnels you've connected before keep working, and a new server needs one confirmation. See [Upgrading from 0.5.63 or Earlier](remote-access.md#upgrading-from-0563-or-earlier).
+Two security checks added after 0.5.63 need no migration and don't touch your data. Updates are checked against a release signature; see the next section if one is rejected. The built-in SSH tunnel no longer trusts a server it hasn't seen: tunnels you've connected before keep working, and a new server needs one confirmation. See [Upgrading from 0.5.63 or Earlier](remote-access.md#upgrading-from-0563-or-earlier).
 
 ## An update says "Update rejected: release signature could not be verified"
 

@@ -1,5 +1,5 @@
 import { execFile } from "child_process";
-import { generateKeyPairSync, sign, type KeyObject } from "crypto";
+import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "crypto";
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
@@ -19,7 +19,11 @@ import {
   sha512File,
   verifyReleaseArtifact,
 } from "../release-signature";
-import type { ReleaseSigningAlgorithm, ReleaseSigningKeySet } from "../release-signing-key";
+import {
+  RELEASE_SIGNING_KEY_SETS,
+  type ReleaseSigningAlgorithm,
+  type ReleaseSigningKeySet,
+} from "../release-signing-key";
 
 const execFileAsync = promisify(execFile);
 const SIGN_SCRIPT = path.resolve(
@@ -421,5 +425,32 @@ describe("release signing script interop", () => {
     expect(error.code).toBe(1);
     expect(error.stderr).toMatch(message);
     expect(error.stderr).not.toContain("PRIVATE KEY");
+  });
+});
+
+describe("embedded release signing key sets", () => {
+  it("are complete, parsable and of the right key type", () => {
+    const ids = RELEASE_SIGNING_KEY_SETS.map((set) => set.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const set of RELEASE_SIGNING_KEY_SETS) {
+      for (const algorithm of ["ed25519", "ml-dsa-87"] as const) {
+        expect(createPublicKey(set.keys[algorithm]).asymmetricKeyType).toBe(algorithm);
+      }
+    }
+  });
+
+  it("keep enforcement on: the default path refuses an unsigned artifact", async () => {
+    // An empty array would silently switch verification off for every install.
+    expect(isReleaseSignatureEnforced()).toBe(true);
+    await expect(verifyReleaseArtifact(artifact, ASSET, undefined)).resolves.toEqual({
+      status: "failed",
+      reason: "signature_missing",
+    });
+  });
+
+  it("refuse an envelope signed by other keys under an embedded key-set id", async () => {
+    const result = await verifyReleaseArtifact(artifact, ASSET, JSON.stringify(good));
+    expect(result.status).toBe("failed");
+    expect(result.reason).toMatch(/^signature_invalid: /);
   });
 });

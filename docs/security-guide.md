@@ -890,8 +890,8 @@ For **packaged builds**:
 2. Downloads from the official repository over HTTPS; the update feed is pinned at
    build time and cannot be redirected at runtime
 3. Downloads are explicit — `autoDownload` is off
-4. Verifies a detached signature before installing, **when a release signing key
-   is configured** (see below)
+4. Verifies a detached signature before installing, **in releases after
+   0.5.63** (see below)
 
 **Current signing status.** Desktop artifacts are _not_ code-signed: macOS builds
 are packaged ad-hoc and Windows builds carry no `publisherName`, which makes
@@ -902,17 +902,17 @@ does not protect against someone able to replace release assets.
 
 The detached signature scheme closes this and needs no code-signing certificate:
 every artifact carries an Ed25519 and an ML-DSA-87 (post-quantum) signature, and
-the app requires both to verify against public keys embedded in the build. It
-**ships inert until a key set is generated**. See
-[Release Signing](release-signing.md) for the current state and how to enable it.
+the app requires both to verify against public keys embedded in the build. It is
+**enforced in releases after 0.5.63**, which embed the first key set. See
+[Release Signing](release-signing.md) for the current state and how it works.
 
 ### What Signed Updates Mean for You
 
-**Today, nothing changes.** No signing key is embedded yet, so updates download
-and install as they did before.
+**On 0.5.63 and earlier, nothing is checked.** Those versions carry no signing
+key, so updates download and install as they did before.
 
-**Once a release ships with signing keys,** installs on that release and every
-later one check each downloaded update before offering **Install & Restart**.
+**Releases after 0.5.63 carry signing keys.** Installs on such a release check
+each downloaded update before offering **Install & Restart**.
 There is nothing to set up and nothing to migrate.
 
 - The check covers the in-app updater of installed desktop builds. Source
@@ -957,7 +957,7 @@ before you follow the last sentence of that message:
 
 | Risk                         | Mitigation                                                                                                                                                         |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Malicious code in update     | Updates are user-initiated, not automatic; detached signature verification refuses a tampered artifact once a signing key is configured                            |
+| Malicious code in update     | Updates are user-initiated, not automatic; detached signature verification refuses a tampered artifact in releases after 0.5.63                                   |
 | Tampered release asset       | Detached signature over the artifact requires the private key, which lives only in CI secrets — replacing the asset and its checksum is not sufficient             |
 | Compromised dependencies     | Dependencies from reputable sources only                                                                                                                           |
 | npm install risks            | Third-party lifecycle scripts disabled via `.npmrc`; `npm run setup` handles native rebuilds explicitly                                                            |

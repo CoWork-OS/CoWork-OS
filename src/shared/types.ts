@@ -2708,7 +2708,8 @@ export interface AgentConfig {
   retainMemory?: boolean;
   /**
    * A temporary session: it doesn't use or add to memory, learning or Chronicle, and it is
-   * deleted for good once you leave it (or when the app next starts).
+   * deleted for good once you leave it (or when the app next starts), with the sub-agent
+   * tasks it started. Those tasks do not carry this flag; the delete finds them by lineage.
    */
   temporary?: boolean;
   /**

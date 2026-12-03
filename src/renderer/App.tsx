@@ -1,5 +1,8 @@
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
-import { useTemporarySessionCleanup } from "./hooks/useTemporarySessionCleanup";
+import {
+  useTemporarySessionCleanup,
+  withoutDeletedTemporarySession,
+} from "./hooks/useTemporarySessionCleanup";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
@@ -2947,9 +2950,9 @@ export function App() {
   }, []);
 
   // A temporary session is deleted for good once you leave it (or when it finishes, if it was
-  // still working).
+  // still working), with the sub-agent tasks it started.
   const removeDeletedTemporarySession = useCallback(
-    (taskId: string) => setTasks((prev) => prev.filter((task) => task.id !== taskId)),
+    (taskId: string) => setTasks((prev) => withoutDeletedTemporarySession(prev, taskId)),
     [],
   );
   useTemporarySessionCleanup(selectedTaskId, tasks, removeDeletedTemporarySession);

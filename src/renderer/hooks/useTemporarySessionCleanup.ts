@@ -22,9 +22,25 @@ export function temporarySessionsToDelete(
   return out;
 }
 
+/** The task list without a deleted temporary session and the sub-agent tasks deleted with it. */
+export function withoutDeletedTemporarySession(tasks: readonly Task[], deletedId: string): Task[] {
+  const gone = new Set([deletedId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const task of tasks) {
+      if (gone.has(task.id) || !task.parentTaskId || !gone.has(task.parentTaskId)) continue;
+      gone.add(task.id);
+      grew = true;
+    }
+  }
+  return tasks.filter((task) => !gone.has(task.id));
+}
+
 /**
  * Deletes a temporary session for good once you leave it: right away, or when it finishes if it
- * was still working. Sessions left behind when the app quits are deleted when it next starts.
+ * was still working. The sub-agent tasks it started are deleted with it. Sessions left behind
+ * when the app quits are deleted when it next starts.
  */
 export function useTemporarySessionCleanup(
   selectedTaskId: string | null,

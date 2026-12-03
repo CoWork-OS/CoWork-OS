@@ -285,6 +285,7 @@ import {
   wasComposerDraftSent,
 } from "../agent/runtime/composer-draft-sent-check";
 import { SessionRetentionService } from "../sessions/SessionRetentionService";
+import { createTaskDeleter } from "../sessions/task-deletion";
 
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
@@ -6104,49 +6105,16 @@ export async function setupIpcHandlers(
     },
   );
 
-  /** Delete one task and everything derived from it (the TASK_DELETE path). */
-  const deleteTaskCompletely = async (id: string): Promise<void> => {
-    const existingTask = await taskRepo.findById(id);
-    // Capture only validated durable refs while the receipt events still
-    // exist. Release them after the DB delete succeeds so a failed delete
-    // leaves the task and its attachments retryable.
-    const queuedAttachmentRefs = agentDaemon.captureQueuedAttachmentRefsForTask(id);
-
-    // Cancel the task if it's running
-    await agentDaemon.cancelTask(id);
-    // Its in-app browser pages (native tab views stay alive while hidden) go with it.
-    closeBrowserTabViewsForTask(id);
-
-    // Best-effort cleanup of on-disk worktree resources before metadata deletion.
-    if (existingTask?.worktreePath || existingTask?.worktreeBranch) {
-      try {
-        await agentDaemon.getWorktreeManager().cleanup(id, true);
-      } catch (error) {
-        logger.warn(`[TASK_DELETE] Worktree cleanup failed for ${id}:`, error);
-      }
-    }
-
-    // Delete from database. An explicit user delete also removes the memory derived from
-    // the task (archive memories, KG facts, Playbook evidence) in the same transaction.
-    await taskRepo.delete(id, { purgeDerivedMemory: true });
-    agentDaemon.forgetUnsavedUntrustedSources(id);
-    agentDaemon.releaseCapturedQueuedAttachmentRefs(id, queuedAttachmentRefs);
-    // Its record of file changes for Undo (the kept copies expire on their own).
-    await agentDaemon
-      .getTurnChangeJournal()
-      .forget(id)
-      .catch(() => {});
-
-    // Then the task's file-side memory: transcripts and Chronicle observations.
-    if (existingTask) {
-      const workspace = await workspaceRepo.findById(existingTask.workspaceId);
-      await MemoryWorkspacePurgeService.purgeTaskFiles({
-        taskId: id,
-        workspacePath: workspace?.path,
-        purgeDerivedMemory: true,
-      });
-    }
-  };
+  // Deleting a task for good (the TASK_DELETE path); a temporary session takes the tasks it
+  // started with it.
+  const { deleteTaskCompletely, deleteLeftoverTemporarySessions } = createTaskDeleter({
+    tasks: taskRepo,
+    workspaces: workspaceRepo,
+    daemon: agentDaemon,
+    closeBrowserTabViews: closeBrowserTabViewsForTask,
+    purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
+    logger,
+  });
 
   // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
   // and a preview or run of both now. The owner's decision; pinned and running sessions are
@@ -6256,12 +6224,7 @@ export async function setupIpcHandlers(
   setTimeout(() => {
     void (async () => {
       try {
-        const ids = await taskRepo.findTemporaryTaskIds();
-        for (const id of ids) {
-          await deleteTaskCompletely(id).catch((error) =>
-            logger.warn(`[Temporary session] Could not delete ${id}:`, error),
-          );
-        }
+        await deleteLeftoverTemporarySessions();
       } catch (error) {
         logger.warn("[Temporary session] Startup cleanup failed:", error);
       }
@@ -6296,7 +6259,11 @@ export async function setupIpcHandlers(
       throw new Error("The scratch workspace for work without a folder can't be removed.");
     }
     const tasks = await taskRepo.findByWorkspace(workspaceId);
-    for (const task of tasks) await deleteTaskCompletely(task.id);
+    for (const task of tasks) {
+      // A temporary session's sub-agents are already gone with it.
+      if (!(await taskRepo.findById(task.id))) continue;
+      await deleteTaskCompletely(task.id);
+    }
     const memory = await MemoryWorkspacePurgeService.purgeWorkspace({
       id: workspaceId,
       path: workspace.path,

@@ -20398,11 +20398,9 @@ a,
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 30px;
   box-sizing: border-box;
   margin: 0 !important;
-  padding: 0 8px 0 12px !important;
-  border-radius: 7px;
+  /* Height, padding and radius come from the sidebar panel grid (sidebar-panel.css). */
 }
 
 .sidebar-workspace-row:hover,
@@ -20416,8 +20414,6 @@ a,
   justify-content: flex-start;
   min-width: 0;
   flex: 1;
-  height: 30px;
-  gap: 5px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -20631,12 +20627,10 @@ a,
 .automated-folder-header {
   display: flex;
   align-items: center;
-  gap: 5px;
   width: 100%;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 7px 10px 7px 20px;
   color: var(--color-text-muted, #6b7280);
   font-size: 11px;
   font-weight: 600;
@@ -20674,11 +20668,6 @@ a,
 }
 
 /* In focused density mode, tighten up the folder header a bit */
-.density-focused .automated-folder-header {
-  padding: 6px 10px 6px 20px;
-  font-size: 10px;
-}
-
 /* Pagination load-more hint shown at the bottom of the task list */
 .task-list-load-more {
   display: block;

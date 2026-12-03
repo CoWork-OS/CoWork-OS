@@ -1,15 +1,19 @@
+/* Notices sit on the sidebar panel's grid (the --sb-* tokens in
+   sidebar-panel.css): the same inset and radius as the rows, the icon centred
+   on the axis, the label on the label column and the arrow and dismiss button
+   centred on the axis from the right edge. */
 .sidebar-notices {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 6px 0 4px;
+  margin: 6px var(--sb-inset, 8px) 4px;
 }
 
 .sidebar-notice {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: 10px;
+  border-radius: var(--sb-radius, 8px);
 }
 
 .sidebar-notice:hover {
@@ -63,9 +67,10 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 10px;
+  gap: var(--sb-gap, 8px);
   min-width: 0;
-  padding: 6px 8px;
+  /* The 15px arrow centres on the axis. */
+  padding: 6px calc(var(--sb-axis, 24px) - var(--sb-inset, 8px) - 7.5px) 6px var(--sb-pad, 8px);
   border: none;
   background: none;
   color: var(--color-text-primary);
@@ -82,6 +87,8 @@
   justify-content: center;
   width: 30px;
   height: 30px;
+  /* The circle overhangs the 16px icon slot evenly, like New's badge. */
+  margin: 0 calc((var(--sb-icon, 16px) - 30px) / 2);
   border: 1px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-glass);
@@ -103,7 +110,8 @@
 .sidebar-notice-dismiss {
   position: absolute;
   top: 50%;
-  right: 6px;
+  /* 21px wide (13px icon + 4px padding), centred on the axis. */
+  right: calc(var(--sb-axis, 24px) - var(--sb-inset, 8px) - 10.5px);
   display: inline-flex;
   padding: 4px;
   border: none;

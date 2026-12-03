@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Settings > Import no longer stops with "Too many requests"**: previewing several sources, or changing the workspace or credentials box a few times, counted against the limit for real imports (5 a minute). Previews write nothing and now have their own, higher limit.
 
+### Security
+
+- **Update signatures use two algorithms**: release files are signed with both Ed25519 and ML-DSA-87 (post-quantum), and the app requires both before installing an update. The signature also covers the file's name, so an older signed file can't stand in for a newer one. This stays inactive until signing keys are generated. See [Release Signing](release-signing.md).
+- **The SSH tunnel checks the server's key before connecting**: the built-in tunnel no longer accepts a server key it has not seen before. The host must already be in your `known_hosts`, or you compare its fingerprint and choose **Trust this host** in **Settings > Access > Remote Access**. A key that changes later is blocked with a warning. See [Remote Access](remote-access.md#host-keys-in-the-built-in-tunnel).
+
 ## [0.5.63] - 2026-11-15
 
 See [Release Notes 0.5.63](release-notes-0.5.63.md) for highlights, upgrade notes and qualification limits.

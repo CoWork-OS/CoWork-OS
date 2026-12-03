@@ -10,6 +10,7 @@ import type {
   RemoteGatewayConfig,
   Workspace,
 } from "../../../shared/types";
+import { SSHHostKeyError } from "../../../electron/control-plane/ssh-tunnel";
 import { createBrowserDeviceDefinitions } from "../browser-device-methods";
 
 const dbData = vi.hoisted(() => ({
@@ -405,5 +406,93 @@ describe("browser Devices definitions", () => {
         { url: "wss://new-gateway.example.com/connect?api_key=must-not-be-saved", token: "fresh" },
       ]),
     ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", statusCode: 400 }));
+  });
+
+  it("keeps a validated pinned SSH host key through the schema and merges", async () => {
+    const hostKey =
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDkpjLzKK0VfvrIi2QHdKb29zQikzo+OSVD55/QJUAgj";
+    const current = settingsFixture();
+    current.remote!.sshTunnel!.hostKey = hostKey;
+    current.managedDevices![0].config!.sshTunnel!.hostKey = hostKey;
+    vi.spyOn(ControlPlaneSettingsManager, "loadSettings").mockReturnValue(current);
+    const update = vi.spyOn(ControlPlaneSettingsManager, "updateSettings").mockReturnValue(current);
+
+    // Returned to the browser: a public key, not redacted.
+    const settings = (await call("getControlPlaneSettings")) as { remote: RemoteGatewayConfig };
+    expect(settings.remote.sshTunnel?.hostKey).toBe(hostKey);
+
+    // A save that does not mention the tunnel keeps the saved pin.
+    await call("saveRemoteGatewayConfig", [
+      {
+        url: "wss://gateway.example.com/connect?tenant=production",
+        token: "explicit-replacement",
+        deviceName: "Build host",
+      },
+    ]);
+    expect(update.mock.calls[0]?.[0]?.managedDevices?.[0].config?.sshTunnel?.hostKey).toBe(hostKey);
+
+    // A save that sends the tunnel with the pin keeps it; one that omits it removes it.
+    const tunnel = {
+      enabled: true,
+      host: "gateway.example.com",
+      sshPort: 22,
+      username: "cowork",
+      localPort: 18789,
+      remotePort: 18789,
+    };
+    for (const [sent, expected] of [
+      [{ ...tunnel, hostKey }, hostKey],
+      [tunnel, undefined],
+    ] as const) {
+      update.mockClear();
+      await call("saveRemoteGatewayConfig", [
+        {
+          url: "wss://gateway.example.com/connect?tenant=production",
+          token: "explicit-replacement",
+          deviceName: "Build host",
+          sshTunnel: sent,
+        },
+      ]);
+      expect(update.mock.calls[0]?.[0]?.remote?.sshTunnel?.hostKey).toBe(expected);
+    }
+  });
+
+  it("rejects malformed pinned SSH host keys from the browser", () => {
+    const base = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDkpjLzKK0VfvrIi2QHdKb29zQikzo+OSVD55/QJUAgj";
+    for (const hostKey of [
+      `${base}\n* ${base}`,
+      `@cert-authority * ${base}`,
+      `* ${base}`,
+      `${base} comment`,
+      "-oProxyCommand=id",
+    ]) {
+      expect(() =>
+        call("saveRemoteGatewayConfig", [
+          {
+            url: "wss://example.com",
+            token: "secret",
+            sshTunnel: { enabled: true, host: "example.com", username: "u", hostKey },
+          },
+        ]),
+      ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", statusCode: 400 }));
+    }
+  });
+
+  it("turns SSH host key failures into fixed, actionable messages", async () => {
+    vi.spyOn(ControlPlaneSettingsManager, "loadSettings").mockReturnValue(settingsFixture());
+    for (const [issue, pattern] of [
+      ["unknown", /not trusted yet.*trust the host/],
+      ["changed", /does not match the trusted key/],
+    ] as const) {
+      vi.spyOn(fleetManagerModule, "getFleetConnectionManager").mockReturnValue({
+        connectDevice: vi.fn(async () => {
+          throw new SSHHostKeyError(issue, "ssh output that must not reach the browser");
+        }),
+      } as unknown as fleetManagerModule.FleetConnectionManager);
+      const result = (await call("connectDevice", ["device-1"])) as { ok: boolean; error: string };
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(pattern);
+      expect(result.error).not.toContain("ssh output");
+    }
   });
 });

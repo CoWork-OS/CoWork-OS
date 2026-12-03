@@ -318,10 +318,13 @@ jobs:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          # Detached Ed25519 signatures over each artifact. Neither platform is
-          # code-signed, so this is what lets the app refuse a tampered update
-          # instead of trusting a sha512 published beside the artifact it
-          # describes. No-ops (with a message) until the secret is configured.
+          # Detached hybrid signatures (Ed25519 + ML-DSA-87, both required by
+          # the app) over each artifact, written as <artifact>.sig JSON. Neither
+          # platform is code-signed, so this is what lets the app refuse a
+          # tampered update instead of trusting a sha512 published beside the
+          # artifact it describes. The secret is the JSON printed by
+          # scripts/release/generate-release-signing-keys.mjs. No-ops (with a
+          # message) until the secret is configured; fails if it is malformed.
           node scripts/release/sign-release-artifacts.mjs
 
       - name: Upload release artifacts explicitly

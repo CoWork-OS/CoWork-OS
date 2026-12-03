@@ -448,6 +448,8 @@ import type {
   RemoteGatewayConfig,
   RemoteGatewayConnectionState,
   RemoteGatewayStatus,
+  SSHHostKeyIssue,
+  SSHHostKeyScanResult,
   SSHTunnelConfig,
   SSHTunnelStatus,
   SkillSearchResult,
@@ -4264,6 +4266,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSSHTunnelStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_GET_STATUS),
   testSSHTunnelConnection: (config: SSHTunnelConfig) =>
     ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_TEST_CONNECTION, config),
+  scanSSHHostKey: (target: { host: string; sshPort: number }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_SCAN_HOST_KEY, target),
 
   // Device Fleet
   listManagedDevices: () => ipcRenderer.invoke(IPC_CHANNELS.DEVICE_LIST_MANAGED),
@@ -8250,12 +8254,21 @@ export interface ElectronAPI {
   onRemoteGatewayEvent: (callback: (event: RemoteGatewayEvent) => void) => () => void;
 
   // SSH Tunnel
-  connectSSHTunnel: (config: SSHTunnelConfig) => Promise<{ ok: boolean; error?: string }>;
+  connectSSHTunnel: (
+    config: SSHTunnelConfig,
+  ) => Promise<{ ok: boolean; error?: string; hostKeyIssue?: SSHHostKeyIssue }>;
   disconnectSSHTunnel: () => Promise<{ ok: boolean; error?: string }>;
   getSSHTunnelStatus: () => Promise<SSHTunnelStatus>;
-  testSSHTunnelConnection: (
-    config: SSHTunnelConfig,
-  ) => Promise<{ ok: boolean; latencyMs?: number; error?: string }>;
+  testSSHTunnelConnection: (config: SSHTunnelConfig) => Promise<{
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    hostKeyIssue?: SSHHostKeyIssue;
+  }>;
+  scanSSHHostKey: (target: {
+    host: string;
+    sshPort: number;
+  }) => Promise<{ ok: boolean; hostKey?: SSHHostKeyScanResult; error?: string }>;
 
   // Device Fleet
   listManagedDevices: () => Promise<{ ok: boolean; devices?: ManagedDevice[]; error?: string }>;

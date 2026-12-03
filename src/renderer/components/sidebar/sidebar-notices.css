@@ -1,7 +1,8 @@
 /* Notices sit on the sidebar panel's grid (the --sb-* tokens in
-   sidebar-panel.css): the same inset and radius as the rows, the icon centred
-   on the axis, the label on the label column and the arrow and dismiss button
-   centred on the axis from the right edge. */
+   sidebar-panel.css): the same inset and radius as the rows, with the icon,
+   the arrow and the dismiss button centred on the axis. The label follows the
+   30px circle by one gap rather than sitting on the 40px column, which it
+   would crowd. */
 .sidebar-notices {
   display: flex;
   flex-direction: column;
@@ -87,8 +88,9 @@
   justify-content: center;
   width: 30px;
   height: 30px;
-  /* The circle overhangs the 16px icon slot evenly, like New's badge. */
-  margin: 0 calc((var(--sb-icon, 16px) - 30px) / 2);
+  /* The circle centres on the axis by overhanging the icon slot on the left;
+     the label follows one gap after it. */
+  margin-left: calc((var(--sb-icon, 16px) - 30px) / 2);
   border: 1px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-glass);

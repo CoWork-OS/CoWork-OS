@@ -40,6 +40,12 @@
   font-size: 0.9rem;
 }
 
+/* "New bot" leads with its plus, so that side is trimmed (--optical-icon-trim). */
+.bots-home-actions .agents-primary-btn:has(> svg:first-child),
+.bots-home-first .agents-primary-btn:has(> svg:first-child) {
+  padding-left: calc(16px - var(--optical-icon-trim));
+}
+
 .bots-home-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

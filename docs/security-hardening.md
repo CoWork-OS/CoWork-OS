@@ -292,9 +292,11 @@ That left the `sha512` in `latest.yml` as the only integrity control — and it 
 published to the same GitHub release as the artifact it describes, so anyone able
 to replace one can replace both.
 
-A detached Ed25519 signature scheme is now in place and is verified before
-install. It requires no code-signing certificate. **It ships inert** until a
-signing key is generated — see [Release Signing](release-signing.md).
+A detached hybrid signature scheme is now in place and is verified before
+install: each artifact carries an Ed25519 and an ML-DSA-87 (post-quantum)
+signature, and both must verify. It requires no code-signing certificate. **It
+ships inert** until a signing key set is generated — see
+[Release Signing](release-signing.md).
 
 ### Plugin packs
 
@@ -349,7 +351,7 @@ real isolate.
   `PATH` and executed on every push to `main`. A `TODO` in
   `.github/workflows/ci.yml` carries the checksums URL; filling it in is a
   one-line change.
-- **Update signing is inert** until a key is generated. See
+- **Update signing is inert** until a key set is generated. See
   [Release Signing](release-signing.md).
 - **Loopback SSRF remains possible** for agent fetches, by deliberate choice
   documented above.

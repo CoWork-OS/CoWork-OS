@@ -900,8 +900,10 @@ scheme enabled, the only integrity control is the `sha512` in `latest.yml` — a
 that file is published to the same release as the artifact it describes, so it
 does not protect against someone able to replace release assets.
 
-The detached Ed25519 signature scheme closes this and needs no code-signing
-certificate, but **ships inert until a key is generated**. See
+The detached signature scheme closes this and needs no code-signing certificate:
+every artifact carries an Ed25519 and an ML-DSA-87 (post-quantum) signature, and
+the app requires both to verify against public keys embedded in the build. It
+**ships inert until a key set is generated**. See
 [Release Signing](release-signing.md) for the current state and how to enable it.
 
 ### Supply Chain Considerations

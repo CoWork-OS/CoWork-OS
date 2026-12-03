@@ -344,7 +344,11 @@ export function WorkspaceDropdownMenu({
                         <FolderIcon />
                         <div className="workspace-item-info">
                           <span className="workspace-item-name">{w.name}</span>
-                          <TruncatedText className="workspace-item-path" mode="start" text={w.path} />
+                          <TruncatedText
+                            className="workspace-item-path"
+                            mode="start"
+                            text={w.path}
+                          />
                         </div>
                         {active && (
                           <svg

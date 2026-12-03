@@ -291,7 +291,11 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                       <span className="git-changes-file-state" aria-hidden="true">
                         {file.status.trim() || "?"}
                       </span>
-                      <TruncatedText className="git-changes-file-name" mode="start" text={file.path} />
+                      <TruncatedText
+                        className="git-changes-file-name"
+                        mode="start"
+                        text={file.path}
+                      />
                       <span className="git-changes-file-label">{fileStatusLabel(file)}</span>
                     </button>
                     {file.conflicted ? (

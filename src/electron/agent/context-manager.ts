@@ -5,7 +5,7 @@ import {
   LLMToolResult as _LLMToolResult,
 } from "./llm";
 import { estimateImageTokens } from "./llm/image-utils";
-import { getModelContextWindow } from "../../shared/model-metadata";
+import { getModelContextWindow, modelIdCandidates } from "../../shared/model-metadata";
 import { isGpt62Model } from "../../shared/llm-provider-catalog";
 import { PINNED_CONTEXT_OPEN_TAGS } from "./pinned-context-blocks";
 import {
@@ -40,6 +40,7 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-4o": 128000,
   "gpt-4o-mini": 128000,
   "gpt-4-turbo": 128000,
+  "gpt-4": 8_192,
   "gpt-6-astra": 1_050_000,
   "gpt-6.1-sol": 1_050_000,
   "gpt-6.1-terra": 1_050_000,
@@ -48,6 +49,9 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-3.5-turbo": 16000,
   o1: 200000,
   "o1-mini": 128000,
+  "o1-pro": 200_000,
+  "o3-mini": 200_000,
+  "o4-mini": 200_000,
   default: 100000,
 };
 
@@ -115,7 +119,9 @@ function inferModelLimit(modelKey: string): number | null {
   }
   if (catalogueLimit && catalogueLimit > 0) return catalogueLimit;
 
-  if (MODEL_LIMITS[key]) return MODEL_LIMITS[key];
+  for (const candidate of modelIdCandidates(key)) {
+    if (Object.hasOwn(MODEL_LIMITS, candidate)) return MODEL_LIMITS[candidate];
+  }
   if (/gpt-6(?:\.[12])?-(?:astra|sol|terra|luna)/.test(key)) return 1_050_000;
   if (claudeLimit) return claudeLimit;
 

@@ -64,19 +64,35 @@ describe("GPT-6 Sol and Luna pricing", () => {
   );
 });
 
+describe("legacy OpenAI model pricing", () => {
+  it.each([
+    ["gpt-4", 30, 60, undefined],
+    ["gpt-3.5-turbo", 0.5, 1.5, undefined],
+    ["o1", 15, 60, 7.5],
+    ["o1-pro", 150, 600, undefined],
+    ["o3-mini", 1.1, 4.4, 0.55],
+    ["o4-mini", 1.1, 4.4, 0.275],
+  ] as const)("keeps the published rates for saved %s selections", (id, input, output, cached) => {
+    const pricing = getModelPricing(id);
+    expect(pricing).toMatchObject({ inputPer1M: input, outputPer1M: output });
+    expect(pricing?.cachedInputPer1M).toBe(cached);
+  });
+});
+
 describe("current OpenAI prompt-cache pricing", () => {
-  it("recognizes GPT-5.6 model rates instead of treating them as free", () => {
+  it("uses the published GPT-5.6 Sol standard pricing", () => {
     expect(getModelPricing("gpt-5.6-sol")).toMatchObject({
-      inputPer1M: 4,
-      cachedInputPer1M: 0.4,
-      cacheWritePer1M: 5,
+      inputPer1M: 5,
+      outputPer1M: 30,
+      cachedInputPer1M: 0.5,
+      cacheWritePer1M: 6.25,
     });
     expect(
       calculateCost("gpt-5.6-sol", 200_000, 0, 0, 200_000, "inclusive", {
         providerType: "openai",
         cacheTtl: "5m",
       }),
-    ).toBeCloseTo(1, 10);
+    ).toBeCloseTo(1.25, 10);
   });
 
   it("uses the Anthropic TTL multiplier for cache writes", () => {

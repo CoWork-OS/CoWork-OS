@@ -387,6 +387,7 @@ import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { InputSanitizer, OutputFilter } from "./security";
 import { buildFreshBotHandoffPrompt } from "../../shared/bot-handoff";
 import { buildRolePersonaPrompt } from "../agents/role-persona";
+import { getBotExamplesPromptSafe } from "../agents/bot-examples-store";
 import { unfinishedTurnContainsMessage } from "../agents/bot-turn-recovery";
 import { BuiltinToolsSettingsManager } from "./tools/builtin-settings";
 import { getAwarenessService } from "../awareness/AwarenessService";
@@ -9354,6 +9355,10 @@ ${transcript}
         });
         if (rolePersona) {
           lines.push(rolePersona);
+        }
+        const roleExamples = getBotExamplesPromptSafe(role.id);
+        if (roleExamples) {
+          lines.push(roleExamples);
         }
         if (
           this.task.agentConfig?.botConversation === true &&

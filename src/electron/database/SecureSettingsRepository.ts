@@ -163,6 +163,8 @@ export type SettingsCategory =
   | "today-prep"
   // The user's design taste: interests, looks, saved references and their summary.
   | "taste"
+  // Bots' reference examples: finished work each bot should match, keyed by agent role id.
+  | "bot-examples"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"

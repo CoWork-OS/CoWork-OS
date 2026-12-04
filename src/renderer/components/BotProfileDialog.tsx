@@ -9,6 +9,8 @@ import { BotFormDialog, type BotFormValues } from "./BotFormDialog";
 import { AgentRoleEditorDialog } from "./AgentRoleEditorDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatCount } from "../utils/plural";
+import { savableBotExamples } from "./BotExamplesField";
+import type { BotExample, BotExampleDraft } from "../../shared/bot-examples";
 
 export const BOT_PROFILE_UPDATED_EVENT = "cowork:bot-profile-updated";
 export const BOT_PROFILE_DELETED_EVENT = "cowork:bot-profile-deleted";
@@ -61,6 +63,9 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
     fileAccess: "own_folder",
     desktopNetwork: "internet",
   });
+  const [examples, setExamples] = useState<BotExampleDraft[]>([]);
+  /** False when the saved examples couldn't be read, so Save leaves them untouched. */
+  const [examplesLoaded, setExamplesLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +101,24 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
           fileAccess: normalizeBotFileAccess(loaded.fileAccess),
           desktopNetwork: normalizeBotDesktopNetwork(loaded.desktopNetwork),
         });
+        // Examples failing to load leaves the rest of the bot editable.
+        let savedExamples: BotExample[] | null = null;
+        try {
+          savedExamples = (await window.electronAPI.getBotExamples?.(botId)) ?? null;
+        } catch {
+          savedExamples = null;
+        }
+        if (cancelled || !savedExamples) return;
+        setExamplesLoaded(true);
+        setExamples(
+          savedExamples.map(({ id, title, text, note, sourceName }) => ({
+            id,
+            title,
+            text,
+            ...(note ? { note } : {}),
+            ...(sourceName ? { sourceName } : {}),
+          })),
+        );
       } catch (cause) {
         if (!cancelled) {
           setLoadFailed(true);
@@ -154,6 +177,9 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
         desktopNetwork: values.desktopNetwork,
       });
       if (!updated) throw new Error("Could not save this bot.");
+      if (examplesLoaded && window.electronAPI.saveBotExamples) {
+        await window.electronAPI.saveBotExamples(role.id, savableBotExamples(examples));
+      }
       await onSaved?.(updated);
       window.dispatchEvent(new CustomEvent(BOT_PROFILE_UPDATED_EVENT, { detail: updated }));
       onClose();
@@ -238,6 +264,8 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
         error={error}
         onDelete={role && !role.isSystem ? () => void requestDelete() : undefined}
         onMoreSettings={() => setMoreSettings(true)}
+        examples={examples}
+        onExamplesChange={examplesLoaded ? setExamples : undefined}
       />
       {confirmation ? (
         <ConfirmDialog

@@ -1,0 +1,61 @@
+.bot-examples-list {
+  display: grid;
+  gap: 10px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-example-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+
+.bot-example-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bot-form-field .bot-example-card .bot-example-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.bot-form-dialog .bot-example-card .bot-example-remove {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-text-muted);
+}
+
+.bot-form-dialog .bot-example-card .bot-example-remove:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.bot-form-field .bot-example-card .bot-example-text {
+  font-size: 13px;
+}
+
+.bot-form-field .bot-example-card .bot-example-note {
+  font-size: 13px;
+}
+
+.bot-examples-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bot-form-dialog .bot-examples-actions .bot-form-secondary {
+  height: 30px;
+  padding: 0 12px;
+}

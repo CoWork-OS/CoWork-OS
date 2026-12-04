@@ -3841,6 +3841,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener(IPC_CHANNELS.TASTE_CHANGED, subscription);
   },
 
+  // Bot reference examples APIs
+  getBotExamples: (roleId: string) => ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_GET, roleId),
+  saveBotExamples: (roleId: string, examples: import("../shared/bot-examples").BotExampleDraft[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_SAVE, { roleId, examples }),
+  importBotExample: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_IMPORT),
+
   // Queue APIs
   getQueueStatus: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_STATUS),
   getQueueSettings: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_SETTINGS),
@@ -7801,6 +7807,14 @@ export interface ElectronAPI {
   }>;
   describeTaste: () => Promise<import("../shared/taste").TasteDescribeResult>;
   onTasteChanged: (callback: () => void) => () => void;
+  // Bot reference examples APIs
+  getBotExamples: (roleId: string) => Promise<import("../shared/bot-examples").BotExample[]>;
+  saveBotExamples: (
+    roleId: string,
+    examples: import("../shared/bot-examples").BotExampleDraft[],
+  ) => Promise<import("../shared/bot-examples").BotExample[]>;
+  /** Opens a file picker and returns the chosen file's text as a draft example. */
+  importBotExample: () => Promise<import("../shared/bot-examples").BotExampleImportResult>;
   // Queue APIs
   getQueueStatus: () => Promise<{
     runningCount: number;

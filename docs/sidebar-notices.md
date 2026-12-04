@@ -27,6 +27,8 @@ Append an entry to `SIDEBAR_NOTICES`:
 
 ## Behavior
 
+[Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4) of the deck in the app.
+
 - **A deck of cards:** the first visible notice sits on top, with the next two peeking out
   behind it. Each card has a colored header with the notice's icon, the title, the
   description (clamped to three lines), the action button and, on the top card, a dot for

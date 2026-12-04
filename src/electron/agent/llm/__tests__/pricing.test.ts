@@ -64,6 +64,21 @@ describe("GPT-6 Sol and Luna pricing", () => {
   );
 });
 
+describe("legacy OpenAI model pricing", () => {
+  it.each([
+    ["gpt-4", 30, 60, undefined],
+    ["gpt-3.5-turbo", 0.5, 1.5, undefined],
+    ["o1", 15, 60, 7.5],
+    ["o1-pro", 150, 600, undefined],
+    ["o3-mini", 1.1, 4.4, 0.55],
+    ["o4-mini", 1.1, 4.4, 0.275],
+  ] as const)("keeps the published rates for saved %s selections", (id, input, output, cached) => {
+    const pricing = getModelPricing(id);
+    expect(pricing).toMatchObject({ inputPer1M: input, outputPer1M: output });
+    expect(pricing?.cachedInputPer1M).toBe(cached);
+  });
+});
+
 describe("current OpenAI prompt-cache pricing", () => {
   it("uses the published GPT-5.6 Sol standard pricing", () => {
     expect(getModelPricing("gpt-5.6-sol")).toMatchObject({

@@ -26,6 +26,7 @@ import {
 } from "../components/timeline/parallel-group-projection";
 import {
   deriveTaskOutputSummaryFromEvents,
+  getUndoneFilePaths,
   hasTaskOutputs,
   resolvePreferredTaskOutputSummary,
 } from "./task-outputs";
@@ -77,11 +78,22 @@ export interface ToolUsage {
   lastUsed: number;
 }
 
+/** One message in a run of agent messages that the transcript folds into a single row. */
+export interface FoldedAgentMessage {
+  event: TaskEvent;
+  eventIndex?: number;
+}
+
 export interface EventTimelineItem {
   kind: "event";
   event: TaskEvent;
   eventIndex: number;
   timestamp: number;
+  /**
+   * Set by the transcript when this row stands for a run of agent messages: every message in
+   * the run, this row's own first. See `foldAdjacentAgentMessageRows`.
+   */
+  foldedAgentMessages?: FoldedAgentMessage[];
 }
 
 export interface ActionBlockTimelineItem {
@@ -681,9 +693,21 @@ function deriveFiles(
   const fileMap = new Map<string, FileInfo>();
   const directoryPaths = new Set<string>();
 
+  // Files an undo put back drop out of the list, and the completion summary must not re-add them.
+  const undoneKeys = new Set<string>();
+
   for (const event of events) {
     const effectiveType = getEffectiveTaskEventType(event);
     const payload = asObject(event.payload);
+    const undone = getUndoneFilePaths(event);
+    if (undone) {
+      for (const undonePath of undone.paths) {
+        const key = normalizeWorkspacePathKey(workspace?.path, undonePath);
+        fileMap.delete(key);
+        undoneKeys.add(key);
+      }
+      continue;
+    }
     if (effectiveType === "file_created" && typeof payload.path === "string") {
       const key = normalizeWorkspacePathKey(workspace?.path, payload.path);
       if (payload.type === "directory") {
@@ -691,6 +715,7 @@ function deriveFiles(
         continue;
       }
       fileMap.set(key, { path: key, action: "created", timestamp: event.timestamp });
+      undoneKeys.delete(key);
       continue;
     }
 
@@ -709,6 +734,7 @@ function deriveFiles(
       }
       const key = normalizeWorkspacePathKey(workspace?.path, rawPath);
       fileMap.set(key, { path: key, action: "modified", timestamp: event.timestamp });
+      undoneKeys.delete(key);
       continue;
     }
 
@@ -733,7 +759,7 @@ function deriveFiles(
         : outputSummary.modifiedFallback || [];
     completionOutputPaths.forEach((outputPath, index) => {
       const key = normalizeWorkspacePathKey(workspace?.path, outputPath);
-      if (fileMap.has(key)) return;
+      if (fileMap.has(key) || undoneKeys.has(key)) return;
       // Guest output names are not host files. Only published artifact/file events
       // can populate the host Files panel; a completion summary is not a transfer receipt.
       if (guestComputer) return;

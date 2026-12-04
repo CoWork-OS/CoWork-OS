@@ -95,6 +95,7 @@ export function buildMessageSlashOptions(params: {
   customSkills: CustomSkill[];
   pluginSlashCommands: PluginSlashCommandAlias[];
   includeOnboarding: boolean;
+  includePersonalApps?: boolean;
   limit?: number;
 }): SlashCommandOption[] {
   const query = params.query.trim().toLowerCase();
@@ -102,6 +103,7 @@ export function buildMessageSlashOptions(params: {
   const skillById = new Map(params.customSkills.map((skill) => [skill.id, skill]));
 
   const appOptions: SlashCommandOption[] = MESSAGE_APP_SHORTCUTS.filter((shortcut) => {
+    if (shortcut.name === "app" && !params.includePersonalApps) return false;
     if (!query) return true;
     return `${shortcut.name} ${shortcut.description}`.toLowerCase().includes(query);
   }).map((shortcut) => ({

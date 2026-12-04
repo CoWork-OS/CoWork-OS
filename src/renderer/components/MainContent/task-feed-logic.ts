@@ -1,3 +1,4 @@
+import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
 import type { RefObject, MutableRefObject } from "react";
 import type { TaskEvent, Task, CustomSkill, CanvasSession } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
@@ -339,13 +340,10 @@ export interface AgentReasoningPanelState {
 }
 
 export function cleanAgentReasoningText(text: string): string {
-  const sanitized = sanitizeToolCallTextFromAssistant(
-    String(text || "")
-      .replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1")
-      .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
-      .replace(/<tool_result>[\s\S]*?<\/tool_result>/gi, ""),
-  ).text;
-  return sanitized.replace(/\n{3,}/g, "\n\n").trim();
+  const sanitized = sanitizeToolCallTextFromAssistant(String(text || "")).text;
+  return transformOutsideFencedCode(sanitized, (prose) =>
+    prose.replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1").replace(/\n{3,}/g, "\n\n"),
+  ).trim();
 }
 
 export function isAgentReasoningStreamingEvent(event: TaskEvent): boolean {

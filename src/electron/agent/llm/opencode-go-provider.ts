@@ -1,3 +1,4 @@
+import { getAnthropicModelCapabilities } from "../../../shared/anthropic-model-capabilities";
 import { randomUUID } from "node:crypto";
 import { GeminiProvider } from "./gemini-provider";
 import { AnthropicCompatibleProvider } from "./anthropic-compatible-provider";
@@ -67,6 +68,11 @@ export class OpenCodeProvider implements LLMProvider {
       ...options,
       extraHeaders,
       baseUrl,
+      sendThinkingConfig: (model, effort) =>
+        this.product === "zen" &&
+        Boolean(effort) &&
+        model.startsWith("claude-") &&
+        getAnthropicModelCapabilities(model)?.thinkingMode === "adaptive",
       defaultModel: normalizeOpenCodeGoModelId(options.defaultModel),
     });
     const responsesConfig = {

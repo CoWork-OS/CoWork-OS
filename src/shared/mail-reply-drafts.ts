@@ -23,6 +23,8 @@ export interface MailReplyDraftCard {
   attachments: number;
   /** Who is waiting on the reply. */
   sender: string;
+  /** The start of the thread's latest message, as the mailbox shows it. */
+  snippet?: string;
   bodyText: string;
   createdAt: number;
   /** Set when sending failed: why, so the card can say it wasn't sent. */

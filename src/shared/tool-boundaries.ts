@@ -171,6 +171,7 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   switch_workspace: "app",
   task_events: "app",
   task_get: "app",
+  session_read: "app",
   task_history: "app",
   text_metrics: "app",
   // This task's own shortened tool results, kept by CoWork.

@@ -159,7 +159,9 @@ describe("downloaded artifact signature lookup", () => {
       .spyOn(signature, "fetchArtifactSignature")
       .mockResolvedValue(undefined);
     vi.spyOn(signature, "isReleaseSignatureEnforced").mockReturnValue(true);
-    vi.spyOn(signature, "verifyReleaseArtifact").mockResolvedValue({ status: "verified" });
+    const verifyArtifact = vi
+      .spyOn(signature, "verifyReleaseArtifact")
+      .mockResolvedValue({ status: "verified" });
 
     await manager.verifyDownloadedArtifact({
       downloadedFile: "/tmp/updates/CoWork-OS-0.5.52-arm64.zip",
@@ -169,6 +171,12 @@ describe("downloaded artifact signature lookup", () => {
 
     expect(fetchSignature).toHaveBeenCalledWith(
       "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.52/CoWork-OS-0.5.52-arm64.zip",
+    );
+    // The asset name is part of the signed message, so it must be the same one.
+    expect(verifyArtifact).toHaveBeenCalledWith(
+      "/tmp/updates/CoWork-OS-0.5.52-arm64.zip",
+      "CoWork-OS-0.5.52-arm64.zip",
+      undefined,
     );
   });
 });

@@ -29,6 +29,7 @@ import type { MascotExpression } from "./bot-mascot/mascot-eyes";
 import { formatNextRun } from "../utils/next-run";
 import { useAttentionSnapshot } from "../hooks/useAttentionSnapshot";
 import { botAttentionItems, botAttentionLine, withQueueNeedsYou } from "../utils/bot-attention";
+import { WAITING_COPY } from "../utils/in-flight";
 import "./bot-work.css";
 
 export type BotWorkDialogTab = BotWorkView | "setup";
@@ -103,15 +104,15 @@ function controlNotice(control: BotWorkControlState): string | null {
 function itemState(item: BotWorkItem): string {
   if (item.schedulePaused === "bot") return "Paused with the bot — won't run until resumed";
   if (item.schedulePaused === "responsibility") return "Paused — won't run until resumed";
-  if (item.waitingKind === "approval") return "Waiting for your approval";
-  if (item.waitingKind === "input") return "Has a question for you";
+  if (item.waitingKind === "approval") return WAITING_COPY.approval;
+  if (item.waitingKind === "input") return WAITING_COPY.question;
   if (item.waitingReason) return item.waitingReason;
-  if (item.waitingKind === "child") return "Waiting on a teammate";
-  if (item.waitingKind === "external") return "Waiting on a dependency";
-  if (item.waitingKind === "reconnect") return "Waiting to reconnect";
+  if (item.waitingKind === "child") return WAITING_COPY.teammate;
+  if (item.waitingKind === "external") return WAITING_COPY.dependency;
+  if (item.waitingKind === "reconnect") return WAITING_COPY.reconnect;
   if (item.status === "scheduled") return item.scheduleId ? "Scheduled" : "Queued";
-  if (item.status === "paused") return "Paused — waiting for you";
-  if (item.status === "interrupted") return "Interrupted — needs a decision to continue";
+  if (item.status === "paused") return WAITING_COPY.paused;
+  if (item.status === "interrupted") return WAITING_COPY.interrupted;
   if (item.status === "executing" || item.status === "planning") return "Running";
   return item.status.replaceAll("_", " ");
 }

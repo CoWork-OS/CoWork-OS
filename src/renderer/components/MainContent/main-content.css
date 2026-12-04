@@ -42,6 +42,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
+  font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -2905,6 +2906,8 @@
   background: transparent;
   color: var(--color-accent);
   font: inherit;
+  /* The footer can sit inside monospace transcript blocks; it is UI, not output. */
+  font-family: var(--font-ui);
   font-size: 15px;
   font-weight: 500;
   line-height: 1.2;
@@ -3669,6 +3672,13 @@
   color: var(--color-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The individual rows behind a folded "3 agent messages" line. */
+.agent-message-group {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
 }
 
 .agent-message-delivery {
@@ -5783,7 +5793,8 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-error, #cb2431);
 }
 
-.turn-outputs-undo {
+.turn-outputs-undo,
+.turn-outputs-review {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -5798,6 +5809,8 @@ button.collab-timeline-thought-agent:hover {
 
 .turn-outputs-undo:hover,
 .turn-outputs-undo:focus-visible,
+.turn-outputs-review:hover,
+.turn-outputs-review:focus-visible,
 .turn-outputs-undo[aria-expanded="true"] {
   background: var(--color-bg-hover);
   color: var(--color-text);
@@ -5901,28 +5914,6 @@ button.collab-timeline-thought-agent:hover {
 
 .conversation-artifact-stack {
   margin: 4px 0 14px;
-}
-
-.conversation-artifact-stack-show-more {
-  display: inline-flex;
-  width: 100%;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--color-border-subtle, var(--color-border));
-  border-radius: 8px;
-  background: var(--color-bg-primary);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.conversation-artifact-stack-show-more:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
 }
 
 .inline-image-preview {
@@ -9337,6 +9328,29 @@ button.collab-timeline-thought-agent:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A session in the @ menu: the icon carries its own background (the shared one is white). */
+.mention-autocomplete-icon.mention-autocomplete-session-icon {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-subtle);
+}
+
+/* An @-mentioned earlier session in the composer. */
+.composer-session-chip {
+  background: var(--color-accent-subtle, rgba(37, 99, 235, 0.08));
+}
+
+.composer-link-session-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 
 .integration-mention-message-text {
@@ -14078,6 +14092,35 @@ button.live-plan-item-body:hover,
   font-size: 12px;
 }
 
+/* Sub-agents running under the current step: a quiet line on the step's text column. */
+.live-plan-subagents {
+  display: block;
+  margin: -2px 0 2px 23px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 12.5px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  animation: live-plan-glyph-in 200ms var(--ease-out);
+  transition: color 160ms ease;
+}
+
+button.live-plan-subagents {
+  cursor: pointer;
+}
+
+button.live-plan-subagents:hover {
+  color: var(--color-text);
+}
+
+button.live-plan-subagents:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
 /* Three small dots on the glyph column stand in for the folded rows. */
 .live-plan-fold-dots {
   width: 15px;
@@ -14090,6 +14133,7 @@ button.live-plan-item-body:hover,
 
 @media (prefers-reduced-motion: reduce) {
   .live-plan,
+  .live-plan-subagents,
   .live-plan-glyph-ring.is-turning,
   .live-plan-item.just-changed .live-plan-glyph,
   .live-plan-item.just-changed.is-done .live-plan-glyph-check {
@@ -15557,4 +15601,198 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .connector-connect-card .connector-connect-error {
   color: var(--color-error, #ff453a);
+}
+
+/* The "add a secret" card: a single masked field above the actions. */
+.protected-credential-card .input-request-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.protected-credential-form {
+  margin: 10px 0 4px;
+}
+
+.protected-credential-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.protected-credential-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.protected-credential-card .protected-credential-error {
+  color: var(--color-error);
+}
+
+/* "While you were away": new replies since the session was last on screen. */
+.session-catch-up {
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: var(--color-bg-elevated);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.session-catch-up-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-catch-up-jump {
+  padding: 3px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.session-catch-up-jump:hover {
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+.session-catch-up-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.session-catch-up-close:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+/* Mermaid toolbar: Source, Copy source, Save PNG (markdown-components MermaidToolbar). */
+.mermaid-block {
+  position: relative;
+  margin: 8px 0;
+}
+
+.mermaid-block .mermaid-diagram {
+  margin: 0;
+}
+
+.mermaid-diagram--hidden {
+  display: none;
+}
+
+.mermaid-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.mermaid-toolbar-button {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mermaid-toolbar-button:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+.mermaid-toolbar-note {
+  margin-right: 6px;
+  color: var(--color-text-muted);
+}
+
+.mermaid-source {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+/* Temporary session: the switch in the new-session menu and the note at the top. */
+.temporary-session-toggle {
+  margin: 0;
+}
+
+.temporary-session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.temporary-session-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warning);
+}
+
+/* The new session's Temporary switch, beside Skills under the message box. */
+.input-status-temporary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.input-status-temporary:hover {
+  color: var(--color-text);
+}
+
+.input-status-temporary.active {
+  color: var(--color-warning);
 }

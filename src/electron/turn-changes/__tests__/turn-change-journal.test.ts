@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RevisionSnapshotStore } from "../../annotations/revision-snapshots";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
+import { diffHunks } from "../../../shared/line-diff";
 import {
   TurnChangeJournal,
   countLineChanges,
@@ -65,6 +66,112 @@ describe("TurnChangeJournal", () => {
   afterEach(() => {
     setActiveTurnChangeJournal(null);
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  describe("putting back one file or one change", () => {
+    const original = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].join("\n") + "\n";
+    const edited = ["a", "B", "c", "d", "e", "f", "g", "h", "i", "j", "k"].join("\n") + "\n";
+
+    it("shows a file's two versions for review", async () => {
+      write("code.ts", original);
+      await toolWrite("code.ts", edited);
+      const diff = await journal.fileDiff(taskId, FIRST_TURN_KEY, file("code.ts"), [], workspace);
+      expect(diff).toMatchObject({
+        displayPath: "code.ts",
+        kind: "modified",
+        before: original,
+        after: edited,
+      });
+    });
+
+    it("puts back one change, keeps the rest, and lets the turn still be undone", async () => {
+      write("code.ts", original);
+      await toolWrite("code.ts", edited);
+      const [first] = diffHunks(original, edited)!;
+      const result = await journal.revertFile(
+        taskId,
+        FIRST_TURN_KEY,
+        file("code.ts"),
+        [],
+        workspace,
+        {
+          index: 0,
+          key: first.key,
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(read("code.ts")).toBe(original + "k\n");
+      const [set] = await journal.list(taskId, [], workspace);
+      expect(set.files[0]).toMatchObject({ added: 1, removed: 0 });
+      expect(set.canUndo).toBe(true);
+      expect((await journal.untoldUndos(taskId))[0]).toMatchObject({
+        paths: [file("code.ts")],
+        partial: true,
+      });
+      await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
+      expect(read("code.ts")).toBe(original);
+    });
+
+    it("refuses a stale change and a file edited since", async () => {
+      write("code.ts", original);
+      await toolWrite("code.ts", edited);
+      const stale = await journal.revertFile(
+        taskId,
+        FIRST_TURN_KEY,
+        file("code.ts"),
+        [],
+        workspace,
+        {
+          index: 0,
+          key: "0-1-1-deadbeef",
+        },
+      );
+      expect(stale.ok).toBe(false);
+      fs.writeFileSync(file("code.ts"), "someone else\n");
+      const changed = await journal.revertFile(
+        taskId,
+        FIRST_TURN_KEY,
+        file("code.ts"),
+        [],
+        workspace,
+      );
+      expect(changed.ok).toBe(false);
+      expect(read("code.ts")).toBe("someone else\n");
+    });
+
+    it("puts back a whole file, and a created one goes to the Trash; the others stay", async () => {
+      write("keep.ts", "keep\n");
+      write("code.ts", original);
+      await toolWrite("code.ts", edited);
+      await toolWrite("keep.ts", "kept change\n");
+      await toolWrite("new.ts", "fresh\n");
+      expect(
+        (await journal.revertFile(taskId, FIRST_TURN_KEY, file("code.ts"), [], workspace)).ok,
+      ).toBe(true);
+      expect(
+        (await journal.revertFile(taskId, FIRST_TURN_KEY, file("new.ts"), [], workspace)).ok,
+      ).toBe(true);
+      expect(read("code.ts")).toBe(original);
+      expect(trashed.map((p) => path.basename(p))).toEqual(["new.ts"]);
+      expect(read("keep.ts")).toBe("kept change\n");
+      const [set] = await journal.list(taskId, [], workspace);
+      expect(set.files.map((f) => f.displayPath)).toEqual(["keep.ts"]);
+    });
+
+    it("never touches a path the turn didn't change", async () => {
+      write("code.ts", original);
+      await toolWrite("code.ts", edited);
+      write("other.ts", "x\n");
+      const result = await journal.revertFile(
+        taskId,
+        FIRST_TURN_KEY,
+        file("other.ts"),
+        [],
+        workspace,
+      );
+      expect(result.ok).toBe(false);
+      expect(read("other.ts")).toBe("x\n");
+    });
   });
 
   it("lists each turn's net change per file, cut at user messages", async () => {
@@ -176,6 +283,55 @@ describe("TurnChangeJournal", () => {
     ]);
   });
 
+  it("keeps a turn undoable after an undo stops part way", async () => {
+    for (const name of ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]) write(name, "v1");
+    for (const name of ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]) await toolWrite(name, "v2");
+    // Edited by hand after the list was made but before the undo reached it.
+    // The first check of 3.txt is the list; the second is the undo's check right before writing.
+    type Check = (filePath: string, expected: unknown) => Promise<boolean>;
+    const internals = journal as unknown as { matchesNow: Check };
+    const realMatches = internals.matchesNow.bind(journal);
+    let checks = 0;
+    internals.matchesNow = async (filePath, expected) => {
+      if (filePath.endsWith("3.txt") && ++checks === 2) write("3.txt", "by hand");
+      return realMatches(filePath, expected);
+    };
+    const result = await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
+    internals.matchesNow = realMatches;
+    expect(result.ok).toBe(false);
+    expect(result.restored).toEqual([file("1.txt"), file("2.txt")]);
+    expect(["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"].map(read)).toEqual([
+      "v1",
+      "v1",
+      "by hand",
+      "v2",
+      "v2",
+    ]);
+
+    // Not marked undone: the files put back drop out, the hand-edited one is blocked.
+    const [set] = await journal.list(taskId, [], workspace);
+    expect(set.undoneAt).toBeUndefined();
+    expect(set.files.map((f) => [f.displayPath, f.blocked])).toEqual([
+      ["3.txt", "changed_since"],
+      ["4.txt", undefined],
+      ["5.txt", undefined],
+    ]);
+    expect(result.changeSet).toEqual(set);
+    expect(await journal.untoldUndos(taskId)).toEqual([
+      { turnKey: expect.stringContaining("revise:"), paths: [file("1.txt")] },
+      { turnKey: expect.stringContaining("revise:"), paths: [file("2.txt")] },
+    ]);
+
+    // Once the hand edit is reverted, the rest of the turn can be undone.
+    write("3.txt", "v2");
+    const retry = await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
+    expect(retry).toMatchObject({
+      ok: true,
+      restored: [file("3.txt"), file("4.txt"), file("5.txt")],
+    });
+    expect(["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"].map(read)).toEqual(Array(5).fill("v1"));
+  });
+
   it("tells the agent about each undo once it is marked as told", async () => {
     write("a.txt", "v1");
     await toolWrite("a.txt", "v2");
@@ -218,6 +374,23 @@ describe("TurnChangeJournal", () => {
     const result = await journal.undo(taskId, FIRST_TURN_KEY, [], workspace);
     expect(result.ok).toBe(false);
     expect(fs.readFileSync(path.join(outside, "a.md"), "utf8")).toBe("v2");
+  });
+
+  it("records a write over the task's own scaffolding against the file's real earlier state", async () => {
+    // A bootstrap stub the task wrote before its real write: the file did not exist before.
+    write("notes.md", "# Draft\n\nBootstrap artifact stub.\n");
+    const watch = await watchFileChanges(
+      taskId,
+      [file("notes.md")],
+      new Map([[file("notes.md"), null]]),
+    );
+    write("notes.md", "# Launch notes\n\n- Voice\n");
+    await watch.commit();
+    const [set] = await journal.list(taskId, [], workspace);
+    expect(set.files).toHaveLength(1);
+    expect(set.files[0]).toMatchObject({ displayPath: "notes.md", added: 3, removed: 0 });
+    expect((await journal.undo(taskId, set.turnKey, [], workspace)).ok).toBe(true);
+    expect(trashed.map((p) => path.basename(p))).toEqual(["notes.md"]);
   });
 
   it("records nothing without an active journal or with an unsafe task id", async () => {

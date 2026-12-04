@@ -45,6 +45,8 @@ export interface ProviderErrorClassification {
 }
 
 export interface ClassifyProviderErrorOptions {
+  /** Classify only typed codes and HTTP metadata when the message contains tool output. */
+  structuredOnly?: boolean;
   /**
    * Treat an explicit `retryable: false` as final. Code that stamps an error
    * after its own bounded retries relies on this. The in-call retry loop leaves
@@ -224,13 +226,13 @@ function readHeader(headers: unknown, name: string): string | undefined {
   const raw =
     typeof record.get === "function"
       ? record.get(name)
-      : (record[name] ?? record[name.toLowerCase()]);
+      : (record[name] ?? Object.entries(record).find(([key]) => key.toLowerCase() === name)?.[1]);
   if (raw === null || raw === undefined) return undefined;
   const text = String(raw).trim();
   return text ? text : undefined;
 }
 
-function parseRetryAfterMs(headers: unknown): number | undefined {
+export function parseRetryAfterMs(headers: unknown): number | undefined {
   const retryAfterMs = readHeader(headers, "retry-after-ms");
   if (retryAfterMs !== undefined) {
     const value = Number(retryAfterMs);
@@ -344,11 +346,12 @@ export function classifyProviderError(
   const identifiers = collectIdentifiers(chain);
   const errno = findTransientErrno(chain);
   const rawCode = typeof top.code === "string" && top.code.trim() ? top.code.trim() : undefined;
-  const text = (
-    typeof error === "string"
-      ? error
-      : chain.map((entry) => String(entry.message ?? "")).join(" | ")
-  ).toLowerCase();
+  const text = options.structuredOnly
+    ? ""
+    : (typeof error === "string"
+        ? error
+        : chain.map((entry) => String(entry.message ?? "")).join(" | ")
+      ).toLowerCase();
   const retryAfterMs = chain
     .map((entry) => parseRetryAfterMs(entry.headers ?? entry.response?.headers))
     .find((value) => value !== undefined);

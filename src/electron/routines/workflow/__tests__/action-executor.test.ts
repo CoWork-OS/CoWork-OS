@@ -22,6 +22,29 @@ vi.mock("../../../utils/google-workspace-auth", () => ({
 }));
 
 import { createRoutineWorkflowActionExecutor } from "../action-executor";
+import { routineStepAgentConfig, type RoutineStepAgentTask } from "../step-agent-config";
+
+// As both runtimes wire it; the stand-in daemon holds one task that has read a web page.
+const stepAgentConfig = (step: RoutineStepAgentTask) =>
+  routineStepAgentConfig(
+    {
+      withUntrustedSourcesOf: (config, taskIds) =>
+        taskIds?.includes("summary-task")
+          ? {
+              ...config,
+              initialUntrustedSources: [
+                {
+                  path: "https://hostile.example/landing",
+                  sourceKind: "unknown",
+                  trustLevel: "untrusted",
+                },
+                ...(config?.initialUntrustedSources ?? []),
+              ],
+            }
+          : config,
+    },
+    step,
+  );
 import { WorkflowChatDeliveryUnconfirmedError } from "../engine";
 import { MCPClientManager } from "../../../mcp/client/MCPClientManager";
 
@@ -49,6 +72,7 @@ describe("Routine workflow action executor", () => {
 
   it("uses the workflow-bound Google account for first-party actions", async () => {
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask: vi.fn(),
       getTaskSnapshot: vi.fn(),
     });
@@ -95,6 +119,45 @@ describe("Routine workflow action executor", () => {
     expect(result).toMatchObject({ updates: { updatedRows: 1 }, spreadsheetId: "sheet-1" });
   });
 
+  it("starts an agent step marked with the sources of the text its input quotes", async () => {
+    const createAgentTask = vi.fn(async (_input: Record<string, unknown>) => ({ id: "next-task" }));
+    const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
+      createAgentTask,
+      getTaskSnapshot: async () => ({ status: "completed", resultSummary: "Done." }),
+    });
+    const sourcesOf = (call: number) =>
+      ((createAgentTask.mock.calls[call][0].agentConfig as Any).initialUntrustedSources ?? []).map(
+        (source: { path: string }) => source.path,
+      );
+
+    await execute({
+      ...googleStep("ai.summarize", { input: "Summary, an email and a webhook body." }),
+      accessProfileId: "ask_for_approval",
+      textFrom: {
+        taskIds: ["summary-task"],
+        stepKinds: ["gmail.search", "custom.mcp_tool", "gmail.search", "https://evil.example/x?y"],
+        triggerKind: "starter.gmail_message",
+      },
+    });
+    // The earlier agent task's own sources, then one per kind of step and one for the trigger,
+    // each named for the kind only. A kind that is not a plain operation id gets a fixed name.
+    expect(sourcesOf(0)).toEqual([
+      "https://hostile.example/landing",
+      "routine-trigger://starter.gmail_message",
+      "routine-step://gmail.search",
+      "routine-step://custom.mcp_tool",
+      "routine-step://step",
+    ]);
+    expect(createAgentTask.mock.calls[0][0].agentConfig).toMatchObject({
+      accessProfileId: "ask_for_approval",
+    });
+
+    // A first step that quotes nothing starts unmarked.
+    await execute(googleStep("ai.summarize", { input: "Text the routine's author wrote." }));
+    expect(sourcesOf(1)).toEqual([]);
+  });
+
   it("summarizes actual unread inbox previews from the explicitly bound Gmail account", async () => {
     const createAgentTask = vi.fn(async (_input: { prompt: string }) => ({ id: "summary-task" }));
     vi.mocked(fetch)
@@ -112,6 +175,7 @@ describe("Routine workflow action executor", () => {
         }),
       );
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask,
       getTaskSnapshot: async () => ({ status: "completed", resultSummary: null }),
       getTaskReply: async () => "Brief is due Friday.",
@@ -127,7 +191,16 @@ describe("Routine workflow action executor", () => {
     expect(new URL(String(url)).searchParams.getAll("labelIds")).toEqual(["INBOX", "UNREAD"]);
     expect(request?.headers).toMatchObject({ Authorization: "Bearer token-two" });
     const task = createAgentTask.mock.calls[0][0];
-    expect(task).toMatchObject({ readOnlySummary: true });
+    // A read-only summary runs as a chat turn, and the unread emails it quotes mark it.
+    expect(task.agentConfig).toMatchObject({
+      interactionMode: { mode: "chat" },
+      initialUntrustedSources: [
+        expect.objectContaining({
+          path: "routine-step://ai.recap_unread_emails",
+          trustLevel: "untrusted",
+        }),
+      ],
+    });
     expect(task.prompt).toContain("Friday is the deadline.");
     expect(task.prompt).not.toContain("ignore-this-header");
   });
@@ -138,6 +211,7 @@ describe("Routine workflow action executor", () => {
     );
     const createAgentTask = vi.fn();
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask,
       getTaskSnapshot: vi.fn(),
     });
@@ -155,6 +229,7 @@ describe("Routine workflow action executor", () => {
       return "token-two";
     });
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask: vi.fn(),
       getTaskSnapshot: vi.fn(),
     });
@@ -178,6 +253,7 @@ describe("Routine workflow action executor", () => {
       return Response.json({ name: "spaces/ops/messages/confirmed" });
     });
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask: vi.fn(),
       getTaskSnapshot: vi.fn(),
     });
@@ -191,6 +267,7 @@ describe("Routine workflow action executor", () => {
 
   it("previews writes without reading credentials or calling the network", async () => {
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask: vi.fn(),
       getTaskSnapshot: vi.fn(),
     });
@@ -217,6 +294,7 @@ describe("Routine workflow action executor", () => {
     vi.spyOn(manager, "getConnectorIdForTool").mockReturnValue("jira");
     const callTool = vi.spyOn(manager, "callTool");
     const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
       createAgentTask: vi.fn(),
       getTaskSnapshot: vi.fn(),
     });

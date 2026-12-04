@@ -332,6 +332,7 @@ describeWithSqlite("task prompt provenance through storage and creation paths", 
       await import("../../routines/workflow/action-executor");
     let createdTaskId = "";
     const runAction = createRoutineWorkflowActionExecutor({
+      stepAgentConfig: () => ({}),
       // As main.ts creates workflow step tasks.
       createAgentTask: async (params) => {
         const task = await createThroughDaemon({ ...params, source: "api" });

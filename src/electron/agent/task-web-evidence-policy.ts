@@ -1,3 +1,19 @@
+export interface WebEvidenceEntry {
+  tool:
+    | "web_search"
+    | "web_fetch"
+    | "browser_get_content"
+    | "browser_get_text"
+    | "browser_snapshot";
+  url: string;
+  title?: string;
+  sourceClass?: "reddit" | "x" | "tech_news";
+  publishDate?: string;
+  /** Search snippets in older snapshots could contain incidental dates. */
+  publicationDateAttributed?: boolean;
+  timestamp: number;
+}
+
 /** Classify source requirements without confusing a phone's search UI with web research. */
 export function needsTaskWebEvidence(title: string, taskPrompt: string): boolean {
   const prompt = `${title}\n${taskPrompt}`.toLowerCase();

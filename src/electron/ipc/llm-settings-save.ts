@@ -106,8 +106,7 @@ function normalizeAzureSettings(
     mergedDeployments.unshift(deployment);
   }
   return {
-    ...existing,
-    ...incoming,
+    ...mergeProviderSettings(incoming, existing),
     deployment: deployment || undefined,
     deployments: mergedDeployments.length > 0 ? Array.from(new Set(mergedDeployments)) : undefined,
   };
@@ -131,8 +130,7 @@ function normalizeAzureAnthropicSettings(
     mergedDeployments.unshift(deployment);
   }
   return {
-    ...existing,
-    ...incoming,
+    ...mergeProviderSettings(incoming, existing),
     deployment: deployment || undefined,
     deployments: mergedDeployments.length > 0 ? Array.from(new Set(mergedDeployments)) : undefined,
   };
@@ -262,6 +260,7 @@ export function buildSavedLLMSettings(
     groq: cleanProviderSettings(mergeProviderSettings(validated.groq, existingSettings.groq)),
     xai: cleanProviderSettings(xaiSettings),
     kimi: cleanProviderSettings(mergeProviderSettings(validated.kimi, existingSettings.kimi)),
+    pi: cleanProviderSettings(mergeProviderSettings(validated.pi, existingSettings.pi)),
     openaiCompatible: cleanProviderSettings(
       mergeProviderSettings(validated.openaiCompatible, existingSettings.openaiCompatible),
     ),
@@ -280,6 +279,7 @@ export function buildSavedLLMSettings(
     cachedGroqModels: existingSettings.cachedGroqModels,
     cachedXaiModels: existingSettings.cachedXaiModels,
     cachedKimiModels: existingSettings.cachedKimiModels,
+    cachedPiModels: existingSettings.cachedPiModels,
     cachedDeepSeekModels: existingSettings.cachedDeepSeekModels,
     cachedOpenAICompatibleModels: existingSettings.cachedOpenAICompatibleModels,
   };

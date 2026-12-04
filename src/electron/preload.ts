@@ -407,6 +407,9 @@ import type {
   MailboxSenderCleanupDigest,
   MailboxThreadDetail,
   MailboxThreadListItem,
+  MailboxThreadTaskLink,
+  MailboxThreadTaskResult,
+  MailboxTriageCounts,
 } from "../shared/mailbox";
 import type {
   ActivityActorType,
@@ -445,6 +448,8 @@ import type {
   RemoteGatewayConfig,
   RemoteGatewayConnectionState,
   RemoteGatewayStatus,
+  SSHHostKeyIssue,
+  SSHHostKeyScanResult,
   SSHTunnelConfig,
   SSHTunnelStatus,
   SkillSearchResult,
@@ -906,6 +911,7 @@ interface CronJob {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   createdAtMs: number;
   updatedAtMs: number;
   schedule: CronSchedule;
@@ -927,6 +933,7 @@ interface CronJobCreate {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   schedule: CronSchedule;
   workspaceId: string;
   taskPrompt: string;
@@ -945,6 +952,7 @@ interface CronJobPatch {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   schedule?: CronSchedule;
   workspaceId?: string;
   taskPrompt?: string;
@@ -1561,7 +1569,80 @@ async function invokeTaskIpcWithRendererTiming<T>(channel: string, ...args: unkn
 }
 
 // Expose protected methods that allow the renderer process to use ipcRenderer
+const personalApps: import("../shared/personal-apps").PersonalAppsAPI = {
+  previewMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "previewMigration", input),
+  applyMigration: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applyMigration", input),
+  listAttachments: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listAttachments", input),
+  addAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "addAttachment", input),
+  getAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getAttachment", input),
+  removeAttachment: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "removeAttachment", input),
+  linkedRecords: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "linkedRecords", input),
+  relationOptions: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "relationOptions", input),
+  inspectSourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "inspectSourceRefresh", input),
+  applySourceRefresh: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "applySourceRefresh", input),
+  getRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "getRow", input),
+  listReminders: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listReminders", input),
+  saveReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveReminder", input),
+  cancelReminder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "cancelReminder", input),
+  chooseImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "chooseImportFolder", input),
+  readImportFile: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "readImportFile", input),
+  closeImportFolder: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "closeImportFolder", input),
+  discardGmailReview: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "discardGmailReview", input),
+  latestGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "latestGmailReceipt", input),
+  resolveGmailReceipt: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "resolveGmailReceipt", input),
+  gmailAccounts: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "gmailAccounts", input),
+  prepareGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "prepareGmailDraft", input),
+  createGmailDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "createGmailDraft", input),
+  list: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "list", input),
+  get: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "get", input),
+  history: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "history", input),
+  restore: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "restore", input),
+  save: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "save", input),
+  generate: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "generate", input),
+  extract: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extract", input),
+  extractImportSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "extractImportSource", input),
+  importDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "importDefinition", input),
+  setArchived: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setArchived", input),
+  exportData: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportData", input),
+  exportDefinition: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "exportDefinition", input),
+  queryRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "queryRows", input),
+  listRows: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "listRows", input),
+  findImportedSource: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "findImportedSource", input),
+  saveRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "saveRow", input),
+  deleteRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "deleteRow", input),
+  setPinned: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setPinned", input),
+};
+
 contextBridge.exposeInMainWorld("electronAPI", {
+  personalApps,
   // Dialog APIs
   selectFolder: (defaultPath?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER, defaultPath),
@@ -2250,6 +2331,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     limit?: number;
     force?: boolean;
   }) => ipcRenderer.invoke(IPC_CHANNELS.YOUTUBE_ASK_VIDEO, data),
+  getTurnFileDiff: (taskId: string, turnKey: string, path: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, { taskId, turnKey, path }) as Promise<
+      import("../shared/turn-changes").TurnFileDiff | null
+    >,
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, {
+      taskId,
+      turnKey,
+      path,
+      ...(hunk ? { hunk } : {}),
+    }) as Promise<import("../shared/turn-changes").TurnFileRevertResult>,
   getLlmWikiVaultSummary: (data: { workspacePath: string; vaultPath?: string }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.LLM_WIKI_GET_VAULT_SUMMARY,
@@ -2275,6 +2372,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_SYNC, { limit, source }),
   listMailboxThreads: (query?: MailboxListThreadsInput) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_LIST_THREADS, query),
+  getMailboxTriageCounts: (query?: { accountId?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, query) as Promise<MailboxTriageCounts>,
+  getMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, {
+      threadId,
+    }) as Promise<MailboxThreadTaskLink | null>,
+  createMailboxThreadTask: (threadId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, {
+      threadId,
+    }) as Promise<MailboxThreadTaskResult>,
   getMailboxThread: (threadId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MAILBOX_GET_THREAD, threadId),
   listMailboxEvents: (limit?: number, threadId?: string) =>
@@ -2804,6 +2911,52 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
     >,
+  getSessionCleanupSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, settings) as Promise<
+      import("../shared/session-cleanup").SessionCleanupSettings
+    >,
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CLEANUP_RUN, request) as Promise<
+      import("../shared/session-cleanup").SessionCleanupResult
+    >,
+  listBrowserTabs: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, { taskId }) as Promise<
+      Array<{ tabId: string; title: string; url: string; active: boolean }>
+    >,
+  listImageVersions: (filePath: string, workspacePath: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.IMAGE_VERSIONS_LIST, { filePath, workspacePath }) as Promise<
+      import("../shared/image-versions").ImageVersion[]
+    >,
+  getLifecycleHooks: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, workspaceId) as Promise<
+      import("../shared/lifecycle-hooks").LifecycleHooksStatus
+    >,
+  setLifecycleHookApproval: (workspaceId: string, fingerprint: string, approved: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, {
+      workspaceId,
+      fingerprint,
+      approved,
+    }) as Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>,
+  getTaskPullRequests: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUESTS, taskId) as Promise<
+      import("../shared/pull-request-follow-up").PullRequestRef[]
+    >,
+  getPullRequestStatus: (taskId: string, url: string, force?: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, {
+      taskId,
+      url,
+      force: force === true,
+    }) as Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>,
 
   listTaskTraceRuns: (request?: import("../shared/types").ListTaskTraceRunsRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_TRACE_LIST, request) as Promise<TaskTraceRunSummary[]>,
@@ -2839,6 +2992,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      retryOfEventId?: string;
     },
   ) => {
     const validatedImages = validateSendMessageAttachments(images);
@@ -2860,6 +3014,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
         ? { integrationMentions: options.integrationMentions ?? [] }
         : {}),
       ...(options?.surfaceOrigin ? { surfaceOrigin: options.surfaceOrigin } : {}),
+      ...(options?.retryOfEventId ? { retryOfEventId: options.retryOfEventId } : {}),
     });
   },
 
@@ -2946,6 +3101,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     >,
   revokeProtectedCredential: (credentialId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, credentialId) as Promise<boolean>,
+  addProtectedCredential: (request: {
+    name: string;
+    value: string;
+    destinationAllowlist: string[];
+  }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD,
+      request,
+    ) as Promise<ProtectedCredentialSummary>,
+  updateProtectedCredentialDestinations: (credentialId: string, destinationAllowlist: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS, {
+      credentialId,
+      destinationAllowlist,
+    }) as Promise<ProtectedCredentialSummary>,
+  deleteProtectedCredential: (credentialId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, credentialId) as Promise<boolean>,
   setSessionAutoApprove: (enabled: boolean) =>
     ipcRenderer.invoke(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_SET, enabled),
   getSessionAutoApprove: () => ipcRenderer.invoke(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_GET),
@@ -3726,6 +3897,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getMCPAllTools: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_ALL_TOOLS),
   getMCPServerTools: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SERVER_TOOLS, serverId),
+  refreshMCPServerTools: (serverId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, serverId),
   testMCPServer: (serverId: string) => ipcRenderer.invoke(IPC_CHANNELS.MCP_TEST_SERVER, serverId),
 
   // MCP Connector OAuth
@@ -4018,6 +4191,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_TASK, subscription);
   },
+  onNavigateToPersonalAppRecord: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => {
+    const subscription = (
+      _: Any,
+      scope: import("../shared/personal-apps").PersonalAppRecordScope,
+    ) => callback(scope);
+    ipcRenderer.on(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
+    return () =>
+      ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, subscription);
+  },
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
   ) => {
@@ -4082,6 +4266,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSSHTunnelStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_GET_STATUS),
   testSSHTunnelConnection: (config: SSHTunnelConfig) =>
     ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_TEST_CONNECTION, config),
+  scanSSHHostKey: (target: { host: string; sshPort: number }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SSH_TUNNEL_SCAN_HOST_KEY, target),
 
   // Device Fleet
   listManagedDevices: () => ipcRenderer.invoke(IPC_CHANNELS.DEVICE_LIST_MANAGED),
@@ -4950,6 +5136,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_SNOOZE, workspaceId, suggestionId, snoozedUntil),
   editSuggestion: (workspaceId: string, suggestionId: string, editedPrompt: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_EDIT, workspaceId, suggestionId, editedPrompt),
+  rateSuggestion: (workspaceId: string, suggestionId: string, rating: "up" | "down" | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_RATE, workspaceId, suggestionId, rating),
   addSuggestionAsCommitment: (workspaceId: string, suggestionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_ADD_COMMITMENT, workspaceId, suggestionId),
   // Today's calendar cards
@@ -4974,6 +5162,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MAIL_REPLY_DRAFTS_SET_ENABLED, enabled),
   dismissMailReplyDraftsOffer: () =>
     ipcRenderer.invoke(IPC_CHANNELS.MAIL_REPLY_DRAFTS_DISMISS_OFFER),
+  // Morning prep on Today (opt-in)
+  getTodayPrepSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.TODAY_PREP_GET_SETTINGS) as Promise<{
+      enabled: boolean;
+      time: string;
+    }>,
+  setTodayPrepSettings: (patch: { enabled?: boolean; time?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TODAY_PREP_SET_SETTINGS, patch) as Promise<
+      { ok: true; settings: { enabled: boolean; time: string } } | { ok: false }
+    >,
   actOnSuggestion: (workspaceId: string, suggestionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SUGGESTIONS_ACT, workspaceId, suggestionId),
 
@@ -5131,6 +5329,7 @@ export interface FileViewerResult {
         notes?: string;
         imageUrl?: string;
         imageDataUrl?: string;
+        elements?: import("../shared/presentation-elements").SlideElement[];
       }>;
       renderStatus: "cached" | "rendering" | "rendered" | "text_only" | "failed";
       renderMessage?: string;
@@ -5537,6 +5736,7 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
   ) => Promise<import("./file-hub/types").UnifiedFile[]>;
@@ -5902,6 +6102,19 @@ export interface ElectronAPI {
   listTurnChanges: (taskId: string) => Promise<TurnChangeSet[]>;
   /** Put back the files one turn changed, as they were before it. */
   undoTurnChanges: (taskId: string, turnKey: string) => Promise<TurnChangesUndoResult>;
+  /** One file's versions before and after a turn, for reviewing it. */
+  getTurnFileDiff: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+  ) => Promise<import("../shared/turn-changes").TurnFileDiff | null>;
+  /** Put back one file a turn changed, or one change in it. */
+  revertTurnFile: (
+    taskId: string,
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<import("../shared/turn-changes").TurnFileRevertResult>;
   onBrowserWorkbenchOpenRequest: (
     callback: (request: BrowserWorkbenchOpenRequest) => void,
   ) => () => void;
@@ -6019,6 +6232,11 @@ export interface ElectronAPI {
   getMailboxClientState: () => Promise<MailboxClientState>;
   syncMailbox: (limit?: number, source?: "auto" | "manual") => Promise<MailboxSyncResult>;
   listMailboxThreads: (query?: MailboxListThreadsInput) => Promise<MailboxThreadListItem[]>;
+  getMailboxTriageCounts: (query?: { accountId?: string }) => Promise<MailboxTriageCounts>;
+  /** The session started from this message with Create task, if it still exists. */
+  getMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskLink | null>;
+  /** Starts a session for the message, or returns the one already started from it. */
+  createMailboxThreadTask: (threadId: string) => Promise<MailboxThreadTaskResult>;
   getMailboxThread: (threadId: string) => Promise<MailboxThreadDetail | null>;
   listMailboxEvents: (limit?: number, threadId?: string) => Promise<MailboxEvent[]>;
   listMailboxAutomations: (query?: {
@@ -6354,6 +6572,48 @@ export interface ElectronAPI {
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
+  /** Settings > Storage: automatic archiving and deleting old archived sessions. */
+  getSessionCleanupSettings: () => Promise<
+    import("../shared/session-cleanup").SessionCleanupSettings
+  >;
+  saveSessionCleanupSettings: (
+    settings: import("../shared/session-cleanup").SessionCleanupSettings,
+  ) => Promise<import("../shared/session-cleanup").SessionCleanupSettings>;
+  /** Preview (dryRun) or run session cleanup now with these day counts. */
+  runSessionCleanup: (request: {
+    archiveAfterDays: number;
+    deleteArchivedAfterDays: number;
+    dryRun: boolean;
+  }) => Promise<import("../shared/session-cleanup").SessionCleanupResult>;
+  /** The session's open web pages in the in-app browser (title and address). */
+  listBrowserTabs: (
+    taskId: string,
+  ) => Promise<Array<{ tabId: string; title: string; url: string; active: boolean }>>;
+  /** An image's versions (`name.png`, `name-v2.png`...) in its folder and the workspace folder. */
+  listImageVersions: (
+    filePath: string,
+    workspacePath: string,
+  ) => Promise<import("../shared/image-versions").ImageVersion[]>;
+  /** The workspace's lifecycle hooks file, each hook with whether it's approved. */
+  getLifecycleHooks: (
+    workspaceId: string,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
+  /** Approve or revoke one lifecycle hook by its content fingerprint. */
+  setLifecycleHookApproval: (
+    workspaceId: string,
+    fingerprint: string,
+    approved: boolean,
+  ) => Promise<import("../shared/lifecycle-hooks").LifecycleHooksStatus>;
+  /** Pull requests this session opened (from its own tool results). */
+  getTaskPullRequests: (
+    taskId: string,
+  ) => Promise<import("../shared/pull-request-follow-up").PullRequestRef[]>;
+  /** Live status of a pull request this session opened, read from GitHub with `gh`. */
+  getPullRequestStatus: (
+    taskId: string,
+    url: string,
+    force?: boolean,
+  ) => Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>;
   getQueuedTaskInputs: (
     taskId: string,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput[]>;
@@ -6376,6 +6636,8 @@ export interface ElectronAPI {
       accessProfileId?: AccessProfileId;
       integrationMentions?: IntegrationMentionSelection[];
       surfaceOrigin?: MessageSurfaceOrigin;
+      /** This message asks to redo that reply: shown as a new version of it. */
+      retryOfEventId?: string;
     },
   ) => Promise<{
     queued: boolean;
@@ -6495,6 +6757,18 @@ export interface ElectronAPI {
   denyProtectedCredentialRequest: (requestId: string) => Promise<boolean>;
   listProtectedCredentials: () => Promise<ProtectedCredentialSummary[]>;
   revokeProtectedCredential: (credentialId: string) => Promise<boolean>;
+  /** Settings > Secrets: the value goes into the protected vault and is never returned. */
+  addProtectedCredential: (request: {
+    name: string;
+    value: string;
+    destinationAllowlist: string[];
+  }) => Promise<ProtectedCredentialSummary>;
+  updateProtectedCredentialDestinations: (
+    credentialId: string,
+    destinationAllowlist: string[],
+  ) => Promise<ProtectedCredentialSummary>;
+  /** Removes the secret and its value for good. */
+  deleteProtectedCredential: (credentialId: string) => Promise<boolean>;
   setSessionAutoApprove: (enabled: boolean) => Promise<void>;
   getSessionAutoApprove: () => Promise<boolean>;
   listInputRequests: (query?: {
@@ -6916,7 +7190,6 @@ export interface ElectronAPI {
       | "exa"
       | "brave"
       | "serpapi"
-      | "google"
       | "searxng"
       | "keenable"
       | "duckduckgo"
@@ -6926,7 +7199,6 @@ export interface ElectronAPI {
       | "exa"
       | "brave"
       | "serpapi"
-      | "google"
       | "searxng"
       | "keenable"
       | "duckduckgo"
@@ -6939,7 +7211,6 @@ export interface ElectronAPI {
       | "exa"
       | "brave"
       | "serpapi"
-      | "google"
       | "searxng"
       | "keenable"
       | "duckduckgo"
@@ -6949,21 +7220,12 @@ export interface ElectronAPI {
       | "exa"
       | "brave"
       | "serpapi"
-      | "google"
       | "searxng"
       | "keenable"
       | "duckduckgo"
       | null;
     providers: Array<{
-      type:
-        | "tavily"
-        | "exa"
-        | "brave"
-        | "serpapi"
-        | "google"
-        | "searxng"
-        | "keenable"
-        | "duckduckgo";
+      type: "tavily" | "exa" | "brave" | "serpapi" | "searxng" | "keenable" | "duckduckgo";
       name: string;
       description: string;
       configured: boolean;
@@ -7322,7 +7584,9 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
+    todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;
     onboardingCompletedAt?: string;
@@ -7357,7 +7621,9 @@ export interface ElectronAPI {
     costReceiptEnabled?: boolean;
     autoOpenTurnOutput?: boolean;
     runningSendMode?: "steer" | "queue";
+    rightPanelMode?: "docked" | "floating";
     subAgentStatsEnabled?: boolean;
+    todayFeedEnabled?: boolean;
     disclaimerAccepted?: boolean;
     onboardingCompleted?: boolean;
     onboardingCompletedAt?: string;
@@ -7617,6 +7883,7 @@ export interface ElectronAPI {
   getMCPServerStatus: (serverId: string) => Promise<MCPServerStatus | null>;
   getMCPAllTools: () => Promise<MCPTool[]>;
   getMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
+  refreshMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
   testMCPServer: (
     serverId: string,
   ) => Promise<{ success: boolean; error?: string; tools?: number }>;
@@ -7893,6 +8160,9 @@ export interface ElectronAPI {
   deleteAllNotifications: () => Promise<void>;
   onNotificationEvent: (callback: (event: NotificationEvent) => void) => () => void;
   onNavigateToTask: (callback: (taskId: string) => void) => () => void;
+  onNavigateToPersonalAppRecord?: (
+    callback: (scope: import("../shared/personal-apps").PersonalAppRecordScope) => void,
+  ) => () => void;
   onNavigateToBotConversation: (
     callback: (payload: { botId: string; conversationId?: string }) => void,
   ) => () => void;
@@ -7984,12 +8254,21 @@ export interface ElectronAPI {
   onRemoteGatewayEvent: (callback: (event: RemoteGatewayEvent) => void) => () => void;
 
   // SSH Tunnel
-  connectSSHTunnel: (config: SSHTunnelConfig) => Promise<{ ok: boolean; error?: string }>;
+  connectSSHTunnel: (
+    config: SSHTunnelConfig,
+  ) => Promise<{ ok: boolean; error?: string; hostKeyIssue?: SSHHostKeyIssue }>;
   disconnectSSHTunnel: () => Promise<{ ok: boolean; error?: string }>;
   getSSHTunnelStatus: () => Promise<SSHTunnelStatus>;
-  testSSHTunnelConnection: (
-    config: SSHTunnelConfig,
-  ) => Promise<{ ok: boolean; latencyMs?: number; error?: string }>;
+  testSSHTunnelConnection: (config: SSHTunnelConfig) => Promise<{
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    hostKeyIssue?: SSHHostKeyIssue;
+  }>;
+  scanSSHHostKey: (target: {
+    host: string;
+    sshPort: number;
+  }) => Promise<{ ok: boolean; hostKey?: SSHHostKeyScanResult; error?: string }>;
 
   // Device Fleet
   listManagedDevices: () => Promise<{ ok: boolean; devices?: ManagedDevice[]; error?: string }>;
@@ -8860,6 +9139,12 @@ export interface ElectronAPI {
   discardMailReplyDraft: (draftId: string) => Promise<MailReplyDraftCardOutcome>;
   setMailReplyDraftsEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;
   dismissMailReplyDraftsOffer: () => Promise<{ ok: boolean }>;
+  /** Morning prep on Today: on/off and its local time ("HH:MM"). */
+  getTodayPrepSettings: () => Promise<{ enabled: boolean; time: string }>;
+  setTodayPrepSettings: (patch: {
+    enabled?: boolean;
+    time?: string;
+  }) => Promise<{ ok: true; settings: { enabled: boolean; time: string } } | { ok: false }>;
   dismissCalendarProposal: (proposalId: string) => Promise<{ ok: boolean }>;
   holdCalendarTimeForSuggestion: (data: {
     workspaceId: string;
@@ -8876,6 +9161,12 @@ export interface ElectronAPI {
     workspaceId: string,
     suggestionId: string,
     editedPrompt: string,
+  ) => Promise<{ success: boolean }>;
+  /** Thumbs on a Today suggestion card; null takes the rating back. */
+  rateSuggestion: (
+    workspaceId: string,
+    suggestionId: string,
+    rating: "up" | "down" | null,
   ) => Promise<{ success: boolean }>;
   actOnSuggestion: (
     workspaceId: string,
@@ -8945,6 +9236,10 @@ export interface VoiceSettingsData {
   volume: number;
   speechRate: number;
   language: string;
+  /** The microphone to record from, by name; unset for the system default. */
+  microphoneLabel?: string;
+  /** Words and names speech-to-text should get right. */
+  vocabulary?: string[];
   wakeWordEnabled: boolean;
   wakeWord?: string;
   silenceTimeout: number;

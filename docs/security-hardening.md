@@ -292,9 +292,11 @@ That left the `sha512` in `latest.yml` as the only integrity control — and it 
 published to the same GitHub release as the artifact it describes, so anyone able
 to replace one can replace both.
 
-A detached Ed25519 signature scheme is now in place and is verified before
-install. It requires no code-signing certificate. **It ships inert** until a
-signing key is generated — see [Release Signing](release-signing.md).
+A detached hybrid signature scheme is now in place and is verified before
+install: each artifact carries an Ed25519 and an ML-DSA-87 (post-quantum)
+signature, and both must verify. It requires no code-signing certificate. **It
+ships inert** until a signing key set is generated — see
+[Release Signing](release-signing.md).
 
 ### Plugin packs
 
@@ -333,6 +335,10 @@ real isolate.
   leading `-` as an option, where `-oProxyCommand=` executes its value via
   `/bin/sh`. Both fields are now charset-validated, and `testConnection`
   validates at all (it previously went straight to `spawn`).
+  The tunnel also used `StrictHostKeyChecking=accept-new`, which silently
+  trusted any key on first contact. It now uses `StrictHostKeyChecking=yes`:
+  the host must be in the user's `known_hosts` or pinned after the person
+  compared its fingerprint in the app (see `docs/remote-access.md`).
 - **Pulse worker.** `summary()` compared against `` `Bearer ${env.ADMIN_TOKEN}` ``,
   so an unconfigured deployment accepted `Authorization: Bearer undefined`. It
   now rejects when the secret is unset and compares digests.
@@ -349,7 +355,7 @@ real isolate.
   `PATH` and executed on every push to `main`. A `TODO` in
   `.github/workflows/ci.yml` carries the checksums URL; filling it in is a
   one-line change.
-- **Update signing is inert** until a key is generated. See
+- **Update signing is inert** until a key set is generated. See
   [Release Signing](release-signing.md).
 - **Loopback SSRF remains possible** for agent fetches, by deliberate choice
   documented above.

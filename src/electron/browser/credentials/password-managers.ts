@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import type {
   BrowserVaultFields,
+  BrowserVaultManagerStatus,
   BrowserVaultItem,
   BrowserVaultSource,
 } from "../../../shared/browser-vault";
 import { isBitwardenBuiltinField } from "../../../shared/secret-references";
+import { secretCliEnv } from "../../security/secret-references/secret-cli";
 import { loginOriginFor } from "./login-origin";
 
 type Manager = Exclude<BrowserVaultSource, "local">;
@@ -15,49 +17,58 @@ export type PrivateCliRunner = (
   input?: string,
 ) => Promise<string>;
 
+class PasswordManagerCliError extends Error {
+  constructor(
+    readonly reason: "not_found" | NonNullable<BrowserVaultManagerStatus["detectionError"]>,
+  ) {
+    super("Password manager unavailable. Unlock it and retry.");
+  }
+}
+
 /** Private child process: no shell, secret argv, inherited tokens, stderr forwarding, or command logging. */
 export const runPrivateCli: PrivateCliRunner = (file, args, env, input) =>
   new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(file, args, {
+      env,
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
     let output = "";
     let bytes = 0;
-    const fail = () => {
+    const fail = (reason: PasswordManagerCliError["reason"] = "cli_failed") => {
+      clearTimeout(timer);
       child.kill();
-      reject(new Error("Password manager unavailable. Unlock it and retry."));
+      reject(new PasswordManagerCliError(reason));
     };
-    const timer = setTimeout(fail, 30_000);
-    child.stdout.on("data", (data: Buffer) => {
+    const timer = setTimeout(() => fail("timed_out"), 30_000);
+    child.stdout?.on("data", (data: Buffer) => {
       bytes += data.length;
       if (bytes > 16 * 1024 * 1024) fail();
       else output += data.toString("utf8");
     });
-    child.stderr.resume();
-    child.on("error", () => {
-      clearTimeout(timer);
-      fail();
+    child.stderr?.resume();
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      switch (error.code) {
+        case "ENOENT":
+          fail("not_found");
+          break;
+        case "EACCES":
+        case "EPERM":
+          fail("permission_denied");
+          break;
+        default:
+          fail();
+      }
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve(output);
       else fail();
     });
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(input === undefined ? undefined : `${input}\n`);
+    child.stdin?.on("error", () => undefined);
+    if (input !== undefined) child.stdin?.end(`${input}\n`);
   });
 
-const ENV_KEYS = [
-  "PATH",
-  "HOME",
-  "USERPROFILE",
-  "APPDATA",
-  "LOCALAPPDATA",
-  "SystemRoot",
-  "TMPDIR",
-  "TMP",
-  "TEMP",
-  "XDG_CONFIG_HOME",
-  "BITWARDENCLI_APPDATA_DIR",
-];
 const TTL = 30 * 60_000;
 type Unlock = { token: string; touchedAt: number; generation: number };
 
@@ -75,8 +86,9 @@ export class PasswordManagerVault {
     return source === "onepassword" ? "op" : "bw";
   }
   private env(token = "", source?: Manager): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { NO_COLOR: "1" };
-    for (const key of ENV_KEYS) if (process.env[key]) env[key] = process.env[key];
+    const env = secretCliEnv(process.env, {
+      BITWARDENCLI_APPDATA_DIR: process.env.BITWARDENCLI_APPDATA_DIR,
+    });
     if (token && source) env[source === "onepassword" ? "OP_SESSION" : "BW_SESSION"] = token;
     return env;
   }
@@ -94,17 +106,21 @@ export class PasswordManagerVault {
     this.generations.set(key, (this.generations.get(key) || 0) + 1);
     this.sessions.delete(key);
   }
-  async sources(scope: string) {
+  async sources(scope: string): Promise<BrowserVaultManagerStatus[]> {
     return Promise.all(
       (["onepassword", "bitwarden"] as const).map(async (source) => {
-        let installed = false;
         try {
           await this.run(this.binary(source), ["--version"], this.env());
-          installed = true;
-        } catch {
-          /* metadata only */
+          return { source, installed: true, unlocked: this.isUnlocked(scope, source) };
+        } catch (error) {
+          const reason = error instanceof PasswordManagerCliError ? error.reason : "cli_failed";
+          return {
+            source,
+            installed: false,
+            unlocked: this.isUnlocked(scope, source),
+            ...(reason === "not_found" ? {} : { detectionError: reason }),
+          };
         }
-        return { source, installed, unlocked: this.isUnlocked(scope, source) };
       }),
     );
   }

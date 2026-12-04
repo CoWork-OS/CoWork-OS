@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FileSnapshot, RevisionSnapshotStore } from "../annotations/revision-snapshots";
@@ -10,10 +11,14 @@ import {
 import { isScratchOutputPath } from "../../shared/scratch-paths";
 import {
   FIRST_TURN_KEY,
+  MAX_REVIEW_TEXT_BYTES,
   type TurnChangeSet,
   type TurnChangesUndoResult,
   type TurnFileChange,
+  type TurnFileDiff,
+  type TurnFileRevertResult,
 } from "../../shared/turn-changes";
+import { revertHunk } from "../../shared/line-diff";
 
 /**
  * A per-task record of what CoWork's file tools changed: each file's state before and after
@@ -60,7 +65,21 @@ interface NotedLine {
   turnKey: string;
 }
 
-type JournalLine = ChangeLine | UndoLine | NotedLine;
+/**
+ * The person put back one file of a turn, or one change in it: from now on that file's state
+ * after the turn is `after`. `noteKey` tracks telling the agent.
+ */
+interface ReviseLine {
+  kind: "revise";
+  at: number;
+  turnKey: string;
+  path: string;
+  after: FileState;
+  how: "file" | "hunk";
+  noteKey: string;
+}
+
+type JournalLine = ChangeLine | UndoLine | NotedLine | ReviseLine;
 
 export interface TurnStart {
   /** The id of the user message that opened the turn. */
@@ -230,6 +249,12 @@ export class TurnChangeJournal {
     };
     const turns = new Map<string, Map<string, { before: FileState; after: FileState }>>();
     for (const line of lines) {
+      if (line.kind === "revise") {
+        // Part of the turn put back: the file's state after the turn is now this.
+        const entry = turns.get(line.turnKey)?.get(line.path);
+        if (entry) entry.after = line.after;
+        continue;
+      }
       if (line.kind !== "change") continue;
       const key = turnOf(line.at);
       const files = turns.get(key) ?? new Map();
@@ -392,15 +417,30 @@ export class TurnChangeJournal {
         }
       } catch (error) {
         this.deps.log?.("Undoing a turn's file changes stopped part way", error);
-        if (restored.length > 0) {
-          await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths: restored });
+        // Record only the files put back, each as put back on its own, so the turn is not marked
+        // undone: the rest can still be undone once the file that stopped it is sorted out.
+        for (const restoredPath of restored) {
+          const at = this.now();
+          await this.append(taskId, {
+            kind: "revise",
+            at,
+            turnKey,
+            path: restoredPath,
+            after: files.get(restoredPath)!.before,
+            how: "file",
+            noteKey: `revise:${turnKey}:${at}:${restoredPath}`,
+          });
         }
+        const sets = restored.length > 0 ? await this.list(taskId, turnStarts, workspaceRoot) : [];
         return {
           ok: false,
           restored,
           error: `Stopped after ${restored.length} of ${set.files.length} files: ${
             error instanceof Error ? error.message : String(error)
           }`,
+          ...(restored.length > 0
+            ? { changeSet: sets.find((s) => s.turnKey === turnKey) }
+            : { changeSet: set }),
         };
       }
       await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths: restored });
@@ -411,15 +451,191 @@ export class TurnChangeJournal {
     }
   }
 
-  /** Undos the agent has not been told about yet. */
-  async untoldUndos(taskId: string): Promise<Array<{ turnKey: string; paths: string[] }>> {
+  /**
+   * Undos the agent has not been told about yet: whole turns, files and single changes put back
+   * (`partial` when only some of a file's changes were).
+   */
+  async untoldUndos(
+    taskId: string,
+  ): Promise<Array<{ turnKey: string; paths: string[]; partial?: boolean }>> {
     const lines = await this.read(taskId);
     const told = new Set(
       lines.filter((line): line is NotedLine => line.kind === "noted").map((line) => line.turnKey),
     );
-    return lines
-      .filter((line): line is UndoLine => line.kind === "undo" && !told.has(line.turnKey))
-      .map((line) => ({ turnKey: line.turnKey, paths: line.paths }));
+    const out: Array<{ turnKey: string; paths: string[]; partial?: boolean }> = [];
+    for (const line of lines) {
+      if (line.kind === "undo" && !told.has(line.turnKey))
+        out.push({ turnKey: line.turnKey, paths: line.paths });
+      else if (line.kind === "revise" && !told.has(line.noteKey))
+        out.push({
+          turnKey: line.noteKey,
+          paths: [line.path],
+          ...(line.how === "hunk" ? { partial: true } : {}),
+        });
+    }
+    return out;
+  }
+
+  /** The turn's change for one file, with why it can't be put back, or null. */
+  private async turnFile(
+    taskId: string,
+    turnKey: string,
+    filePath: string,
+    turnStarts: readonly TurnStart[],
+    workspaceRoot: string | undefined,
+  ): Promise<{
+    lines: JournalLine[];
+    set: TurnChangeSet;
+    change: TurnFileChange;
+    before: FileState;
+    after: FileState;
+  } | null> {
+    const lines = await this.read(taskId);
+    if (lines.some((line) => line.kind === "undo" && line.turnKey === turnKey)) return null;
+    const files = (await this.turnChanges(lines, turnStarts)).get(turnKey);
+    if (!files) return null;
+    const set = await this.describe(turnKey, files, workspaceRoot, undefined);
+    const change = set?.files.find((file) => file.path === filePath);
+    const states = files.get(filePath);
+    if (!set || !change || !states) return null;
+    return { lines, set, change, ...states };
+  }
+
+  private async readText(state: FileState): Promise<string | "binary" | "too_large" | "not_kept"> {
+    if (!state.exists) return "";
+    if (state.size > MAX_REVIEW_TEXT_BYTES) return "too_large";
+    if (!state.kept) return "not_kept";
+    const bytes = await this.deps.snapshots.read(state.sha256);
+    if (!bytes) return "not_kept";
+    if (!isText(bytes)) return "binary";
+    return bytes.toString("utf8");
+  }
+
+  /** One file's versions before and after a turn, to review it. */
+  async fileDiff(
+    taskId: string,
+    turnKey: string,
+    filePath: string,
+    turnStarts: readonly TurnStart[],
+    workspaceRoot: string | undefined,
+  ): Promise<TurnFileDiff | null> {
+    const found = await this.turnFile(taskId, turnKey, filePath, turnStarts, workspaceRoot);
+    if (!found) return null;
+    const { change } = found;
+    const base: TurnFileDiff = {
+      path: change.path,
+      displayPath: change.displayPath,
+      kind: change.kind,
+      ...(change.blocked ? { blocked: change.blocked } : {}),
+    };
+    const [before, after] = await Promise.all([
+      this.readText(found.before),
+      this.readText(found.after),
+    ]);
+    const notText = [before, after].find(
+      (value): value is "binary" | "too_large" | "not_kept" =>
+        value === "binary" || value === "too_large" || value === "not_kept",
+    );
+    if (notText) return { ...base, notText };
+    return { ...base, before: before as string, after: after as string };
+  }
+
+  /**
+   * Put back one file of a turn as it was before the turn, or just one change in it
+   * (`hunk`, matched by index and content key). Only when the file is still as the turn left it.
+   */
+  async revertFile(
+    taskId: string,
+    turnKey: string,
+    filePath: string,
+    turnStarts: readonly TurnStart[],
+    workspaceRoot: string | undefined,
+    hunk?: { index: number; key: string },
+  ): Promise<TurnFileRevertResult> {
+    const lockKey = `${taskId}${String.fromCharCode(0)}${turnKey}`;
+    if (this.undoing.has(lockKey)) {
+      return { ok: false, error: "These changes are already being put back." };
+    }
+    this.undoing.add(lockKey);
+    try {
+      const found = await this.turnFile(taskId, turnKey, filePath, turnStarts, workspaceRoot);
+      if (!found)
+        return { ok: false, error: "This file has no changes from that turn to put back." };
+      const { change, before, after } = found;
+      if (change.blocked) {
+        return { ok: false, error: `${change.displayPath} can't be put back.` };
+      }
+      const canonical = canonicalizeAccessPath(change.path);
+      // Check again right before writing.
+      if (
+        this.undoTarget(change.path, workspaceRoot!) !== "ok" ||
+        !(await this.matchesNow(canonical, after))
+      ) {
+        return { ok: false, error: `${change.displayPath} changed since; nothing was put back.` };
+      }
+      let nextState: FileState;
+      if (!hunk) {
+        if (before.exists) {
+          await fs.mkdir(path.dirname(canonical), { recursive: true });
+          await this.deps.snapshots.restore(before.sha256, canonical);
+          if (before.mode !== undefined) await fs.chmod(canonical, before.mode);
+        } else {
+          await this.deps.trash(canonical);
+        }
+        nextState = before;
+      } else {
+        const beforeText = await this.readText(before);
+        const afterText = await this.readText(after);
+        if (typeof beforeText !== "string" || typeof afterText !== "string") {
+          return { ok: false, error: `${change.displayPath} can't be put back change by change.` };
+        }
+        const next = revertHunk(beforeText, afterText, hunk.index, hunk.key);
+        if (next === null) {
+          return { ok: false, error: "That change isn't there any more. Reload and try again." };
+        }
+        // Write next to the file, then move it into place. The folder is checked again just
+        // before, and the temporary name can't be guessed ahead.
+        const folder = path.dirname(canonical);
+        if (
+          (await fs.realpath(folder)) !== folder ||
+          this.undoTarget(change.path, workspaceRoot!) !== "ok"
+        ) {
+          return { ok: false, error: `${change.displayPath} moved; nothing was put back.` };
+        }
+        const temp = path.join(
+          folder,
+          `.${path.basename(canonical)}.cowork-revert-${randomBytes(8).toString("hex")}`,
+        );
+        const mode = after.exists ? after.mode : undefined;
+        await fs.writeFile(temp, next, { mode: mode ?? 0o644, flag: "wx" });
+        try {
+          if (!(await this.matchesNow(canonical, after))) {
+            throw new Error(`${change.displayPath} changed while putting it back`);
+          }
+          await fs.rename(temp, canonical);
+        } catch (error) {
+          await fs.rm(temp, { force: true });
+          throw error;
+        }
+        nextState = await this.captureState(canonical);
+      }
+      await this.append(taskId, {
+        kind: "revise",
+        at: this.now(),
+        turnKey,
+        path: change.path,
+        after: nextState,
+        how: hunk ? "hunk" : "file",
+        noteKey: `revise:${turnKey}:${this.now()}:${change.path}`,
+      });
+      const sets = await this.list(taskId, turnStarts, workspaceRoot);
+      return { ok: true, changeSet: sets.find((set) => set.turnKey === turnKey) };
+    } catch (error) {
+      this.deps.log?.("Putting back part of a turn's changes failed", error);
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      this.undoing.delete(lockKey);
+    }
   }
 
   /** Mark undos as told, once the message carrying the note was accepted. */
@@ -454,14 +670,25 @@ export function getActiveTurnChangeJournal(): TurnChangeJournal | null {
 export async function watchFileChanges(
   taskId: string | undefined,
   filePaths: readonly string[],
+  /**
+   * A file's real earlier bytes (null: it did not exist) when what is on disk is the task's
+   * own scaffolding, such as a bootstrap stub: the change is recorded against these instead.
+   */
+  knownBefore?: ReadonlyMap<string, Buffer | null>,
 ): Promise<{ commit: () => Promise<void> }> {
   const journal = activeJournal;
   if (!journal || !taskId || !TASK_ID_PATTERN.test(taskId)) return { commit: async () => {} };
   const unique = [...new Set(filePaths.map((p) => path.resolve(p)))];
+  const known = new Map([...(knownBefore ?? new Map())].map(([p, b]) => [path.resolve(p), b]));
   const before = new Map<string, FileState>();
   for (const filePath of unique) {
     try {
-      before.set(filePath, await journal.captureState(filePath));
+      before.set(
+        filePath,
+        known.has(filePath)
+          ? await journal.stateOfBytes(known.get(filePath) ?? null, filePath)
+          : await journal.captureState(filePath),
+      );
     } catch {
       // Not recorded, so this file is never undone.
     }

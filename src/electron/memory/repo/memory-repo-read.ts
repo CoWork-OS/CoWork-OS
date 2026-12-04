@@ -27,6 +27,7 @@ export async function readMemoryRepoLines(
     if (!parsed) continue;
     let text = "";
     let by: MemoryRepoAuthor | null = null;
+    let hash: string | undefined;
     try {
       const entry = await service.entryAt(parsed.path, parsed.line);
       if (entry) {
@@ -35,11 +36,13 @@ export async function readMemoryRepoLines(
           .replace(/\s+/g, " ")
           .trim();
         by = entry.by;
+        // The entry's content hash, so "Memory used" can correct or remove exactly this line.
+        hash = entry.hash;
       }
     } catch {
       text = "";
     }
-    out.push({ ref, text, path: parsed.path, by });
+    out.push({ ref, text, path: parsed.path, by, ...(hash ? { hash } : {}) });
   }
   return out;
 }

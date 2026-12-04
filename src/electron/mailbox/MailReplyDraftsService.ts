@@ -367,6 +367,7 @@ export class MailReplyDraftsService {
         copies: draft.cc.length + draft.bcc.length,
         attachments: draft.attachments.length,
         sender: entry.sender,
+        ...(thread.snippet?.trim() ? { snippet: thread.snippet.trim().slice(0, 280) } : {}),
         bodyText: draft.bodyText,
         createdAt: entry.at,
         ...(queued ? { sendingUntil: draft.sendAfter } : {}),

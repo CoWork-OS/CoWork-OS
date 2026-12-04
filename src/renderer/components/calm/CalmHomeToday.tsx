@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  ThumbsDown,
+  ThumbsUp,
   Users,
   Workflow,
   type LucideIcon,
@@ -60,6 +62,7 @@ interface CalmHomeTodayProps {
     | "markSuggestionStarted"
     | "snoozeSuggestion"
     | "dismissSuggestion"
+    | "rateSuggestion"
     | "addSuggestionAsCommitment"
     | "completeCommitment"
     | "undoMemoryChange"
@@ -95,6 +98,23 @@ interface CalmHomeTodayProps {
   onEditSuggestion?: (prompt: string, workspaceId: string, suggestionId: string) => void;
   /** Opens a calendar event in the browser. */
   onOpenLink?: (url: string) => void;
+  /**
+   * The Today preview (Settings > Appearance): says what was checked, lists everything
+   * waiting, quotes where a card came from, and offers thumbs on suggestions.
+   */
+  feedEnabled?: boolean;
+  /** "Checked … at 9:41 AM.", shown with the preview on. */
+  checkedLine?: string | null;
+  /**
+   * Starts a task without leaving Today and gives back its id, or null when none was created.
+   * With the preview on, Start uses it and the row it leaves opens the session.
+   */
+  onStartInBackground?: (title: string, prompt: string) => Promise<string | null>;
+}
+
+/** The DOM id of a card, so the waiting list can bring it into view. */
+function cardDomId(cardId: string): string {
+  return `calm-today-card-${cardId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
 function cardTime(card: HomeTodayCard, now: number): string {
@@ -126,11 +146,16 @@ export function CalmHomeToday({
   onDraftPrompt,
   onEditSuggestion,
   onOpenLink,
+  feedEnabled = false,
+  checkedLine = null,
+  onStartInBackground,
 }: CalmHomeTodayProps) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Ratings given in this view, until the queue reloads with them. */
+  const [ratings, setRatings] = useState<Record<string, "up" | "down" | null>>({});
   /** The reply being edited on its card, with the text so far. */
   const [editing, setEditing] = useState<{ cardId: string; text: string } | null>(null);
   /**
@@ -180,6 +205,37 @@ export function CalmHomeToday({
     );
   };
 
+  /**
+   * Starts a card's prompt. With the preview on, the task runs in the background and Today
+   * stays put; otherwise the app opens the new session, as before.
+   */
+  const startTask = async (
+    title: string,
+    prompt: string,
+  ): Promise<{ started: false } | { started: true; taskId?: string }> => {
+    if (feedEnabled && onStartInBackground) {
+      const taskId = await onStartInBackground(title, prompt);
+      return taskId ? { started: true, taskId } : { started: false };
+    }
+    return (await onStartTask(title, prompt)) ? { started: true } : { started: false };
+  };
+
+  const rate = async (card: HomeTodayCard, value: "up" | "down") => {
+    if (!card.rating || !signals.rateSuggestion) return;
+    const current = card.id in ratings ? ratings[card.id] : card.rating.value;
+    // Pressing the same thumb again takes the rating back.
+    const next = current === value ? null : value;
+    setRatings((all) => ({ ...all, [card.id]: next }));
+    setErrors(({ [card.id]: _cleared, ...rest }) => rest);
+    const saved = await signals
+      .rateSuggestion(card.rating.workspaceId, card.rating.suggestionId, next)
+      .catch(() => false);
+    if (!saved) {
+      setRatings((all) => ({ ...all, [card.id]: current ?? null }));
+      setErrors((all) => ({ ...all, [card.id]: "The rating couldn't be saved." }));
+    }
+  };
+
   const run = async (card: HomeTodayCard, button: HomeTodayButton) => {
     const { action } = button;
     if (action.type === "open-session") {
@@ -221,7 +277,8 @@ export function CalmHomeToday({
       if (action.type === "start-suggestion") {
         // Run exactly the prompt the card showed. When the task isn't created, the app
         // already says why (no model set up, no folder, ...), and the card stays.
-        if (!(await onStartTask(action.title, action.prompt))) return;
+        const start = await startTask(action.title, action.prompt);
+        if (!start.started) return;
         // The task is running; recording the suggestion as acted on is best effort.
         await signals
           .markSuggestionStarted(action.workspaceId, action.suggestionId)
@@ -231,6 +288,7 @@ export function CalmHomeToday({
           title: card.title,
           outcome: "Started",
           at: Date.now(),
+          ...(start.taskId ? { taskId: start.taskId } : {}),
         });
       } else if (action.type === "snooze-suggestion") {
         await signals.snoozeSuggestion(action.workspaceId, action.suggestionId);
@@ -288,7 +346,8 @@ export function CalmHomeToday({
         foldAway(card);
       } else if (action.type === "prepare-meeting") {
         // Same as a suggestion: run exactly the prompt the card showed.
-        if (!(await onStartTask(action.title, action.prompt))) return;
+        const start = await startTask(action.title, action.prompt);
+        if (!start.started) return;
         // Prep has started; retiring the card is best effort.
         await signals.acceptCalendarProposal(action.proposalId).catch(() => {});
         foldAway(card, {
@@ -296,6 +355,7 @@ export function CalmHomeToday({
           title: card.title,
           outcome: "Prep started",
           at: Date.now(),
+          ...(start.taskId ? { taskId: start.taskId } : {}),
         });
       } else if (action.type === "hold-for-suggestion") {
         const result = await signals.holdCalendarTimeForSuggestion({
@@ -451,6 +511,7 @@ export function CalmHomeToday({
     return (
       <article
         key={card.id}
+        id={cardDomId(card.id)}
         className={`calm-today-card calm-today-card-${variant}${leaving.has(card.id) ? " is-leaving" : ""}`}
         aria-labelledby={titleId}
         aria-busy={isBusy || undefined}
@@ -481,10 +542,41 @@ export function CalmHomeToday({
         <h3 className="calm-today-card-title" id={titleId}>
           {card.title}
         </h3>
+        {feedEnabled && card.from && (
+          <blockquote className="calm-today-card-from">
+            <span className="calm-today-card-from-who">{card.from.who}</span>
+            <span className="calm-today-card-from-text">{card.from.text}</span>
+            {card.from.open && (
+              <button
+                type="button"
+                className="calm-today-card-from-open"
+                disabled={!canRun(card.from.open)}
+                onClick={() => void run(card, card.from!.open!)}
+              >
+                {card.from.open.label}
+              </button>
+            )}
+          </blockquote>
+        )}
         {card.why && (
           <p className="calm-today-card-why">
             <Lightbulb size={14} aria-hidden="true" />
             <span>{card.why}</span>
+          </p>
+        )}
+        {card.prep && (
+          <p className={`calm-today-card-prep is-${card.prep.state}`}>
+            <span>{card.prep.text}</span>
+            {/* A finished prep's Open result is the card's main button already. */}
+            {card.prep.open && card.prep.state !== "ready" && (
+              <button
+                type="button"
+                className="calm-today-card-from-open"
+                onClick={() => void run(card, card.prep!.open!)}
+              >
+                {card.prep.open.label}
+              </button>
+            )}
           </p>
         )}
         {isEditing ? (
@@ -586,6 +678,29 @@ export function CalmHomeToday({
                 {button.label}
               </button>
             ))}
+            {feedEnabled && card.rating && signals.rateSuggestion && (
+              <span className="calm-today-card-rating" role="group" aria-label="Rate this idea">
+                {(["up", "down"] as const).map((value) => {
+                  const shown = card.id in ratings ? ratings[card.id] : card.rating?.value;
+                  const ThumbIcon = value === "up" ? ThumbsUp : ThumbsDown;
+                  const label = value === "up" ? "More ideas like this" : "Fewer ideas like this";
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className="calm-today-thumb"
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={shown === value}
+                      disabled={isBusy}
+                      onClick={() => void rate(card, value)}
+                    >
+                      <ThumbIcon size={14} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </span>
+            )}
           </div>
         )}
       </article>
@@ -595,9 +710,72 @@ export function CalmHomeToday({
   const visible = expanded ? today.needsYou : today.needsYou.slice(0, VISIBLE_CARDS);
   const hiddenCount = today.needsYou.length - visible.length;
   const showIdea = today.idea && today.needsYou.length < VISIBLE_CARDS;
+  // Handled from this view's cards: the waiting list keeps them, ticked off.
+  const doneHere = today.handled.filter((row) => row.id.startsWith("acted:"));
+  const showList = feedEnabled && today.needsYou.length + doneHere.length > VISIBLE_CARDS;
+
+  /** Brings a card into view from the waiting list, opening the rest first if it's hidden. */
+  const showCard = (cardId: string) => {
+    setExpanded(true);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(cardDomId(cardId))
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
 
   return (
     <div className="calm-today">
+      {feedEnabled && checkedLine && <p className="calm-today-checked">{checkedLine}</p>}
+
+      {showList && (
+        <ul className="calm-today-list" aria-label="Everything waiting">
+          {today.needsYou.map((card) => {
+            const Icon = ICONS[card.icon] || Sparkles;
+            return (
+              <li key={card.id}>
+                <button
+                  type="button"
+                  className="calm-today-list-row"
+                  onClick={() => showCard(card.id)}
+                >
+                  <span className={`calm-today-list-icon kind-${card.kind}`} aria-hidden="true">
+                    <Icon size={12} strokeWidth={2} />
+                  </span>
+                  <span className="calm-today-list-title">{card.title}</span>
+                  <span className="calm-today-list-state">{card.state}</span>
+                </button>
+              </li>
+            );
+          })}
+          {doneHere.map((row) => {
+            const content = (
+              <>
+                <span className="calm-today-list-icon is-done" aria-hidden="true">
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                <span className="calm-today-list-title">{row.title}</span>
+                <span className="calm-today-list-state">{row.outcome}</span>
+              </>
+            );
+            return (
+              <li key={row.id} className="is-done">
+                {row.taskId ? (
+                  <button
+                    type="button"
+                    className="calm-today-list-row"
+                    onClick={() => onOpenSession(row.taskId!)}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div className="calm-today-list-row">{content}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {(visible.length > 0 || showIdea) && (
         <section className="calm-today-cards" aria-label="Needs you">
           {visible.map((card) => renderCard(card, card.offer ? "idea" : "decision"))}

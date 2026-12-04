@@ -401,6 +401,12 @@
   background: #f9fafb;
 }
 
+.presentation-artifact-viewer-tool-btn.active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
 .presentation-artifact-viewer-tool-btn:disabled {
   cursor: default;
   opacity: 0.5;
@@ -1872,4 +1878,54 @@
   border-color: #111827;
   background: #111827;
   color: #fff;
+}
+
+/* Slide picture with the parts of the slide a person can point at. */
+.presentation-viewer-slide-frame {
+  position: relative;
+  max-width: calc(100% - 24px);
+}
+
+.presentation-viewer-slide-frame .presentation-viewer-slide-image {
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+}
+
+.presentation-viewer-slide-frame.pointing {
+  cursor: crosshair;
+}
+
+.presentation-viewer-element-box {
+  position: absolute;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.presentation-viewer-element-box.hovered {
+  border: 2px dashed #2563eb;
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.presentation-viewer-element-box.selected {
+  border: 2px solid #2563eb;
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.presentation-viewer-element-label {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  max-width: 260px;
+  margin-bottom: 4px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { describeKeepCurrentEvery } from "../../../shared/keep-file-current";
 import {
@@ -6,11 +7,14 @@ import {
   type TurnChangeSet,
   type TurnChangesUndoResult,
   type TurnFileChange,
+  type TurnFileDiff,
+  type TurnFileRevertResult,
 } from "../../../shared/turn-changes";
 import { FileChipIcon } from "../markdown-components";
 import { useFileActionMenu } from "../FileActionMenu";
 import { useKeepFileCurrent } from "../KeepFileCurrent/keep-file-current-context";
 import type { TurnOutputFile } from "./turn-outputs";
+import { TruncatedText } from "../TruncatedText";
 
 const MAX_VISIBLE_FILES = 3;
 
@@ -21,9 +25,10 @@ function getFileName(filePath: string): string {
 export function describeTurnOutputs(files: TurnOutputFile[]): string {
   const count = files.length;
   const noun = count === 1 ? "file" : "files";
-  return files.every((file) => file.action === "updated")
-    ? `Updated ${count} ${noun}`
-    : `Created ${count} ${noun}`;
+  if (files.every((file) => file.action === "updated")) return `Updated ${count} ${noun}`;
+  // A turn that both made and edited files: "Created" would call the edited ones new.
+  if (files.some((file) => file.action === "updated")) return `Changed ${count} ${noun}`;
+  return `Created ${count} ${noun}`;
 }
 
 /** Lines added and removed across a turn's files, or null when none had counts. */
@@ -77,13 +82,14 @@ function TurnUndoConfirm({
   return (
     <div className="turn-undo-confirm" role="group" aria-label="Undo this turn's file changes">
       <div className="turn-undo-confirm-title">
-        Put {changeSet.files.length === 1 ? "this file" : `these ${changeSet.files.length} files`}{" "}
-        back as they were before this turn?
+        {changeSet.files.length === 1
+          ? "Put this file back as it was before this turn?"
+          : `Put these ${changeSet.files.length} files back as they were before this turn?`}
       </div>
       <ul className="turn-undo-files">
         {changeSet.files.map((file) => (
           <li key={file.path} className="turn-undo-file" title={file.path}>
-            <span className="turn-undo-file-name">{file.displayPath}</span>
+            <TruncatedText className="turn-undo-file-name" mode="start" text={file.displayPath} />
             <span className="turn-undo-file-meta">
               {file.kind === "created" ? "moves to the Trash" : KIND_TEXT[file.kind]}
               {typeof file.added === "number" && typeof file.removed === "number"
@@ -135,6 +141,8 @@ export function TurnOutputsRow({
   onViewAll,
   changeSet,
   onUndo,
+  onLoadFileDiff,
+  onRevertFile,
 }: {
   files: TurnOutputFile[];
   workspacePath: string;
@@ -143,6 +151,12 @@ export function TurnOutputsRow({
   /** What the turn changed through the file tools, when recorded; enables Undo. */
   changeSet?: TurnChangeSet;
   onUndo?: () => Promise<TurnChangesUndoResult>;
+  /** Review the turn's changes file by file and put back one file or one change. */
+  onLoadFileDiff?: (path: string) => Promise<TurnFileDiff | null>;
+  onRevertFile?: (
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<TurnFileRevertResult>;
 }) {
   const { openFileActionMenu, menu } = useFileActionMenu({
     workspacePath,
@@ -152,6 +166,9 @@ export function TurnOutputsRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  // The turn as it was when Review opened stays the frame if every change gets put back.
+  const [reviewTurnKey, setReviewTurnKey] = useState<string | null>(null);
   if (files.length === 0) return null;
   const lineChanges = changeSet ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
@@ -189,7 +206,12 @@ export function TurnOutputsRow({
               title={`${file.path}${keptText ? `\n${keptText}` : ""}\n\nClick to open - Right-click for more options`}
             >
               <FileChipIcon filePath={file.path} />
-              <span className="turn-outputs-file-name">{getFileName(file.path)}</span>
+              <TruncatedText
+                className="turn-outputs-file-name"
+                mode="middle"
+                text={getFileName(file.path)}
+                title={null}
+              />
               {keptText && (
                 <RefreshCw size={11} className="turn-outputs-file-kept" aria-label={keptText} />
               )}
@@ -212,6 +234,27 @@ export function TurnOutputsRow({
         >
           View all
         </button>
+      )}
+      {changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile && (
+        <button
+          type="button"
+          className="turn-outputs-review"
+          title="See each change and put back one file or one change"
+          onClick={() => {
+            setReviewTurnKey(changeSet.turnKey);
+            setReviewing(true);
+          }}
+        >
+          Review
+        </button>
+      )}
+      {reviewing && reviewTurnKey && onLoadFileDiff && onRevertFile && (
+        <TurnChangesReview
+          changeSet={changeSet ?? { turnKey: reviewTurnKey, files: [], canUndo: false }}
+          loadFileDiff={onLoadFileDiff}
+          revertFile={onRevertFile}
+          onClose={() => setReviewing(false)}
+        />
       )}
       {changeSet?.undoneAt ? (
         <span className="turn-outputs-undone">Undone</span>

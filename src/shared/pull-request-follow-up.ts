@@ -1,0 +1,409 @@
+/**
+ * Following up on pull requests a session opened: spotting them in the session's own tool
+ * results, summarizing their GitHub status, and the fixed follow-up messages of the Repair menu.
+ * Pure functions only: shared by the main process and the renderer.
+ */
+
+export interface PullRequestRef {
+  /** Canonical URL, `https://github.com/<owner>/<repo>/pull/<number>`. */
+  url: string;
+  owner: string;
+  repo: string;
+  number: number;
+}
+
+export type PullRequestState = "open" | "draft" | "merged" | "closed";
+export type PullRequestReview = "approved" | "changes_requested" | "review_required" | null;
+export type PullRequestBlocker =
+  | "conflicts"
+  | "failing_checks"
+  | "cancelled_checks"
+  | "pending_checks"
+  | "changes_requested"
+  | "review_required"
+  | "behind"
+  | "draft";
+
+export interface PullRequestChecks {
+  passed: number;
+  failed: number;
+  cancelled: number;
+  pending: number;
+  /** Names of failing checks, at most {@link MAX_CHECK_NAMES}. */
+  failingNames: string[];
+  /** Names of cancelled checks, at most {@link MAX_CHECK_NAMES}. */
+  cancelledNames: string[];
+}
+
+export interface PullRequestStatus extends PullRequestRef {
+  title: string;
+  state: PullRequestState;
+  headBranch: string;
+  baseBranch: string;
+  checks: PullRequestChecks;
+  review: PullRequestReview;
+  /** Conversation comments plus reviews that left a note. */
+  comments: number;
+  /** What stands between this pull request and merging, most pressing first. Empty when merged or closed. */
+  blockers: PullRequestBlocker[];
+  fetchedAt: number;
+}
+
+export type PullRequestStatusResult =
+  | { ok: true; status: PullRequestStatus }
+  | { ok: false; reason: "gh_missing" | "gh_signed_out" | "not_found" | "failed"; message: string };
+
+export type PullRequestRepairKind =
+  | "failing_checks"
+  | "cancelled_checks"
+  | "review_comments"
+  | "conflicts";
+
+/** How many pull requests one session lists. */
+export const MAX_SESSION_PULL_REQUESTS = 10;
+const MAX_CHECK_NAMES = 8;
+const MAX_TITLE_CHARS = 200;
+const MAX_BRANCH_CHARS = 200;
+const MAX_CHECK_NAME_CHARS = 80;
+
+/** The fields `gh pr view --json` is asked for. */
+export const GH_PR_VIEW_FIELDS = [
+  "number",
+  "title",
+  "url",
+  "state",
+  "isDraft",
+  "mergeable",
+  "mergeStateStatus",
+  "reviewDecision",
+  "statusCheckRollup",
+  "headRefName",
+  "baseRefName",
+  "comments",
+  "reviews",
+].join(",");
+
+const NAME = "[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,99})";
+const PR_URL_EXACT = new RegExp(
+  `^https://github\\.com/(${NAME})/(${NAME})/pull/([1-9][0-9]{0,8})$`,
+);
+const PR_URL_IN_TEXT = new RegExp(
+  `https://github\\.com/(${NAME})/(${NAME})/pull/([1-9][0-9]{0,8})(?![0-9A-Za-z_/-])`,
+  "g",
+);
+
+/** Parses a GitHub pull request URL; anything else (another host, a sub-page, a query) is null. */
+export function parsePullRequestUrl(value: unknown): PullRequestRef | null {
+  if (typeof value !== "string" || value.length > 300) return null;
+  const match = PR_URL_EXACT.exec(value.trim());
+  if (!match) return null;
+  return toRef(match[1], match[2], Number(match[3]));
+}
+
+function toRef(owner: string, repo: string, number: number): PullRequestRef | null {
+  if (repo.endsWith(".git") || owner.includes("..") || repo.includes("..")) return null;
+  if (!Number.isSafeInteger(number) || number < 1) return null;
+  return { url: `https://github.com/${owner}/${repo}/pull/${number}`, owner, repo, number };
+}
+
+/** Pull request URLs in a piece of text, each once, in order. */
+export function pullRequestUrlsIn(text: string): PullRequestRef[] {
+  const out: PullRequestRef[] = [];
+  const seen = new Set<string>();
+  for (const match of text.slice(0, 200_000).matchAll(PR_URL_IN_TEXT)) {
+    const ref = toRef(match[1], match[2], Number(match[3]));
+    if (!ref || seen.has(ref.url.toLowerCase())) continue;
+    seen.add(ref.url.toLowerCase());
+    out.push(ref);
+  }
+  return out;
+}
+
+/**
+ * True for a shell command that runs `gh pr create` as one of its commands (after `;`, `&&`,
+ * `||`, `|` or a new line). Text inside quotes doesn't count, so `echo "gh pr create"` isn't one.
+ */
+export function isPullRequestCreateCommand(command: unknown): boolean {
+  if (typeof command !== "string" || command.length > 20_000) return false;
+  const unquoted = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
+  return unquoted
+    .split(/\n|;|&&|\|\||\|/)
+    .some((segment) =>
+      /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*\/)?gh\s+pr\s+create(?:\s|$)/.test(segment),
+    );
+}
+
+/** True for a connector tool that opens a pull request, such as GitHub's `create_pull_request`. */
+export function isPullRequestCreateTool(toolName: unknown): boolean {
+  return typeof toolName === "string" && /(^|[_.:-])create_pull_request$/i.test(toolName);
+}
+
+function textOf(value: unknown, depth = 0): string {
+  if (typeof value === "string") return value;
+  if (depth > 4 || !value || typeof value !== "object") return "";
+  if (Array.isArray(value))
+    return value
+      .slice(0, 50)
+      .map((item) => textOf(item, depth + 1))
+      .join("\n");
+  return Object.values(value as Record<string, unknown>)
+    .slice(0, 50)
+    .map((item) => textOf(item, depth + 1))
+    .join("\n");
+}
+
+/**
+ * Pull requests a session opened, from its tool calls and results: URLs printed by a
+ * `gh pr create` the agent ran, or returned by a connector's `create_pull_request`.
+ * A URL the agent merely looked at doesn't count.
+ */
+export function pullRequestsOpenedIn(
+  events: ReadonlyArray<{ type?: string; payload?: unknown }>,
+): PullRequestRef[] {
+  const commandByToolUse = new Map<string, string>();
+  const out: PullRequestRef[] = [];
+  const seen = new Set<string>();
+  const add = (refs: PullRequestRef[]) => {
+    for (const ref of refs) {
+      const key = ref.url.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(ref);
+    }
+  };
+  for (const event of events) {
+    const payload =
+      event.payload && typeof event.payload === "object"
+        ? (event.payload as Record<string, unknown>)
+        : null;
+    if (!payload) continue;
+    const tool = typeof payload.tool === "string" ? payload.tool : "";
+    const toolUseId = typeof payload.toolUseId === "string" ? payload.toolUseId : "";
+    if (event.type === "tool_call" && tool === "run_command" && toolUseId) {
+      const input = payload.input as Record<string, unknown> | undefined;
+      if (typeof input?.command === "string") commandByToolUse.set(toolUseId, input.command);
+      continue;
+    }
+    if (event.type !== "tool_result") continue;
+    if (tool === "run_command") {
+      const result = payload.result as Record<string, unknown> | undefined;
+      const command =
+        (toolUseId && commandByToolUse.get(toolUseId)) ||
+        (typeof result?.command === "string" ? result.command : "");
+      if (!isPullRequestCreateCommand(command)) continue;
+      add(pullRequestUrlsIn(`${textOf(result?.stdout)}\n${textOf(result?.stderr)}`));
+    } else if (isPullRequestCreateTool(tool)) {
+      add(pullRequestUrlsIn(textOf(payload.result)));
+    }
+    if (out.length >= MAX_SESSION_PULL_REQUESTS) break;
+  }
+  return out.slice(0, MAX_SESSION_PULL_REQUESTS);
+}
+
+function str(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/\p{Cc}|\p{Cf}/gu, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function upper(value: unknown): string {
+  return typeof value === "string" ? value.trim().toUpperCase() : "";
+}
+
+function summarizeChecks(rollup: unknown): PullRequestChecks {
+  const checks: PullRequestChecks = {
+    passed: 0,
+    failed: 0,
+    cancelled: 0,
+    pending: 0,
+    failingNames: [],
+    cancelledNames: [],
+  };
+  if (!Array.isArray(rollup)) return checks;
+  for (const item of rollup.slice(0, 500)) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as Record<string, unknown>;
+    const isStatusContext = upper(entry.__typename) === "STATUSCONTEXT" || "context" in entry;
+    let outcome: "passed" | "failed" | "cancelled" | "pending";
+    if (isStatusContext) {
+      const state = upper(entry.state);
+      outcome =
+        state === "SUCCESS"
+          ? "passed"
+          : state === "FAILURE" || state === "ERROR"
+            ? "failed"
+            : "pending";
+    } else if (upper(entry.status) !== "COMPLETED") {
+      outcome = "pending";
+    } else {
+      const conclusion = upper(entry.conclusion);
+      if (conclusion === "CANCELLED") outcome = "cancelled";
+      else if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(conclusion)) outcome = "passed";
+      else outcome = conclusion === "" ? "pending" : "failed";
+    }
+    checks[outcome] += 1;
+    if (outcome === "failed" || outcome === "cancelled") {
+      const names = outcome === "failed" ? checks.failingNames : checks.cancelledNames;
+      if (names.length >= MAX_CHECK_NAMES) continue;
+      const name = str(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
+      if (name && !names.includes(name)) names.push(name);
+    }
+  }
+  return checks;
+}
+
+/**
+ * Turns `gh pr view --json` output into a status. Returns null when it isn't a pull request
+ * object for the expected URL.
+ */
+export function summarizePullRequest(
+  raw: unknown,
+  expected: PullRequestRef,
+  fetchedAt: number,
+): PullRequestStatus | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = raw as Record<string, unknown>;
+  if (data.number !== expected.number) return null;
+  const returned = parsePullRequestUrl(data.url);
+  if (returned && returned.url.toLowerCase() !== expected.url.toLowerCase()) return null;
+
+  const rawState = upper(data.state);
+  const state: PullRequestState =
+    rawState === "MERGED"
+      ? "merged"
+      : rawState === "CLOSED"
+        ? "closed"
+        : data.isDraft === true
+          ? "draft"
+          : "open";
+  const decision = upper(data.reviewDecision);
+  const review: PullRequestReview =
+    decision === "APPROVED"
+      ? "approved"
+      : decision === "CHANGES_REQUESTED"
+        ? "changes_requested"
+        : decision === "REVIEW_REQUIRED"
+          ? "review_required"
+          : null;
+  const checks = summarizeChecks(data.statusCheckRollup);
+  const conversation = Array.isArray(data.comments) ? data.comments.length : 0;
+  const reviewNotes = Array.isArray(data.reviews)
+    ? data.reviews.filter(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          typeof (item as Record<string, unknown>).body === "string" &&
+          ((item as Record<string, unknown>).body as string).trim() !== "",
+      ).length
+    : 0;
+
+  const blockers: PullRequestBlocker[] = [];
+  if (state === "open" || state === "draft") {
+    const mergeState = upper(data.mergeStateStatus);
+    if (upper(data.mergeable) === "CONFLICTING" || mergeState === "DIRTY")
+      blockers.push("conflicts");
+    if (checks.failed > 0) blockers.push("failing_checks");
+    if (checks.cancelled > 0) blockers.push("cancelled_checks");
+    if (review === "changes_requested") blockers.push("changes_requested");
+    if (mergeState === "BEHIND") blockers.push("behind");
+    if (checks.failed === 0 && checks.pending > 0) blockers.push("pending_checks");
+    if (review === "review_required") blockers.push("review_required");
+    if (state === "draft") blockers.push("draft");
+  }
+
+  return {
+    ...expected,
+    title: str(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
+    state,
+    headBranch: str(data.headRefName, MAX_BRANCH_CHARS),
+    baseBranch: str(data.baseRefName, MAX_BRANCH_CHARS),
+    checks,
+    review,
+    comments: conversation + reviewNotes,
+    blockers,
+    fetchedAt,
+  };
+}
+
+const BLOCKER_TEXT: Record<PullRequestBlocker, string> = {
+  conflicts: "Has merge conflicts",
+  failing_checks: "Checks failing",
+  cancelled_checks: "Checks cancelled",
+  pending_checks: "Checks running",
+  changes_requested: "Changes requested",
+  review_required: "Waiting for review",
+  behind: "Behind the base branch",
+  draft: "Draft",
+};
+
+export function describeBlocker(blocker: PullRequestBlocker): string {
+  return BLOCKER_TEXT[blocker];
+}
+
+/** The chip's short status, e.g. "Checks failing" or "Ready to merge". */
+export function pullRequestHeadline(status: PullRequestStatus): string {
+  if (status.state === "merged") return "Merged";
+  if (status.state === "closed") return "Closed";
+  const first = status.blockers.find((blocker) => blocker !== "draft");
+  if (first) return BLOCKER_TEXT[first];
+  if (status.state === "draft") return "Draft";
+  return "Ready to merge";
+}
+
+export type PullRequestTone = "good" | "bad" | "waiting" | "done";
+
+export function pullRequestTone(status: PullRequestStatus): PullRequestTone {
+  if (status.state === "merged" || status.state === "closed") return "done";
+  if (
+    status.blockers.some((blocker) =>
+      ["conflicts", "failing_checks", "changes_requested"].includes(blocker),
+    )
+  )
+    return "bad";
+  if (status.blockers.length > 0) return "waiting";
+  return "good";
+}
+
+/** The Repair menu's choices that apply to this pull request right now. */
+export function repairChoices(status: PullRequestStatus): PullRequestRepairKind[] {
+  if (status.state === "merged" || status.state === "closed") return [];
+  const out: PullRequestRepairKind[] = [];
+  if (status.checks.failed > 0) out.push("failing_checks");
+  if (status.checks.cancelled > 0) out.push("cancelled_checks");
+  if (status.review === "changes_requested" || status.comments > 0) out.push("review_comments");
+  if (status.blockers.includes("conflicts") || status.blockers.includes("behind"))
+    out.push("conflicts");
+  return out;
+}
+
+export const REPAIR_LABELS: Record<PullRequestRepairKind, string> = {
+  failing_checks: "Fix failing checks",
+  cancelled_checks: "Retry cancelled checks",
+  review_comments: "Address review comments",
+  conflicts: "Update with the base branch",
+};
+
+/**
+ * The follow-up sent for a Repair choice. Fixed text plus the pull request's number and URL:
+ * nothing written on GitHub (check output, comments) is quoted in. The agent reads those itself,
+ * as tool output.
+ */
+export function repairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): string {
+  const which = `pull request #${pr.number} (${pr.url})`;
+  switch (kind) {
+    case "failing_checks":
+      return `Checks are failing on ${which}. Look at the failing checks and their logs (for example with \`gh pr checks ${pr.number}\` and \`gh run view --log-failed\`), fix the cause, and push the fix to the same branch.`;
+    case "cancelled_checks":
+      return `Checks were cancelled on ${which}. Verify the current head commit and latest check results, then retry only the GitHub Actions jobs that are still cancelled on that commit. Report the retry links or explain why a retry was unavailable.`;
+    case "review_comments":
+      return `Pull request #${pr.number} (${pr.url}) has review comments. Read them (for example with \`gh pr view ${pr.number} --comments\` and the review threads), make the changes they ask for where they're right, push to the same branch, and tell me what you changed and anything you disagreed with.`;
+    case "conflicts":
+      return `Pull request #${pr.number} (${pr.url}) is out of date with its base branch or has merge conflicts. Bring the base branch into it, resolve any conflicts keeping both sides' intent, run the tests, and push to the same branch.`;
+  }
+}
+
+export function isPullRequestRepairKind(value: unknown): value is PullRequestRepairKind {
+  return typeof value === "string" && Object.hasOwn(REPAIR_LABELS, value);
+}

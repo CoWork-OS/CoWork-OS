@@ -1,0 +1,20 @@
+{
+  "id": "claude-google-workspace-tool-name-regression",
+  "title": "Claude API accepts the Google Workspace Calendar tool and replays its result",
+  "source": {
+    "issue": 961,
+    "reportedVersion": "0.5.63"
+  },
+  "prompt": "Use the Google Workspace connector to list my calendar events for today.",
+  "assertions": {
+    "providerToolName": "mcp_google-workspace_calendar_events_list",
+    "executorToolName": "mcp_google-workspace.calendar_events_list",
+    "followUpUsesSameProviderToolName": true,
+    "signedThinkingReplayed": true,
+    "executableTest": "src/electron/agent/llm/__tests__/anthropic-provider.test.ts",
+    "executableTestNames": [
+      "sends a dotted MCP tool name under a safe alias and returns the original name"
+    ]
+  },
+  "notes": "Before the fix, Claude API rejected the request with HTTP 400 when the Google Workspace connector offered a dotted tool name. The executable test uses a mocked Anthropic transport."
+}

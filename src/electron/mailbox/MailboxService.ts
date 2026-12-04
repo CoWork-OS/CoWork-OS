@@ -148,7 +148,10 @@ import {
   MailboxThreadListItem,
   MailboxThreadSortOrder,
   MailboxThreadMailboxView,
+  MailboxThreadTaskLink,
   MailboxTodayBucket,
+  MailboxTriageCounts,
+  MailboxTriageTab,
   RelationshipTimelineEvent,
   RelationshipTimelineQuery,
   getMailboxNoReplySender,
@@ -2817,6 +2820,73 @@ export class MailboxService {
     return record;
   }
 
+  /**
+   * A thread's messages for a Create task hand-off (mailbox-thread-task.ts). Unlike
+   * `getThread`, it never runs the AI summary or contact research.
+   */
+  async getThreadForTaskHandoff(threadId: string): Promise<
+    | (MailboxThreadListItem & {
+        messages: MailboxMessage[];
+        sensitiveContent: MailboxSensitiveContent;
+      })
+    | null
+  > {
+    const row = (await this.sql.get("getThread_1", [threadId])) as MailboxThreadRow | undefined;
+    if (!row) return null;
+    return {
+      ...(await this.mapThreadRow(row, (await this.getSummaryForThread(threadId)) || undefined)),
+      messages: await this.getMessagesForThread(threadId),
+      sensitiveContent: this.readThreadSensitiveContent(row),
+    };
+  }
+
+  /** The workspace a session started from this account's mail runs in. */
+  async resolveThreadTaskWorkspaceId(accountId: string): Promise<string | undefined> {
+    return this.resolveThreadWorkspaceId(accountId);
+  }
+
+  /** Sessions started from this thread with Create task, newest first. */
+  async listThreadTaskLinks(threadId: string): Promise<MailboxThreadTaskLink[]> {
+    const rows = (await this.sql.all("latestThreadTaskEvents", [threadId])) as Array<{
+      payload_json: string;
+      created_at: number;
+    }>;
+    const links: MailboxThreadTaskLink[] = [];
+    for (const row of rows) {
+      const payload = parseJsonObject(row.payload_json);
+      const taskId = asString(payload.taskId);
+      if (!taskId) continue;
+      links.push({
+        threadId,
+        taskId,
+        taskTitle: asString(payload.taskTitle) || "Task",
+        createdAt: row.created_at,
+      });
+    }
+    return links;
+  }
+
+  /**
+   * Records that a session was started from this thread, as a mailbox event: the link back
+   * from the message to its task, and what Create task checks before starting another.
+   */
+  async recordThreadTask(
+    thread: Pick<MailboxThreadListItem, "id" | "accountId" | "provider" | "subject">,
+    task: { id: string; title: string },
+  ): Promise<void> {
+    await this.emitMailboxEvent({
+      type: "task_created",
+      threadId: thread.id,
+      accountId: thread.accountId,
+      provider: thread.provider,
+      // Empty for a sensitive email: the caller leaves its subject out of the event.
+      subject: thread.subject || undefined,
+      summary: "Task created from this email",
+      evidenceRefs: [thread.id, task.id],
+      payload: { taskId: task.id, taskTitle: task.title },
+    });
+  }
+
   async listMissionControlHandoffs(
     threadId: string,
   ): Promise<MailboxMissionControlHandoffRecord[]> {
@@ -4857,11 +4927,73 @@ export class MailboxService {
   }
 
   async listThreads(input: MailboxListThreadsInput = {}): Promise<MailboxThreadListItem[]> {
-    // Condition keys from the catalog's thread-list vocabulary, in parameter order (DB6).
+    const queryText = input.query?.trim() || "";
+    const { conditions, values, visibleShape } = await this.buildThreadListConditions(input);
+    const attachmentQuery = input.attachmentQuery?.trim();
+
+    const limit = Math.min(Math.max(input.limit ?? 40, 1), 100);
+    const sortBy: MailboxThreadSortOrder = input.sortBy === "recent" ? "recent" : "priority";
+    const hasPostFilters = Boolean(queryText || attachmentQuery);
+    const rows = await this.sql.all<MailboxThreadRow>(
+      "listThreads",
+      hasPostFilters ? values : [...values, limit],
+      {
+        conditions: conditions.join(","),
+        sortBy,
+        limit: !hasPostFilters,
+        ...(visibleShape ?? { withWorkspace: false, obsoleteAccounts: 0 }),
+      },
+    );
+
+    const filteredRows: MailboxThreadRow[] = [];
+    for (const row of rows) {
+      if (filteredRows.length >= limit) break;
+      if (queryText && !(await this.threadMatchesQuery(row, queryText))) continue;
+      if (attachmentQuery && !(await this.threadMatchesAttachmentQuery(row.id, attachmentQuery))) {
+        continue;
+      }
+      filteredRows.push(row);
+    }
+
+    return this.mapThreadRowsWithSummaries(filteredRows);
+  }
+
+  /**
+   * Thread counts of the Inbox's triage tabs for one account (or all), ignoring the list's
+   * other filters. See `MailboxTriageTab` for how each tab is defined.
+   */
+  async getTriageCounts(input: { accountId?: string } = {}): Promise<MailboxTriageCounts> {
+    const now = Date.now();
+    const count = async (triageTab: MailboxTriageTab): Promise<number> => {
+      const { conditions, values, visibleShape } = await this.buildThreadListConditions(
+        { accountId: input.accountId, mailboxView: "inbox", triageTab },
+        now,
+      );
+      const row = await this.sql.get<{ count: number }>("countThreads", values, {
+        conditions: conditions.join(","),
+        ...(visibleShape ?? { withWorkspace: false, obsoleteAccounts: 0 }),
+      });
+      return row?.count || 0;
+    };
+    return {
+      primary: await count("primary"),
+      later: await count("later"),
+      archived: await count("archived"),
+    };
+  }
+
+  /** Condition keys from the catalog's thread-list vocabulary, in parameter order (DB6). */
+  private async buildThreadListConditions(
+    input: MailboxListThreadsInput,
+    now = Date.now(),
+  ): Promise<{
+    conditions: string[];
+    values: Array<string | number>;
+    visibleShape?: { withWorkspace: boolean; obsoleteAccounts: number };
+  }> {
     const conditions: string[] = [];
     const values: Array<string | number> = [];
     let visibleShape: { withWorkspace: boolean; obsoleteAccounts: number } | undefined;
-    const queryText = input.query?.trim() || "";
 
     if (input.accountId) {
       conditions.push("account");
@@ -4895,9 +5027,15 @@ export class MailboxService {
     const mailboxView: MailboxThreadMailboxView = input.mailboxView || "inbox";
     if (mailboxView === "inbox") {
       const inboxVisibleFilter = await this.buildInboxVisibleThreadFilter();
-      conditions.push("inboxVisible");
+      conditions.push(input.triageTab === "archived" ? "inboxHidden" : "inboxVisible");
       values.push(...inboxVisibleFilter.params);
       visibleShape = inboxVisibleFilter.shape;
+      if (input.triageTab === "archived") {
+        conditions.push("notTrashed");
+      } else if (input.triageTab === "later" || input.triageTab === "primary") {
+        conditions.push(input.triageTab === "later" ? "snoozed" : "notSnoozed");
+        values.push(now);
+      }
     } else if (mailboxView === "sent") {
       conditions.push("sentOnly");
     }
@@ -4921,39 +5059,13 @@ export class MailboxService {
     if (typeof input.hasAttachment === "boolean") {
       conditions.push(input.hasAttachment ? "hasAttachment" : "noAttachment");
     }
-    const attachmentQuery = input.attachmentQuery?.trim();
-    if (attachmentQuery) conditions.push("hasAttachment");
+    if (input.attachmentQuery?.trim()) conditions.push("hasAttachment");
     const savedViewId = input.savedViewId?.trim();
     if (savedViewId) {
       conditions.push("savedView");
       values.push(savedViewId);
     }
-
-    const limit = Math.min(Math.max(input.limit ?? 40, 1), 100);
-    const sortBy: MailboxThreadSortOrder = input.sortBy === "recent" ? "recent" : "priority";
-    const hasPostFilters = Boolean(queryText || attachmentQuery);
-    const rows = await this.sql.all<MailboxThreadRow>(
-      "listThreads",
-      hasPostFilters ? values : [...values, limit],
-      {
-        conditions: conditions.join(","),
-        sortBy,
-        limit: !hasPostFilters,
-        ...(visibleShape ?? { withWorkspace: false, obsoleteAccounts: 0 }),
-      },
-    );
-
-    const filteredRows: MailboxThreadRow[] = [];
-    for (const row of rows) {
-      if (filteredRows.length >= limit) break;
-      if (queryText && !(await this.threadMatchesQuery(row, queryText))) continue;
-      if (attachmentQuery && !(await this.threadMatchesAttachmentQuery(row.id, attachmentQuery))) {
-        continue;
-      }
-      filteredRows.push(row);
-    }
-
-    return this.mapThreadRowsWithSummaries(filteredRows);
+    return { conditions, values, visibleShape };
   }
 
   async listThreadsForAccount(
@@ -5963,6 +6075,11 @@ export class MailboxService {
         case "undo":
           if (!input.actionId) throw new Error("Missing action id for undo");
           await this.undoMailboxAction(input.actionId);
+          break;
+        case "restore_to_inbox":
+          // Brings an Archived thread back to Primary in CoWork. It does not move mail on
+          // the server: a thread archived there stays archived there.
+          await this.sql.run("restoreThreadToInbox", [Date.now(), thread.id]);
           break;
         case "send_message":
           await this.applySendMessage(thread, {

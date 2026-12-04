@@ -14,7 +14,11 @@ import {
 import { BotDesktopTools } from "./tools/bot-desktop-tools";
 import { isUserActionRequiredFailure } from "./user-action-failure";
 import { readOnlyReviewSystemRestrictions } from "../phone/phone-tool-visibility";
-import { needsTaskWebEvidence } from "./task-web-evidence-policy";
+import { needsTaskWebEvidence, type WebEvidenceEntry } from "./task-web-evidence-policy";
+import {
+  PUBLICATION_DATE_CUE,
+  unlinkedAriaSnapshotText,
+} from "../browser/browser-publication-label";
 import { applicationWorkerPrompt } from "../applications/application-worker-prompt";
 import {
   buildNativeActionLedger,
@@ -393,6 +397,7 @@ import {
   normalizeSkillInvocationText,
 } from "./skill-invocation-utils";
 import { createLogger } from "../utils/logger";
+import { initialUntrustedSourcesForTask } from "./security/untrusted-content-source";
 import {
   compactContextWithJev,
   createConfiguredJevProvider,
@@ -492,6 +497,8 @@ import {
   normalizeTaskDomain,
 } from "./tool-policy-engine";
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
+import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
+import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
@@ -517,6 +524,7 @@ type TaskExecutorFollowUpOptions = Pick<
   | "inReplyToMessageId"
   | "inReplyToTaskId"
   | "surfaceOrigin"
+  | "retryOfEventId"
   | "textProvenance"
 > & {
   /**
@@ -970,15 +978,6 @@ function resolveExecutorBudgetProfile(
   return "aggressive";
 }
 
-interface WebEvidenceEntry {
-  tool: "web_search" | "web_fetch";
-  url: string;
-  title?: string;
-  sourceClass?: "reddit" | "x" | "tech_news";
-  publishDate?: string;
-  timestamp: number;
-}
-
 type StepVerificationMode =
   | "none"
   | "image_file"
@@ -1153,6 +1152,8 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "request_user_input",
   // Waits on the person signing in; never run beside other calls.
   "connect_integration",
+  // Waits on the person adding a secret.
+  "request_protected_credential",
   "integration_setup",
   "browser_click",
   "browser_fill",
@@ -1289,6 +1290,8 @@ export class TaskExecutor {
   private commandRunCompletedObserved = false;
   private readonly requiresVisualQARun: boolean;
   private visualQARunObserved = false;
+  private lastVisualQAResult?: boolean;
+  private shellCriterionObservation?: { command: string; passed: boolean };
   private allowExecutionWithoutShell = false;
   private planCompletedEffectively = false;
   private cancelled = false;
@@ -1353,6 +1356,11 @@ export class TaskExecutor {
    * sent it. The title is left out: a model rewrites it (task-title-generator.ts).
    */
   private userAuthoredTaskText = "";
+  /**
+   * Sessions the user mentioned in their own words in this task (cowork://tasks/<id> links in
+   * the typed prompt or typed follow-ups): the only ones session_read may open.
+   */
+  private readonly mentionedSessionIds = new Set<string>();
   /**
    * The task's swarm while its `swarm` layer is on and it is not a verifier (phase 5 §2):
    * swarm_note is offered and may cross the plan gate. Updated with every policy decision.
@@ -1967,6 +1975,9 @@ export class TaskExecutor {
       previousStatus === "failed" ||
       previousStatus === "cancelled" ||
       previousStatus === "completed" ||
+      // A session whose first message ran as a follow-up (a fork run in the background) was
+      // never started: restoring "pending" left it waiting forever once its work was done.
+      previousStatus === "pending" ||
       (previousStatus === "blocked" &&
         completedCorrelatedBotReply &&
         this.task.agentConfig?.botConversation === true &&
@@ -2271,9 +2282,11 @@ export class TaskExecutor {
 
     if (this.deferFollowUpCompletionToCollaborativeRun()) return;
 
-    // Restore previous status, but never restore 'executing' (would leave spinner stuck)
+    // Never restore 'executing' (spinner stuck) or 'pending' (a never-started fork stays waiting)
     const safeRestoreStatus =
-      previousStatus && previousStatus !== "executing" ? previousStatus : "completed";
+      previousStatus && previousStatus !== "executing" && previousStatus !== "pending"
+        ? previousStatus
+        : "completed";
     this.daemon.updateTaskStatus(this.task.id, safeRestoreStatus as Any);
     // The window learns a status change only from an event. Without one, a session whose
     // follow-up failed kept "Working", Stop and "Running 1" until its next refresh.
@@ -2887,6 +2900,7 @@ export class TaskExecutor {
       canonical === "task_events" ||
       canonical === "task_history" ||
       canonical === "task_get" ||
+      canonical === "session_read" ||
       canonical === "tool_result_read"
     );
   }
@@ -3290,7 +3304,7 @@ export class TaskExecutor {
       if (typeof targetPath === "string" && typeof content === "string") {
         const requestText = [
           this.task?.title,
-          this.task?.rawPrompt,
+          this.task?.rawPrompt || this.task?.prompt,
           this.task?.userPrompt,
           this.lastUserMessage,
         ]
@@ -3506,7 +3520,7 @@ export class TaskExecutor {
       }
       const policyDecision = evaluateToolPolicy(content.name, this.getToolPolicyContext());
       if (policyDecision.decision !== "allow") return null;
-      if (this.toolFailureTracker.isDisabled(content.name)) return null;
+      if (this.toolFailureTracker.isDisabled(content.name, content.input)) return null;
       if (!params.availableToolNames.has(content.name)) return null;
 
       const duplicateCheck = this.toolCallDeduplicator.checkDuplicate(content.name, content.input);
@@ -3750,7 +3764,12 @@ export class TaskExecutor {
                   result: { error: failureMessage },
                   persistentToolFailures: params.persistentToolFailures,
                   recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(candidateToolName, error),
+                    this.toolFailureTracker.recordFailure(
+                      candidateToolName,
+                      error,
+                      input,
+                      rawOutcome.error,
+                    ),
                   isHardToolFailure: (candidateToolName, toolResult, error) =>
                     this.isHardToolFailure(candidateToolName, toolResult, error),
                 });
@@ -3764,19 +3783,19 @@ export class TaskExecutor {
                 if (this.isRecoverableVisionToolConfigurationFailure(toolName, failureMessage)) {
                   hadRecoverableVisionFallback = true;
                 }
+                const disabledScope = this.getToolCooldownScope(
+                  toolName,
+                  input,
+                  failureTracking.shouldDisable,
+                );
                 this.emitEvent(
                   "tool_error",
                   this.attachToolCorrelationMetadata(
                     {
                       tool: toolName,
                       error: failureMessage,
-                      disabled: failureTracking.shouldDisable,
-                      disabledScope:
-                        failureTracking.shouldDisable &&
-                        toolName === "web_search" &&
-                        /tavily|brave|serpapi|google|duckduckgo/i.test(failureMessage)
-                          ? "provider"
-                          : "global",
+                      disabled: Boolean(disabledScope),
+                      disabledScope,
                     },
                     correlation,
                   ),
@@ -3801,12 +3820,12 @@ export class TaskExecutor {
 
               const result = rawOutcome.result;
               const resultStr = rawOutcome.resultJson || JSON.stringify(result);
-              this.toolFailureTracker.recordSuccess(toolName);
               this.toolCallDeduplicator.recordCall(toolName, input, resultStr);
               this.recordFileOperation(toolName, input, result);
 
               const toolSucceeded = !(result && result.success === false);
               if (toolSucceeded) {
+                this.toolFailureTracker.recordSuccess(toolName, input);
                 hadAnyToolSuccess = true;
                 successfulToolNames.add(canonicalToolName);
                 if (hadToolError) {
@@ -3847,7 +3866,7 @@ export class TaskExecutor {
                   result,
                   persistentToolFailures: params.persistentToolFailures,
                   recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(candidateToolName, error),
+                    this.toolFailureTracker.recordFailure(candidateToolName, error, input, result),
                   isHardToolFailure: (candidateToolName, toolResult, error) =>
                     this.isHardToolFailure(candidateToolName, toolResult, error),
                 });
@@ -3861,21 +3880,21 @@ export class TaskExecutor {
                 if (this.isRecoverableVisionToolConfigurationFailure(toolName, reason)) {
                   hadRecoverableVisionFallback = true;
                 }
+                const disabledScope = this.getToolCooldownScope(
+                  toolName,
+                  input,
+                  failureTracking.shouldDisable,
+                );
                 this.emitEvent(
                   "tool_error",
                   this.attachToolCorrelationMetadata(
                     {
                       tool: toolName,
                       error: reason,
-                      disabled: failureTracking.shouldDisable,
+                      disabled: Boolean(disabledScope),
                       ...(result ? { envelope: rawOutcome.metadata?.envelope } : {}),
                       ...(result ? { policyTrace: rawOutcome.metadata?.policyTrace } : {}),
-                      disabledScope:
-                        failureTracking.shouldDisable &&
-                        toolName === "web_search" &&
-                        /tavily|brave|serpapi|google|duckduckgo/i.test(reason)
-                          ? "provider"
-                          : "global",
+                      disabledScope,
                     },
                     correlation,
                   ),
@@ -7460,6 +7479,10 @@ ${transcript}
     return this.workspace;
   }
 
+  getMcpToolPolicy(toolName: string) {
+    return this.toolRegistry?.getMcpToolPolicy?.(toolName);
+  }
+
   /** Skills as this task sees them: shared skills plus this workspace's `skills/` folder. */
   private getSkillLoader() {
     return getCustomSkillLoader().forWorkspace(this.workspace?.path);
@@ -7507,6 +7530,8 @@ ${transcript}
     );
     registry.setWorkspacePathAliasPolicy(this.getEffectiveWorkspacePathAliasPolicy());
     registry.setBotWorksOnSource(() => this.resolveBotWorksOn());
+    registry.setExecutionModeSource(() => this.getEffectiveExecutionMode());
+    registry.setMentionedSessionSource(() => this.mentionedSessionIds);
     registry.setWebSearchDomainPolicy({
       allowedDomains: this.webSearchAllowedDomains,
       blockedDomains: this.webSearchBlockedDomains,
@@ -7697,6 +7722,41 @@ ${transcript}
     });
   }
 
+  private getJevVerificationResult(): boolean | undefined {
+    const criteria = this.task.successCriteria;
+    if (criteria?.type === "file_exists") {
+      return criteria.filePaths?.length
+        ? this.missingSuccessCriteriaFiles(criteria.filePaths).length === 0
+        : undefined;
+    }
+    if (criteria?.type === "shell_command") {
+      const observed = this.shellCriterionObservation;
+      return observed && observed.command === criteria.command?.trim()
+        ? observed.passed
+        : undefined;
+    }
+    const observedTests = this.testRunObserved && !this.testRunInvalidatedByPath;
+    if (
+      this.lastVisualQAResult === false ||
+      (observedTests && (!this.testRunSuccessful || this.getUnresolvedTestCommandFailures()))
+    )
+      return false;
+    // Do not infer a pass from planning, a generic file read, or writing an artifact.
+    const lastMutation = Object.values(this.artifactMutationLedger ?? {}).reduce(
+      (latest, record) => Math.max(latest, record.ts),
+      0,
+    );
+    const checks = this.getVerificationState().verificationEvidenceEntries.filter(
+      (entry) => entry.kind !== "none" && entry.capturedAt > lastMutation,
+    );
+    if (checks.some((entry) => !entry.ok)) {
+      // Older evidence does not identify the target of every failed check.
+      // Mixed outcomes may include a retry or a separate, still-failing check.
+      return checks.every((entry) => !entry.ok) ? false : undefined;
+    }
+    return observedTests || this.lastVisualQAResult || checks.length > 0 ? true : undefined;
+  }
+
   private async evaluateJevOutputGuardrail(input: { output: string; contextLabel: string }) {
     const settings = this.cachedLlmSettings ?? LLMProviderFactory.loadSettings();
     const jevSettings = settings.jev;
@@ -7734,8 +7794,12 @@ ${transcript}
         ? [JSON.stringify(this.task.successCriteria)]
         : [],
       evidence: {
-        toolSuccesses: this.taskHadAnyToolSuccess ? 1 : 0,
-        verificationPassed: this.testRunSuccessful || this.visualQARunObserved,
+        toolSuccesses: Array.from(this.successfulToolUsageCounts?.values() ?? []).reduce(
+          (sum, count) => sum + count,
+          0,
+        ),
+        artifactReferences: this.fileOperationTracker?.getCreatedFiles?.().length ?? 0,
+        verificationPassed: this.getJevVerificationResult(),
       },
       signal: this.abortController.signal,
       timeoutMs: Math.min(jevSettings.timeoutMs ?? 700, 1_200),
@@ -7763,7 +7827,7 @@ ${transcript}
         providerType: this.getProviderTypeForRuntime(),
         modelId: String(this.modelId || ""),
         modelKey: String(this.modelKey || ""),
-        llmProfileUsed: this.llmProfileUsed,
+        llmProfileUsed: this.getEffectiveModelProfile(),
         resolvedModelKey: String(this.resolvedModelKey || ""),
       }),
       getWebSearchMode: () => this.webSearchMode,
@@ -8146,6 +8210,22 @@ ${transcript}
       },
     };
     this._runtime = new SessionRuntime(this.createSessionRuntimeDeps(), state);
+    // Taint the run with what its task carries (e.g. a quoted email, what the run that
+    // created it had read, what was delivered to it) before anything reads the runtime, so
+    // it holds from the first model call, after queueing and on resume. The daemon adds the
+    // stored record: this executor may have been built from an older copy of the task.
+    const initialUntrusted =
+      this.task?.id && typeof this.daemon?.untrustedSourcesAtRunStart === "function"
+        ? this.daemon.untrustedSourcesAtRunStart(this.task.id, this.task.agentConfig)
+        : initialUntrustedSourcesForTask(this.task?.agentConfig);
+    if (initialUntrusted.length) {
+      this._runtime.pinSensitiveSources(initialUntrusted);
+      // The count only: source names are in the task record, not in the log.
+      logger.info("Seeded untrusted sources from the task record", {
+        taskId: this.task?.id,
+        sourceCount: initialUntrusted.length,
+      });
+    }
     this.installRuntimeStateProxies();
     return this._runtime;
   }
@@ -9035,12 +9115,13 @@ ${transcript}
     this.fileMutationVerifier = new FileMutationVerifier();
     this.initializeSessionRuntime();
 
+    const effectiveProfile = this.getEffectiveModelProfile();
     logger.info(
-      `${this.logTag} TaskExecutor initialized with ${llmSelection.providerType}, model: ${llmSelection.modelId}, profile: ${this.llmProfileUsed}, source: ${llmSelection.modelSource}`,
+      `${this.logTag} TaskExecutor initialized with ${llmSelection.providerType}, model: ${llmSelection.modelId}, profile: ${effectiveProfile ?? "default"}, source: ${llmSelection.modelSource}`,
     );
     this.emitEvent("log", {
-      message: `LLM route selected: provider=${llmSelection.providerType}, profile=${this.llmProfileUsed}, source=${llmSelection.modelSource}, model=${llmSelection.modelId}`,
-      llmProfileUsed: this.llmProfileUsed,
+      message: `LLM route selected: provider=${llmSelection.providerType}, profile=${effectiveProfile ?? "default"}, source=${llmSelection.modelSource}, model=${llmSelection.modelId}`,
+      llmProfileUsed: effectiveProfile,
       resolvedModelKey: this.resolvedModelKey,
       modelSource: llmSelection.modelSource,
     });
@@ -10073,6 +10154,7 @@ ${transcript}
         error: error?.message || String(error),
         userMessage: fallback,
         failureClass: this.classifyFailure(error),
+        ...this.providerErrorFacts(error),
       });
       logger.error(`${this.logTag} Chat-mode follow-up failed:`, error);
     }
@@ -11244,7 +11326,7 @@ ${transcript}
       return hasSubstantiveEvidence;
     }
     if (this.isSourceValidationGuardError(error)) {
-      if (!this.hasFetchedWebEvidence(1)) return false;
+      if (!this.hasReadWebPageEvidence(1)) return false;
       if (this.task.source === "cron") {
         // Cron runs using best-effort finalization should not fail hard when
         // strict source-dating validation blocks finalization.
@@ -11547,6 +11629,26 @@ ${transcript}
     return ProgressScoreEngine.assessWindow(this.getWindowEventsSinceLastReset());
   }
 
+  /**
+   * The provider error's reason and HTTP status, plus the provider in use, so the UI can say
+   * what went wrong and what to do. Never the message text or anything from the request.
+   */
+  private providerErrorFacts(error: unknown): Record<string, string | number> {
+    try {
+      const classification = classifyProviderError(error);
+      const providerType = this.task.agentConfig?.providerType;
+      return {
+        providerReason: classification.reason,
+        ...(typeof classification.status === "number"
+          ? { providerStatus: classification.status }
+          : {}),
+        ...(typeof providerType === "string" && providerType ? { providerType } : {}),
+      };
+    } catch {
+      return {};
+    }
+  }
+
   private emitTerminalFailureOnce(payload: Record<string, unknown>): boolean {
     const message =
       typeof payload.message === "string" ? payload.message : JSON.stringify(payload).slice(0, 500);
@@ -11813,7 +11915,7 @@ ${transcript}
         providerType: this.provider.type,
         modelId: this.modelId,
         modelKey: this.modelKey,
-        llmProfileUsed: this.llmProfileUsed,
+        llmProfileUsed: this.getEffectiveModelProfile(),
         resolvedModelKey: this.resolvedModelKey,
         delta: {
           inputTokens: safeInput,
@@ -11952,7 +12054,8 @@ ${transcript}
     if (
       toolName === "request_user_input" ||
       toolName === "request_takeover" ||
-      toolName === "connect_integration"
+      toolName === "connect_integration" ||
+      toolName === "request_protected_credential"
     ) {
       // Structured user input waits on a real human response and can legitimately
       // exceed a single step window. Avoid timing this out at the step deadline.
@@ -12890,6 +12993,7 @@ ${transcript}
       canonical === "task_events" ||
       canonical === "task_history" ||
       canonical === "task_get" ||
+      canonical === "session_read" ||
       canonical === "tool_result_read" ||
       canonical === "scratchpad_write"
     );
@@ -13645,26 +13749,46 @@ ${transcript}
     };
   }
 
+  private recordShellCriterion(command: string, passed: boolean | undefined): void {
+    if (
+      this.task?.successCriteria?.type !== "shell_command" ||
+      this.task.successCriteria.command?.trim() !== command.trim()
+    )
+      return;
+    this.shellCriterionObservation =
+      passed === undefined ? undefined : { command: command.trim(), passed };
+  }
+
   /**
    * Record command execution metadata (used for test-run enforcement). The
    * latest test run decides the outcome: a failing re-run clears an earlier pass.
    */
-  private recordCommandExecution(toolName: string, input: Any, result: Any): void {
+  private recordCommandExecution(toolName: string, input: Any, result: Any): boolean | undefined {
     if (toolName !== "run_command") return;
     const command = typeof input?.command === "string" ? input.command : "";
     if (!command) return;
 
+    const exitCode = result?.background ? result.exit_code : result?.exitCode;
+    const passed = result?.running
+      ? undefined
+      : result?.success !== false &&
+        !result?.isError &&
+        (exitCode === undefined ? result?.success === true : exitCode === 0);
+    if ((!input.cwd || input.cwd === ".") && !input.env) {
+      this.recordShellCriterion(command, passed);
+    }
     if (this.isTestCommand(command)) {
-      this.testRunObserved = true;
-      this.testRunSuccessful = !(result && result.success === false);
+      this.testRunObserved = passed !== undefined;
+      this.testRunSuccessful = passed === true;
       this.lastTestRunCommand = command.replace(/\s+/g, " ").trim().slice(0, 160);
       this.testRunInvalidatedByPath = "";
     }
+    return passed;
   }
 
-  /** A later source edit makes an earlier passing test run stale. */
+  /** A later source edit makes an earlier test outcome stale. */
   private invalidateTestRunAfterMutation(toolName: string, changedPath: string): void {
-    if (!this.testRunSuccessful) return;
+    if (!this.testRunObserved && !this.testRunSuccessful) return;
     const canonical = canonicalizeToolNameUtil(toolName);
     if (
       !["write_file", "edit_file", "copy_file", "rename_file", "delete_file"].includes(canonical)
@@ -13683,7 +13807,7 @@ ${transcript}
   /** Why the latest observed test run does not count as passing. */
   private describeStaleOrFailedTestRun(): string {
     if (this.testRunInvalidatedByPath) {
-      return `Files changed after the last passing test run (${this.testRunInvalidatedByPath}); re-run the tests after the final edit.`;
+      return `Files changed after the last test run (${this.testRunInvalidatedByPath}). Re-run the tests after the final edit.`;
     }
     return this.lastTestRunCommand ? `The last test run (${this.lastTestRunCommand}) failed.` : "";
   }
@@ -13731,10 +13855,33 @@ ${transcript}
     ].join("\n");
   }
 
+  private recordToolVerificationOutcome(
+    tool: string,
+    input: Any,
+    result: Any,
+    succeeded: boolean,
+    stepId: string,
+  ): void {
+    const commandPassed = this.recordCommandExecution(tool, input, result);
+    this.recordQAExecution(tool, result);
+    if (canonicalizeToolNameUtil(tool) === "run_command") {
+      if (commandPassed !== undefined)
+        this.recordVerificationCommandRun(stepId, input, commandPassed);
+    } else if (succeeded && this.isFileMutationTool(tool)) {
+      this.shellCriterionObservation = undefined;
+      this.lastVisualQAResult = undefined;
+      this.noteWorkspaceMutationForVerificationLedger(
+        tool,
+        input,
+        String(input?.path || input?.file_path || input?.destPath || input?.newPath || ""),
+      );
+    }
+  }
+
   private recordQAExecution(toolName: string, result: Any): void {
     if (toolName !== "qa_run") return;
-    if (result && result.success === false) return;
-    this.visualQARunObserved = true;
+    this.lastVisualQAResult = typeof result?.success === "boolean" ? result.success : undefined;
+    if (this.lastVisualQAResult === true) this.visualQARunObserved = true;
   }
 
   private getObservedWorkspaceFilePaths(): string[] {
@@ -17657,11 +17804,8 @@ ${transcript}
       return `Task missing required tool evidence: expected successful calls to ${missingRequiredToolEvidence.join(", ")} before completion.`;
     }
 
-    if (
-      this.requiresStrictResearchClaimValidation(bestCandidate) &&
-      !this.hasDatedFetchedWebEvidence(1)
-    ) {
-      return "Task missing source validation: release/funding claims require web_fetch sources with explicit publish dates. Remove unverified claims or fetch dated source pages first.";
+    if (this.requiresStrictResearchClaimValidation(bestCandidate) && !this.hasDatedWebEvidence(1)) {
+      return "Task missing source validation: release/funding claims require a source URL and an attributable publication date. Read a dated source page or remove the unsupported claim.";
     }
 
     if (this.requiresStrictResearchClaimValidation(bestCandidate)) {
@@ -18424,23 +18568,27 @@ ${transcript}
           /* best-effort */
         }
 
-        // Generate proactive follow-up suggestions for the completed task.
+        // Generate proactive follow-up suggestions for the completed task. Read-only tasks
+        // (research helpers, morning prep) built nothing, so "write tests for what I just
+        // built" would be wrong for them.
         try {
-          const resultSummary = this.task.resultSummary || this.buildResultSummary() || "";
-          import("./ProactiveSuggestionsService")
-            .then(({ ProactiveSuggestionsService }) => {
-              return ProactiveSuggestionsService.generateFollowUpSuggestions(
-                this.workspace.id,
-                this.task.id,
-                this.task.title,
-                this.getExecutionTaskPrompt(),
-                toolsUsed,
-                resultSummary,
-              );
-            })
-            .catch(() => {
-              /* best-effort */
-            });
+          if (this.task.agentConfig?.readOnlyExecution !== true) {
+            const resultSummary = this.task.resultSummary || this.buildResultSummary() || "";
+            import("./ProactiveSuggestionsService")
+              .then(({ ProactiveSuggestionsService }) => {
+                return ProactiveSuggestionsService.generateFollowUpSuggestions(
+                  this.workspace.id,
+                  this.task.id,
+                  this.task.title,
+                  this.getExecutionTaskPrompt(),
+                  toolsUsed,
+                  resultSummary,
+                );
+              })
+              .catch(() => {
+                /* best-effort */
+              });
+          }
         } catch {
           /* best-effort */
         }
@@ -18516,6 +18664,11 @@ ${transcript}
 
   private buildCanvasFallbackHtml(prompt: string, details: string): string {
     return buildCanvasFallbackHtmlUtil(prompt, details);
+  }
+
+  private getToolCooldownScope(toolName: string, input: Any, toolWide: boolean) {
+    if (toolWide) return "global";
+    return this.toolFailureTracker.isDisabled(toolName, input) ? "provider" : undefined;
   }
 
   private isHardToolFailure(toolName: string, result: Any, failureReason = ""): boolean {
@@ -19158,6 +19311,7 @@ ${transcript}
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId,
       botMessagingAuthorized,
       swarmMember: this.swarmForTools !== null,
+      getMcpReadPolicy: (toolName: string) => this.getMcpToolPolicy(toolName),
       botWorksOn: this.resolveBotWorksOn(),
     };
   }
@@ -19227,6 +19381,7 @@ ${transcript}
     this.userAuthoredTaskText = isTaskPromptFromUser(this.task)
       ? userTypedWords(this.getContractPrompt()).trim()
       : "";
+    for (const id of sessionIdsInText(this.userAuthoredTaskText)) this.mentionedSessionIds.add(id);
   }
 
   /**
@@ -19759,14 +19914,19 @@ ${transcript}
     ].join("\n");
   }
 
-  private buildExecutionApplicationWorkerPrompt(): string {
-    const forbidsScripting = taskForbidsScripting(
-      `${this.task.title || ""}\n${this.task.rawPrompt || this.task.prompt || ""}`,
-    );
+  private buildExecutionApplicationWorkerPrompt(taskPrompt: string): string {
+    const original = `${this.task.title || ""}\n${this.task.rawPrompt || this.task.prompt || ""}`;
+    const forbidsScripting = taskForbidsScripting(original) || taskForbidsScripting(taskPrompt);
+    const photoshopRelevant = /(?:\bphotoshop\b|\.ps[db]\b)/i.test(taskPrompt);
     return (
-      applicationWorkerPrompt({ forbidsScripting }) +
+      applicationWorkerPrompt({
+        forbidsScripting,
+        photoshopRelevant: photoshopRelevant && !forbidsScripting,
+      }) +
       (forbidsScripting
-        ? "\n\nThis task forbids application scripting: application_operation, local_photoshop_create/edit, native_application_create and run_applescript are unavailable and refused, and CLI-Anything harnesses must not be used. Make the change through native_app; read-only readbacks such as local_photoshop_read remain available for verification. If the UI cannot apply the change, report that limit."
+        ? `\n\nThis task forbids application scripting. Use native_app for changes and read-only tools for verification.${
+            photoshopRelevant ? " local_photoshop_read remains available for PSD verification." : ""
+          } Report if the UI cannot apply the change.`
         : "")
     );
   }
@@ -19927,6 +20087,20 @@ ${transcript}
     return [environment, gitLine].filter(Boolean).join("\n");
   }
 
+  /** The workspace's worktree setup command, from app settings (never from the repository). */
+  private worktreeSetupCommand(): string | undefined {
+    try {
+      const daemon = this.daemon as {
+        getWorktreeManager?: () => {
+          getSetupRecipe(workspaceId: string): { setupCommand?: string } | null;
+        };
+      };
+      return daemon.getWorktreeManager?.()?.getSetupRecipe(this.task.workspaceId)?.setupCommand;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Reads the workspace root's `.git` entry once per task. Plain file reads only:
    * running `git` here could execute repository-configured hooks or filters outside
@@ -20082,20 +20256,33 @@ ${transcript}
     ].join("\n");
   }
 
-  private buildAutomaticDesignSystemContext(
-    taskPrompt: string,
-    gatewayContext: string,
-    allowTrustedSharedContext = false,
-  ): string {
-    if (!this.workspace.permissions.read) return "";
-    if (gatewayContext !== "private" && !allowTrustedSharedContext) return "";
-    try {
-      return buildWorkspaceDesignSystemContext(this.workspace.path, taskPrompt, (candidatePath) =>
-        this.canReadWorkspacePath(candidatePath),
-      );
-    } catch {
-      return "";
+  private buildAuthorizedWorkspaceGuidance(taskPrompt: string, decision?: MemoryLayerDecision) {
+    if (!decision || !this.workspace.permissions.read) return {};
+    const readGuard = (candidatePath: string) => this.canReadWorkspacePath(candidatePath);
+    let projectGuidanceContext: string | undefined;
+    let designSystemContext: string | undefined;
+    if (decision.layers.projectGuidance) {
+      try {
+        projectGuidanceContext = buildProjectGuidanceContext(this.workspace.path, readGuard);
+      } catch {
+        // Workspace guidance is optional when unavailable.
+      }
     }
+    const canShareDesign =
+      decision.gatewayContext === "private" ||
+      this.task.agentConfig?.allowSharedContextMemory === true;
+    if (canShareDesign) {
+      try {
+        designSystemContext = buildWorkspaceDesignSystemContext(
+          this.workspace.path,
+          taskPrompt,
+          readGuard,
+        );
+      } catch {
+        // Workspace guidance is optional when unavailable.
+      }
+    }
+    return { projectGuidanceContext, designSystemContext };
   }
 
   private buildPlanningTurnGuidancePrompt(params: {
@@ -20608,8 +20795,8 @@ ${transcript}
     identityPrompt: string;
     roleContext?: string;
     memoryContext?: string;
-    designSystemContext?: string;
-    projectGuidanceContext?: string;
+    workspaceGuidanceDecision?: MemoryLayerDecision;
+    workspaceGuidanceFocus?: string;
     awarenessSnapshot?: string;
     visualQAContext?: string;
     personalityPrompt?: string;
@@ -20663,7 +20850,9 @@ ${transcript}
       identityPrompt: params.identityPrompt,
       safetyCorePrompt: SHARED_PROMPT_POLICY_CORE,
       baseInstructionPrompt: this.buildExecutionBaseInstructionPrompt(),
-      applicationWorkerPrompt: this.buildExecutionApplicationWorkerPrompt(),
+      applicationWorkerPrompt: this.buildExecutionApplicationWorkerPrompt(
+        params.workspaceGuidanceFocus ?? params.taskPrompt,
+      ),
       answerSurfacePrompt: richSurfacesPrompt,
       inputPolicyPrompt: this.buildExecutionInputPolicyPrompt(),
       workspaceContextPrompt: this.buildExecutionWorkspaceContextPrompt(),
@@ -20679,8 +20868,10 @@ ${transcript}
       completionGuidancePrompt: this.buildCompletionGuidancePrompt(),
       roleContext: params.roleContext,
       memoryContext: params.memoryContext,
-      designSystemContext: params.designSystemContext,
-      projectGuidanceContext: params.projectGuidanceContext,
+      ...this.buildAuthorizedWorkspaceGuidance(
+        params.workspaceGuidanceFocus ?? params.taskPrompt,
+        params.workspaceGuidanceDecision,
+      ),
       awarenessSnapshot: params.awarenessSnapshot,
       visualQAContext: params.visualQAContext,
       personalityPrompt: params.personalityPrompt,
@@ -20692,6 +20883,7 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
         EXECUTION_SYSTEM_PROMPT_TOTAL_BUDGET +
@@ -21214,6 +21406,10 @@ ${transcript}
       base.add("channel_list_chats");
       base.add("channel_history");
     }
+    // Secrets for API calls, for a task that calls an API or needs a key or token.
+    if (hasCredentialIntent(stepText || "")) base.add(CREDENTIAL_REQUEST_TOOL);
+    // An earlier session the user mentioned (the tool itself checks it was the user).
+    if (mentionsSession(stepText || "")) base.add("session_read");
     // Saved meeting transcripts, for a task about meetings (such as "Write notes").
     if (hasMeetingArtifactIntent(stepText || "")) {
       for (const toolName of MEETING_ARTIFACT_TOOLS) base.add(toolName);
@@ -22092,6 +22288,13 @@ You are continuing a previous conversation. The context from the previous conver
     if (effectiveWorkspace) this.updateWorkspace(effectiveWorkspace);
   }
 
+  private missingSuccessCriteriaFiles(paths: string[]): string[] {
+    return paths.filter((candidate) => {
+      const fullPath = path.resolve(this.workspace.path, candidate);
+      return !this.canReadWorkspacePath(fullPath) || !fs.existsSync(fullPath);
+    });
+  }
+
   /**
    * Verify success criteria for verification loop
    * @returns Object with success status and message
@@ -22111,14 +22314,16 @@ You are continuing a previous conversation. The context from the previous conver
           command: criteria.command,
         })) as { success: boolean; exitCode: number | null; stdout: string; stderr: string };
 
+        const passed = result.success === true && result.exitCode === 0;
+        this.recordShellCriterion(criteria.command, passed);
         return {
-          success: result.exitCode === 0,
-          message:
-            result.exitCode === 0
-              ? "Verification command passed"
-              : `Verification failed (exit code ${result.exitCode}): ${result.stderr || result.stdout || "Command failed"}`,
+          success: passed,
+          message: passed
+            ? "Verification command passed"
+            : `Verification failed (exit code ${result.exitCode}): ${result.stderr || result.stdout || "Command failed"}`,
         };
       } catch (error: Any) {
+        this.recordShellCriterion(criteria.command, false);
         return {
           success: false,
           message: `Verification command error: ${error.message}`,
@@ -22127,10 +22332,7 @@ You are continuing a previous conversation. The context from the previous conver
     }
 
     if (criteria.type === "file_exists" && criteria.filePaths) {
-      const missing = criteria.filePaths.filter((p) => {
-        const fullPath = path.resolve(this.workspace.path, p);
-        return !this.canReadWorkspacePath(fullPath) || !fs.existsSync(fullPath);
-      });
+      const missing = this.missingSuccessCriteriaFiles(criteria.filePaths);
       return {
         success: missing.length === 0,
         message:
@@ -22206,6 +22408,7 @@ You are continuing a previous conversation. The context from the previous conver
         }
 
         const ok = result.success === true && result.exitCode === 0;
+        this.recordShellCriterion(verification.command, ok);
         const msg = ok
           ? `Verification passed: ${verification.command}`
           : `Verification failed (exit ${result.exitCode}): ${(result.stderr || result.stdout || "").slice(0, 500)}`;
@@ -22220,6 +22423,7 @@ You are continuing a previous conversation. The context from the previous conver
         return { success: ok, message: msg };
       } catch (error: Any) {
         const msg = `Verification command error: ${error.message}`;
+        this.recordShellCriterion(verification.command, false);
         this.pushVerificationEvidence({
           kind: "shell_command",
           ok: false,
@@ -22231,10 +22435,7 @@ You are continuing a previous conversation. The context from the previous conver
     }
 
     if (verification.type === "file_exists" && verification.filePaths?.length) {
-      const missing = verification.filePaths.filter((p) => {
-        const fullPath = path.resolve(this.workspace.path, p);
-        return !this.canReadWorkspacePath(fullPath) || !fs.existsSync(fullPath);
-      });
+      const missing = this.missingSuccessCriteriaFiles(verification.filePaths);
       const ok = missing.length === 0;
       const msg =
         missing.length === 0
@@ -22261,11 +22462,12 @@ You are continuing a previous conversation. The context from the previous conver
 
         // grep exit code 0 means pattern was FOUND → verification FAILS (pattern should be absent)
         // grep exit code 1 means pattern NOT found → verification PASSES
-        const ok = result.exitCode !== 0;
-        const msg =
-          result.exitCode !== 0
-            ? `Pattern "${verification.grepPattern}" not found (good)`
-            : `Pattern "${verification.grepPattern}" still present in ${verification.grepTarget}: ${(result.stdout || "").slice(0, 300)}`;
+        const ok = result.exitCode === 1 && !result.stderr?.trim();
+        const msg = ok
+          ? `Pattern "${verification.grepPattern}" not found (good)`
+          : result.exitCode === 0
+            ? `Pattern "${verification.grepPattern}" still present in ${verification.grepTarget}: ${(result.stdout || "").slice(0, 300)}`
+            : `Could not check ${verification.grepTarget}: ${(result.stderr || "grep did not complete").slice(0, 300)}`;
         this.pushVerificationEvidence({
           kind: "grep_absent",
           ok,
@@ -25578,7 +25780,8 @@ You are continuing a previous conversation. The context from the previous conver
       (existing) =>
         existing.tool === entry.tool &&
         existing.url === entry.url &&
-        existing.publishDate === entry.publishDate,
+        existing.publishDate === entry.publishDate &&
+        Boolean(existing.publicationDateAttributed) === Boolean(entry.publicationDateAttributed),
     );
     if (duplicate) return;
     memory.push(entry);
@@ -25597,7 +25800,7 @@ You are continuing a previous conversation. The context from the previous conver
     const unit = String(rawUnit || "")
       .toLowerCase()
       .replace(/\./g, "");
-    const unitMs = /^(minute|min|mins|m)$/.test(unit)
+    const unitMs = /^(minutes?|min|mins|m)$/.test(unit)
       ? 60_000
       : /^(hour|hours|hr|hrs|h)$/.test(unit)
         ? 3_600_000
@@ -25663,7 +25866,7 @@ You are continuing a previous conversation. The context from the previous conver
       matches.push(trimmed);
     };
 
-    const isoMatches = value.match(/\b20\d{2}-\d{2}-\d{2}\b/g) || [];
+    const isoMatches = value.match(/\b20\d{2}-\d{2}-\d{2}(?=\b|T\d{2}:)/g) || [];
     for (const hit of isoMatches) {
       addUnique(hit);
       if (matches.length >= maxMatches) return matches;
@@ -25688,54 +25891,110 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private recordWebEvidence(toolName: string, result: Any, input?: Any): void {
+    if (!result || result.success === false || result.isError || result.error) return;
     if (toolName === "web_search") {
-      const rows = Array.isArray(result?.results) ? result.results : [];
+      const rows = Array.isArray(result.results) ? result.results : [];
       for (const row of rows) {
         const url = typeof row?.url === "string" ? row.url.trim() : "";
-        if (!url) continue;
-        const title = typeof row?.title === "string" ? row.title.trim() : "";
-        const snippet = typeof row?.snippet === "string" ? row.snippet : "";
-        const publishDate = this.extractDateSignals(`${title}\n${snippet}\n${url}`, 1)[0];
+        if (!URL.canParse(url) || !/^https?:\/\//i.test(url)) continue;
+        const title = typeof row.title === "string" ? row.title.trim() : "";
+        const snippet = typeof row.snippet === "string" ? row.snippet : "";
+        const metadata = typeof row.publishedDate === "string" ? row.publishedDate.trim() : "";
+        const publishDate =
+          this.webSearchMode === "cached"
+            ? undefined
+            : this.extractSearchMetadataDate(metadata) ||
+              (metadata && this.extractAttributedPublishDate("Published " + metadata)) ||
+              this.extractAttributedPublishDate(snippet);
         this.addWebEvidenceEntry({
           tool: "web_search",
           url,
           title: title || undefined,
           sourceClass: this.classifyWebEvidenceSource(url, title || snippet),
           publishDate,
+          publicationDateAttributed: Boolean(publishDate && (title || snippet.trim())),
           timestamp: Date.now(),
         });
       }
       return;
     }
 
-    if (toolName !== "web_fetch") return;
-
-    const url =
-      typeof result?.url === "string"
-        ? result.url.trim()
-        : typeof input?.url === "string"
-          ? input.url.trim()
-          : "";
-    if (!url) return;
-    const title = typeof result?.title === "string" ? result.title.trim() : "";
-    const content = typeof result?.content === "string" ? result.content : "";
-    const fetchSucceeded = result?.success !== false;
-    if (!fetchSucceeded && !title && !content.trim()) return;
-    const sampled = `${title}\n${content.slice(0, 12000)}`;
-    const explicitPublishDate =
-      typeof result?.publishDate === "string" ? result.publishDate.trim() : "";
+    const readPage =
+      toolName === "browser_get_content" ||
+      toolName === "browser_get_text" ||
+      toolName === "browser_snapshot";
+    if (toolName !== "web_fetch" && !readPage) return;
+    const url = (
+      typeof result.url === "string"
+        ? result.url
+        : toolName === "web_fetch" && typeof input?.url === "string"
+          ? input.url
+          : ""
+    ).trim();
+    if (!URL.canParse(url) || !/^https?:\/\//i.test(url)) return;
+    const title = typeof result.title === "string" ? result.title.trim() : "";
+    const text =
+      toolName === "browser_snapshot" && Array.isArray(result.nodes)
+        ? result.nodes
+            .filter((node: Any) => node && node.role !== "link")
+            .slice(0, 400)
+            .map((node: Any) => node.text || node.name || "")
+            .join("\n")
+        : readPage
+          ? (result.text ?? result.snapshot)
+          : result.content;
+    const sampled = typeof text === "string" ? text.slice(0, 12000) : "";
+    let publicationText = sampled;
+    if (readPage) {
+      if (result.publicationLabel !== undefined) {
+        publicationText =
+          typeof result.publicationLabel === "string" ? result.publicationLabel : "";
+      } else if (typeof result.snapshot === "string" || result.browserProvider === "camofox") {
+        publicationText = unlinkedAriaSnapshotText(sampled);
+      } else if (Array.isArray(result.links)) {
+        // Older browser recordings flatten the link names into their surrounding page.
+        publicationText = sampled.replace(/\s+/g, " ");
+        for (const link of result.links) {
+          const label = typeof link?.text === "string" ? link.text.trim().replace(/\s+/g, " ") : "";
+          if (label) publicationText = publicationText.replaceAll(label, "|");
+        }
+      }
+      if (!sampled.trim() && !publicationText.trim()) return;
+    }
+    const explicit = typeof result.publishDate === "string" ? result.publishDate : "";
     const publishDate =
-      explicitPublishDate ||
-      this.extractDateSignals(`${sampled}\n${url}`, 1)[0] ||
-      this.extractPublicationRelativeDateSignals(sampled, 1)[0];
+      this.extractDateSignals(explicit, 1)[0] ||
+      (readPage
+        ? this.extractAttributedPublishDate(publicationText)
+        : this.extractDateSignals(`${title}\n${sampled}\n${url}`, 1)[0] ||
+          this.extractPublicationRelativeDateSignals(sampled, 1)[0]);
     this.addWebEvidenceEntry({
-      tool: "web_fetch",
+      tool: toolName,
       url,
       title: title || undefined,
-      sourceClass: this.classifyWebEvidenceSource(url, `${title}\n${content}`),
+      sourceClass: this.classifyWebEvidenceSource(url, title || sampled),
       publishDate,
+      publicationDateAttributed: readPage && Boolean(publishDate),
       timestamp: Date.now(),
     });
+  }
+
+  private extractSearchMetadataDate(metadata: string): string | undefined {
+    // Tavily news returns RFC 1123 GMT timestamps, while other adapters return ISO dates.
+    if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} 20\d{2} \d{2}:\d{2}:\d{2} GMT$/.test(metadata)) {
+      const date = new Date(metadata);
+      return date.toUTCString() === metadata ? date.toISOString().slice(0, 10) : undefined;
+    }
+    return this.extractDateSignals(metadata, 1)[0];
+  }
+
+  private extractAttributedPublishDate(text: string): string | undefined {
+    const cue = PUBLICATION_DATE_CUE.exec(text);
+    if (!cue) return undefined;
+    return (
+      this.extractDateSignals(cue[1], 1)[0] ||
+      this.extractPublicationRelativeDateSignals(cue[0], 1)[0]
+    );
   }
 
   private classifyWebEvidenceSource(
@@ -29070,8 +29329,11 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private hasWebEvidence(): boolean {
-    return this.toolResultMemory.some(
-      (entry) => entry.tool === "web_search" || entry.tool === "web_fetch",
+    return (
+      this.ensureWebEvidenceMemory().length > 0 ||
+      this.toolResultMemory.some(
+        (entry) => entry.tool === "web_search" || entry.tool === "web_fetch",
+      )
     );
   }
 
@@ -29095,20 +29357,27 @@ You are continuing a previous conversation. The context from the previous conver
     return hasReleaseClaim || hasFundingAmount;
   }
 
-  private hasDatedFetchedWebEvidence(minSources = 1): boolean {
+  private hasDatedWebEvidence(minSources = 1): boolean {
     const evidence = this.ensureWebEvidenceMemory();
     const datedFetched = new Set(
       evidence
-        .filter((entry) => entry.tool === "web_fetch" && entry.publishDate && entry.url)
-        .map((entry) => `${entry.url}|${entry.publishDate}`),
+        .filter(
+          (entry) =>
+            entry.publishDate &&
+            entry.url &&
+            (entry.tool === "web_fetch" || entry.publicationDateAttributed === true),
+        )
+        .map((entry) => entry.url),
     );
     return datedFetched.size >= minSources;
   }
 
-  private hasFetchedWebEvidence(minSources = 1): boolean {
+  private hasReadWebPageEvidence(minSources = 1): boolean {
     const evidence = this.ensureWebEvidenceMemory();
     const fetched = new Set(
-      evidence.filter((entry) => entry.tool === "web_fetch" && entry.url).map((entry) => entry.url),
+      evidence
+        .filter((entry) => entry.tool !== "web_search" && entry.url)
+        .map((entry) => entry.url),
     );
     return fetched.size >= minSources;
   }
@@ -32950,6 +33219,8 @@ ${this.formatGoalStatusMessage()}`;
         stack: error.stack,
         failureClass,
         budgetUsage: this.getBudgetUsage(),
+        // What the provider said, for the plain-language diagnosis shown under the error.
+        ...this.providerErrorFacts(error),
       };
       // Add actionHint for API key / provider config errors so the UI
       // can show a direct "Open Settings" button.
@@ -33035,7 +33306,7 @@ ${this.formatGoalStatusMessage()}`;
     if (this.isVerifiedMode() && this.llmProfileUsed !== "strong") {
       this.llmProfileUsed = "strong";
       this.emitEvent("log", {
-        message: `[verified-mode] Using strong model profile for planning phase`,
+        message: `[verified-mode] Planning requested the strong profile. Active model: ${this.modelId}.`,
         taskId: this.task.id,
       });
     } else if (planStrongRouting) {
@@ -33043,7 +33314,7 @@ ${this.formatGoalStatusMessage()}`;
       // profile routing — not the cheap/fast execution model (e.g. *-mini).
       this.refreshProviderIfSettingsChanged("strong");
       this.emitEvent("log", {
-        message: `[planning] Using strong model profile for execution plan creation`,
+        message: `[planning] Planning requested the strong profile. Active model: ${this.modelId}.`,
         taskId: this.task.id,
       });
     }
@@ -33071,10 +33342,6 @@ ${this.formatGoalStatusMessage()}`;
     const skillRoutingQuery = this.getSkillRoutingQuery();
     this.logSkillRoutingContext("plan.create.start", skillRoutingQuery);
     let kitContext = "";
-    const automaticDesignSystemContext = this.buildAutomaticDesignSystemContext(
-      this.getContractPrompt(),
-      gatewayContext,
-    );
     this.resetMemoryUsedAttribution();
     const planningMemoryDecision = await this.resolveMemoryInjectionForPrompt();
     try {
@@ -33090,14 +33357,12 @@ ${this.formatGoalStatusMessage()}`;
           {
             agentRoleId: this.task.assignedAgentRoleId || null,
             readGuard,
-            // DESIGN.md arrives through automaticDesignSystemContext; the generated USER.md /
-            // MEMORY.md blocks are memory_items views that the planning L0 already carries.
+            // Project and design guidance have their own prompt sections.
+            includeProjectGuidance: false,
             includeDesignSystem: false,
             excludeGeneratedMemoryBlocks: true,
           },
         );
-      } else if (planningMemoryDecision.layers.projectGuidance) {
-        kitContext = buildProjectGuidanceContext(this.workspace.path, readGuard);
       }
     } catch {
       // optional
@@ -33213,7 +33478,7 @@ Return ONLY a JSON object:
         toolDescriptions,
         availableTools,
         planningGuidance,
-        kitContext: [kitContext, automaticDesignSystemContext].filter(Boolean).join("\n\n"),
+        kitContext,
         additionalGuidance: [
           this.buildIntegrationMentionGuidancePrompt(),
           this.buildLocalModelExecutionGuidancePrompt("planning"),
@@ -33243,6 +33508,8 @@ Return ONLY a JSON object:
           .join("\n\n"),
         personalityPrompt: channelAdaptedPersonality,
         guidelinesPrompt,
+        workspaceGuidanceDecision: planningMemoryDecision,
+        workspaceGuidanceFocus: this.getContractPrompt(),
         executionMode: effectivePlanningExecutionMode,
         taskDomain: effectivePlanningTaskDomain,
         memoryFeatures: memoryFeatureSettings,
@@ -35246,9 +35513,6 @@ Return ONLY a JSON object:
     this.resetMemoryUsedAttribution();
     const memoryDecision = await this.resolveMemoryInjectionForPrompt(this.lastUserMessage);
     const allowMemoryInjection = memoryDecision.memory;
-    const allowTrustedSharedMemory =
-      this.task.agentConfig?.allowSharedContextMemory === true &&
-      (gatewayContext === "group" || gatewayContext === "public");
     const memoryFeatureSettings = this.loadExecutionPromptMemoryFeatures();
     const allowSharedContextInjection = memoryDecision.layers.sharedContext;
     const memoryQuery = this.getMemoryQueryPrompt();
@@ -35336,11 +35600,6 @@ Return ONLY a JSON object:
       }
     }
 
-    const automaticDesignSystemContext = this.buildAutomaticDesignSystemContext(
-      this.getExecutionTaskPrompt(),
-      gatewayContext,
-      allowTrustedSharedMemory,
-    );
     const roleContext = this.getRoleContextPrompt();
     const visualQAContext = this.getVisualQAContextPrompt();
     // Channel-specific persona adaptation (append to personality prompt)
@@ -35387,24 +35646,12 @@ Return ONLY a JSON object:
     ]
       .filter(Boolean)
       .join("\n\n");
-    // Repo-root AGENTS.md / CLAUDE.md and docs maps: own section (projectGuidance layer).
-    let projectGuidanceContext = "";
-    if (memoryDecision.layers.projectGuidance) {
-      try {
-        projectGuidanceContext = buildProjectGuidanceContext(this.workspace.path, (candidatePath) =>
-          this.canReadWorkspacePath(candidatePath),
-        );
-      } catch {
-        projectGuidanceContext = "";
-      }
-    }
     const builtPrompt = await this.buildExecutionSystemPrompt({
       taskPrompt: this.getExecutionTaskPrompt(),
       identityPrompt,
       roleContext,
       memoryContext: synthesizedMemoryBlock,
-      designSystemContext: automaticDesignSystemContext,
-      projectGuidanceContext,
+      workspaceGuidanceDecision: memoryDecision,
       awarenessSnapshot: awarenessSnapshotBlock,
       visualQAContext,
       personalityPrompt: channelAdaptedPersonality,
@@ -35893,13 +36140,8 @@ Return ONLY a JSON object:
       let aliasRecoverableFailureReason = "";
       let consecutiveToolUseStops = 0;
       let consecutiveMaxTokenStops = 0;
-      // Progress (edits, commands that now pass, first reads) resets the
-      // tool-use streak and decides which red test runs are repeats.
       const toolLoopProgress = new ToolLoopProgressTracker();
-      // Turns before the first write that read a new file or ran a test/build
-      // command; each one extends the first-write checkpoint (bounded).
       let firstWriteInvestigationTurns = 0;
-      let iterationInvestigated = false;
       let structuredInputEnforcementAttempts = 0;
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
@@ -36473,7 +36715,6 @@ Return ONLY a JSON object:
           messages = state.messages;
           continueLoop = state.continueLoop;
           emptyResponseCount = state.emptyResponseCount;
-          iterationInvestigated = false;
 
           const availableToolNames = this.buildAvailableToolNameSet(availableTools);
 
@@ -36574,6 +36815,8 @@ Return ONLY a JSON object:
             return { continueLoop: true, emptyResponseCount, repeatIteration: true };
           }
 
+          // The model produced this assistant turn before it saw any stop guidance.
+          const pendingLoopGuidance: LLMMessage[] = [];
           if (this.guardrailPhaseAEnabled) {
             const pendingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
               (toolName) => !requiredToolsSucceeded.has(toolName),
@@ -36606,7 +36849,7 @@ Return ONLY a JSON object:
                     `consecutive_tool_use=${consecutiveToolUseStops};` +
                     `consecutive_max_tokens=${consecutiveMaxTokenStops};` +
                     `remaining_turns=${remainingTurnsAfterResponse}`,
-                  messages,
+                  messages: pendingLoopGuidance,
                 })
               : false;
             if (stopAttemptHookHandled) {
@@ -36617,7 +36860,7 @@ Return ONLY a JSON object:
                 consecutiveToolUseStops,
                 consecutiveMaxTokenStops,
                 remainingTurns: remainingTurnsAfterResponse,
-                messages,
+                messages: pendingLoopGuidance,
                 phaseLabel: "step",
                 stopReasonNudgeInjected,
                 suppressToolUseStopNudge:
@@ -36906,6 +37149,8 @@ Return ONLY a JSON object:
             emptyResponseCount,
           );
 
+          if (!responseHasToolUse) messages.push(...pendingLoopGuidance);
+
           // If we hit an integration/auth setup error on a previous iteration, stop here.
           // We already have enough info to guide the user; do not keep calling tools.
           // But first, add error tool_results for any tool_use blocks in this response
@@ -36927,7 +37172,7 @@ Return ONLY a JSON object:
               }
             }
             if (pauseToolResults.length > 0) {
-              messages.push({ role: "user", content: pauseToolResults });
+              messages.push({ role: "user", content: pauseToolResults }, ...pendingLoopGuidance);
             }
             if (!(this.shouldPauseForRequiredDecision || this.shouldPauseForQuestions)) {
               stepFailed = true;
@@ -37333,8 +37578,12 @@ Return ONLY a JSON object:
                     }
                   }
 
-                  if (this.toolFailureTracker.isDisabled(content.name)) {
-                    const lastError = this.toolFailureTracker.getLastError(content.name);
+                  if (this.toolFailureTracker.isDisabled(content.name, content.input)) {
+                    const lastError = this.toolFailureTracker.getLastError(
+                      content.name,
+                      content.input,
+                    );
+                    const scopeOnly = !this.toolFailureTracker.isDisabled(content.name);
                     logger.info(`${this.logTag} Skipping disabled tool: ${content.name}`);
                     hadToolError = true;
                     allToolErrorsInputDependent = false;
@@ -37346,11 +37595,15 @@ Return ONLY a JSON object:
                     lastToolErrorReason = `Tool ${content.name} failed: ${lastError}`;
                     this.emitEvent("tool_error", {
                       tool: content.name,
-                      error: `Tool disabled due to repeated failures: ${lastError}`,
+                      error: scopeOnly
+                        ? `Destination or account is cooling down: ${lastError}`
+                        : `Tool disabled due to repeated failures: ${lastError}`,
+                      disabled: true,
+                      disabledScope: scopeOnly ? "provider" : "global",
                       skipped: true,
                     });
-                    hasDisabledToolAttempt = true;
-                    hasHardToolFailureAttempt = true;
+                    hasDisabledToolAttempt ||= !scopeOnly;
+                    hasHardToolFailureAttempt ||= !scopeOnly;
                     if (isExecutionToolCall) {
                       this.executionToolLastError = `Tool disabled: ${lastError}`;
                     }
@@ -37360,6 +37613,7 @@ Return ONLY a JSON object:
                       effectiveToolName: content.name,
                       outcome: {
                         toolResult: buildDisabledToolResultUtil({
+                          scopeOnly,
                           toolName: content.name,
                           toolUseId: content.id,
                           lastError,
@@ -38083,6 +38337,13 @@ Return ONLY a JSON object:
                         if (rawOutcome.error) {
                           const failureMessage =
                             (rawOutcome.error as Any)?.message || "Tool execution failed";
+                          this.recordToolVerificationOutcome(
+                            content.name,
+                            content.input,
+                            { success: false },
+                            false,
+                            step.id,
+                          );
                           const futureArtifactProbe = this.getExpectedUnmaterializedArtifactProbe(
                             step,
                             stepContract,
@@ -38215,7 +38476,12 @@ Return ONLY a JSON object:
                                 });
                                 return false;
                               }
-                              return this.toolFailureTracker.recordFailure(toolName, error);
+                              return this.toolFailureTracker.recordFailure(
+                                toolName,
+                                error,
+                                content.input,
+                                rawOutcome.error,
+                              );
                             },
                             isHardToolFailure: (toolName, toolResult, error) =>
                               this.isHardToolFailure(toolName, toolResult, error),
@@ -38226,9 +38492,6 @@ Return ONLY a JSON object:
                             content.input,
                             false,
                           );
-                          if (this.isVerificationCommandCall(canonicalContentName, content.input)) {
-                            iterationInvestigated = true;
-                          }
                           if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
                             hasHardToolFailureAttempt = true;
                           }
@@ -38241,18 +38504,17 @@ Return ONLY a JSON object:
                             hadRecoverableVisionFallback = true;
                           }
 
-                          const disabledScope =
-                            failureTracking.shouldDisable &&
-                            content.name === "web_search" &&
-                            /tavily|brave|serpapi|google|duckduckgo/i.test(failureMessage)
-                              ? "provider"
-                              : "global";
+                          const disabledScope = this.getToolCooldownScope(
+                            content.name,
+                            content.input,
+                            failureTracking.shouldDisable,
+                          );
                           this.emitEvent("tool_error", {
                             ...this.attachToolCorrelationMetadata(
                               {
                                 tool: content.name,
                                 error: failureMessage,
-                                disabled: failureTracking.shouldDisable,
+                                disabled: Boolean(disabledScope),
                                 disabledScope,
                                 ...this.toolErrorOutcomeFields(rawOutcome.error),
                               },
@@ -38289,7 +38551,6 @@ Return ONLY a JSON object:
 
                         const result = rawOutcome.result;
                         const resultStr = rawOutcome.resultJson || JSON.stringify(result);
-                        this.toolFailureTracker.recordSuccess(content.name);
                         this.toolCallDeduplicator.recordCall(
                           content.name,
                           content.input,
@@ -38298,6 +38559,7 @@ Return ONLY a JSON object:
 
                         const toolSucceeded = !(result && result.success === false);
                         if (toolSucceeded) {
+                          this.toolFailureTracker.recordSuccess(content.name, content.input);
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
                             this.consumeResolvedSkillInvocationResult(
@@ -38309,21 +38571,13 @@ Return ONLY a JSON object:
                         }
 
                         this.recordFileOperation(content.name, content.input, result);
-                        this.recordCommandExecution(content.name, content.input, result);
-                        this.recordQAExecution(content.name, result);
-                        if (toolSucceeded && this.isFileMutationTool(content.name)) {
-                          this.noteWorkspaceMutationForVerificationLedger(
-                            content.name,
-                            content.input,
-                            String(
-                              content.input?.path ||
-                                content.input?.file_path ||
-                                content.input?.destPath ||
-                                content.input?.newPath ||
-                                "",
-                            ),
-                          );
-                        }
+                        this.recordToolVerificationOutcome(
+                          content.name,
+                          content.input,
+                          result,
+                          toolSucceeded,
+                          step.id,
+                        );
 
                         if (toolSucceeded) {
                           hadAnyToolSuccess = true;
@@ -38654,28 +38908,20 @@ Return ONLY a JSON object:
                           hadToolSuccessAfterRunCommandFailure = true;
                         }
                         if (canonicalContentName === "run_command") {
-                          this.recordVerificationCommandRun(step.id, content.input, toolSucceeded);
                           this.trackVerificationCommandOutcome(
                             unresolvedVerificationCommandFailures,
                             content.input,
                             toolSucceeded,
                           );
                         }
-                        const madeLoopProgress = toolLoopProgress.recordOutcome(
+                        toolLoopProgress.recordOutcome(
                           canonicalContentName,
                           content.input,
                           toolSucceeded,
+                          result,
+                          this.isVerificationCommandCall(canonicalContentName, content.input) &&
+                            (toolSucceeded || isCompletedNonZeroExitCommandResultUtil(result)),
                         );
-                        // Investigation for the first-write checkpoint: a first read
-                        // of a file or a test/build run (edits count as writes).
-                        if (
-                          (madeLoopProgress &&
-                            (canonicalContentName === "read_file" ||
-                              canonicalContentName === "read_files")) ||
-                          this.isVerificationCommandCall(canonicalContentName, content.input)
-                        ) {
-                          iterationInvestigated = true;
-                        }
 
                         if (
                           expectsImageVerification &&
@@ -38805,7 +39051,7 @@ Return ONLY a JSON object:
                               });
                             const failureTracking = recordToolFailureOutcomeUtil({
                               toolName: content.name,
-                              failureReason: result.error || reason,
+                              failureReason: reason,
                               result,
                               persistentToolFailures,
                               countTowardRepeatedFailures: this.countsTowardRepeatedToolFailures(
@@ -38828,20 +39074,23 @@ Return ONLY a JSON object:
                                   });
                                   return false;
                                 }
-                                return this.toolFailureTracker.recordFailure(toolName, error);
+                                return this.toolFailureTracker.recordFailure(
+                                  toolName,
+                                  error,
+                                  content.input,
+                                  result,
+                                );
                               },
                               isHardToolFailure: (toolName, toolResult, error) =>
                                 this.isHardToolFailure(toolName, toolResult, error),
                             });
                             this.recordCrossStepToolFailure(content.name, result.error || reason);
-                            if (failureTracking.shouldDisable) {
-                              const disabledScope =
-                                content.name === "web_search" &&
-                                /tavily|brave|serpapi|google|duckduckgo/i.test(
-                                  result.error || reason,
-                                )
-                                  ? "provider"
-                                  : "global";
+                            const disabledScope = this.getToolCooldownScope(
+                              content.name,
+                              content.input,
+                              failureTracking.shouldDisable,
+                            );
+                            if (disabledScope) {
                               this.emitEvent("tool_error", {
                                 ...this.attachToolCorrelationMetadata(
                                   {
@@ -38853,7 +39102,8 @@ Return ONLY a JSON object:
                                   effectiveCorrelation,
                                 ),
                               });
-                              hasHardToolFailureAttempt = true;
+                              hasHardToolFailureAttempt ||=
+                                failureTracking.shouldDisable || failureTracking.isHardFailure;
                             } else if (failureTracking.isHardFailure) {
                               hasHardToolFailureAttempt = true;
                             }
@@ -38967,6 +39217,7 @@ Return ONLY a JSON object:
                   ? "Turn budget exhausted for further tool calls. Provide the best possible final response using existing evidence only."
                   : mcpImageFallbackHint,
             );
+            messages.push(...pendingLoopGuidance);
 
             if (fatalToolError !== undefined) {
               // The normal end-of-turn copy is bypassed by this throw. Persist
@@ -39284,7 +39535,7 @@ Return ONLY a JSON object:
                 : hasMutationToolUseThisIteration ||
                   mutationAttempted ||
                   bootstrapMutationSucceeded;
-            if (mutationAttemptedForStarvation) {
+            if (mutationAttemptedForStarvation || toolLoopProgress.turnInvestigated) {
               mutationStarvationExploratoryStreak = 0;
             } else if (responseHasToolUse && exploratoryOnlyToolUseThisIteration) {
               mutationStarvationExploratoryStreak += 1;
@@ -39342,16 +39593,16 @@ Return ONLY a JSON object:
             this.isScaffoldCreateStep(step) ||
             descriptionHasWriteIntent(step.description || "") ||
             /\b(render)\b/i.test(step.description || "");
-          const firstWriteCheckpointEscalationIteration = creationHeavyStep ? 3 : 2;
-          if (iterationInvestigated && !mutationSatisfiedForCheckpoint) {
+          if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           }
-          // Reading new files and running tests is how a fix starts; each such
-          // turn buys one more turn before the first write is due, up to 6.
+          const investigationAllowance = Math.min(firstWriteInvestigationTurns, 6);
+          const firstWriteCheckpointEscalationIteration =
+            (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =
             (creationHeavyStep ? 6 : 4) +
             (bootstrapMutationAttempted && !bootstrapMutationSucceeded ? 1 : 0) +
-            Math.min(firstWriteInvestigationTurns, 6);
+            investigationAllowance;
 
           if (
             !stepFailed &&
@@ -41463,14 +41714,10 @@ Return ONLY a JSON object:
     if (!override?.modelKey && !override?.providerType) {
       return { provider: this.provider, modelId: this.modelId };
     }
-    const merged: AgentConfig = {
-      ...this.task.agentConfig,
-      ...(override.providerType ? { providerType: override.providerType } : {}),
-      ...(override.modelKey ? { modelKey: override.modelKey } : {}),
-    };
-    const selection = LLMProviderFactory.resolveTaskModelSelection(merged, {
-      isVerificationTask: this.isVerificationTaskRoute(),
-    });
+    const selection = LLMProviderFactory.resolveTaskModelSelection(
+      { providerType: override.providerType ?? this.provider.type, modelKey: override.modelKey },
+      { allowProviderOverride: true, allowModelOverride: true },
+    );
     return {
       provider: LLMProviderFactory.createProvider({
         type: selection.providerType,
@@ -42174,10 +42421,12 @@ Return ONLY a JSON object:
       | "inReplyToMessageId"
       | "inReplyToTaskId"
       | "surfaceOrigin"
+      | "retryOfEventId"
     >,
   ): Record<string, string> {
     return {
       ...(context?.surfaceOrigin ? { surfaceOrigin: context.surfaceOrigin } : {}),
+      ...(context?.retryOfEventId ? { retryOfEventId: context.retryOfEventId } : {}),
       ...(context?.notificationKind ? { notificationKind: context.notificationKind } : {}),
       ...(context?.messageSource ? { messageSource: context.messageSource } : {}),
       ...(context?.messageId ? { messageId: context.messageId } : {}),
@@ -42242,6 +42491,16 @@ Return ONLY a JSON object:
       role = undefined;
     }
     return effectiveTaskModelConfig(this.task.agentConfig, role);
+  }
+
+  private getEffectiveModelProfile(): LlmProfile | undefined {
+    return this.provider?.type && this.modelKey
+      ? LLMProviderFactory.getEffectiveModelProfile(
+          this.cachedLlmSettings ?? LLMProviderFactory.loadSettings(),
+          this.provider.type,
+          this.modelKey,
+        )
+      : undefined;
   }
 
   private hasExplicitTaskRouteOverride(): boolean {
@@ -42459,7 +42718,7 @@ Return ONLY a JSON object:
       ...route,
       activeProvider: this.provider?.type || route.activeProvider,
       activeModel: this.modelId || route.activeModel,
-      profileHint: this.llmProfileUsed || route.profileHint,
+      profileHint: this.getEffectiveModelProfile(),
       routeReason: overrides?.routeReason || route.routeReason,
       fallbackChain: overrides?.fallbackChain || route.fallbackChain,
       fallbackOccurred: overrides?.fallbackOccurred ?? route.fallbackOccurred,
@@ -42560,7 +42819,7 @@ Return ONLY a JSON object:
         this.emitEvent("log", {
           message:
             `LLM provider updated mid-session: provider=${newSelection.providerType}, ` +
-            `profile=${newSelection.llmProfileUsed}, model=${newSelection.modelId}`,
+            `profile=${this.getEffectiveModelProfile() ?? "default"}, model=${newSelection.modelId}`,
         });
         this.emitRoutingState({
           routeReason: providerChangedInSettings ? "profile_routing" : "manual_override",
@@ -42867,6 +43126,7 @@ Return ONLY a JSON object:
         | "inReplyToMessageId"
         | "inReplyToTaskId"
         | "surfaceOrigin"
+        | "retryOfEventId"
         | "textProvenance"
       > &
         Pick<TaskExecutorFollowUpOptions, "typedText">;
@@ -42997,6 +43257,7 @@ Return ONLY a JSON object:
       opts?.messageContext?.typedText ?? message,
       opts?.messageContext,
     );
+    for (const id of sessionIdsInText(this.lastUserTypedText)) this.mentionedSessionIds.add(id);
     // Resuming a paused plan continues the same turn, so per-turn budgets such
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
@@ -43341,6 +43602,7 @@ Return ONLY a JSON object:
       awarenessSnapshot: awarenessSnapshotBlock,
       personalityPrompt: channelAdaptedPersonality,
       guidelinesPrompt,
+      workspaceGuidanceDecision: memoryDecision,
       executionMode: effectiveFollowUpExecutionMode,
       taskDomain: effectiveFollowUpDomain,
       memoryFeatures: memoryFeatureSettings,
@@ -43456,8 +43718,6 @@ Return ONLY a JSON object:
     let autonomousDecisionRecoveryAttempts = 0;
     let consecutiveToolUseStops = 0;
     let consecutiveMaxTokenStops = 0;
-    // Progress (edits, commands that now pass, first reads) resets the
-    // tool-use streak that drives the stop nudge and the tool lock.
     const toolLoopProgress = new ToolLoopProgressTracker();
     let followUpTurnLimitWarningInjected = false;
     let unexecutedActionNudgeCount = 0;
@@ -43831,6 +44091,8 @@ Return ONLY a JSON object:
             return { continueLoop: true, emptyResponseCount, repeatIteration: true };
           }
 
+          // The model produced this assistant turn before it saw any stop guidance.
+          const pendingLoopGuidance: LLMMessage[] = [];
           if (this.guardrailPhaseAEnabled) {
             const stopAttemptEligible =
               (response.stopReason === "tool_use" &&
@@ -43847,7 +44109,7 @@ Return ONLY a JSON object:
                     `consecutive_tool_use=${consecutiveToolUseStops};` +
                     `consecutive_max_tokens=${consecutiveMaxTokenStops};` +
                     `remaining_turns=${remainingTurnsAfterResponse}`,
-                  messages,
+                  messages: pendingLoopGuidance,
                 })
               : false;
             if (stopAttemptHookHandled) {
@@ -43858,7 +44120,7 @@ Return ONLY a JSON object:
                 consecutiveToolUseStops,
                 consecutiveMaxTokenStops,
                 remainingTurns: remainingTurnsAfterResponse,
-                messages,
+                messages: pendingLoopGuidance,
                 phaseLabel: "follow-up",
                 stopReasonNudgeInjected,
                 sanitizeMessageText: (text) => this.sanitizeFallbackInstruction(text),
@@ -43914,7 +44176,7 @@ Return ONLY a JSON object:
               consecutiveToolUseStops,
               followUpToolCallCount,
             });
-            messages.push({
+            pendingLoopGuidance.push({
               role: "user",
               content: [
                 {
@@ -43972,6 +44234,8 @@ Return ONLY a JSON object:
             response,
             emptyResponseCount,
           );
+
+          if (!responseHasToolUse) messages.push(...pendingLoopGuidance);
 
           // Handle tool calls
           const toolResults: LLMToolResult[] = [];
@@ -44257,20 +44521,28 @@ Return ONLY a JSON object:
                     }
                   }
 
-                  if (this.toolFailureTracker.isDisabled(content.name)) {
-                    const lastError = this.toolFailureTracker.getLastError(content.name);
+                  if (this.toolFailureTracker.isDisabled(content.name, content.input)) {
+                    const lastError = this.toolFailureTracker.getLastError(
+                      content.name,
+                      content.input,
+                    );
+                    const scopeOnly = !this.toolFailureTracker.isDisabled(content.name);
                     logger.info(`${this.logTag} Skipping disabled tool: ${content.name}`);
-                    hasHardToolFailureAttempt = true;
+                    hasHardToolFailureAttempt ||= !scopeOnly;
                     persistentToolFailures.set(
                       content.name,
                       (persistentToolFailures.get(content.name) || 0) + 1,
                     );
                     this.emitEvent("tool_error", {
                       tool: content.name,
-                      error: `Tool disabled due to repeated failures: ${lastError}`,
+                      error: scopeOnly
+                        ? `Destination or account is cooling down: ${lastError}`
+                        : `Tool disabled due to repeated failures: ${lastError}`,
+                      disabled: true,
+                      disabledScope: scopeOnly ? "provider" : "global",
                       skipped: true,
                     });
-                    hasDisabledToolAttempt = true;
+                    hasDisabledToolAttempt ||= !scopeOnly;
                     if (isExecutionToolCall) {
                       lastExecutionToolError = `Tool disabled: ${lastError}`;
                       this.executionToolLastError = lastExecutionToolError;
@@ -44284,6 +44556,7 @@ Return ONLY a JSON object:
                       effectiveToolName: content.name,
                       outcome: {
                         toolResult: buildDisabledToolResultUtil({
+                          scopeOnly,
                           toolName: content.name,
                           toolUseId: content.id,
                           lastError,
@@ -44693,6 +44966,13 @@ Return ONLY a JSON object:
                         if (rawOutcome.error) {
                           const failureMessage =
                             (rawOutcome.error as Any)?.message || "Tool execution failed";
+                          this.recordToolVerificationOutcome(
+                            content.name,
+                            content.input,
+                            { success: false },
+                            false,
+                            this.currentStepId || "follow_up",
+                          );
                           const approvalBlockMessage = this.getApprovalBlockMessage(
                             content.name,
                             failureMessage,
@@ -44749,7 +45029,12 @@ Return ONLY a JSON object:
                                 });
                                 return false;
                               }
-                              return this.toolFailureTracker.recordFailure(toolName, error);
+                              return this.toolFailureTracker.recordFailure(
+                                toolName,
+                                error,
+                                content.input,
+                                rawOutcome.error,
+                              );
                             },
                             isHardToolFailure: (toolName, toolResult, error) =>
                               this.isHardToolFailure(toolName, toolResult, error),
@@ -44764,18 +45049,17 @@ Return ONLY a JSON object:
                             hasHardToolFailureAttempt = true;
                           }
 
-                          const disabledScope =
-                            failureTracking.shouldDisable &&
-                            content.name === "web_search" &&
-                            /tavily|brave|serpapi|google|duckduckgo/i.test(failureMessage)
-                              ? "provider"
-                              : "global";
+                          const disabledScope = this.getToolCooldownScope(
+                            content.name,
+                            content.input,
+                            failureTracking.shouldDisable,
+                          );
                           this.emitEvent("tool_error", {
                             ...this.attachToolCorrelationMetadata(
                               {
                                 tool: content.name,
                                 error: failureMessage,
-                                disabled: failureTracking.shouldDisable,
+                                disabled: Boolean(disabledScope),
                                 disabledScope,
                                 ...this.toolErrorOutcomeFields(rawOutcome.error),
                               },
@@ -44822,7 +45106,6 @@ Return ONLY a JSON object:
 
                         const result = rawOutcome.result;
                         const resultStr = rawOutcome.resultJson || JSON.stringify(result);
-                        this.toolFailureTracker.recordSuccess(content.name);
                         this.toolCallDeduplicator.recordCall(
                           content.name,
                           content.input,
@@ -44831,12 +45114,23 @@ Return ONLY a JSON object:
                         this.recordFileOperation(content.name, content.input, result);
 
                         const toolSucceeded = !(result && result.success === false);
+                        this.recordToolVerificationOutcome(
+                          content.name,
+                          content.input,
+                          result,
+                          toolSucceeded,
+                          this.currentStepId || "follow_up",
+                        );
                         toolLoopProgress.recordOutcome(
                           canonicalContentName,
                           content.input,
                           toolSucceeded,
+                          result,
+                          toolSucceeded &&
+                            this.isVerificationCommandCall(canonicalContentName, content.input),
                         );
                         if (toolSucceeded) {
+                          this.toolFailureTracker.recordSuccess(content.name, content.input);
                           hadSuccessfulToolCall = true;
                           this.taskHadAnyToolSuccess = true;
                           this.recordToolUsage(content.name);
@@ -44933,7 +45227,12 @@ Return ONLY a JSON object:
                                   });
                                   return false;
                                 }
-                                return this.toolFailureTracker.recordFailure(toolName, error);
+                                return this.toolFailureTracker.recordFailure(
+                                  toolName,
+                                  error,
+                                  content.input,
+                                  result,
+                                );
                               },
                               isHardToolFailure: (toolName, toolResult, error) =>
                                 this.isHardToolFailure(toolName, toolResult, error),
@@ -44942,12 +45241,12 @@ Return ONLY a JSON object:
                             if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
                               hasHardToolFailureAttempt = true;
                             }
-                            if (failureTracking.shouldDisable) {
-                              const disabledScope =
-                                content.name === "web_search" &&
-                                /tavily|brave|serpapi|google|duckduckgo/i.test(reason)
-                                  ? "provider"
-                                  : "global";
+                            const disabledScope = this.getToolCooldownScope(
+                              content.name,
+                              content.input,
+                              failureTracking.shouldDisable,
+                            );
+                            if (disabledScope) {
                               this.emitEvent("tool_error", {
                                 ...this.attachToolCorrelationMetadata(
                                   {
@@ -45065,6 +45364,7 @@ Return ONLY a JSON object:
                   : "Turn budget exhausted for further tool calls. Provide a concise final response from current evidence."
                 : undefined,
             );
+            messages.push(...pendingLoopGuidance);
 
             if (fatalToolError !== undefined) {
               // The normal end-of-turn copy is bypassed by this throw. Persist

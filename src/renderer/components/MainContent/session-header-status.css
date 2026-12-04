@@ -1,0 +1,80 @@
+/* The session's state and subagent count beside its title. It gives way first: it shrinks
+   long before the title does and drops out when the main column is narrow. The negative
+   margin takes back the title group's gap, so a fully shrunk status costs the title nothing;
+   the first item puts the space back while there is room. */
+.main-header-status {
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-left: -6px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.main-header-status > :first-child {
+  margin-left: 6px;
+}
+
+.main-header-status-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.main-header-status-state.needs-you {
+  color: var(--color-warning);
+}
+
+.main-header-status-sep {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.main-header-status-agents {
+  flex-shrink: 0;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.main-header-status > .main-header-status-agents:first-child {
+  margin-left: 2px;
+}
+
+button.main-header-status-agents {
+  cursor: pointer;
+}
+
+button.main-header-status-agents:hover,
+button.main-header-status-agents:focus-visible {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+  outline: none;
+}
+
+html.visual-calm .calm-task .main-header-status {
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .calm-task .main-header-status-state.needs-you {
+  color: var(--calm-text-secondary);
+}
+
+@container (max-width: 520px) {
+  .main-header-status {
+    display: none;
+  }
+}

@@ -64,6 +64,8 @@ describe("first-time Full access confirmation", () => {
       "Cancel",
       "Confirm",
       "Explicit deny rules",
+      "separate consent",
+      "data exports",
     ])
       expect(html).toContain(text);
   });

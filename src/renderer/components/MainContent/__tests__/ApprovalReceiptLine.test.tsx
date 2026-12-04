@@ -1,0 +1,76 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { ApprovalReceipt } from "../../../utils/approval-receipts";
+import { ApprovalReceiptLine } from "../ApprovalReceiptLine";
+import { renderEventTitle } from "../timeline-event-rendering";
+import type { TaskEvent } from "../../../../shared/types";
+
+const approved: ApprovalReceipt = {
+  outcome: "approved",
+  label: "Approved",
+  subject: "git push origin main",
+  subjectKind: "command",
+  detail: "CoWork wants to run a shell command.",
+  preview: { label: "Command", text: "git push origin main" },
+};
+
+describe("ApprovalReceiptLine", () => {
+  it("draws the decision and its subject on one line, folded", () => {
+    const html = renderToStaticMarkup(createElement(ApprovalReceiptLine, { receipt: approved }));
+    expect(html).toContain('data-outcome="approved"');
+    expect(html).toContain("Approved");
+    expect(html).toContain("<code");
+    expect(html).toContain("git push origin main");
+    // The request stays behind the line until it is opened.
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("approval-receipt-detail");
+    expect(html).not.toContain("CoWork wants to run a shell command.");
+  });
+
+  it("is plain text, not a control, when there is nothing to open", () => {
+    const html = renderToStaticMarkup(
+      createElement(ApprovalReceiptLine, {
+        receipt: {
+          outcome: "denied",
+          label: "Denied",
+          subject: "Send the weekly report",
+          subjectKind: "text",
+          detail: "",
+        },
+      }),
+    );
+    expect(html).toContain('data-outcome="denied"');
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<code");
+  });
+});
+
+describe("renderEventTitle for approval outcomes", () => {
+  const granted = {
+    id: "granted",
+    taskId: "task-1",
+    timestamp: 1,
+    type: "approval_granted",
+    payload: {},
+  } as TaskEvent;
+
+  it("names the approval when its receipt is known", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        renderEventTitle(granted, undefined, undefined, undefined, { approvalReceipt: approved }),
+      ),
+    );
+    expect(html).toContain("Approved");
+    expect(html).toContain("git push origin main");
+  });
+
+  it("keeps the plain wording without one", () => {
+    expect(renderEventTitle(granted)).toBe("Approval granted");
+    expect(renderEventTitle({ ...granted, type: "approval_denied" } as TaskEvent)).toBe(
+      "Approval denied",
+    );
+  });
+});

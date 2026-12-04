@@ -27,6 +27,32 @@ describe("OpenCode provider routing", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ["opencode", "https://opencode.ai/zen/v1", "claude-sonnet-4-6", true],
+    ["opencode-go", "https://opencode.ai/zen/go/v1", "qwen3.8-max", false],
+  ] as const)(
+    "sends explicit adaptive effort only on a verified %s Messages route",
+    async (type, baseUrl, model, supportsThinking) => {
+      const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ content: [{ type: "text", text: "done" }], stop_reason: "end_turn" }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const provider = new OpenCodeProvider({
+        type,
+        providerName: "OpenCode",
+        apiKey: "test",
+        baseUrl,
+        defaultModel: model,
+      });
+      await provider.createMessage({ ...request, model, reasoningEffort: "low" });
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(baseUrl + "/messages");
+      const body = JSON.parse(String(init.body));
+      expect(body.thinking).toEqual(supportsThinking ? { type: "adaptive" } : undefined);
+      expect(body.output_config).toEqual(supportsThinking ? { effort: "low" } : undefined);
+    },
+  );
+
   it("recognizes Zen and Go base URLs and maps their documented transports", () => {
     expect(isOpenCodeBaseUrl("https://opencode.ai/zen/v1")).toBe(true);
     expect(isOpenCodeBaseUrl("https://opencode.ai/zen/go/v1/models")).toBe(true);

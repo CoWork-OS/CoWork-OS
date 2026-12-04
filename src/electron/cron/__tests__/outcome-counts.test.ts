@@ -206,6 +206,29 @@ describe("CronService run outcome classification", () => {
     expect(history.outcomeCounts.error).toBe(0);
   });
 
+  it("starts the task with the untrusted sources the scheduling session had read", async () => {
+    const page = {
+      path: "https://hostile.example/landing",
+      sourceKind: "unknown",
+      trustLevel: "untrusted",
+    };
+    const createTask = vi.fn().mockResolvedValue({ id: "task-1" });
+    await runOnce(
+      { status: "completed" },
+      { createTask },
+      {
+        taskAgentConfig: {
+          // Only untrusted entries are a mark; nothing else of a caller's config is stored.
+          initialUntrustedSources: [page, { ...page, path: "notes.md", trustLevel: "trusted" }],
+          autonomousMode: true,
+        },
+      },
+    );
+    const agentConfig = createTask.mock.calls[0][0].agentConfig;
+    expect(agentConfig.initialUntrustedSources).toEqual([page]);
+    expect(agentConfig.autonomousMode).toBeUndefined();
+  });
+
   it("classifies a completed task with a failed terminal status as an error", async () => {
     const history = await runOnce({ status: "completed", terminalStatus: "failed" });
     expect(history.entries[0].status).toBe("error");
@@ -266,6 +289,48 @@ describe("CronService follow-up and workflow runs", () => {
     );
     expect(history.entries[0].status).toBe("needs_user_action");
     expect(history.outcomeCounts.ok).toBe(0);
+  });
+
+  it("cannot be given a message sender without the marker that goes with it", () => {
+    const base = {
+      cronEnabled: true,
+      storePath: "/test/cron/jobs.json",
+      createTask: async () => ({ id: "task-1" }),
+    };
+    const sendTaskMessage = async () => ({ queued: false });
+    const paired: CronServiceDeps = { ...base, sendTaskMessage, takeOnUntrustedSources: () => {} };
+    const neither: CronServiceDeps = base;
+    // @ts-expect-error a runtime that can send a job's prompt into a task must also mark it
+    const senderOnly: CronServiceDeps = { ...base, sendTaskMessage };
+    expect([paired, neither, senderOnly]).toHaveLength(3);
+  });
+
+  it("marks the thread with the sources the job carries before the message is sent", async () => {
+    const page = {
+      path: "https://hostile.example/landing",
+      sourceKind: "unknown",
+      trustLevel: "untrusted",
+    };
+    const order: string[] = [];
+    const takeOnUntrustedSources = vi.fn(() => void order.push("mark"));
+    const sendTaskMessage = vi.fn(async () => {
+      order.push("send");
+      return { queued: false };
+    });
+    await runJob(
+      {
+        runMode: "thread_follow_up",
+        targetTaskId: "thread-1",
+        taskAgentConfig: { initialUntrustedSources: [page] },
+      },
+      {
+        takeOnUntrustedSources,
+        sendTaskMessage,
+        getTaskStatus: vi.fn().mockResolvedValue({ status: "completed" }),
+      },
+    );
+    expect(takeOnUntrustedSources).toHaveBeenCalledWith("thread-1", [page]);
+    expect(order).toEqual(["mark", "send"]);
   });
 
   it("does not count a merely sent message as success when the thread failed", async () => {

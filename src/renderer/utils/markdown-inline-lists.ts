@@ -1,3 +1,5 @@
+import { transformOutsideFencedCode } from "../../shared/markdown-fences";
+import { sanitizeToolCallTextFromAssistant } from "../../shared/tool-call-text-sanitizer";
 import { hasNextActionBlock } from "../../shared/answer-surfaces/next-action";
 
 /**
@@ -12,48 +14,14 @@ export function normalizeInlineHeadings(text: string): string {
   );
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})/;
+export { transformOutsideFencedCode };
+
 // A list marker only counts when space/tab and text follow it on the same line, so a
 // sentence ending in "Door 1." never opens an empty item on the next line.
 const NUMBERED_MARKER_REGEX = /(?<=^|[ \t])(\d{1,9})([.)])(?=[ \t]+\S)/g;
 const BULLET_MARKER_REGEX = /(?<=^|[ \t])([-*•])(?=[ \t]+\S)/g;
 const THEMATIC_BREAK_REGEX = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const PARENTHETICAL_ITEM_REGEX = /\s+\((\d+)\)[ \t]+(?=\S)/g;
-
-/**
- * Apply `transform` to the text outside fenced code blocks (``` or ~~~), leaving fence
- * contents untouched. An unclosed fence runs to the end of the text, as in CommonMark.
- */
-export function transformOutsideFencedCode(
-  text: string,
-  transform: (segment: string) => string,
-): string {
-  const output: string[] = [];
-  let prose: string[] = [];
-  let closingFence: RegExp | null = null;
-  const flushProse = () => {
-    if (prose.length > 0) output.push(transform(prose.join("\n")));
-    prose = [];
-  };
-  for (const line of text.split("\n")) {
-    if (closingFence) {
-      output.push(line);
-      if (closingFence.test(line)) closingFence = null;
-      continue;
-    }
-    const open = line.match(FENCE_OPEN_REGEX);
-    // A backtick fence's info string cannot contain backticks (that is inline code instead).
-    if (open && !(open[1][0] === "`" && line.slice(open[0].length).includes("`"))) {
-      flushProse();
-      output.push(line);
-      closingFence = new RegExp(`^[ \\t]*${open[1][0]}{${open[1].length},}[ \\t]*\\r?$`);
-      continue;
-    }
-    prose.push(line);
-  }
-  flushProse();
-  return output.join("\n");
-}
 
 /** Break `line` before each index in `splitAt`, dropping the spaces that preceded it. */
 function breakLineAt(line: string, splitAt: number[], indent: string): string {
@@ -168,46 +136,29 @@ export function normalizeInlineLists(text: string): string {
  * content contains markdown headings (lines starting with #).
  */
 export function unwrapMarkdownCodeBlocks(text: string): string {
-  // Scan line by line so only real opening fences start a block. A regex over
-  // the whole text treated the bare closing fence of one block as the opener
-  // of the next, so "```bash ... ```  ### Next  ```bash ... ```" lost both
-  // closing fences and the rest of the answer rendered as one code block.
-  const lines = text.split("\n");
-  const out: string[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const opener = lines[i].match(/^[ \t]*(`{3,})[ \t]*([^`\s]*)[^`]*$/);
-    if (!opener) {
-      out.push(lines[i]);
-      i += 1;
-      continue;
-    }
-    const fence = opener[1];
-    const language = opener[2].toLowerCase();
-    const closePattern = new RegExp(`^[ \\t]*\`{${fence.length},}[ \\t]*\r?$`);
-    let close = i + 1;
-    while (close < lines.length && !closePattern.test(lines[close])) close += 1;
-    if (close >= lines.length) {
-      // Unclosed fence: leave the remainder untouched.
-      out.push(...lines.slice(i));
-      break;
-    }
-    const content = lines.slice(i + 1, close);
-    const isMarkdownLanguage = language === "markdown" || language === "md";
-    const isPlainMarkdownDocument =
-      language === "" && content.some((line) => /^#{1,6}\s/.test(line));
-    // Keep a literal Next Action example fenced so display cleaning cannot activate it.
-    if (
-      (isMarkdownLanguage || isPlainMarkdownDocument) &&
-      !hasNextActionBlock(content.join("\n"))
-    ) {
-      out.push(...content);
-    } else {
-      out.push(...lines.slice(i, close + 1));
-    }
-    i = close + 1;
-  }
-  return out.join("\n");
+  return transformOutsideFencedCode(
+    text,
+    (prose) => prose,
+    (block, language) => {
+      const lines = block.split("\n");
+      const opener = /^[ \t]*(`{3,})/.exec(lines[0]);
+      if (!opener || lines.length < 2) return block;
+      const close = new RegExp("^[ \\t]*`{" + opener[1].length + ",}[ \\t]*\\r?$");
+      if (!close.test(lines[lines.length - 1])) return block;
+      const content = lines.slice(1, -1);
+      const markdown =
+        language === "md" ||
+        language === "markdown" ||
+        (language === "" && content.some((line) => /^#{1,6}\s/.test(line)));
+      if (!markdown) return block;
+      const document = content.join("\n");
+      // Keep literal protocol examples fenced across subsequent display and replay passes.
+      return hasNextActionBlock(document) ||
+        sanitizeToolCallTextFromAssistant(document).hadToolCallText
+        ? block
+        : document;
+    },
+  );
 }
 
 /**

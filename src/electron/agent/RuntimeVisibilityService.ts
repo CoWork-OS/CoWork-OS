@@ -677,7 +677,11 @@ export class RuntimeVisibilityService {
       fallbackChain: [],
       fallbackOccurred: false,
       manualOverride: Boolean(options?.task?.agentConfig?.modelKey),
-      profileHint: selection.llmProfileUsed,
+      profileHint: LLMProviderFactory.getEffectiveModelProfile(
+        settings,
+        selection.providerType,
+        selection.modelKey,
+      ),
       updatedAt: Date.now(),
     };
   }

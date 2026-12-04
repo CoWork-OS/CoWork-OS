@@ -388,6 +388,27 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "syn_...",
   },
   {
+    id: "morse",
+    name: "Morse",
+    compatibility: "openai",
+    baseUrl: "https://inference.trymorse.ai/v1",
+    defaultModel: "z-ai/glm-5.3",
+    knownModels: [
+      "z-ai/glm-5.3",
+      "z-ai/glm-5.3-uncensored",
+      "z-ai/glm-5.3-flash-uncensored",
+      "deepseek-ai/deepseek-v4.1-flash-uncensored",
+      "qwen/qwen3.8-27b-uncensored",
+      "moonshotai/kimi-k3.1-pro-uncensored",
+      "deepseek/deepseek-v4.1-flash",
+    ],
+    apiKeyLabel: "Morse API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://console.trymorse.ai",
+    description:
+      "OpenAI-compatible Morse endpoint. The catalog includes uncensored open-weight models alongside standard ones.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

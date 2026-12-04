@@ -439,7 +439,6 @@ The app connects to these services based on your configuration:
 | Exa                  | `api.exa.ai`                  | Web/news search (API key required)    |
 | Brave Search         | `api.search.brave.com`        | Web search (API key required)         |
 | SerpAPI              | `serpapi.com`                 | Web search (API key required)         |
-| Google Custom Search | `www.googleapis.com`          | Web search (existing keys; ends 2027) |
 | Keenable             | `api.keenable.ai`             | Web search (opt-in; key optional)     |
 
 ### Other Connections
@@ -901,9 +900,58 @@ scheme enabled, the only integrity control is the `sha512` in `latest.yml` — a
 that file is published to the same release as the artifact it describes, so it
 does not protect against someone able to replace release assets.
 
-The detached Ed25519 signature scheme closes this and needs no code-signing
-certificate, but **ships inert until a key is generated**. See
+The detached signature scheme closes this and needs no code-signing certificate:
+every artifact carries an Ed25519 and an ML-DSA-87 (post-quantum) signature, and
+the app requires both to verify against public keys embedded in the build. It
+**ships inert until a key set is generated**. See
 [Release Signing](release-signing.md) for the current state and how to enable it.
+
+### What Signed Updates Mean for You
+
+**Today, nothing changes.** No signing key is embedded yet, so updates download
+and install as they did before.
+
+**Once a release ships with signing keys,** installs on that release and every
+later one check each downloaded update before offering **Install & Restart**.
+There is nothing to set up and nothing to migrate.
+
+- The check covers the in-app updater of installed desktop builds. Source
+  checkouts (`git pull`) and npm installs update the way they always did and are
+  not covered by it.
+- Older installs carry no keys, so they still update to the first signed
+  release. No install is left on a version that cannot update.
+- The check reads the file you downloaded plus one small `.sig` file from the
+  same GitHub release. That is one extra download from the place the update
+  already comes from.
+- It is not Apple or Windows code signing. The first-launch warning for a build
+  you install by hand stays the same.
+
+**If an update is rejected,** Settings shows:
+
+> Update rejected: release signature could not be verified (`<reason>`).
+> Download the release manually from GitHub instead.
+
+The downloaded file is not installed. The version you are running, and your
+tasks, settings, memory and saved keys, stay exactly as they were, and you can
+keep working. What to do next depends on the reason in brackets, so read it
+before you follow the last sentence of that message:
+
+| Reason starts with                                | What it means                                                                                                | What to do                                                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature_missing`                               | The `.sig` file is not on the release, or could not be downloaded (offline, a proxy, GitHub unavailable)     | Try again later. If it keeps failing, look for a notice on the [issue tracker](https://github.com/CoWork-OS/CoWork-OS/issues) before installing by hand                  |
+| `signature_invalid`, `signature_encoding_invalid` | The file does not match what the maintainers signed                                                          | **Do not install that release by hand.** A manual download fetches the same file. Stay on your current version and report it                                            |
+| `signature_key_set_unknown`                       | The release names a signing key your version does not know. The usual cause is a key change you skipped past | Look for a key-change notice in the release notes. If there is one, install the [latest release](https://github.com/CoWork-OS/CoWork-OS/releases/latest) by hand once    |
+| anything else                                     | The signature file, or the key list inside the app, is damaged                                               | Report it with the full message                                                                                                                                         |
+
+**Risks and what limits them:**
+
+| Risk                                                         | What limits it                                                                                                                                                         |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Losing data because of the check                             | It only reads the downloaded file. It never touches your profile, database or keychain, and a rejected update leaves the installed app alone                            |
+| A good update is rejected (a release published without its signatures, or the `.sig` download blocked) | You stay on a working version. Retry later; the maintainers fix it by publishing the signatures, not by asking you to switch the check off. There is no switch          |
+| A file you download yourself is not checked                  | The check covers in-app updates only. Get manual downloads from the official releases page, and never install one by hand after a `signature_invalid` rejection         |
+| The signing key is lost or exposed                           | Two key sets can be embedded at once, so the maintainers can change keys. If you skipped the release that introduced the new key, one manual install is needed          |
+| A future break of one signature algorithm                    | Both Ed25519 and ML-DSA-87 must verify, so a forged update has to break both                                                                                           |
 
 ### Supply Chain Considerations
 
@@ -936,6 +984,32 @@ connector's name is discarded in favour of the bundled one.
 git fetch origin
 git diff HEAD..origin/main
 ```
+
+---
+
+## Post-Quantum Readiness
+
+A large quantum computer would break the public-key algorithms most software
+uses today (RSA and elliptic curves). The risk that matters now is "record now,
+decrypt later": someone stores your encrypted traffic today and reads it once
+such a machine exists. Post-quantum algorithms close that gap.
+
+This is where CoWork OS stands. The connection results were measured from the
+app's runtime (Electron 45.5.0) on 2026-12-03. There is no setting to change.
+
+| Area                                 | Today                     | Detail                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Traffic to model providers           | Post-quantum              | TLS 1.3 agrees on `X25519MLKEM768` (X25519 plus ML-KEM-768, FIPS 203) with Anthropic, OpenAI, ChatGPT sign-in, Google Gemini, OpenRouter and Groq. Recorded traffic stays private even if one of the two algorithms is broken later. Local models (Ollama, LM Studio) never leave your machine.                    |
+| Other services the app connects to   | Depends on the service    | The app offers the same hybrid key exchange on its own HTTPS connections and uses it when the other side supports it. A service that does not support it yet gets classical X25519. In the same measurement `github.com` and `registry.npmjs.org` were still classical.                                           |
+| In-app browser                       | Depends on the site       | The browser is Chromium, which offers hybrid key exchange by default. Whether a page uses it is up to the site.                                                                                                                                                                                                    |
+| Saved secrets                        | Not affected              | API keys, tokens and other secrets are encrypted with AES-256-GCM. Quantum computers do not break 256-bit symmetric encryption. See [Encryption Layers](#encryption-layers).                                                                                                                                       |
+| SSH tunnel to a remote machine       | Depends on both ends      | The tunnel uses your system's OpenSSH. OpenSSH 9.0 and later prefer a hybrid post-quantum key exchange when the remote host supports it. CoWork does not warn you when an older host falls back to a classical one. Host keys are checked strictly: see [Remote Access](remote-access.md#risks-and-limits).         |
+| App updates                          | Built, not switched on    | The update check can require two signatures on every release file, Ed25519 and ML-DSA-87 (post-quantum, FIPS 204). It stays off until signing keys are published, so today updates rely on GitHub's HTTPS. See [What Signed Updates Mean for You](#what-signed-updates-mean-for-you).                              |
+| Sign-ins, tokens and channel logins  | Classical                 | OAuth, JWT and messaging-channel logins use the algorithms each service issues, usually RSA or elliptic curves. These change when the services change them.                                                                                                                                                        |
+
+"Post-quantum ready" means the parts CoWork OS controls are either protected
+already or built to switch over. It does not mean every connection is
+post-quantum today: that also depends on the service at the other end.
 
 ---
 

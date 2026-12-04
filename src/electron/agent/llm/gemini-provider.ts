@@ -492,7 +492,8 @@ export class GeminiProvider implements LLMProvider {
 
       // Patterns to exclude non-text models
       const excludePatterns = [
-        /imagen/i, // Image generation models
+        /imagen/i, // Imagen models
+        /-image(?:$|-generation|-preview|-\d)/i, // Gemini image-generation models
         /embedding/i, // Embedding models
         /aqa/i, // Attributed question answering
         /vision/i, // Vision-only models
@@ -501,7 +502,6 @@ export class GeminiProvider implements LLMProvider {
         /tts/i, // Text-to-speech models
         /robot/i, // Robotics models
         /learnlm/i, // Learning models
-        /thinking/i, // Experimental thinking models
         /native-audio/i, // Native audio models
         /live/i, // Live/streaming models (not for text generation)
         /nano/i, // Nano models (on-device/specialized)

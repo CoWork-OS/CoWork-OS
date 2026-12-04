@@ -159,6 +159,8 @@ export type SettingsCategory =
   | "calendar-proposals"
   // Reply drafts on Today: whether it's on, and which drafts it prepared.
   | "mail-reply-drafts"
+  // Morning prep on Today: on/off, its time, and which suggestions it prepared.
+  | "today-prep"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"
@@ -198,6 +200,8 @@ export type SettingsCategory =
   | "updates"
   // PACT business-agent protocol: settings, and secrets that never enter the pact_* tables.
   | "pact"
+  // Lifecycle hooks the person approved, by workspace and exact content (fingerprint).
+  | "lifecycle-hooks"
   | "pact:grants"
   | "pact:authorization"
   | "pact:signer"

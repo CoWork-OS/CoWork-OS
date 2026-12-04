@@ -1,0 +1,45 @@
+/* Settings > Storage: old sessions (SessionCleanupSection). */
+.session-cleanup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.session-cleanup h3 {
+  margin: 0;
+}
+
+.session-cleanup-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 560px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.session-cleanup-field .settings-select {
+  min-width: 180px;
+}
+
+.session-cleanup-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.session-cleanup-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+}
+
+.session-cleanup-preview p {
+  margin: 0;
+  font-size: 13px;
+}

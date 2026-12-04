@@ -56,7 +56,8 @@ import { GuardrailManager } from "../../../guardrails/guardrail-manager";
 import { BuiltinToolsSettingsManager } from "../builtin-settings";
 import { ShellSessionManager } from "../shell-session-manager";
 import { ShellTools, _testUtils } from "../shell-tools";
-import type { AgentDaemon } from "../../daemon";
+import { AgentDaemon } from "../../daemon";
+import { PermissionEngine } from "../../runtime/PermissionEngine";
 import type { Workspace } from "../../../../shared/types";
 import { loadPolicies } from "../../../admin/policies";
 import { createSandbox } from "../../sandbox/sandbox-factory";
@@ -143,6 +144,41 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     }
     // Session state persistence may still be flushing into the directory.
     await rm(testUserDataDir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it("runs a literal search through the real guardrail and typed Full access authorization", async () => {
+    vi.mocked(GuardrailManager.isCommandBlocked).mockRestore();
+    const workspace = createWorkspace();
+    workspace.permissions.accessNetworkMode = "enabled";
+    const taskId = randomUUID();
+    sessions.push({ taskId, workspaceId: workspace.id });
+    const daemon = {
+      ...createDaemon(),
+      authorizeToolAction: AgentDaemon.prototype.authorizeToolAction,
+      evaluateToolPermission: vi.fn(async (_id: string, request: Any) =>
+        PermissionEngine.evaluate({
+          workspace,
+          mode: "bypass_permissions",
+          rules: [],
+          toolName: request.toolName,
+          approvalType: request.approvalType,
+          toolInput: request.details,
+        }),
+      ),
+    };
+    daemon.requestApproval.mockResolvedValue(false);
+    await writeFile(
+      path.join(workspacePath, "guide.txt"),
+      "Explain mkfs and shutdown in documentation.\n",
+    );
+    const tools = new ShellTools(workspace, daemon as unknown as AgentDaemon, taskId);
+    const result = await tools.runCommand('grep "mkfs and shutdown" guide.txt', {
+      cwd: workspacePath,
+    });
+    expect(result.success).toBe(true);
+    expect(result.output ?? result.stdout).toContain("Explain mkfs and shutdown");
+    expect(daemon.evaluateToolPermission).toHaveBeenCalled();
+    expect(daemon.requestApproval).not.toHaveBeenCalled();
   });
 
   it("does not re-run a command after the persistent shell times out", async () => {

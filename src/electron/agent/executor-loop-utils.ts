@@ -1,4 +1,6 @@
 import type { LLMMessage, LLMToolResult } from "./llm";
+import { hashToolInput } from "./executor-helpers";
+import { isReadOnlyHttpRequestInput } from "./security/http-permission-context";
 import { MAX_TOKENS_RECOVERY_PROMPT_PREFIX } from "./llm/output-token-policy";
 import { canonicalizeToolName, isFileMutationToolName } from "./tool-semantics";
 
@@ -705,8 +707,8 @@ export function maybeInjectStopReasonNudge(opts: {
 
 /**
  * Consecutive tool-use turns since the last turn that made progress. A turn
- * that edited a file, got a previously failing command to pass, or read a file
- * for the first time starts a new streak, so the stop nudge and the follow-up
+ * that edited a file, got a previously failing command to pass, or returned
+ * fresh evidence starts a new streak, so the stop nudge and the follow-up
  * tool lock respond to tool use that is not converging rather than to any
  * long run of tool calls.
  */
@@ -724,20 +726,32 @@ function normalizeCommandText(input: unknown): string {
   return typeof command === "string" ? command.replace(/\s+/g, " ").trim() : "";
 }
 
-function extractReadTargets(input: unknown): string[] {
-  const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const targets: string[] = [];
-  for (const key of ["path", "file_path", "filePath"]) {
-    const value = obj[key];
-    if (typeof value === "string" && value.trim()) targets.push(value.trim());
-  }
-  for (const key of ["paths", "files"]) {
-    const value = obj[key];
-    if (Array.isArray(value)) {
-      for (const entry of value) {
-        if (typeof entry === "string" && entry.trim()) targets.push(entry.trim());
-      }
-    }
+function materializedReadTargets(tool: string, input: unknown, result: unknown) {
+  const args = (input ?? {}) as Record<string, unknown>;
+  const read = (typeof result === "string" ? { content: result } : (result ?? {})) as Record<
+    string,
+    unknown
+  >;
+  // read_files takes globs; only files actually delivered by the tool count.
+  const files = tool === "read_files" ? read.files : [read];
+  if (!Array.isArray(files)) return [];
+  const targets: Array<{ path: string; start: number }> = [];
+  for (const file of files) {
+    if (
+      !file ||
+      file.success === false ||
+      file.error ||
+      typeof file.content !== "string" ||
+      !file.content.trim()
+    )
+      continue;
+    const path =
+      file.path ??
+      (tool === "read_file" ? (args.path ?? args.file_path ?? args.filePath) : undefined);
+    if (typeof path !== "string" || !path.trim()) continue;
+    const start = typeof file.window?.start === "number" ? file.window.start : 0;
+    if (typeof file.window?.end === "number" && file.window.end <= start) continue;
+    targets.push({ path: path.trim(), start });
   }
   return targets;
 }
@@ -762,13 +776,14 @@ export function buildCommandFailureSignature(result: unknown, fallbackMessage = 
 }
 
 /**
- * Tracks whether tool calls in a step or follow-up are making progress: a
- * successful file edit, a command that passes after failing, or a first
- * successful read of a file. Also decides which failing test/build runs count
- * as repeats of the same failure.
+ * Tracks new observations, successful mutations and red-to-green command runs
+ * across tool turns. Failed test/build runs also carry diagnostic evidence for
+ * the first write, while repeated failures still count toward the failure guard.
  */
 export class ToolLoopProgressTracker {
   private readonly readTargets = new Set<string>();
+  private readonly evidenceTargets = new Set<string>();
+  private readonly evidenceResults = new Set<string>();
   private readonly failedCommands = new Set<string>();
   private readonly lastCommandFailure = new Map<
     string,
@@ -776,11 +791,122 @@ export class ToolLoopProgressTracker {
   >();
   private mutationEpoch = 0;
   private turnMadeProgress = false;
+  turnInvestigated = false;
+
+  // Keep only fingerprints, bounded even when a model batches many calls per turn.
+  private remember(set: Set<string>, value: unknown): boolean {
+    const key = hashToolInput(value);
+    if (set.has(key)) return false;
+    if (set.size >= 128) set.delete(set.values().next().value!);
+    set.add(key);
+    return true;
+  }
+
+  private recordEvidence(
+    tool: string,
+    input: unknown,
+    result: unknown,
+    verification: boolean,
+  ): boolean {
+    const args = (input ?? {}) as Record<string, unknown>;
+    const data = (result ?? {}) as Record<string, unknown>;
+    let target: unknown = args;
+    let output: unknown;
+    switch (tool) {
+      case "http_request":
+        if (!isReadOnlyHttpRequestInput(input)) return false;
+        target = args.url;
+        output = data.body;
+        break;
+      case "web_fetch":
+      case "browser_get_content":
+      case "browser_snapshot":
+      case "browser_get_text": {
+        const address = data.url ?? args.url;
+        const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : null;
+        if (url) url.hash = "";
+        output = data.text ?? data.content;
+        if (!output && Array.isArray(data.nodes)) {
+          output = data.nodes
+            .filter((node) => node && (node.name || node.text || node.value))
+            .map(({ role, name, text, value }) => [role, name, text, value]);
+        }
+        // Some browser text readers omit the current URL. The same selector can
+        // then refer to a different document after navigation.
+        target = [
+          url?.href ?? address ?? output,
+          args.startChar ?? args.offset ?? 0,
+          args.selector ?? args.ref ?? args.query,
+        ];
+        break;
+      }
+      case "web_search":
+        target = [args.query, args.searchType, args.provider];
+        output = data.results;
+        break;
+      case "grep":
+      case "glob":
+      case "search_files":
+        output = data.matches ?? data.results;
+        break;
+      case "list_directory":
+      case "list_directory_with_sizes":
+        output = data.files ?? data.items;
+        break;
+      case "git_status":
+      case "git_diff":
+        if (result === "This workspace is not a git repository.") return false;
+        output = result;
+        break;
+      case "run_command": {
+        const command = normalizeCommandText(input);
+        const inspection =
+          /^(?:git\s+(?:status|diff|log|show|grep|ls-files|blame)|rg|grep|ls|cat|head|tail|wc)\b/.test(
+            command,
+          ) && !/[;&|`<>\n\r]|\$\(/.test(String(args.command));
+        if (!verification && !inspection) return false;
+        target = command;
+        output = verification
+          ? buildCommandFailureSignature(result)
+          : [data.stdout, data.stderr].filter(Boolean).join("\n");
+        break;
+      }
+      default:
+        // MCP results can carry text from an already executed read. This accounting
+        // happens after dispatch and never changes which tools may run.
+        if (
+          !tool.startsWith("mcp_") ||
+          !/(?:^|_)(?:read|get|list|search|fetch|query|describe)(?:_|$)/.test(tool)
+        )
+          return false;
+        output = typeof result === "string" ? result : data.structuredContent;
+    }
+    if (typeof output === "string") output = output.trim();
+    if (!output || (typeof output === "object" && Object.keys(output).length === 0)) return false;
+    // Both a new resource/range and a new result are required. Changing a query
+    // or a URL cannot turn the same response into additional evidence.
+    const newTarget = this.remember(this.evidenceTargets, [tool, target]);
+    const newOutput = this.remember(
+      this.evidenceResults,
+      Array.isArray(output) ? output.map(stableStringify).sort() : output,
+    );
+    return newTarget && newOutput;
+  }
 
   /** Record a finished tool call; returns whether the call made progress. */
-  recordOutcome(toolName: string, input: unknown, succeeded: boolean): boolean {
+  recordOutcome(
+    toolName: string,
+    input: unknown,
+    succeeded: boolean,
+    result?: unknown,
+    completedVerification = false,
+  ): boolean {
     const canonicalToolName = canonicalizeToolName(String(toolName || ""));
     let madeProgress = false;
+    const foundEvidence =
+      (succeeded || completedVerification) &&
+      this.recordEvidence(canonicalToolName, input, result, completedVerification);
+    if (foundEvidence) this.turnInvestigated = true;
     if (canonicalToolName === "run_command") {
       const command = normalizeCommandText(input);
       if (!command) return false;
@@ -788,6 +914,7 @@ export class ToolLoopProgressTracker {
         this.failedCommands.add(command);
       } else if (this.failedCommands.delete(command)) {
         madeProgress = true;
+        if (completedVerification) this.turnInvestigated = true;
       }
     } else if (succeeded && isFileMutationToolName(canonicalToolName)) {
       this.mutationEpoch += 1;
@@ -802,12 +929,14 @@ export class ToolLoopProgressTracker {
       succeeded &&
       (canonicalToolName === "read_file" || canonicalToolName === "read_files")
     ) {
-      for (const target of extractReadTargets(input)) {
-        if (this.readTargets.has(target)) continue;
-        this.readTargets.add(target);
-        madeProgress = true;
+      for (const target of materializedReadTargets(canonicalToolName, input, result)) {
+        if (this.remember(this.readTargets, target)) {
+          madeProgress = true;
+          this.turnInvestigated = true;
+        }
       }
     }
+    madeProgress ||= succeeded && foundEvidence;
     if (madeProgress) this.turnMadeProgress = true;
     return madeProgress;
   }
@@ -816,6 +945,7 @@ export class ToolLoopProgressTracker {
   consumeTurnProgress(): boolean {
     const madeProgress = this.turnMadeProgress;
     this.turnMadeProgress = false;
+    this.turnInvestigated = false;
     return madeProgress;
   }
 

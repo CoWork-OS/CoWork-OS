@@ -10,6 +10,7 @@
 import { isApprovalDecisionQuestionId } from "./approval-draft-presentation";
 import type { CalendarProposal } from "./calendar-proposals";
 import type { MailReplyDraftCard } from "./mail-reply-drafts";
+import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
@@ -99,6 +100,15 @@ export interface AttentionItem {
   calendarHold?: { start: number; end: number };
   /** The drafted reply itself (mail_reply items only), for the card to show before sending. */
   mailDraft?: MailReplyDraftCard;
+  /**
+   * The session a suggestion came out of (suggestions only). The title is filled in only when
+   * the queue already has that session, so a surface can name and open it.
+   */
+  basedOn?: { taskId: string; title?: string };
+  /** The user's thumbs on it (suggestions only). */
+  rating?: "up" | "down";
+  /** This morning's read-only prep of it, when morning prep ran it (suggestions only). */
+  prepared?: { taskId: string; state: TodayPrepState; at: number };
   createdAt: number;
   dueAt?: number;
   /** Wants a decision soon; non-urgent items are offers, not requests. */
@@ -136,6 +146,12 @@ export interface AttentionSnapshot {
   items: AttentionItem[];
   /** Sources that could not be read this time; their items are missing, not resolved. */
   failedSources: AttentionSourceName[];
+  /**
+   * Sources that were read this time. Calendar and mail count only when connected (mail: when
+   * reply drafts are on, the only time the queue reads threads), so a surface never claims to
+   * have checked something it couldn't reach. Absent from older hosts.
+   */
+  checkedSources?: AttentionSourceName[];
 }
 
 export type TaskActivityCategory = "running" | "needs-you";
@@ -540,6 +556,8 @@ export function attentionFromSuggestion(
     origin: { kind: "background", label: "Suggested by Heartbeat" },
     place: { kind: "local", label: context.localLabel },
     workspaceId,
+    ...(suggestion.sourceTaskId ? { basedOn: { taskId: suggestion.sourceTaskId } } : {}),
+    ...(suggestion.userRating ? { rating: suggestion.userRating } : {}),
     ref: { type: "suggestion", suggestionId: suggestion.id, workspaceId },
   };
 }

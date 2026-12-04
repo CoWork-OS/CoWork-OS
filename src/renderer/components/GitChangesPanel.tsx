@@ -17,6 +17,7 @@ import type {
 } from "../../shared/host-api/git";
 import type { Workspace } from "../../shared/types";
 import { getHostCapabilityReason, hasHostCapability } from "../host/browser-capabilities";
+import { TruncatedText } from "./TruncatedText";
 
 interface GitChangesPanelProps {
   workspace: Workspace | null;
@@ -290,7 +291,11 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                       <span className="git-changes-file-state" aria-hidden="true">
                         {file.status.trim() || "?"}
                       </span>
-                      <span className="git-changes-file-name">{file.path}</span>
+                      <TruncatedText
+                        className="git-changes-file-name"
+                        mode="start"
+                        text={file.path}
+                      />
                       <span className="git-changes-file-label">{fileStatusLabel(file)}</span>
                     </button>
                     {file.conflicted ? (

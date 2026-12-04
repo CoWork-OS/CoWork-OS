@@ -42,6 +42,10 @@ import {
   isRetiredDeliveryChannelType,
 } from "./retired-jobs";
 import { createLogger } from "../utils/logger";
+import {
+  initialUntrustedSourcesForTask,
+  mergeInitialUntrustedSources,
+} from "../agent/security/untrusted-content-source";
 
 const cronLogger = createLogger("CronService");
 
@@ -102,6 +106,7 @@ interface CronServiceState {
       | "webhook"
       | "deliverToChannel"
       | "sendTaskMessage"
+      | "takeOnUntrustedSources"
       | "getTaskStatus"
       | "getTaskResultText"
       | "resolveTemplateVariables"
@@ -124,6 +129,7 @@ interface CronServiceState {
     getTaskStatus?: CronServiceDeps["getTaskStatus"];
     getTaskResultText?: CronServiceDeps["getTaskResultText"];
     sendTaskMessage?: CronServiceDeps["sendTaskMessage"];
+    takeOnUntrustedSources?: CronServiceDeps["takeOnUntrustedSources"];
     deliverToChannel?: CronServiceDeps["deliverToChannel"];
     resolveTemplateVariables?: CronServiceDeps["resolveTemplateVariables"];
     resolveWorkspaceContext?: CronServiceDeps["resolveWorkspaceContext"];
@@ -361,7 +367,9 @@ export class CronService {
     });
   }
 
-  private getSchedulerObservation(deps: CronServiceDeps): CronSchedulerObservation {
+  private getSchedulerObservation(
+    deps: Pick<CronServiceDeps, "runnerKind" | "cronEnabled" | "nowMs">,
+  ): CronSchedulerObservation {
     return {
       profileScope: "current_profile",
       runnerKind: deps.runnerKind ?? "unknown",
@@ -467,6 +475,7 @@ export class CronService {
         ...(input.shellAccess !== undefined ? { shellAccess: input.shellAccess } : {}),
         allowUserInput: input.allowUserInput ?? false,
         deleteAfterRun: input.deleteAfterRun,
+        ...(input.notify ? { notify: input.notify } : {}),
         createdAtMs: nowMs,
         updatedAtMs: nowMs,
         schedule,
@@ -474,18 +483,22 @@ export class CronService {
         taskPrompt: input.taskPrompt,
         taskTitle: input.taskTitle,
         assignedAgentRoleId: input.assignedAgentRoleId,
-        // Access limits carried from the session that scheduled the job (only ever narrow).
-        // The rest of a caller's task config is not stored here.
-        ...(Array.isArray(input.taskAgentConfig?.inheritedAccessCeilingProfileIds) &&
-        input.taskAgentConfig.inheritedAccessCeilingProfileIds.length > 0
-          ? {
-              taskAgentConfig: {
-                inheritedAccessCeilingProfileIds: [
-                  ...input.taskAgentConfig.inheritedAccessCeilingProfileIds,
-                ],
-              },
-            }
-          : {}),
+        // Access limits carried from the session that scheduled the job (only ever narrow),
+        // and the untrusted sources that session had read when it wrote the prompt (only
+        // ever a mark). The rest of a caller's task config is not stored here.
+        ...(() => {
+          const ceilings = Array.isArray(input.taskAgentConfig?.inheritedAccessCeilingProfileIds)
+            ? input.taskAgentConfig.inheritedAccessCeilingProfileIds
+            : [];
+          const untrustedSources = initialUntrustedSourcesForTask(input.taskAgentConfig);
+          if (ceilings.length === 0 && untrustedSources.length === 0) return {};
+          return {
+            taskAgentConfig: {
+              ...(ceilings.length > 0 ? { inheritedAccessCeilingProfileIds: [...ceilings] } : {}),
+              ...(untrustedSources.length > 0 ? { initialUntrustedSources: untrustedSources } : {}),
+            },
+          };
+        })(),
         runMode: input.runMode,
         targetTaskId: input.targetTaskId,
         workflowRoutineId: input.workflowRoutineId,
@@ -579,6 +592,7 @@ export class CronService {
       if (patch.shellAccess !== undefined) job.shellAccess = patch.shellAccess;
       if (patch.allowUserInput !== undefined) job.allowUserInput = patch.allowUserInput;
       if (patch.deleteAfterRun !== undefined) job.deleteAfterRun = patch.deleteAfterRun;
+      if (patch.notify !== undefined) job.notify = patch.notify;
       if (scheduleWillBeActivated) job.schedule = proposedSchedule;
       if (patch.workspaceId !== undefined) job.workspaceId = patch.workspaceId;
       if (patch.taskPrompt !== undefined) job.taskPrompt = patch.taskPrompt;
@@ -605,7 +619,18 @@ export class CronService {
       if (patch.maxHistoryEntries !== undefined) job.maxHistoryEntries = patch.maxHistoryEntries;
       if (patch.delivery !== undefined) job.delivery = patch.delivery;
       if (Object.hasOwn(patch, "chatContext")) job.chatContext = patch.chatContext;
-      if (Object.hasOwn(patch, "taskAgentConfig")) job.taskAgentConfig = patch.taskAgentConfig;
+      if (Object.hasOwn(patch, "taskAgentConfig")) {
+        // The untrusted sources a job carries are add-only: a patch can add to them, never
+        // drop them.
+        const untrustedSources = mergeInitialUntrustedSources(
+          job.taskAgentConfig,
+          patch.taskAgentConfig,
+        );
+        job.taskAgentConfig =
+          untrustedSources.length > 0
+            ? { ...patch.taskAgentConfig, initialUntrustedSources: untrustedSources }
+            : patch.taskAgentConfig;
+      }
       if (patch.state) {
         job.state = { ...job.state, ...patch.state };
       }
@@ -1269,6 +1294,15 @@ export class CronService {
                   job.taskAgentConfig.inheritedAccessCeilingProfileIds,
               }
             : {}),
+          // So do the untrusted sources that session had read when it wrote the prompt.
+          ...(initialUntrustedSourcesForTask(job.taskAgentConfig).length > 0
+            ? {
+                initialUntrustedSources: mergeInitialUntrustedSources(
+                  job.taskAgentConfig,
+                  preparation?.agentConfig,
+                ),
+              }
+            : {}),
           // Profile-selected jobs are governed by the profile resolver. Only
           // legacy jobs without a named profile use the old shell override.
           ...(job.accessProfileId === undefined &&
@@ -1332,6 +1366,12 @@ export class CronService {
             }
 
             if (status === "ok") {
+              // The prompt was written by the run that scheduled it: the thread it is sent to
+              // takes on what that run had read, in its record, before the message arrives.
+              deps.takeOnUntrustedSources?.(
+                taskId,
+                initialUntrustedSourcesForTask(job.taskAgentConfig),
+              );
               const sent = await deps.sendTaskMessage({
                 taskId,
                 message: renderedPrompt,

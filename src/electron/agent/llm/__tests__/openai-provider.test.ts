@@ -65,6 +65,46 @@ describe("OpenAIProvider structured errors", () => {
     });
   });
 
+  it("replays signed Pi state with the selected model and an unchanged history prefix", async () => {
+    const client = new OpenAIProvider({ ...makeConfig(), model: "gpt-5.3-codex-spark" });
+    const input = { ...makeRequest(), model: "gpt-5.5", reasoningEffort: "none" as const };
+    const calls = completeMock;
+    getModelsMock.mockReturnValue([
+      { id: "gpt-5.5", api: "openai-codex-responses", provider: "openai-codex" },
+      { id: "gpt-5.3-codex-spark", api: "openai-codex-responses", provider: "openai-codex" },
+    ]);
+    const cipher = { type: "thinking", thinking: "", thinkingSignature: "synthetic-signature" };
+    calls.mockResolvedValue({
+      model: input.model,
+      api: "openai-codex-responses",
+      provider: "openai-codex",
+      stopReason: "toolUse",
+      usage: { input: 3, output: 1 },
+      content: [cipher, { type: "toolCall", id: "t1", name: "lookup", arguments: {} }],
+    });
+    const first = await client.createMessage(input);
+    expect(calls.mock.calls[0][2].reasoningEffort).toBe("none");
+    const follow: LLMRequest["messages"] = [
+      ...input.messages,
+      { role: "assistant", content: first.content, reasoning: first.reasoning },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+    ];
+    for (const [model, messages, expected] of [
+      [input.model, follow, true],
+      ["gpt-5.3-codex-spark", follow, false],
+      [input.model, [{ role: "user", content: "edited" }, ...follow.slice(1)], false],
+    ] as const) {
+      await client.createMessage({ ...input, model, messages: [...messages] });
+      const assistant = calls.mock.calls
+        .at(-1)![1]
+        .messages.find((m: Any) => m.role === "assistant");
+      expect(
+        assistant.content.some((b: Any) => b.thinkingSignature === cipher.thinkingSignature),
+      ).toBe(expected);
+      expect(assistant.model).toBe(model);
+    }
+  });
+
   it.each(["gpt-5.5", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "round-trips a tool call and encrypted reasoning with %s",
     async (model) => {
@@ -1619,5 +1659,147 @@ describe("OpenAIProvider structured errors", () => {
     });
 
     expect((provider as Any).oauthTokens?.expires_at).toBe(0);
+  });
+
+  describe("tool names", () => {
+    const mcpName = "google-workspace.calendar_events_list";
+    const safeName = "google-workspace_calendar_events_list";
+    const tool = (name: string) => ({
+      name,
+      description: "Fixture tool",
+      input_schema: { type: "object" as const, properties: {} },
+    });
+    const history = (name: string): LLMRequest["messages"] => [
+      { role: "user", content: "What is on my calendar today?" },
+      { role: "assistant", content: [{ type: "tool_use", id: "call_1", name, input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "[]" }] },
+    ];
+
+    it("sends dotted MCP tool names to the Responses API under a safe alias", async () => {
+      responsesCreateMock.mockResolvedValue({
+        output: [{ type: "function_call", call_id: "call_2", name: safeName, arguments: "{}" }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+      const provider = new OpenAIProvider({ type: "openai", model: "gpt-5.5", openaiApiKey: "sk" });
+
+      const response = await provider.createMessage({
+        model: "gpt-5.5",
+        maxTokens: 64,
+        system: "system",
+        tools: [tool(mcpName), tool("read_file")],
+        messages: history(mcpName),
+      });
+
+      const body = responsesCreateMock.mock.calls[0][0];
+      expect(body.tools.map((item: Any) => item.name)).toEqual([safeName, "read_file"]);
+      expect(body.input).toContainEqual(
+        expect.objectContaining({ type: "function_call", call_id: "call_1", name: safeName }),
+      );
+      expect(JSON.stringify(body)).not.toContain(mcpName);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "call_2", name: mcpName, input: {} },
+      ]);
+    });
+
+    it("keeps Chat Completions tool names within 64 characters and maps calls back", async () => {
+      const longName = `google-workspace.${"calendar_".repeat(6)}events_list`;
+      // The model calls the first tool it was offered, under the name it was offered.
+      chatCompletionsCreateMock.mockImplementationOnce(async (body: Any) => ({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              tool_calls: [
+                {
+                  type: "function",
+                  id: "call_2",
+                  function: { name: body.tools[0].function.name, arguments: "{}" },
+                },
+              ],
+            },
+          },
+        ],
+      }));
+      const provider = new OpenAIProvider({ type: "openai", model: "gpt-4o", openaiApiKey: "sk" });
+
+      const response = await provider.createMessage({
+        model: "gpt-4o",
+        maxTokens: 64,
+        system: "system",
+        tools: [tool(longName), tool("read_file")],
+        messages: history(longName),
+      });
+
+      const body = chatCompletionsCreateMock.mock.calls[0][0];
+      const alias = body.tools[0].function.name;
+      expect(alias).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+      expect(body.tools.map((item: Any) => item.function.name)).toEqual([alias, "read_file"]);
+      expect(JSON.stringify(body.messages)).toContain(`"name":"${alias}"`);
+      expect(JSON.stringify(body)).not.toContain(longName);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "call_2", name: longName, input: {} },
+      ]);
+    });
+
+    it("maps ChatGPT subscription tool calls back to the dotted MCP name", async () => {
+      completeMock.mockResolvedValue({
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "call_2", name: safeName, arguments: {} }],
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+      });
+      const provider = new OpenAIProvider(makeConfig());
+
+      const response = await provider.createMessage({
+        ...makeRequest(),
+        tools: [tool(mcpName)],
+        messages: history(mcpName),
+      });
+
+      const context = completeMock.mock.calls[0][1];
+      expect(context.tools.map((item: Any) => item.name)).toEqual([safeName]);
+      expect(context.messages[1].content).toContainEqual(
+        expect.objectContaining({ type: "toolCall", id: "call_1", name: safeName }),
+      );
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "call_2", name: mcpName, input: {} },
+      ]);
+    });
+
+    it("sends tool names that already match the API pattern unchanged", async () => {
+      chatCompletionsCreateMock.mockResolvedValue({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              tool_calls: [
+                {
+                  type: "function",
+                  id: "call_1",
+                  function: { name: "read_file", arguments: "{}" },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const provider = new OpenAIProvider({ type: "openai", model: "gpt-4o", openaiApiKey: "sk" });
+
+      const response = await provider.createMessage({
+        model: "gpt-4o",
+        maxTokens: 64,
+        system: "system",
+        tools: [tool("read_file"), tool("mcp_github-search")],
+        messages: [{ role: "user", content: "inspect the file" }],
+      });
+
+      const body = chatCompletionsCreateMock.mock.calls[0][0];
+      expect(body.tools.map((item: Any) => item.function.name)).toEqual([
+        "read_file",
+        "mcp_github-search",
+      ]);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "call_1", name: "read_file", input: {} },
+      ]);
+    });
   });
 });

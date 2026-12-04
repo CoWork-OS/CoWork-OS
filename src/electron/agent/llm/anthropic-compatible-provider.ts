@@ -29,6 +29,7 @@ import { isOpenCodeGoBaseUrl, normalizeOpenCodeGoModelId } from "./opencode-go-r
 import { isFable52Model } from "../../../shared/anthropic-model-capabilities";
 import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
 import { ensureNoTrailingAssistantPrefill } from "./assistant-prefill";
+import { ANTHROPIC_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   anthropicReasoningFromResponse,
   classifyAnthropicThinkingRejection,
@@ -112,7 +113,9 @@ export interface AnthropicCompatibleProviderOptions {
    * for endpoints that serve Anthropic's own models (Azure Anthropic); thinking
    * blocks returned by any endpoint are replayed regardless.
    */
-  sendThinkingConfig?: boolean;
+  sendThinkingConfig?:
+    | boolean
+    | ((model: string, effort: LLMRequest["reasoningEffort"]) => boolean);
   reasoningEffort?: string;
   /** Added to every request this provider sends (messages and /models). */
   extraHeaders?: Record<string, string>;
@@ -134,7 +137,9 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   private promptCacheAutoSupported = true;
   private readonly promptCacheRejectedModels = new Set<string>();
   private managedPromptCacheSupported = true;
-  private readonly sendThinkingConfig: boolean;
+  private readonly sendThinkingConfig: NonNullable<
+    AnthropicCompatibleProviderOptions["sendThinkingConfig"]
+  >;
   private readonly reasoningEffort?: string;
   private readonly extraHeaders?: Record<string, string>;
   /** Models whose endpoint rejected thinking/effort parameters (sticky per instance). */
@@ -150,7 +155,7 @@ export class AnthropicCompatibleProvider implements LLMProvider {
     this.defaultModel = options.defaultModel;
     this.providerName = options.providerName;
     this.managedPromptCacheSupported = !isNanoGptBaseUrl(options.baseUrl);
-    this.sendThinkingConfig = options.sendThinkingConfig === true;
+    this.sendThinkingConfig = options.sendThinkingConfig ?? false;
     this.reasoningEffort = options.reasoningEffort;
     this.extraHeaders = options.extraHeaders;
   }
@@ -164,6 +169,12 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, ANTHROPIC_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const tools = request.tools ? this.convertTools(request.tools) : undefined;
     const model = this.normalizeModelForEndpoint(request.model || this.defaultModel);
     const normalizedMessages = ensureNoTrailingAssistantPrefill(
@@ -185,7 +196,11 @@ export class AnthropicCompatibleProvider implements LLMProvider {
 
     const thinking: ThinkingRequestOptions = {
       replay: true,
-      sendConfig: this.sendThinkingConfig && !this.thinkingConfigRejectedModels.has(model),
+      sendConfig:
+        !this.thinkingConfigRejectedModels.has(model) &&
+        (typeof this.sendThinkingConfig === "function"
+          ? this.sendThinkingConfig(model, request.reasoningEffort)
+          : this.sendThinkingConfig),
     };
 
     try {
@@ -469,7 +484,9 @@ export class AnthropicCompatibleProvider implements LLMProvider {
         system: this.buildSystemPayload(replay.systemRequest, args.promptCache),
         messages,
         ...(args.tools && { tools: args.tools }),
-        ...(args.tools?.length && args.request.toolChoice === "none" && isFable52Model(args.model)
+        ...(args.tools?.length &&
+        args.request.toolChoice === "none" &&
+        (isOpenRouter || isFable52Model(args.model))
           ? { tool_choice: { type: "none" } }
           : {}),
         ...(isOpenRouter && args.promptCache?.cacheKey

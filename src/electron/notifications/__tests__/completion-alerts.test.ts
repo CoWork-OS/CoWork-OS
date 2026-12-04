@@ -29,6 +29,12 @@ describe("isCompletionAlertCandidate", () => {
     ).toBe(true);
   });
 
+  it("skips a temporary session, which is deleted once you leave it", () => {
+    expect(
+      isCompletionAlertCandidate(task({ agentConfig: { temporary: true } as Task["agentConfig"] })),
+    ).toBe(false);
+  });
+
   it("accepts a task started by voice", () => {
     expect(isCompletionAlertCandidate(task({ promptProvenance: "user_spoken" }))).toBe(true);
   });

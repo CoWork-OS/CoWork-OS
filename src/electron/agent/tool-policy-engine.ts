@@ -15,6 +15,8 @@ import {
 } from "../../shared/human-input-policy";
 import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantics";
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
+import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
+import { mentionsSession } from "./tools/session-read";
 
 export type ToolLane =
   | "core"
@@ -77,6 +79,10 @@ export interface ToolPolicyContext {
    * task's swarm layer is on (not for verifiers): swarm_note may cross the plan gate.
    */
   swarmMember?: boolean;
+  /** Local review of the connector that owns dispatch. Returns undefined for native tools. */
+  getMcpReadPolicy?: (
+    toolName: string,
+  ) => { reviewedReadOnly?: boolean; enabled: boolean; blockedReason?: string } | undefined;
 }
 
 export interface ToolPolicyResult {
@@ -544,6 +550,21 @@ export function evaluateToolAvailability(
       : { decision: "defer", reason: "computer_intent_missing", metadata };
   }
 
+  // An earlier session: offered when the task text links one (cowork://tasks/<id>). The tool
+  // opens only sessions the user mentioned in their own words.
+  if (normalizedToolName === "session_read") {
+    return mentionsSession(taskText)
+      ? { decision: "allow", metadata }
+      : { decision: "defer", reason: "session_mention_missing", metadata };
+  }
+
+  // Secrets: offered when the task calls an API or needs a key or token.
+  if (normalizedToolName === CREDENTIAL_REQUEST_TOOL) {
+    return hasCredentialIntent(taskText)
+      ? { decision: "allow", metadata }
+      : { decision: "defer", reason: "credential_intent_missing", metadata };
+  }
+
   // Saved meeting transcripts: offered when the task is about meetings or names the tools.
   if (MEETING_ARTIFACT_TOOLS.has(normalizedToolName)) {
     return hasMeetingArtifactIntent(taskText)
@@ -829,7 +850,9 @@ function applyModeGate(
 
   // Verified and debug modes allow mutations (like execute); debug adds runtime-evidence investigation.
   if (mode === "execute" || mode === "verified" || mode === "debug") return null;
-  if (!isMutatingTool(toolName)) return null;
+  const mcpPolicy = ctx.getMcpReadPolicy?.(toolName);
+  if (mcpPolicy?.reviewedReadOnly && mcpPolicy.enabled && !mcpPolicy.blockedReason) return null;
+  if (!mcpPolicy && !isMutatingTool(toolName)) return null;
 
   if (mode === "plan") {
     return `Tool "${toolName}" is blocked in plan mode because it may mutate state. Switch to execute mode to run it.`;

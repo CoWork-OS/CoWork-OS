@@ -56,6 +56,54 @@ describe("collectTurnOutputSummaries", () => {
     ]);
   });
 
+  it("drops a file Review removed or reverted from its turn's line, but not a reverted change", () => {
+    const events = [
+      makeEvent("prompt", "user_message", { message: "Write the notes and the page" }),
+      makeEvent("notes", "file_created", { path: "/work/release-notes.md" }),
+      makeEvent("page", "file_created", { path: "/work/index.html" }),
+      makeEvent("readme", "file_modified", { path: "/work/README.md" }),
+      makeEvent("answer", "assistant_message", { message: "Done" }),
+      makeEvent("remove", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["release-notes.md"],
+        complete: true,
+        part: "file",
+      }),
+      makeEvent("hunk", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["index.html"],
+        complete: true,
+        part: "change",
+      }),
+      makeEvent("other-turn", "turn_changes_undone", {
+        turnKey: "someone-else",
+        files: ["README.md"],
+        complete: true,
+        part: "file",
+      }),
+    ];
+
+    expect(collectTurnOutputSummaries(events, { isTaskWorking: false })[0].files).toEqual([
+      { path: "/work/index.html", action: "created" },
+      { path: "/work/README.md", action: "updated" },
+    ]);
+
+    const allRemoved = [
+      ...events,
+      makeEvent("remove-page", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["index.html"],
+        part: "file",
+      }),
+      makeEvent("revert-readme", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["README.md"],
+        part: "file",
+      }),
+    ];
+    expect(collectTurnOutputSummaries(allRemoved, { isTaskWorking: false })).toEqual([]);
+  });
+
   it("leaves the running turn without a summary so the line never moves mid-turn", () => {
     const events = [
       makeEvent("prompt", "user_message"),
@@ -80,7 +128,7 @@ describe("collectTurnOutputSummaries", () => {
     expect(collectTurnOutputSummaries(events, { isTaskWorking: false })).toEqual([]);
   });
 
-  it("lists edited files only when the turn created nothing", () => {
+  it("lists new files first, then edited ones", () => {
     const editOnly = [
       makeEvent("prompt", "user_message"),
       makeEvent("edit", "file_modified", { path: "budget.xlsx" }),
@@ -96,6 +144,20 @@ describe("collectTurnOutputSummaries", () => {
     ]);
     expect(collectTurnOutputSummaries(createAndEdit, { isTaskWorking: false })[0].files).toEqual([
       { path: "summary.md", action: "created" },
+      { path: "budget.xlsx", action: "updated" },
+    ]);
+  });
+
+  it("reads an overwrite of an existing file as an edit", () => {
+    const events = [
+      makeEvent("prompt", "user_message"),
+      makeEvent("edit", "file_created", { path: "index.html", existed: true }),
+      makeEvent("new", "file_created", { path: "notes.md" }),
+      makeEvent("again", "file_modified", { path: "notes.md" }),
+    ];
+    expect(collectTurnOutputSummaries(events, { isTaskWorking: false })[0].files).toEqual([
+      { path: "notes.md", action: "created" },
+      { path: "index.html", action: "updated" },
     ]);
   });
 
@@ -287,6 +349,15 @@ describe("TurnOutputsRow", () => {
     expect(describeTurnOutputs([{ path: "budget.xlsx", action: "updated" }])).toBe(
       "Updated 1 file",
     );
+  });
+
+  it("describes a turn that made and edited files as changes", () => {
+    expect(
+      describeTurnOutputs([
+        { path: "index.html", action: "updated" },
+        { path: "notes.md", action: "created" },
+      ]),
+    ).toBe("Changed 2 files");
   });
 });
 

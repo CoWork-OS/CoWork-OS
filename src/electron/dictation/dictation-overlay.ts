@@ -8,6 +8,7 @@
  */
 import { BrowserWindow, screen, session, type Session } from "electron";
 import { createLogger } from "../utils/logger";
+import { normalizeMicrophoneLabel } from "../../shared/microphone-choice";
 import type { DictationOverlayLike, DictationView } from "./dictation-controller";
 import {
   DICTATION_OVERLAY_HEIGHT,
@@ -74,6 +75,8 @@ export class DictationOverlay implements DictationOverlayLike {
   constructor(
     private readonly onAction: (action: DictationOverlayAction) => void,
     private readonly width = DICTATION_OVERLAY_WIDTH,
+    /** The microphone picked in Settings > Voice, by name; undefined for the system default. */
+    private readonly preferredMicrophone: () => string | undefined = () => undefined,
   ) {}
 
   async show(view: DictationView): Promise<void> {
@@ -100,7 +103,11 @@ export class DictationOverlay implements DictationOverlayLike {
   async start(): Promise<{ ok: boolean; error?: string }> {
     const win = await this.ensureWindow();
     if (!win) return { ok: false, error: "Error" };
-    const result = (await this.run(win, "window.__dictation.start()")) as {
+    const microphone = normalizeMicrophoneLabel(this.preferredMicrophone()) ?? "";
+    const result = (await this.run(
+      win,
+      `window.__dictation.start(${JSON.stringify({ microphone })})`,
+    )) as {
       ok?: unknown;
       error?: unknown;
     } | null;

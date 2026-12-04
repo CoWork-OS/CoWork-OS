@@ -1,0 +1,59 @@
+import { InlineImagePreview } from "../InlineImagePreview";
+import { InlineVideoPreview } from "../InlineVideoPreview";
+import type { GeneratedImageCard } from "./artifact-logic";
+import { OutputThumbnailStrip } from "./OutputThumbnailStrip";
+
+type GeneratedOutputStackProps = {
+  items: GeneratedImageCard[];
+  workspacePath: string;
+  expanded: boolean;
+  onExpand: () => void;
+  onOpenViewer: (path: string) => void;
+};
+
+/**
+ * The transcript row for outputs a stretch of a turn generated: one output keeps the large
+ * inline preview, two or more draw as a strip of labelled thumbnails.
+ */
+export function GeneratedOutputStack({
+  items,
+  workspacePath,
+  expanded,
+  onExpand,
+  onOpenViewer,
+}: GeneratedOutputStackProps) {
+  if (items.length === 0) return null;
+  if (items.length === 1) {
+    const [item] = items;
+    return (
+      <div className="conversation-artifact-stack">
+        <div className="conversation-artifact-image">
+          {item.kind === "video" ? (
+            <InlineVideoPreview
+              filePath={item.path}
+              workspacePath={workspacePath}
+              onOpenViewer={onOpenViewer}
+            />
+          ) : (
+            <InlineImagePreview
+              filePath={item.path}
+              workspacePath={workspacePath}
+              onOpenViewer={onOpenViewer}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="conversation-artifact-stack">
+      <OutputThumbnailStrip
+        items={items}
+        workspacePath={workspacePath}
+        expanded={expanded}
+        onExpand={onExpand}
+        onOpen={onOpenViewer}
+      />
+    </div>
+  );
+}

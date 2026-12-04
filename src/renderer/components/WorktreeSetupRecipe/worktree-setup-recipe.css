@@ -1,0 +1,18 @@
+/* Settings > Integrations > Git > Worktrees: setup for new worktrees, per workspace. */
+.worktree-recipe {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.worktree-recipe-label {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.worktree-recipe-files {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--font-mono);
+}

@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import { PAGE_PUBLICATION_LABEL_EXPRESSION } from "./browser-publication-label";
 import { forgetFilledPasswords, passwordRecentlyFilled } from "./credentials/autofill";
 import { privateCaptureGuard } from "./credentials/private-capture-guard";
 import * as path from "path";
@@ -909,6 +910,7 @@ export class BrowserWorkbenchService {
       (() => ({
         url: location.href,
         title: document.title || "",
+        publicationLabel: ${PAGE_PUBLICATION_LABEL_EXPRESSION},
         text: (document.body?.innerText || "").replace(/\\s+/g, " ").trim(),
         links: Array.from(document.links).slice(0, 200).map((link) => ({ text: (link.innerText || link.textContent || "").trim(), href: link.href })),
         forms: Array.from(document.forms).map((form) => ({

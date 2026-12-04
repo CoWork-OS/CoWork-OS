@@ -94,7 +94,8 @@ export function FullAccessConfirmationDialog({
           This can cause loss or exposure of sensitive data. Malicious content can trick an agent
           into taking unintended actions (prompt injection). You can turn Full access off at any
           time. Explicit deny rules, administrator policies, and operating system permissions still
-          apply.
+          apply. Actions that require separate consent may be blocked, including certain deletes,
+          data exports, and dangerous commands.
         </p>
         <div className="full-access-actions">
           <button type="button" onClick={onCancel}>

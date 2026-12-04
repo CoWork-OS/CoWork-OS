@@ -182,6 +182,9 @@ export class MentionTools {
 
     const mentions = await Promise.all(
       pending.map(async (m) => {
+        // The mention's context was written by another agent's run: this run takes on what
+        // that run had read.
+        if (m.context) this.daemon.carryUntrustedSources?.(m.taskId, this.taskId);
         let fromAgent: string | null = null;
         if (m.fromAgentRoleId) {
           const role = await this.agentRoleRepo.findById(m.fromAgentRoleId);

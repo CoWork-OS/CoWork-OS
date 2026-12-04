@@ -13,6 +13,10 @@ import {
   type ChannelDecisionResolutionGuard,
 } from "../gateway/ChannelDecisionStore";
 import { approvalRequestRevisionHash } from "../agent/approval-revision";
+import {
+  mergeInitialUntrustedSources,
+  withRecordedUntrustedSources,
+} from "../agent/security/untrusted-content-source";
 import { APPROVAL_REQUEST_TIMEOUT_MS, approvalGrantUsable } from "../agent/approval-timeouts";
 import { assertBotFutureAdmission } from "../automation/BotWorkControlStore";
 import {
@@ -60,6 +64,11 @@ import { updateTaskTitleIfUnchanged } from "./task-title-sql";
 import { BUILD_PROMPT_MARKER } from "../../shared/build-task";
 import { isTerminalTaskStatus } from "../../shared/task-status";
 import { purgeTaskDerivedRows } from "../memory/memory-purge-sql";
+import {
+  deleteOrchestrationRecordsRootedAt,
+  hasRunningOrchestrationRunRootedAt,
+} from "./orchestration-records-sql";
+import { findTaskIdsStartedBy, isTaskInTemporarySession } from "./temporary-session-sql";
 import { removeWorkspaceWithHistory } from "./workspace-removal-sql";
 import { deleteWorkspaceMemoriesOlderThan } from "../memory/memory-retention-sql";
 import {
@@ -106,6 +115,7 @@ import {
   ApprovalRequest,
   PersistedPermissionRule,
   InputRequest,
+  SensitiveSourceRef,
   Skill,
   WorkspacePermissions,
   isTempWorkspaceId,
@@ -1073,8 +1083,31 @@ export class TaskStore {
   ]);
 
   update(id: string, updates: Partial<Task>): void {
+    this.applyUpdate(id, updates, false);
+  }
+
+  /**
+   * `quiet` is for `addUntrustedSourceRead` alone: the same checked write, without marking
+   * the task as edited (`updated_at`) and without reporting a task update to usage insights.
+   */
+  private applyUpdate(id: string, updates: Partial<Task>, quiet: boolean): void {
     const before = this.findById(id);
     const normalizedUpdates: Partial<Task> = { ...updates };
+    // Untrusted sources stored with a task are add-only. They are added while the task runs,
+    // so a config written from an older copy of the task (or one that clears the config) must
+    // not drop them.
+    if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "agentConfig")) {
+      const untrustedSources = mergeInitialUntrustedSources(
+        before?.agentConfig,
+        normalizedUpdates.agentConfig,
+      );
+      if (untrustedSources.length > 0) {
+        normalizedUpdates.agentConfig = {
+          ...normalizedUpdates.agentConfig,
+          initialUntrustedSources: untrustedSources,
+        };
+      }
+    }
     if (isActiveTaskStatus(normalizedUpdates.status)) {
       if (!Object.prototype.hasOwnProperty.call(normalizedUpdates, "completedAt")) {
         normalizedUpdates.completedAt = undefined;
@@ -1135,15 +1168,50 @@ export class TaskStore {
       return; // No valid fields to update
     }
 
-    fields.push("updated_at = ?");
-    values.push(Date.now());
+    if (!quiet) {
+      fields.push("updated_at = ?");
+      values.push(Date.now());
+    }
     values.push(id);
 
     const stmt = this.db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`);
     stmt.run(...values);
     invalidateTaskRowReads(this.db);
+    if (quiet) return;
     const after = this.findById(id);
     UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(before, after);
+  }
+
+  /**
+   * Adds untrusted reads to the sources stored with a task, and changes nothing else: reads
+   * by the task's own tools, or the sources of another run whose text reached this task.
+   * Taking on a source is not an edit of the task: unlike `update` this leaves `updated_at`
+   * alone (sessions are ordered by it) and reports no task update to usage insights. It takes
+   * sources, never a config, only ever appends, and writes through the same add-only merge
+   * as `update`, so it is not a way to write the config around that merge. One write at most.
+   * Returns whether anything was added: false when every source is trusted or already
+   * stored, or the list is full.
+   */
+  addUntrustedSourceReads(id: string, added: readonly SensitiveSourceRef[]): boolean {
+    return this.db
+      .transaction(() => {
+        const task = this.findById(id);
+        if (!task) return false;
+        const { sources, added: changed } = withRecordedUntrustedSources(task.agentConfig, added);
+        if (!changed) return false;
+        this.applyUpdate(
+          id,
+          { agentConfig: { ...task.agentConfig, initialUntrustedSources: sources } },
+          true,
+        );
+        return true;
+      })
+      .immediate();
+  }
+
+  /** One read by the task's own tools; see `addUntrustedSourceReads`. */
+  addUntrustedSourceRead(id: string, source: SensitiveSourceRef): boolean {
+    return this.addUntrustedSourceReads(id, [source]);
   }
 
   /** Apply generated metadata only while the original placeholder still exists. */
@@ -1776,6 +1844,34 @@ export class TaskStore {
     );
   }
 
+  /** Ids of temporary sessions (agent config `temporary: true`), oldest first, at most 500. */
+  findTemporaryTaskIds(): string[] {
+    return this.selectTasks(
+      `SELECT * FROM tasks
+       WHERE agent_config IS NOT NULL AND json_valid(agent_config)
+         AND json_extract(agent_config, '$.temporary') = 1
+       ORDER BY created_at ASC
+       LIMIT 500`,
+      [],
+    ).map((task) => task.id);
+  }
+
+  /**
+   * True when the task is a temporary session or was started by one. Sub-agents do not carry
+   * the `temporary` flag themselves.
+   */
+  isInTemporarySession(id: string): boolean {
+    return isTaskInTemporarySession(this.db, id);
+  }
+
+  /**
+   * Ids of the tasks a task started itself, oldest first: its child tasks, and the tasks
+   * orchestration runs rooted at it dispatched.
+   */
+  findStartedTaskIds(id: string): string[] {
+    return findTaskIdsStartedBy(this.db, id);
+  }
+
   /** Guard retention deletion and lineage state under the same SQLite write lock. */
   deleteIfSessionPrunable(
     id: string,
@@ -1788,6 +1884,16 @@ export class TaskStore {
         const lineage = this.findBySessionId(sessionId);
         const rows = lineage.length > 0 ? lineage : [task];
         if (rows.some((row) => !isTerminalTaskStatus(row.status))) return "active" as const;
+        // A run one of them started that is still going is running work too. Retention
+        // never stops work, so the session waits for a later pass.
+        if (
+          hasRunningOrchestrationRunRootedAt(
+            this.db,
+            rows.map((row) => row.id),
+          )
+        ) {
+          return "active" as const;
+        }
         if (rows.some((row) => row.pinned === true)) return "pinned" as const;
         this.delete(id);
         return "deleted" as const;
@@ -1797,10 +1903,12 @@ export class TaskStore {
 
   /**
    * Delete a task and everything that references it. Conversation records derived from the
-   * task (durable context, transcript span index rows) always go with it. Learned memory
-   * derived from it (archive memories, KG facts, Playbook evidence) is deleted only when
-   * `purgeDerivedMemory` is set, which an explicit user delete does (SEC-15); automatic
-   * session retention leaves learned memory to memory retention and only unlinks it.
+   * task (durable context, transcript span index rows, and the orchestration runs rooted at
+   * it, whose nodes hold the prompts and results of the work it delegated) always go with
+   * it. Learned memory derived from it (archive memories, KG facts, Playbook evidence) is
+   * deleted only when `purgeDerivedMemory` is set, which an explicit user delete does
+   * (SEC-15); automatic session retention leaves learned memory to memory retention and
+   * only unlinks it. The tasks it started are kept and lose their parent link.
    */
   delete(id: string, options: { purgeDerivedMemory?: boolean } = {}): void {
     // Commit rows the database worker has not written yet, so none arrive after deletion.
@@ -1909,6 +2017,10 @@ export class TaskStore {
       // Delete agent_team_runs where this task is the root (cascades to items/thoughts)
       const deleteTeamRuns = this.db.prepare("DELETE FROM agent_team_runs WHERE root_task_id = ?");
       deleteTeamRuns.run(taskId);
+
+      // Orchestration runs rooted at this task have no foreign key to it. The run must be
+      // closed before this (the caller's job): deleting does not stop what it dispatched.
+      deleteOrchestrationRecordsRootedAt(this.db, taskId, invalidateTaskRowReads);
 
       // Nullify source_task_id in agent_team_items (for runs we did not delete)
       const clearTeamItemSource = this.db.prepare(

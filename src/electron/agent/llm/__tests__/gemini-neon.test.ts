@@ -43,6 +43,36 @@ describe("Gemini 4 Neon", () => {
     ]);
   });
 
+  it("discovers a Gemini thinking chat model only when the catalog advertises generateContent", async () => {
+    const thinking = "gemini-2.0-flash-thinking-exp-01-21";
+    const catalog = [
+      [thinking, "generateContent"],
+      ["gemini-2.0-flash-thinking-exp", "countTokens"],
+      ["gemini-2.5-flash-preview-tts", "generateContent"],
+      ["gemini-2.5-flash-image", "generateContent"],
+      ["gemini-embedding-001", "embedContent"],
+    ];
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "gemini",
+      modelKey: thinking,
+      gemini: { apiKey: "fixture" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          models: catalog.map(([name, method]) => ({
+            name: `models/${name}`,
+            supportedGenerationMethods: [method],
+          })),
+        }),
+      ),
+    );
+    expect((await LLMProviderFactory.getGeminiModels()).map((model) => model.name)).toEqual([
+      thinking,
+    ]);
+  });
+
   it("preserves the function ID and thought signature across native Gemini tool calls", async () => {
     const provider = new GeminiProvider({ type: "gemini", model: id, geminiApiKey: "test" });
     const fetchMock = vi

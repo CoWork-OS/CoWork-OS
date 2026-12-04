@@ -49,6 +49,16 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
 - [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
 - [x] Security findings workbench: triage an audit's findings.json, one-click fix or validation requests, decisions kept by the app, copied to triage.json for the next audit
+- [x] Session housekeeping: sidebar sections, automatic archiving and old archived cleanup with preview, @-mention open browser pages, turn bookmarks
+- [x] Editing generated files: spreadsheet formatting bar, pointing at a slide element for a change, pinned image comments with versions
+- [x] Lifecycle hooks (.cowork/policy/hooks.json, approved by exact content, sandboxed), per-site browser permissions for CoWork (browse/act/download/upload), guided error diagnosis with next steps
+- [x] Worth doing next: review a turn's changes and put back one file or one change, retry a reply with a change (versions), rules for each connector, setup for new worktrees (files to copy + setup command), temporary sessions
+- [x] Pull request follow-up: chips for the PRs a session opened, live status through `gh` (checks, review, comments, merge blockers), Repair follow-ups
+- [x] Quick wins: speech-to-text vocabulary, Why/Correct/Delete on memories used, connector tools on/off + refresh, per-schedule notify level and end date, while-you-were-away banner, Mermaid toolbar, Ask to fix on broken interactive answers
+- [x] Connect card for built-in integrations: Google Workspace, Notion, Box, OneDrive, Dropbox and SharePoint, from a sign-in failure or a signed-out integration, reconnected from its Settings page
+- [x] Microphone picker: Settings > Voice > Microphone (also under the dictation and voice task checklists and in the meeting recorder), saved by name and used by every recording
+- [x] @-mention past sessions: Sessions in the @ menu, session chip and link, session_read limited to sessions the user mentioned in their own words
+- [x] Secrets: Settings > Secrets (add, change sites, delete), in-session "add a secret" card for the agent's request_protected_credential, saved secrets reused by site, values never reach the model
 - [x] Meeting recorder: microphone plus the computer's sound, written down in 5-minute parts while recording, saved as a local meeting transcript, Write notes session, recovery after a quit or crash
 - [x] Voice tasks (macOS): Control+Shift+Return from any app starts a background session from what you say, or steers a session of yours that is working; the words are shown for 3 seconds first, and spoken prompts never count as typed
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
@@ -138,7 +148,6 @@ See [Release Notes 0.5.60](release-notes-0.5.60.md).
 - [x] Tavily (AI-optimized)
 - [x] Brave Search
 - [x] SerpAPI (Google results)
-- [x] Google Custom Search (closed to new setups; Google ends the API on 1 Jan 2027, #914)
 - [x] Keenable (opt-in, keyless or with an API key, #893)
 - [x] Primary + fallback provider support
 - [x] web_search tool always available (DuckDuckGo ensures zero-config search)

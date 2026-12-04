@@ -23,6 +23,20 @@
       "owner": "database platform"
     },
     {
+      "pattern": "^src/electron/database/temporary-session-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "Deleting a temporary session with the tasks it started: reads whether a task is in a temporary session and which tasks it started. Called only from TaskStore methods (isInTemporarySession, findStartedTaskIds), which run as storage-domain units behind the async TaskRepository facade in repository-facades.ts; nothing calls it on the host outside a unit.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/database/orchestration-records-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "Orchestration records of a deleted task: deletes the orchestration runs rooted at the task with their nodes, edges and node events inside the task's delete transaction, and reads whether a run rooted at a session's tasks is still running so session retention skips it. Called only from TaskStore methods: delete, a storage-domain unit behind the async TaskRepository facade in repository-facades.ts, and deleteIfSessionPrunable, which session retention runs on the synchronous TaskStore it is given, in that method's own immediate transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/database/artifact-library-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Library Artifacts source: one read of the newest saved task artifacts with their workspace folders, as a storage-domain read unit behind the async ArtifactRepository facade in repository-facades.ts; nothing calls it on the host outside a unit.",
@@ -198,6 +212,13 @@
       "pattern": "^src/electron/utils/temp-workspace-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Temp workspace pruning's SQL (temp rows, active references, deleting a workspace with its dependent rows): services-domain units. The reference check and the delete share one unit; directory removal stays on the host.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/personal-apps/(store|query|gmail-store|reminder-store)\\.ts$",
+      "domain": "shared SQL",
+      "access": "Personal app installations, definition revisions, records, source receipts reviewed Gmail draft receipts, and record reminders execute as services-domain transaction units. Filtered and paged record queries run on the reporting reader when available. The host initializes the schema before opening the worker.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },

@@ -53,6 +53,7 @@ import {
   type AnswerImageStatus,
 } from "../../hooks/useAnswerImages";
 import "./answer-surface.css";
+import { AskToFixButton } from "./AskToFixButton";
 
 const LazyAnswerSurfaceChart = lazy(() =>
   import("./AnswerSurfaceChart").then((module) => ({ default: module.AnswerSurfaceChart })),
@@ -102,7 +103,10 @@ export function AnswerSurfaceBlock({
             <span className="as-skeleton-label">Building interactive answer…</span>
           </div>
         ) : (
-          <p className="as-notice">This interactive part of the answer did not finish.</p>
+          <p className="as-notice">
+            This interactive part of the answer did not finish.
+            {persist && taskId && <AskToFixButton taskId={taskId} />}
+          </p>
         )}
       </div>
     );
@@ -112,6 +116,7 @@ export function AnswerSurfaceBlock({
       <div className="answer-surface">
         <p className="as-notice" title={parsed.error}>
           This interactive part of the answer could not be shown.
+          {persist && !streaming && taskId && <AskToFixButton taskId={taskId} />}
         </p>
       </div>
     );
@@ -184,6 +189,7 @@ function AnswerSurfaceView({
       {logic.status === "error" && (
         <p className="as-notice" role="status">
           This answer's calculation stopped: {logic.error}
+          {persist && taskId && <AskToFixButton taskId={taskId} />}
         </p>
       )}
       {logic.status === "unavailable" && (

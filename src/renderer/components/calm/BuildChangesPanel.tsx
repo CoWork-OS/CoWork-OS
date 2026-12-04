@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { FileDiff, X } from "lucide-react";
 import { ModalDialog } from "../ModalDialog";
 import type { BuildFileChange } from "./build-changes";
+import { TruncatedText } from "../TruncatedText";
 
 const STATUS_MARK: Record<BuildFileChange["status"], string> = {
   created: "A",
@@ -80,7 +81,11 @@ export function BuildChangesPanel({
                 <span className={`build-changes-status status-${change.status}`}>
                   {STATUS_MARK[change.status]}
                 </span>
-                <span className="build-changes-file-name">{change.path}</span>
+                <TruncatedText
+                  className="build-changes-file-name"
+                  mode="start"
+                  text={change.path}
+                />
                 <span className="build-changes-file-counts">
                   {change.added > 0 && <span className="diff-count-added">+{change.added}</span>}
                   {change.removed > 0 && (

@@ -38,6 +38,7 @@ function daemon(events: TaskEvent[] = []) {
   return {
     getTask: vi.fn((taskId: string) => tasks.get(taskId)),
     getTaskEvents: vi.fn(() => events),
+    carryUntrustedSources: vi.fn(),
   };
 }
 
@@ -128,9 +129,15 @@ describe("WatchdogTools", () => {
   });
 
   it("explains another task in the same workspace but not one elsewhere", () => {
-    const tools = new WatchdogTools(daemon(), "current");
+    const source = daemon();
+    const tools = new WatchdogTools(source, "current");
+    tools.watchdogStatus({});
+    // Its own decisions bring nothing from another run.
+    expect(source.carryUntrustedSources).not.toHaveBeenCalled();
     expect(tools.watchdogStatus({ task_id: "sibling" })).toMatchObject({ taskId: "sibling" });
     expect(() => tools.watchdogStatus({ task_id: "foreign" })).toThrow(/this task's workspace/);
     expect(() => tools.watchdogStatus({ task_id: "missing" })).toThrow(/not found/);
+    // The decisions quote the other task's content: this run takes on what that run read.
+    expect(source.carryUntrustedSources.mock.calls).toEqual([["sibling", "current"]]);
   });
 });

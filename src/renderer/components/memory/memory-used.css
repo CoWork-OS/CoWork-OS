@@ -74,3 +74,70 @@
 .memory-used-open:focus-visible {
   text-decoration: underline;
 }
+
+/* Why / Correct / Delete on a remembered fact. */
+.memory-used-controls {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.memory-used-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.memory-used-action {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.memory-used-action:hover,
+.memory-used-action:focus-visible {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+
+.memory-used-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.memory-used-action--primary {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.memory-used-action--danger {
+  color: var(--color-error, #d93025);
+}
+
+.memory-used-note {
+  color: var(--color-text-secondary, var(--color-text-muted));
+}
+
+.memory-used-correct {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.memory-used-correct-field {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg-input, transparent);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 12px;
+  resize: vertical;
+}

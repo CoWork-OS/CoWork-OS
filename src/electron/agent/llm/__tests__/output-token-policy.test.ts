@@ -138,6 +138,25 @@ describe("output-token-policy", () => {
     expect(budget.transport.value).toBe(12_345);
   });
 
+  it("uses Sonnet 4.6's catalogued output limit and respects a smaller runtime window", () => {
+    const request = {
+      providerType: "anthropic",
+      modelId: "claude-sonnet-4-6",
+      system: "",
+      messages: [],
+      requestKind: "agentic_main" as const,
+      phase: "initial" as const,
+      taskMaxTokens: 200_000,
+    };
+    expect(resolveOutputTokenBudget(request).transport.value).toBe(128_000);
+    expect(
+      resolveOutputTokenBudget({
+        ...request,
+        contextManager: { estimateMaxOutputTokens: () => 20_000 } as Any,
+      }).transport.value,
+    ).toBe(20_000);
+  });
+
   it("caps env overrides at a sane upper bound", () => {
     process.env.COWORK_LLM_OUTPUT_POLICY = "adaptive";
     process.env.COWORK_LLM_MAX_OUTPUT_TOKENS = "9999999";

@@ -1,0 +1,160 @@
+/* ==================== TASK PANEL FRAME ====================
+   Docked: the frame has no box, so `.right-panel` stays the row's flex item with
+   its usual card layout. Floating: the frame is a fixed card under its title-bar
+   button and takes no width from the row. */
+.right-panel-frame.is-docked {
+  display: contents;
+}
+
+.right-panel-frame.is-floating {
+  position: fixed;
+  /* Above the workspace, below menus and modals. */
+  z-index: calc(var(--layer-popover) - 10);
+  width: var(--right-panel-width);
+  /* The panel's own surface is translucent in some themes, which only reads as solid over
+     the app background. Floating over the conversation it needs an opaque backing. */
+  border-radius: var(--app-shell-panel-radius);
+  background: linear-gradient(var(--color-bg-primary), var(--color-bg-primary)), #1a1a1c;
+}
+
+.theme-light .right-panel-frame.is-floating {
+  background: linear-gradient(var(--color-bg-primary), var(--color-bg-primary)), #ffffff;
+}
+
+.right-panel-frame.is-floating.is-measuring {
+  visibility: hidden;
+}
+
+.right-panel-frame.is-floating > .right-panel {
+  width: 100%;
+  max-height: min(70vh, 640px);
+  margin: 0;
+  box-shadow:
+    0 24px 56px rgba(3, 7, 18, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.theme-light .right-panel-frame.is-floating > .right-panel {
+  box-shadow:
+    0 18px 44px rgba(31, 41, 55, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.right-panel-frame.is-dragging,
+.right-panel-frame.is-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+/* ---------- Grip strip at the top of the card ---------- */
+.right-panel-frame-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 0 6px 0 10px;
+  /* Transparent so the strip matches the card in every theme (some card surfaces are
+     translucent, and repainting one on top would show as a darker band); the blur keeps
+     content that scrolls under the strip from showing through sharply. */
+  background: transparent;
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  cursor: grab;
+  touch-action: none;
+}
+
+.right-panel-frame-grip {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  opacity: 0.55;
+  transition: opacity 0.15s var(--ease-out);
+}
+
+.right-panel-frame-header:hover .right-panel-frame-grip {
+  opacity: 1;
+}
+
+.right-panel-frame-header-spacer {
+  flex: 1 1 auto;
+}
+
+.right-panel-frame-header .right-panel-frame-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--ease-out),
+    color 0.15s var(--ease-out);
+}
+
+.right-panel-frame-header .right-panel-frame-icon-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--color-text-primary);
+}
+
+.right-panel-frame-header .right-panel-frame-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.right-panel-frame-header .right-panel-frame-icon-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Dock preview: the column opening up while dragging ---------- */
+.right-panel-dock-ghost {
+  position: relative;
+  flex: 0 0 0px;
+  align-self: stretch;
+  min-width: 0;
+  transition: flex-basis 180ms var(--ease-out);
+}
+
+.right-panel-dock-ghost::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--title-bar-height) + 16px) 12px 12px 0;
+  border: 1.5px dashed color-mix(in srgb, var(--color-accent) 55%, transparent);
+  border-radius: var(--app-shell-panel-radius);
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  opacity: 0;
+  transition: opacity 140ms var(--ease-out);
+}
+
+html.platform-native-frame .right-panel-dock-ghost::before {
+  top: 12px;
+}
+
+.right-panel-dock-ghost.is-active {
+  flex-basis: calc(var(--right-panel-width) + 12px);
+}
+
+.right-panel-dock-ghost.is-active::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .right-panel-dock-ghost,
+  .right-panel-dock-ghost::before {
+    transition: none;
+  }
+}
+
+/* While a page element is being described, the floating panel would sit over the Edit box
+   (both live at the top right); it comes back when the edit is sent or cancelled. */
+body:has(.web-element-edit-panel) .right-panel-frame.is-floating {
+  visibility: hidden;
+}

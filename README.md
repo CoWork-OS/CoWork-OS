@@ -30,7 +30,7 @@ CoWork OS is a free, open-source AI agent desktop app for macOS and Windows that
   <img src="resources/branding/images/readme-demo.gif" alt="A task in CoWork OS: the plan fills in, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="820">
 </p>
 
-<p align="center"><sub>MIT licensed · runs on your machine · 17,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · contributions welcome</sub></p>
+<p align="center"><sub>MIT licensed · runs on your machine · 17,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
 
 ## What you can do with it
 
@@ -64,6 +64,7 @@ CoWork OS is a free, open-source AI agent desktop app for macOS and Windows that
 | **Bots that work while you don't** | Bots with their own memory, model and schedule, reachable on Telegram, Slack, Discord, WhatsApp and more. [Bots](docs/bots-and-conversations.md) · [Channels](docs/channels.md) |
 | **Memory you can open and edit** | What CoWork knows about you is plain markdown in a local git folder: read it, change it, sync it or delete it. [Memory](docs/features.md#persistent-memory-system) |
 | **Any model you choose, switch any time** | OpenRouter sign-in with free models, ChatGPT sign-in, local Ollama or LM Studio, or API keys for Claude, OpenAI, Gemini, Groq and more, per conversation. [Models & Access](docs/providers.md) |
+| **Post-quantum ready security** | Connections to Claude, OpenAI, Gemini, OpenRouter and Groq already use hybrid post-quantum key exchange, which protects traffic recorded today from being decrypted later by a quantum computer. Saved secrets are encrypted with AES-256, SSH tunnels refuse hosts you have not trusted, and the update check is built for a classical plus a post-quantum signature (not switched on yet). [What is covered today](docs/security-guide.md#post-quantum-readiness) |
 
 ## Why CoWork OS?
 
@@ -139,7 +140,7 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 | [Models & Access](docs/providers.md) | Provider routes, sign-ins, local models, fallbacks |
 | [Migrating from Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-from-openclaw.md) · [Claude Code and Cursor](docs/migrating-from-claude-code-and-cursor.md) | Import persona, memory, skills, MCP servers, bots and schedules |
 | [Access Profiles](docs/access-profiles.md) | Approvals, sandbox, network and filesystem policy |
-| [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage |
+| [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage, post-quantum status |
 | [Self-Hosting](docs/self-hosting.md) | Linux server, Docker and remote access |
 | [Development](docs/development.md) | Build from source and run the tests |
 | [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.63](docs/release-notes-0.5.63.md) | |
@@ -159,15 +160,15 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 
 | Signal | Current | All time |
 |---|---:|---:|
-| GitHub stars | 559 | n/a |
-| GitHub forks | 101 | n/a |
-| Installer/server downloads | 4,212 | 4,212 |
-| Download delta | +63 | n/a |
-| npm downloads | 136 (last week) | 11,306 |
-| GitHub views, last 14-ish days | 1,430 total / 753 unique | n/a |
-| GitHub clones, last 14-ish days | 4,530 total / 683 unique | n/a |
+| GitHub stars | 562 | n/a |
+| GitHub forks | 108 | n/a |
+| Installer/server downloads | 4,485 | 4,485 |
+| Download delta | +78 | n/a |
+| npm downloads | 59 (last week) | 11,329 |
+| GitHub views, last 14-ish days | 1,405 total / 757 unique | n/a |
+| GitHub clones, last 14-ish days | 6,296 total / 807 unique | n/a |
 
-Generated 2026-11-30T13:32:25.734Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
+Generated 2026-12-04T04:11:47.566Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
 <!-- COWORK_PUBLIC_ADOPTION_STATS_END -->
 
 ## License

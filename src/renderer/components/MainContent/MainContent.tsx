@@ -18,7 +18,9 @@ import {
   Folder,
   GitFork,
   Globe,
+  BookmarkCheck,
   History,
+  Hourglass,
   Link as LinkIcon,
   ListTree,
   MessageCircle,
@@ -33,6 +35,7 @@ import {
   SlidersHorizontal,
   Square,
   X,
+  MessageSquare,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
@@ -142,6 +145,8 @@ import {
   withoutCoveredAgentLifecycleEvents,
 } from "../../utils/agent-lifecycle-rows";
 import { formatAgentMessageProtocolForDisplay } from "../../utils/agent-message-receipt";
+import { getSessionHeaderStatus } from "../../utils/session-header-status";
+import { SessionHeaderStatus } from "./SessionHeaderStatus";
 import {
   BOT_CONVERSATION_HISTORY_OPEN_EVENT,
   getConversationActionLabels,
@@ -161,7 +166,7 @@ import {
 } from "../../utils/composer-draft-fencing";
 import { areIntegrationMentionOptionsEqual } from "../../utils/integration-mention-options";
 import { parseLegalWorkflowSlashPrompt } from "../../utils/legal-demand-intake";
-import { deriveLivePlan } from "../../utils/live-plan";
+import { countWorkingSubAgents, deriveLivePlan } from "../../utils/live-plan";
 import {
   MESSAGE_SHORTCUTS_UPDATED_EVENT,
   applySlashCommandSelection,
@@ -194,6 +199,19 @@ import {
   type KeepFileCurrentContextValue,
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
+import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
+import { TemporarySessionBadge } from "./TemporarySessionBadge";
+import {
+  browserTabAddress,
+  browserTabMentionCandidates,
+  browserTabMentionMarkdown,
+  type OpenBrowserTab,
+} from "../../utils/browser-tab-mentions";
+import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { INITIAL_PROMPT_TURN_ID, requestJumpToTurn } from "../../utils/turn-bookmarks";
+import { TurnBookmarkButton } from "./TurnBookmarkButton";
+import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
+import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
 import { ContextMeter } from "./ContextMeter";
 import {
@@ -249,6 +267,8 @@ import { BotGreetingTracker, toBotMessage, type BotMessage } from "../../../shar
 import { isPactAuthorizationInputRequest } from "../../../shared/pact";
 import { isConnectorConnectInputRequest } from "../../../shared/connector-connect";
 import { ConnectorConnectCard } from "./ConnectorConnectCard";
+import { isProtectedCredentialInputRequest } from "../../../shared/protected-credential-card";
+import { ProtectedCredentialCard } from "./ProtectedCredentialCard";
 import { useHomeTodaySignals } from "../../hooks/useHomeTodaySignals";
 import { useTaskDisclosureIntents } from "../../hooks/useTaskDisclosureIntents";
 import type { TaskSurfaceKey } from "../../state/task-view-cache";
@@ -263,6 +283,7 @@ import { EMPTY_HOME_SESSIONS, type HomeSessions } from "../../utils/home-session
 import {
   EMPTY_HOME_TODAY,
   buildHomeToday,
+  homeCheckedLine,
   formatHomeDate,
   homeGreeting,
   homeStatusLine,
@@ -309,9 +330,11 @@ import {
 } from "../LineIcons";
 import {
   PromptComposerInput,
+  sessionMentionMarkdown,
   type IntegrationMentionSpan,
   type PromptComposerInputHandle,
 } from "../PromptComposerInput";
+import { sessionMentionCandidates, sessionMentionWhen } from "../../utils/session-mentions";
 import { SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
 import { ThemeIcon } from "../ThemeIcon";
 import { BotMascot } from "../bot-mascot/BotMascot";
@@ -515,11 +538,13 @@ const TaskConversationFlow = preloadableLazy(() =>
 );
 
 type MentionOption = {
-  type: "agent" | "everyone" | "integration";
+  type: "agent" | "everyone" | "integration" | "session" | "browser_tab";
   id: string;
   label: string;
   description?: string;
   icon?: string;
+  /** A page open in the session's browser (browser_tab). */
+  tab?: OpenBrowserTab;
   color?: string;
   integration?: IntegrationMentionOption;
 };
@@ -593,6 +618,8 @@ interface MainContentProps {
   sharedTaskEventUi?: SharedTaskEventUiState | null;
   childTasks?: Task[];
   childEvents?: TaskEvent[];
+  /** The shared queue's reason when it lists this session as waiting on you. */
+  attentionLabel?: string;
   onSelectChildTask?: (taskId: string) => void;
   onOpenChildAgentSidebar?: (taskId: string) => void;
   onSelectTask?: (taskId: string | null) => void;
@@ -657,6 +684,7 @@ interface MainContentProps {
   onSendInBackground?: (request: { taskId: string; message: string }) => Promise<boolean>;
   onStartOnboarding?: () => void;
   onStartFreshSession?: () => void;
+  onOpenPersonalAppBuilder?: (prompt: string) => void;
   onCreateTask?: (
     title: string,
     prompt: string,
@@ -705,6 +733,8 @@ interface MainContentProps {
   uiDensity?: "focused" | "full" | "power";
   homeResearchVaultEnabled?: boolean;
   homeNextActionsEnabled?: boolean;
+  /** Calm Today preview: checked line, waiting list, start in background, ratings. */
+  todayFeedEnabled?: boolean;
   /** Open a finished turn's single new document, sheet, deck or page in the right panel. */
   autoOpenTurnOutput?: boolean;
   /** What Enter does while the agent works; Cmd/Ctrl+Enter does the other. */
@@ -933,6 +963,7 @@ function MainContentComponent({
   sharedTaskEventUi = null,
   childTasks = [],
   childEvents: rawChildEvents = [],
+  attentionLabel,
   onSelectChildTask,
   onOpenChildAgentSidebar,
   onSelectTask,
@@ -956,6 +987,7 @@ function MainContentComponent({
   onSendInBackground,
   onStartOnboarding,
   onStartFreshSession,
+  onOpenPersonalAppBuilder,
   onCreateTask,
   onAskInbox,
   onChangeWorkspace,
@@ -990,6 +1022,7 @@ function MainContentComponent({
   uiDensity = "focused",
   homeResearchVaultEnabled = false,
   homeNextActionsEnabled = false,
+  todayFeedEnabled = false,
   autoOpenTurnOutput = false,
   runningSendMode = DEFAULT_RUNNING_SEND_MODE,
   windowCaptureRequest = null,
@@ -1166,6 +1199,8 @@ function MainContentComponent({
     [],
   );
   const [mentionQuery, setMentionQuery] = useState("");
+  // Your sessions, for @-mentioning one; read when the @ menu opens.
+  const [mentionTasks, setMentionTasks] = useState<Task[]>([]);
   const [mentionTarget, setMentionTarget] = useState<{ start: number; end: number } | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
@@ -1580,6 +1615,8 @@ function MainContentComponent({
   const [clarifyingCheckinsEnabled, setClarifyingCheckinsEnabled] = useState(false);
   const [collaborativeModeEnabled, setCollaborativeModeEnabled] = useState(false);
   const [chronicleEnabledForTask, setChronicleEnabledForTask] = useState(true);
+  // Temporary session: no memory, no Chronicle, deleted once you leave it.
+  const [temporarySession, setTemporarySession] = useState(false);
   const [modeDrafts, setModeDrafts] = useState<Record<string, InteractionModeSelection>>({});
   const modeDraftKey =
     draftSnapshot?.draftKey ?? `${workspace?.id ?? "unscoped"}:${selectedTaskId ?? "new"}`;
@@ -2221,11 +2258,12 @@ function MainContentComponent({
   const markdownOptions = useMemo(
     () => ({
       workspacePath: workspace?.path,
+      taskId: task?.id,
       onOpenViewer: openFileInPanel,
       onOpenWebLinkInSidebar,
       resolveInlineCodeFilePath,
     }),
-    [workspace?.path, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
+    [workspace?.path, task?.id, openFileInPanel, onOpenWebLinkInSidebar, resolveInlineCodeFilePath],
   );
   const markdownComponents = useMemo(
     () => buildMarkdownComponents(markdownOptions),
@@ -2489,6 +2527,8 @@ function MainContentComponent({
     [childTasks],
   );
 
+  const workingSubAgents = useMemo(() => countWorkingSubAgents(childTasks), [childTasks]);
+
   const isTaskWorking = useMemo(
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
@@ -2690,6 +2730,11 @@ function MainContentComponent({
   // Sub agents live in the right panel, so offer a jump there while it is closed.
   const showSubAgentsStripButton = Boolean(
     onViewSubAgents && !rightPanelOpen && childTasks.length > 0,
+  );
+  const sessionHeaderStatus = useMemo(
+    () =>
+      getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
+    [attentionLabel, childTasks, isBotConversation, task],
   );
   const defaultTranscriptMode = getDefaultTranscriptMode({
     isTaskWorking,
@@ -5022,6 +5067,32 @@ function MainContentComponent({
       }
       return;
     }
+    const explicitAppRequest =
+      !task &&
+      !hasAttachments &&
+      !isBotConversation &&
+      displayedInteractionMode.mode !== "chat" &&
+      /^(?:build|make|create) (?:me )?(?:a |an )?personal app\b/i.test(trimmedInput);
+    if (
+      appSlashCommand.shortcut?.name === "app" ||
+      (explicitAppRequest && onOpenPersonalAppBuilder)
+    ) {
+      if (!onOpenPersonalAppBuilder || isBotConversation) {
+        setAttachmentError("Open My apps in the desktop app to build a personal app.");
+        return;
+      }
+      if (hasAttachments || selectedIntegrationMentions.length) {
+        setAttachmentError("Describe the app first. You can import records after installing it.");
+        return;
+      }
+      const request =
+        appSlashCommand.shortcut?.name === "app" ? appSlashCommand.args || "" : trimmedInput;
+      onOpenPersonalAppBuilder(request);
+      pendingProgrammaticResizeRef.current = true;
+      setInputValue("");
+      void onDraftAccepted?.(draftRevision);
+      return;
+    }
     if (onboardingSlashCommand.matched && !hasAttachments && onStartOnboarding) {
       pendingProgrammaticResizeRef.current = true;
       setInputValue("");
@@ -5502,13 +5573,14 @@ function MainContentComponent({
         const modeOptions: CreateTaskOptions = {
           executionMode,
           taskDomain,
-          chronicleMode: chronicleEnabledForTask ? "inherit" : "disabled",
+          chronicleMode: chronicleEnabledForTask && !temporarySession ? "inherit" : "disabled",
           videoGenerationMode: taskDomain === "media" ? true : undefined,
           agentConfig: {
             interactionMode: selectedInteractionMode,
             ...(clarifyingCheckinsEnabled
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
+            ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
           },
           ...createIntegrationMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -5524,6 +5596,8 @@ function MainContentComponent({
           ...(verificationAgentEnabled ? { verificationAgent: true } : {}),
         };
         const created = await onCreateTask(title, message, options, imagePayload);
+        // Each temporary session is chosen on purpose: the next new one starts normal again.
+        if (temporarySession) setTemporarySession(false);
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
           return;
@@ -5716,6 +5790,24 @@ function MainContentComponent({
     return { query, start: atIndex, end: cursor };
   };
 
+  // The pages open in this session's browser, read when the @ menu opens.
+  const [mentionBrowserTabs, setMentionBrowserTabs] = useState<OpenBrowserTab[]>([]);
+  useEffect(() => {
+    if (!mentionOpen || !task?.id || typeof window.electronAPI?.listBrowserTabs !== "function") {
+      setMentionBrowserTabs([]);
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(window.electronAPI.listBrowserTabs(task.id))
+      .then((tabs) => {
+        if (!cancelled && Array.isArray(tabs)) setMentionBrowserTabs(tabs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mentionOpen, task?.id]);
+
   const mentionOptions = useMemo<MentionOption[]>(() => {
     if (!mentionOpen) return [];
     const query = normalizeMentionSearch(mentionQuery);
@@ -5758,6 +5850,18 @@ function MainContentComponent({
       });
     });
 
+    // Sessions come last, so the order of options matches the sections shown.
+    const sessionOptions: MentionOption[] = sessionMentionCandidates(mentionTasks, {
+      currentTaskId: task?.id,
+      query: mentionQuery,
+      limit: query ? 6 : 4,
+    }).map((session) => ({
+      type: "session",
+      id: session.id,
+      label: session.title,
+      description: sessionMentionWhen(session.updatedAt),
+    }));
+
     integrationMentionOptions
       .filter((option) => {
         if (!query) return true;
@@ -5778,15 +5882,43 @@ function MainContentComponent({
         });
       });
 
+    // Pages open in this session's browser come before other sessions, as the sections are shown.
+    for (const tab of browserTabMentionCandidates(mentionBrowserTabs, mentionQuery, 6)) {
+      options.push({
+        type: "browser_tab",
+        id: tab.tabId,
+        label: tab.title || browserTabAddress(tab.url),
+        description: browserTabAddress(tab.url),
+        tab,
+      });
+    }
+    options.push(...sessionOptions);
     return options;
   }, [
+    mentionBrowserTabs,
     mentionOpen,
     mentionQuery,
     agentRoles,
     normalizedRoleIndex,
     integrationMentionOptions,
     normalizedIntegrationMentionIndex,
+    mentionTasks,
+    task?.id,
   ]);
+
+  useEffect(() => {
+    if (!mentionOpen || !hasHostMethod("listTasks")) return;
+    let cancelled = false;
+    void window.electronAPI
+      .listTasks({ limit: 150, prioritizeSidebar: true })
+      .then((tasks: unknown) => {
+        if (!cancelled && Array.isArray(tasks)) setMentionTasks(tasks as Task[]);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mentionOpen]);
 
   useEffect(() => {
     if (mentionSelectedIndex >= mentionOptions.length) {
@@ -5882,8 +6014,17 @@ function MainContentComponent({
       customSkills,
       pluginSlashCommands,
       includeOnboarding: Boolean(onStartOnboarding),
+      includePersonalApps: Boolean(onOpenPersonalAppBuilder) && !isBotConversation,
     });
-  }, [slashOpen, slashQuery, customSkills, pluginSlashCommands, onStartOnboarding]);
+  }, [
+    slashOpen,
+    slashQuery,
+    customSkills,
+    pluginSlashCommands,
+    onStartOnboarding,
+    onOpenPersonalAppBuilder,
+    isBotConversation,
+  ]);
 
   const mentionMenuShown = mentionOpen && mentionOptions.length > 0;
   const slashMenuShown = slashOpen && slashOptions.length > 0;
@@ -6072,7 +6213,16 @@ function MainContentComponent({
 
   const handleMentionSelect = (option: MentionOption) => {
     if (!mentionTarget) return;
-    const insertText = option.type === "everyone" ? "@everybody" : `@${option.label}`;
+    const insertText =
+      option.type === "everyone"
+        ? "@everybody"
+        : option.type === "session"
+          ? // An earlier session: a link the agent can read it from (session_read).
+            sessionMentionMarkdown(option.label, option.id)
+          : option.type === "browser_tab" && option.tab
+            ? // A page open in the browser: its link and the tab, for the agent's browser tools.
+              browserTabMentionMarkdown(option.tab)
+            : `@${option.label}`;
     const before = inputValue.slice(0, mentionTarget.start);
     const after = inputValue.slice(mentionTarget.end);
     const needsSpace = after.length === 0 ? true : !after.startsWith(" ");
@@ -6173,6 +6323,8 @@ function MainContentComponent({
       (option) => option.type === "agent" || option.type === "everyone",
     );
     const integrationOptions = mentionOptions.filter((option) => option.type === "integration");
+    const sessionOptions = mentionOptions.filter((option) => option.type === "session");
+    const tabOptions = mentionOptions.filter((option) => option.type === "browser_tab");
     let optionIndex = 0;
     const renderOption = (option: MentionOption) => {
       const index = optionIndex++;
@@ -6190,7 +6342,15 @@ function MainContentComponent({
           }}
           onMouseEnter={() => setMentionSelectedIndex(index)}
         >
-          {isIntegration ? (
+          {option.type === "session" ? (
+            <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
+              <MessageSquare size={14} aria-hidden="true" />
+            </span>
+          ) : option.type === "browser_tab" ? (
+            <span className="mention-autocomplete-icon mention-autocomplete-session-icon">
+              <Globe size={14} aria-hidden="true" />
+            </span>
+          ) : isIntegration ? (
             <IntegrationMentionIcon
               iconKey={option.integration?.iconKey}
               label={option.label}
@@ -6230,6 +6390,20 @@ function MainContentComponent({
             <div className="mention-autocomplete-section-label">Integrations</div>
             <div className="mention-autocomplete-section-list">
               {integrationOptions.map(renderOption)}
+            </div>
+          </div>
+        )}
+        {tabOptions.length > 0 && (
+          <div className="mention-autocomplete-section">
+            <div className="mention-autocomplete-section-label">Open in the browser</div>
+            <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
+          </div>
+        )}
+        {sessionOptions.length > 0 && (
+          <div className="mention-autocomplete-section">
+            <div className="mention-autocomplete-section-label">Sessions</div>
+            <div className="mention-autocomplete-section-list">
+              {sessionOptions.map(renderOption)}
             </div>
           </div>
         )}
@@ -7164,6 +7338,29 @@ function MainContentComponent({
     workspace?.id,
     keepCurrentAvailable,
   );
+  // Turns bookmarked in this session, listed in its "…" menu.
+  const sessionTurnBookmarks = useTurnBookmarks(isBotConversation ? undefined : task?.id);
+  // What the latest error was, for the plain-language diagnosis under a failed session.
+  const latestErrorFacts = useMemo(() => {
+    let payload: Record<string, unknown> = {};
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const type = getEffectiveTaskEventType(events[i]);
+      if (type === "error" || type === "follow_up_failed") {
+        payload = (events[i].payload as Record<string, unknown>) ?? {};
+        break;
+      }
+    }
+    return {
+      message: String(payload.message ?? payload.error ?? task?.error ?? ""),
+      failureClass: payload.failureClass ?? task?.failureClass,
+      providerReason: payload.providerReason,
+      providerStatus: payload.providerStatus,
+      providerType: payload.providerType ?? task?.agentConfig?.providerType,
+    };
+  }, [events, task?.error, task?.failureClass, task?.agentConfig?.providerType]);
+
+  // Pull requests this session opened, shown as chips beside the title.
+  const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
   useEffect(() => {
     setKeepCurrentPath(null);
@@ -7508,10 +7705,21 @@ function MainContentComponent({
           )}
         </CollapsibleUserBubble>
         <MessageCopyButton text={cleanedDisplayPrompt} />
+        {task?.id && (
+          <TurnBookmarkButton
+            active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+            onToggle={() =>
+              sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+            }
+          />
+        )}
       </div>
     );
   }, [
     isBotConversation,
+    sessionTurnBookmarks.isBookmarked,
+    sessionTurnBookmarks.toggle,
+    task?.id,
     cleanedDisplayPrompt,
     initialPromptAttachmentMetadata,
     markdownComponents,
@@ -7741,6 +7949,31 @@ function MainContentComponent({
                 </span>
                 <span
                   className={`goal-mode-switch-track ${chronicleEnabledForTask ? "on" : ""}`}
+                  aria-hidden="true"
+                >
+                  <span className="goal-mode-switch-thumb" />
+                </span>
+              </span>
+            </button>
+          </div>
+          <div className="overflow-menu-item" role="none">
+            <button
+              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target temporary-session-toggle"
+              onClick={() => {
+                setOverflowSubmenu(null);
+                setTemporarySession(!temporarySession);
+              }}
+              data-tooltip="No memory or Chronicle, and the session is deleted once you leave it"
+              role="menuitemcheckbox"
+              aria-checked={temporarySession}
+              data-overflow-menu-item
+            >
+              <span className="goal-mode-toggle-switch-content">
+                <span className="goal-mode-toggle-text">
+                  <span className="goal-mode-label">Temporary</span>
+                </span>
+                <span
+                  className={`goal-mode-switch-track ${temporarySession ? "on" : ""}`}
                   aria-hidden="true"
                 >
                   <span className="goal-mode-switch-thumb" />
@@ -8782,6 +9015,16 @@ function MainContentComponent({
                       </div>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    className={`input-status-temporary${temporarySession ? " active" : ""}`}
+                    aria-pressed={temporarySession}
+                    onClick={() => setTemporarySession(!temporarySession)}
+                    title="Temporary: no memory or Chronicle, and the session is deleted once you leave it"
+                  >
+                    <Hourglass size={13} aria-hidden="true" />
+                    <span>Temporary</span>
+                  </button>
                   <div className="skills-menu-container" ref={skillsMenuRef}>
                     <button
                       className={`input-status-skills ${showSkillsMenu ? "active" : ""}`}
@@ -8904,6 +9147,30 @@ function MainContentComponent({
                     promptInputRef.current?.focus();
                   }}
                   onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
+                  feedEnabled={todayFeedEnabled}
+                  checkedLine={
+                    todayFeedEnabled
+                      ? homeCheckedLine({
+                          checkedSources: homeTodaySignals.checkedSources,
+                          failedSources: homeTodaySignals.failedSources,
+                          checkedAt: homeTodaySignals.checkedAt,
+                        })
+                      : null
+                  }
+                  onStartInBackground={async (title, prompt) => {
+                    if (!onCreateTask) return null;
+                    let createdId: string | null = null;
+                    const created = await onCreateTask(title, prompt, {
+                      ...(newTaskAccessProfileId
+                        ? { accessProfileId: newTaskAccessProfileId }
+                        : {}),
+                      openAfterCreate: false,
+                      onCreated: (taskId) => {
+                        createdId = taskId;
+                      },
+                    });
+                    return created === false ? null : createdId;
+                  }}
                 />
               ) : (
                 renderCalmSuggestionChips()
@@ -9117,7 +9384,7 @@ function MainContentComponent({
               !workspace.isTemp &&
               !isTempWorkspaceId(workspace.id) && (
                 <span className="main-header-crumb" title={workspace.path}>
-                  {workspace.name}
+                  <span className="main-header-crumb-name">{workspace.name}</span>
                   <span className="main-header-crumb-sep" aria-hidden="true">
                     /
                   </span>
@@ -9127,6 +9394,13 @@ function MainContentComponent({
               <div className="main-header-title" title={headerTooltip}>
                 {headerTitle}
               </div>
+            )}
+            <SessionHeaderStatus
+              status={sessionHeaderStatus}
+              onViewSubAgents={remoteSession ? undefined : onViewSubAgents}
+            />
+            {task && !isBotConversation && sessionPullRequests.length > 0 && (
+              <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
             )}
             {task && (
               <div className="main-header-task-menu-container" ref={taskHeaderMenuRef}>
@@ -9451,6 +9725,24 @@ function MainContentComponent({
                         <span>Session diagnostics…</span>
                       </button>
                     )}
+                    {/* Turns you bookmarked in this session: jump back to one. */}
+                    {!isBotConversation &&
+                      sessionTurnBookmarks.bookmarks.slice(-10).map((bookmark) => (
+                        <button
+                          key={bookmark.eventId}
+                          type="button"
+                          className="main-header-task-menu-item"
+                          role="menuitem"
+                          title={`Jump to: ${bookmark.label}`}
+                          onClick={() => {
+                            closeTaskHeaderMenu();
+                            if (task) requestJumpToTurn(task.id, bookmark.eventId);
+                          }}
+                        >
+                          <BookmarkCheck size={17} aria-hidden="true" />
+                          <span>{bookmark.label}</span>
+                        </button>
+                      ))}
                     {isBotConversation ? (
                       <>
                         <button
@@ -9802,6 +10094,8 @@ function MainContentComponent({
               </Suspense>
             )}
 
+            {task?.agentConfig?.temporary === true && <TemporarySessionBadge />}
+
             {researchWorkflowEnabled && (
               <div
                 className="research-mode-badge"
@@ -9996,6 +10290,15 @@ function MainContentComponent({
         {taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible && (
           <div className="composer-status-strip">
             <TaskStatusStrip
+              failureDiagnosis={
+                task && task.status === "failed" ? (
+                  <ErrorDiagnosisStrip
+                    facts={latestErrorFacts}
+                    taskId={task.id}
+                    canRetry={!remoteSession}
+                  />
+                ) : undefined
+              }
               model={taskStatusStripModel}
               activityGroups={statusTaskEventUi.activityGroups}
               outcomeMetrics={statusTaskEventUi.outcomeMetrics}
@@ -10023,6 +10326,8 @@ function MainContentComponent({
               replay={isReplayMode}
               livePlan={livePlan}
               livePlanScopeKey={task.id}
+              workingSubAgents={workingSubAgents}
+              onViewSubAgents={onViewSubAgents}
               telemetryEnabled={rendererPerfLoggingEnabled}
               // RightPanel only renders its Files section when it has file rows, and it
               // never shows Impact, so only defer Outputs when those rows exist.
@@ -10069,7 +10374,13 @@ function MainContentComponent({
             inputRequest &&
             onSubmitInputRequest &&
             onDismissInputRequest &&
-            (isConnectorConnectInputRequest(inputRequest) ? (
+            (isProtectedCredentialInputRequest(inputRequest) ? (
+              // A secret the task needs: saving it to the vault answers the card.
+              <ProtectedCredentialCard
+                request={inputRequest}
+                onDecline={() => onDismissInputRequest(inputRequest.id)}
+              />
+            ) : isConnectorConnectInputRequest(inputRequest) ? (
               // An integration sign-in: the integration connecting answers it, so the card only
               // starts the sign-in, opens Settings or declines.
               <ConnectorConnectCard
@@ -10772,6 +11083,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.uiDensity === next.uiDensity &&
     prev.homeResearchVaultEnabled === next.homeResearchVaultEnabled &&
     prev.homeNextActionsEnabled === next.homeNextActionsEnabled &&
+    prev.todayFeedEnabled === next.todayFeedEnabled &&
     prev.autoOpenTurnOutput === next.autoOpenTurnOutput &&
     prev.runningSendMode === next.runningSendMode &&
     prev.windowCaptureRequest === next.windowCaptureRequest &&
@@ -10795,6 +11107,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onOpenBrowserWorkbenchSidebar === next.onOpenBrowserWorkbenchSidebar &&
     prev.onOpenWebLinkInSidebar === next.onOpenWebLinkInSidebar &&
     prev.onOpenSideChat === next.onOpenSideChat &&
+    prev.onOpenPersonalAppBuilder === next.onOpenPersonalAppBuilder &&
     prev.onOpenChildAgentSidebar === next.onOpenChildAgentSidebar
   );
 }

@@ -9,7 +9,31 @@ export const CONNECTOR_CONNECT_QUESTION_ID = "connector_connect";
 export const CONNECTOR_CONNECT_CONNECTED_OPTION = "Connected";
 export const CONNECTOR_CONNECT_DECLINE_OPTION = "Not now";
 
+/**
+ * Built-in integrations a connect card can ask the person to reconnect, by their key in
+ * Settings > Integrations, with the name the card shows.
+ */
+export const NATIVE_CONNECT_INTEGRATIONS = {
+  googleworkspace: "Google Workspace",
+  notion: "Notion",
+  box: "Box",
+  onedrive: "OneDrive",
+  dropbox: "Dropbox",
+  sharepoint: "SharePoint",
+} as const;
+
+export type NativeConnectIntegrationId = keyof typeof NATIVE_CONNECT_INTEGRATIONS;
+
+export function isNativeConnectIntegrationId(value: unknown): value is NativeConnectIntegrationId {
+  return typeof value === "string" && Object.hasOwn(NATIVE_CONNECT_INTEGRATIONS, value);
+}
+
 export interface ConnectorConnectTarget {
+  /**
+   * "mcp" (or unset): an MCP server, by its server id. "native": a built-in integration, by its
+   * key in NATIVE_CONNECT_INTEGRATIONS; it is reconnected from its page in Settings.
+   */
+  kind?: "mcp" | "native";
   serverId: string;
   serverName: string;
   /** "oauth": the card can start the server's own sign-in; "settings": it opens Settings. */
@@ -50,7 +74,12 @@ function isTarget(value: unknown): value is ConnectorConnectTarget {
     typeof target.serverId === "string" &&
     typeof target.serverName === "string" &&
     (target.signIn === "oauth" || target.signIn === "settings") &&
-    (target.reason === "call_failed" || target.reason === "requested")
+    (target.reason === "call_failed" || target.reason === "requested") &&
+    (target.kind === undefined ||
+      target.kind === "mcp" ||
+      (target.kind === "native" &&
+        target.signIn === "settings" &&
+        isNativeConnectIntegrationId(target.serverId)))
   );
 }
 

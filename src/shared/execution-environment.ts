@@ -156,6 +156,8 @@ const SERVICE_TOOLS = new Set([
   "http_request",
   "tool_search",
   "connect_integration",
+  // The protected vault lives with the app; secrets reach only their hosts via http_request.
+  "request_protected_credential",
   "request_user_input",
   "request_takeover",
   "revise_plan",

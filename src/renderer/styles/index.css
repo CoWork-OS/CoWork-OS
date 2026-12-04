@@ -1,6 +1,10 @@
 /* Global layers. Component-local ordering can use small integers within its own stacking context.
    See docs/renderer-layers.md before adding an overlay or body portal. */
 :root {
+  /* An icon's box has empty space around its glyph, so equal padding leaves a
+     button's icon side looking wider. Icon+label buttons take this much off
+     the padding on their icon side to balance them optically. */
+  --optical-icon-trim: 2px;
   --layer-shell: 100;
   --layer-popover: 1000;
   --layer-modal: 2000;
@@ -1469,8 +1473,9 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  min-width: min(420px, max(0px, calc(100% - 398px)));
-  max-width: max(0px, calc(100% - 398px));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
+  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
+  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
   min-height: 0;
   height: 100%;
 }
@@ -19999,7 +20004,8 @@ a,
   font-size: 12px;
   color: var(--color-text-muted, #6b7280);
   cursor: pointer;
-  padding: 4px 8px;
+  /* The chevron ends the label, so its side is trimmed (--optical-icon-trim). */
+  padding: 4px calc(8px - var(--optical-icon-trim)) 4px 8px;
   border-radius: var(--radius-sm, 6px);
   border: none;
   background: transparent;
@@ -20397,11 +20403,9 @@ a,
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 30px;
   box-sizing: border-box;
   margin: 0 !important;
-  padding: 0 8px 0 12px !important;
-  border-radius: 7px;
+  /* Height, padding and radius come from the sidebar panel grid (sidebar-panel.css). */
 }
 
 .sidebar-workspace-row:hover,
@@ -20415,8 +20419,6 @@ a,
   justify-content: flex-start;
   min-width: 0;
   flex: 1;
-  height: 30px;
-  gap: 5px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -20630,12 +20632,10 @@ a,
 .automated-folder-header {
   display: flex;
   align-items: center;
-  gap: 5px;
   width: 100%;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 7px 10px 7px 20px;
   color: var(--color-text-muted, #6b7280);
   font-size: 11px;
   font-weight: 600;
@@ -20673,11 +20673,6 @@ a,
 }
 
 /* In focused density mode, tighten up the folder header a bit */
-.density-focused .automated-folder-header {
-  padding: 6px 10px 6px 20px;
-  font-size: 10px;
-}
-
 /* Pagination load-more hint shown at the bottom of the task list */
 .task-list-load-more {
   display: block;

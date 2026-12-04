@@ -58,12 +58,18 @@ describe("session diagnostics", () => {
     expect(text).toContain("state=ok");
   });
 
-  it("stays quick on a huge error and keeps only the start of it", () => {
-    const huge = "a-".repeat(2_000_000);
-    const started = Date.now();
-    const text = redactDiagnosticsText(huge);
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(text.length).toBeLessThanOrEqual(10_000);
+  it("redacts the start of a huge error and ignores everything beyond the input limit", () => {
+    const noise = "a-".repeat(2_000_000);
+    const text = redactDiagnosticsText(`password: pw1 ${noise} too far to include`);
+    expect(text).toBe(`password: [redacted] ${noise.slice(0, 10_000 - "password: pw1 ".length)}`);
+  });
+
+  it("redacts emails, URL sign-ins and mixed long tokens beside punctuation", () => {
+    const token = "a-".repeat(24) + "99";
+    expect(
+      redactDiagnosticsText(`+person@example.com _prefix-https://name:pw@host --${token}--`),
+    ).toBe("+[email] _prefix-https://[redacted]@host --[redacted]--");
+    expect(redactDiagnosticsText("one@example.com-two@example.com")).toBe("[email][email]");
   });
 
   it("names the app, model and failure, never the messages", () => {

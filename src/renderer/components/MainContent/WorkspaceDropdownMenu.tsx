@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "../../../shared/types";
+import { TruncatedText } from "../TruncatedText";
 
 const FolderIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -54,7 +55,7 @@ export function filterWorkspaces(workspaces: Workspace[], query: string): Worksp
 /**
  * The composer's folder picker: recent folders, then "work in another folder" and "work
  * without a folder". Each folder except the current one can be removed from CoWork after
- * an inline confirmation; removing deletes its sessions and memory, never its files.
+ * an inline confirmation; removing deletes its sessions, memory and personal apps.
  *
  * It renders in a portal so no scrolling or clipped container can cut it off, opens above
  * its button (or below when that has more room), and caps its height to the space it has so
@@ -304,7 +305,8 @@ export function WorkspaceDropdownMenu({
                         <div className="workspace-dropdown-confirm-text">
                           <strong>Remove “{w.name}” from CoWork?</strong>
                           <span>
-                            Its sessions and memory are deleted. Files in the folder stay.
+                            Removing this workspace deletes its sessions, memory, personal apps and
+                            app records. Files in the folder stay.
                           </span>
                           {error && (
                             <span className="workspace-dropdown-confirm-error">{error}</span>
@@ -342,7 +344,11 @@ export function WorkspaceDropdownMenu({
                         <FolderIcon />
                         <div className="workspace-item-info">
                           <span className="workspace-item-name">{w.name}</span>
-                          <span className="workspace-item-path">{w.path}</span>
+                          <TruncatedText
+                            className="workspace-item-path"
+                            mode="start"
+                            text={w.path}
+                          />
                         </div>
                         {active && (
                           <svg

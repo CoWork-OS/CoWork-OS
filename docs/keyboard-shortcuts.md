@@ -15,6 +15,25 @@ Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser)
 - **Next session that needs you** opens the next session, in sidebar order, that waits on an approval or a question, or that finished while you were elsewhere and is still marked unread. It wraps to the top, and also reaches waiting sessions the sidebar is not showing. If nothing waits, a short notice says so.
 - **Mark all sessions as read** (command menu action, no shortcut) clears the unread dot on every finished session. Sessions waiting on an approval or a question stay marked until you answer.
 
+## Tabs
+
+Keep several sessions and pages open and switch between them with one click. Open a session in a tab from its row's **…** menu (**Open in new tab**), with **Cmd-click** (macOS) or **Ctrl-click** (Windows, Linux), or with a middle-click; add **Shift** to the click to switch to the new tab at once. The **+** at the end of the tabs opens Home in a new tab. A plain click in the sidebar still opens the session in the tab you are in.
+
+| Shortcut | macOS | Windows / Linux |
+|---|---|---|
+| Next or previous tab | Option+Cmd+Right / Option+Cmd+Left | Ctrl+PageDown / Ctrl+PageUp |
+| Go to tab 1–8, or the last tab | Option+Cmd+1 … Option+Cmd+9 | Ctrl+Shift+1 … Ctrl+Shift+9 |
+| Close tab | Option+Cmd+W | Ctrl+Shift+W |
+
+- The tabs appear in the title bar once two or more are open; with one, the window looks as it always has.
+- Opening something that is already open in a tab switches to that tab instead of opening it twice.
+- Closing the tab in front switches to the tab to its right (or its left, for the last tab). The last tab can't be closed. A session that is archived or deleted loses its tab.
+- Each tab has its own Back and Forward: they move through the places you visited in that tab, never into another tab's.
+- A running session's tab shows a pulsing dot, and a session waiting on you shows a steady one, as in the sidebar.
+- Open tabs and the one in front come back after a restart; sessions that no longer exist are left out.
+- With the keyboard focus on a tab, Left and Right move between tabs, Enter opens one and Delete closes it.
+- Cmd+W still closes the window on macOS; the tab keys use Option+Cmd so they never clash with the rail (Cmd+number), the sidebar's session keys (Ctrl or Alt+number) or the built-in browser's own tab keys.
+
 ## Finding text in a session
 
 Press **Cmd+F** (macOS) or **Ctrl+F** (Windows, Linux, and the app in a browser) in an open session to search its messages: your prompt, your follow-ups and the replies. A small bar opens at the top right of the conversation.
@@ -55,6 +74,8 @@ Turn on **Settings > System & Security > Menu Bar > Dictate into any app with �
 - CoWork pastes by putting the text on the clipboard and pressing Cmd+V for you, then puts back what the clipboard held a moment before, unless something else was copied in between. A password manager's copied password is never put back, and the old contents aren't kept when they can't be held (a very large picture, for example); the dictated text then stays on the clipboard instead.
 - If speech-to-text fails (a dropped connection, a provider error), the recording is kept for 15 seconds and the pill offers **Try again**, which sends it once more. It is kept in memory only and is gone once the pill closes, you cancel or you start a new dictation.
 - With the setting on, a checklist under it shows what dictation needs: a speech-to-text provider, Microphone permission, Accessibility permission (to paste for you) and the shortcut itself, with **Allow** or **Open System Settings** for each missing part and **Check again**.
+- **Vocabulary** in **Settings > Voice** lists names and words speech-to-text should get right (people, products, jargon), one per line. They are sent to OpenAI or Azure Whisper as its transcription hint, for dictation and every other recording.
+- **Microphone** under the checklist picks the microphone to record from; **System default** follows the one macOS uses. It is the same setting as **Settings > Voice > Microphone**, used by the message box, dictation, voice tasks and the meeting recorder. If the picked microphone isn't connected, the system default is used until it is.
 - If another app already uses Control+Shift+Space, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
 
 ## Starting or steering a session by voice (macOS)

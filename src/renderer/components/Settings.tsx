@@ -232,6 +232,10 @@ const StorageSettingsPanel = lazySettingsPanel(
   () => import("./StorageSettings/StorageSettingsPanel"),
   "StorageSettingsPanel",
 );
+const SecretsSettingsPanel = lazySettingsPanel(
+  () => import("./SecretsSettings/SecretsSettingsPanel"),
+  "SecretsSettingsPanel",
+);
 const AgentImportPanel = lazySettingsPanel(
   () => import("./AgentImport/AgentImportPanel"),
   "AgentImportPanel",
@@ -255,6 +259,10 @@ const AdminPoliciesPanel = lazySettingsPanel(
 const AgentSecurityPanel = lazySettingsPanel(
   () => import("./AgentSecurityPanel"),
   "AgentSecurityPanel",
+);
+const LifecycleHooksPanel = lazySettingsPanel(
+  () => import("./LifecycleHooks/LifecycleHooksPanel"),
+  "LifecycleHooksPanel",
 );
 const EventTriggersPanel = lazySettingsPanel(
   () => import("./EventTriggersPanel"),
@@ -333,7 +341,8 @@ export type SettingsTab =
   | "webaccess"
   | "browser"
   | "import"
-  | "storage";
+  | "storage"
+  | "secrets";
 
 // A missing browser service should produce an explanation, never an endless loading panel.
 const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
@@ -356,6 +365,7 @@ const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
   memory: ["getMemorySettings", "getMemoryFeaturesSettings", "getRecentMemories"],
   import: ["detectAgentImports", "applyAgentImport", "listWorkspaces"],
   storage: ["getStorageBreakdown"],
+  secrets: ["listProtectedCredentials", "addProtectedCredential"],
   tools: ["getBuiltinToolsSettings", "saveBuiltinToolsSettings"],
   integrations: ["getConnectorSettings"],
   customize: ["listPluginPacks"],
@@ -411,6 +421,8 @@ interface SettingsProps {
   homeNextActionsEnabled: boolean;
   onHomeResearchVaultEnabledChange: (enabled: boolean) => void;
   onHomeNextActionsEnabledChange: (enabled: boolean) => void;
+  todayFeedEnabled: boolean;
+  onTodayFeedEnabledChange: (enabled: boolean) => void;
   costReceiptEnabled: boolean;
   onCostReceiptEnabledChange: (enabled: boolean) => void;
   subAgentStatsEnabled: boolean;
@@ -927,6 +939,12 @@ const sidebarItems: SidebarItem[] = [
     icon: <Monitor {...I} />,
   },
   {
+    tab: "secrets",
+    label: "Secrets",
+    group: "Advanced",
+    icon: <KeyRound {...I} />,
+  },
+  {
     tab: "browser",
     label: "Browser",
     group: "Advanced",
@@ -1156,7 +1174,6 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "exa",
         "keenable",
         "duckduckgo",
-        "google search",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "search" },
     },
@@ -1183,6 +1200,20 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "migrate",
         "migration",
         "move from",
+      ],
+    },
+  ],
+  secrets: [
+    {
+      terms: [
+        "secrets",
+        "secret",
+        "api key",
+        "api keys",
+        "token",
+        "tokens",
+        "credentials",
+        "vault",
       ],
     },
   ],
@@ -1555,6 +1586,8 @@ export function Settings({
   homeNextActionsEnabled,
   onHomeResearchVaultEnabledChange,
   onHomeNextActionsEnabledChange,
+  todayFeedEnabled,
+  onTodayFeedEnabledChange,
   costReceiptEnabled,
   onCostReceiptEnabledChange,
   subAgentStatsEnabled,
@@ -2207,6 +2240,7 @@ export function Settings({
         apiKey ||
         model ||
         baseUrl ||
+        value.reasoningEffort ||
         (cachedModels && cachedModels.length > 0) ||
         strongModelKey ||
         cheapModelKey ||
@@ -2220,6 +2254,7 @@ export function Settings({
           ...(apiKey ? { apiKey } : {}),
           ...(model ? { model } : {}),
           ...(baseUrl ? { baseUrl } : {}),
+          ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
           ...(cachedModels && cachedModels.length > 0 ? { cachedModels } : {}),
           ...(strongModelKey ? { strongModelKey } : {}),
           ...(cheapModelKey ? { cheapModelKey } : {}),
@@ -7582,6 +7617,7 @@ export function Settings({
                 value={piProvider}
                 onChange={(e) => {
                   setPiProvider(e.target.value);
+                  setPiApiKey("");
                   setPiModels([]);
                   setPiModel("");
                   loadPiModels(e.target.value);
@@ -9531,6 +9567,8 @@ export function Settings({
                   homeNextActionsEnabled={homeNextActionsEnabled}
                   onHomeResearchVaultEnabledChange={onHomeResearchVaultEnabledChange}
                   onHomeNextActionsEnabledChange={onHomeNextActionsEnabledChange}
+                  todayFeedEnabled={todayFeedEnabled}
+                  onTodayFeedEnabledChange={onTodayFeedEnabledChange}
                   costReceiptEnabled={costReceiptEnabled}
                   onCostReceiptEnabledChange={onCostReceiptEnabledChange}
                   subAgentStatsEnabled={subAgentStatsEnabled}
@@ -9624,6 +9662,13 @@ export function Settings({
                     description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
                   >
                     <AgentSecurityPanel />
+                  </SystemSettingsSection>
+                  <SystemSettingsSection
+                    icon={<ShieldCheckIcon {...S} />}
+                    title="Lifecycle hooks"
+                    description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
+                  >
+                    <LifecycleHooksPanel />
                   </SystemSettingsSection>
                 </div>
               ) : activeTab === "voice" ? (
@@ -9978,6 +10023,8 @@ export function Settings({
                 <UsageInsightsPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />
               ) : activeTab === "storage" ? (
                 <StorageSettingsPanel />
+              ) : activeTab === "secrets" ? (
+                <SecretsSettingsPanel />
               ) : activeTab === "import" ? (
                 <AgentImportPanel workspaceId={workspaceId} />
               ) : activeTab === "pulse" ? (

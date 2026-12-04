@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TurnChangeSet, TurnChangesUndoResult } from "../../shared/turn-changes";
+import type {
+  TurnChangeSet,
+  TurnChangesUndoResult,
+  TurnFileDiff,
+  TurnFileRevertResult,
+} from "../../shared/turn-changes";
 
 /** Wait this long after the last change before asking again. */
 const REFRESH_DELAY_MS = 400;
@@ -15,6 +20,14 @@ export function useTurnChanges(
 ): {
   changeSets: ReadonlyMap<string, TurnChangeSet>;
   undoTurn: (turnKey: string) => Promise<TurnChangesUndoResult>;
+  /** One file's versions before and after a turn, for reviewing it. */
+  loadFileDiff: (turnKey: string, path: string) => Promise<TurnFileDiff | null>;
+  /** Put back one file of a turn, or one change in it. */
+  revertFile: (
+    turnKey: string,
+    path: string,
+    hunk?: { index: number; key: string },
+  ) => Promise<TurnFileRevertResult>;
 } {
   const [changeSets, setChangeSets] = useState<ReadonlyMap<string, TurnChangeSet>>(() => new Map());
   const requestRef = useRef(0);
@@ -66,5 +79,39 @@ export function useTurnChanges(
     [taskId, refresh],
   );
 
-  return { changeSets, undoTurn };
+  const loadFileDiff = useCallback(
+    async (turnKey: string, filePath: string): Promise<TurnFileDiff | null> => {
+      const api = window.electronAPI;
+      if (!taskId || typeof api?.getTurnFileDiff !== "function") return null;
+      try {
+        return await api.getTurnFileDiff(taskId, turnKey, filePath);
+      } catch {
+        return null;
+      }
+    },
+    [taskId],
+  );
+
+  const revertFile = useCallback(
+    async (
+      turnKey: string,
+      filePath: string,
+      hunk?: { index: number; key: string },
+    ): Promise<TurnFileRevertResult> => {
+      const api = window.electronAPI;
+      if (!taskId || typeof api?.revertTurnFile !== "function") {
+        return { ok: false, error: "Putting changes back is not available here." };
+      }
+      try {
+        return await api.revertTurnFile(taskId, turnKey, filePath, hunk);
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        await refresh();
+      }
+    },
+    [taskId, refresh],
+  );
+
+  return { changeSets, undoTurn, loadFileDiff, revertFile };
 }

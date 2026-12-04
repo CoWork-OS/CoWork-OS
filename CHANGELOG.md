@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](docs/personal-apps.md)
+- Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](docs/personal-apps.md#import-a-folder-of-receipts-or-notes)
+- Schedule, edit, or cancel one-time reminders on a personal app record. Open the record from the notification, even after restarting CoWork. [Record reminders](docs/personal-apps.md#set-a-reminder-on-a-record)
+- Refresh an imported personal app record from an updated file or pasted text. Review current and suggested values, then choose which fields to replace. [Source refresh](docs/personal-apps.md#refresh-an-imported-record)
+- Link records across collections and show the same records in a table, board, or calendar. The Project tracker starter links tasks to projects and supports board moves and due dates. [Collections and views](docs/personal-apps.md#link-records-and-switch-views)
+- Calculate numeric fields, chart grouped counts and totals, and attach local files to personal app records. The Work estimates starter demonstrates all three. [Charts and formulas](docs/personal-apps.md#calculate-values-and-chart-records)
+- Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
+- Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
+
 ## [0.5.63] - 2026-11-15
 
 See [Release Notes 0.5.63](docs/release-notes-0.5.63.md) for highlights, upgrade notes and qualification limits.

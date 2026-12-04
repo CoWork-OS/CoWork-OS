@@ -1,4 +1,5 @@
 import * as path from "path";
+import { PUBLICATION_DATE_CUE } from "./browser-publication-label";
 import type { BrowserColorScheme } from "../../shared/browser-settings";
 import {
   createBrowserNetworkProxy,
@@ -76,6 +77,7 @@ export interface BrowserSnapshotResult {
   url: string;
   title: string;
   nodes: BrowserSnapshotNode[];
+  publicationLabel?: string | null;
   focusedRef?: string;
   /** Nodes matching the filters before paging. */
   totalNodes: number;
@@ -1177,6 +1179,37 @@ export class BrowserSessionManager {
     const total = candidates.length;
     const nextOffset = offset + page.length < total ? offset + page.length : undefined;
     const truncated = page.length < total;
+    // CDP lists nodes breadth-first. Read the selected text in document order so a
+    // byline split across a paragraph and its <time> child stays together.
+    const shown = new Set(page.map(({ axNode }) => axNode));
+    const pending = axNodes
+      .filter((node) => !parentOf.has(String(node.nodeId)))
+      .reverse()
+      .map((node) => ({ node, shownHeading: false }));
+    let pageText = "";
+    for (let visited = 0; pending.length && pageText.length < 12000 && visited < 6000; visited++) {
+      const { node, shownHeading } = pending.pop()!;
+      const role = getAxValue(node.role).toLowerCase();
+      if (role === "link" || role === "iframe" || role === "button") {
+        pageText += "|";
+        continue;
+      }
+      if (TEXT_AX_ROLES.has(role)) {
+        pageText +=
+          shown.has(node) || shownHeading
+            ? " " + redactBrowserText(getAxValue(node.name), 280)
+            : "|";
+      }
+      const children = Array.isArray(node.childIds) ? node.childIds : [];
+      for (let i = children.length - 1; i >= 0; i--) {
+        const child = byId.get(String(children[i]));
+        if (child)
+          pending.push({
+            node: child,
+            shownHeading: shownHeading || (role === "heading" && shown.has(node)),
+          });
+      }
+    }
     return {
       success: true,
       sessionId: session.sessionId,
@@ -1184,6 +1217,7 @@ export class BrowserSessionManager {
       url: session.url,
       title: session.title,
       nodes,
+      publicationLabel: PUBLICATION_DATE_CUE.exec(pageText)?.[0].trim() ?? null,
       focusedRef,
       totalNodes: total,
       returnedNodes: nodes.length,

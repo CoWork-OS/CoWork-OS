@@ -1,3 +1,4 @@
+import { registerLiveVoiceMethods } from "../electron/control-plane/registerLiveVoiceMethods";
 import { registerBotWorkControlMethods } from "../electron/control-plane/registerBotWorkControlMethods";
 import { registerBotResponsibilityMethods } from "../electron/control-plane/registerBotResponsibilityMethods";
 import { registerAutomationRuntimeMethods } from "../electron/control-plane/registerAutomationRuntimeMethods";
@@ -804,6 +805,20 @@ export function registerControlPlaneMethods(
   const agentDaemon = deps.agentDaemon;
   const channelGateway = deps.channelGateway;
   const isAdminClient = (client: Any) => !!client?.hasScope?.("admin");
+
+  registerLiveVoiceMethods({
+    server,
+    listTasks: () =>
+      taskRepo.findByStatus([
+        "pending",
+        "queued",
+        "planning",
+        "executing",
+        "paused",
+        "blocked",
+        "interrupted",
+      ]),
+  });
 
   const redactWorkspaceForRead = (workspace: Any) => ({
     id: workspace.id,

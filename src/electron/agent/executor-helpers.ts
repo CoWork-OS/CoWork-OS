@@ -14,6 +14,7 @@
 
 import { createHash } from "crypto";
 import * as path from "path";
+import { classifyProviderError } from "./llm/provider-error-classifier";
 import {
   canonicalizeToolName,
   isArtifactGenerationToolName,
@@ -90,18 +91,9 @@ export const BACKOFF_MULTIPLIER = 2; // Double each time
 // Patterns that indicate non-retryable errors (quota, rate limits, etc.)
 // These errors should immediately disable the tool
 export const NON_RETRYABLE_ERROR_PATTERNS = [
-  /quota.*exceeded/i,
-  /exceeds?.*usage.*limit/i,
-  /usage.*limit/i,
-  /rate.*limit/i,
-  /exceeded.*quota/i,
-  /too many requests/i,
-  /429/i,
-  /432/i,
-  /resource.*exhausted/i,
-  /billing/i,
-  /payment.*required/i,
-  /upgrade your plan/i,
+  /^(?:HTTP\s+(?:429|402)\b|too many requests\b|payment required\b)/i,
+  /^(?:(?:account|monthly|daily|provider)\s+)*(?:quota|rate limit|usage limit)\s+(?:has been )?(?:exceeded|exhausted|reached)\b/i,
+  /^you(?: have)? exceeded your (?:current )?quota\b/i,
 ];
 
 // Patterns that indicate context/window capacity overflow.
@@ -1197,7 +1189,7 @@ export class ToolFailureTracker {
   private failures: Map<string, { count: number; lastError: string }> = new Map();
   // Separate tracker for input-dependent errors (higher threshold before disabling)
   private inputDependentFailures: Map<string, { count: number; lastError: string }> = new Map();
-  private disabledTools: Map<string, { disabledAt: number; reason: string }> = new Map();
+  private disabledTools = new Map<string, { until: number; reason: string; toolWide: boolean }>();
   private readonly cooldownMs: number = 2 * 60 * 1000; // 2 minutes cooldown
   // Higher threshold for input-dependent errors since LLM might eventually get it right
   private readonly maxInputDependentFailures: number = 8;
@@ -1241,50 +1233,162 @@ export class ToolFailureTracker {
     return MAX_TOOL_FAILURES;
   }
 
-  private extractSearchProvider(errorMessage: string): string | null {
-    const lower = String(errorMessage || "").toLowerCase();
-    if (lower.includes("tavily")) return "tavily";
-    if (lower.includes("brave")) return "brave";
-    if (lower.includes("serpapi")) return "serpapi";
-    if (lower.includes("google")) return "google";
-    if (lower.includes("duckduckgo")) return "duckduckgo";
-    return null;
+  private getScope(
+    toolName: string,
+    input?: Record<string, Any>,
+    failure?: Any,
+  ): string | undefined {
+    const http = toolName === "http_request" || toolName === "web_fetch";
+    if (http || toolName === "browser_navigate") {
+      try {
+        const requestedUrl = new URL(input?.url);
+        const url = failure?.responseOrigin ? new URL(failure.responseOrigin) : requestedUrl;
+        if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+        // Keep only an opaque digest of any caller-supplied authentication headers.
+        const authHeaders = Object.entries(input?.headers ?? {})
+          .filter(([name]) =>
+            /^(?:authorization|proxy-authorization|cookie|(?:x-)?api-key)$/i.test(name),
+          )
+          .map(([name, value]) => [name.toLowerCase(), value])
+          .sort();
+        const credential =
+          url.origin !== requestedUrl.origin
+            ? null
+            : input?.credentialId ||
+              (authHeaders.length
+                ? createHash("sha256").update(JSON.stringify(authHeaders)).digest("hex")
+                : null);
+        return JSON.stringify([http ? "http" : toolName, url.origin, credential]);
+      } catch {
+        return undefined;
+      }
+    }
+    const candidate = failure?.failedProvider ?? failure?.provider ?? input?.provider;
+    const provider =
+      typeof candidate === "string" && candidate !== "auto" && candidate !== "none"
+        ? candidate
+        : null;
+    if (provider || input?.credentialId) {
+      return JSON.stringify([toolName, provider, input?.credentialId || null]);
+    }
+    return undefined;
+  }
+
+  private disable(
+    toolName: string,
+    scope: string | undefined,
+    reason: string,
+    retryAfterMs = this.cooldownMs,
+  ): boolean {
+    const key = scope ?? toolName;
+    const until = Math.max(this.disabledTools.get(key)?.until ?? 0, Date.now() + retryAfterMs);
+    this.disabledTools.set(key, { until, reason, toolWide: !scope });
+    // The executor treats a true return value as a hard, tool-wide failure.
+    return !scope && until > Date.now();
+  }
+
+  private redirectKey(input: Record<string, Any>, scope: string): string {
+    const digest = createHash("sha256")
+      .update(JSON.stringify([scope, input.url]))
+      .digest("hex");
+    return `redirect:${digest}`;
   }
 
   /**
    * Record a tool failure
    * @returns true if the tool should be disabled (circuit broken)
    */
-  recordFailure(toolName: string, errorMessage: string): boolean {
+  recordFailure(
+    toolName: string,
+    errorMessage: string,
+    input?: Record<string, Any>,
+    failure?: Any,
+  ): boolean {
+    const filesystemError = /^(?:ENOENT|ENOTDIR|EISDIR|EACCES|EPERM)$/;
+    if (
+      [failure?.code, failure?.cause?.code, failure?.error?.code].some((code) =>
+        filesystemError.test(code),
+      )
+    ) {
+      return false;
+    }
+    if (
+      toolName === "run_command" &&
+      failure?.terminationReason === "normal" &&
+      typeof failure.exitCode === "number"
+    ) {
+      return false;
+    }
     const browserHttpStatusFailure =
       toolName.startsWith("browser_") &&
       /http\s*[45]\d{2}|client error\s*\(\d{3}\)|server error\s*\(\d{3}\)/i.test(errorMessage);
 
     if (isCurrentLocationProviderFailure(toolName, errorMessage)) {
-      this.disabledTools.set(toolName, { disabledAt: Date.now(), reason: errorMessage });
-      return true;
+      return this.disable(toolName, undefined, errorMessage);
     }
 
-    // Provider-scoped quota/rate failures for web_search should not disable the
-    // whole tool globally on first failure. ProviderFactory handles provider fallback/cooldown.
-    if (toolName === "web_search" && isNonRetryableError(errorMessage)) {
-      const provider = this.extractSearchProvider(errorMessage);
-      if (provider) {
-        console.log(
-          `[ToolFailureTracker] Provider-scoped non-retryable error for ${toolName}:${provider}: ${errorMessage.substring(0, 100)}`,
-        );
+    const scope = this.getScope(toolName, input, failure);
+    const structuredError =
+      failure?.error && typeof failure.error === "object"
+        ? { ...failure, cause: failure.error }
+        : failure;
+    const structured = classifyProviderError(structuredError, { structuredOnly: true });
+    const quota =
+      structured.reason === "quota_exhausted" ||
+      structured.reason === "rate_limited" ||
+      failure?.failureClass === "provider_quota" ||
+      failure?.failureClass === "provider_rate_limit";
+    const http = toolName === "http_request" || toolName === "web_fetch";
+    const hasStructuredFailure =
+      structured.status !== undefined || Boolean(structured.code || failure?.failureClass);
+    if (
+      !hasStructuredFailure &&
+      (/\b(?:ENOENT|ENOTDIR|EISDIR|EACCES|EPERM):|\bno such file or directory\b/i.test(
+        errorMessage,
+      ) ||
+        ((input?.path || input?.file_path) &&
+          /\b(?:file|path|directory) (?:was )?(?:not found|does not exist)\b/i.test(errorMessage)))
+    )
+      return false;
+    // Search's automatic route may exhaust its selected providers while another
+    // explicitly requested provider remains usable. Its factory manages fallback.
+    if (toolName === "web_search" && (!scope || failure?.providerErrorScope === "global"))
+      return false;
+    if ((http || toolName === "browser_navigate") && !scope) return false;
+    if (quota || (!hasStructuredFailure && isNonRetryableError(errorMessage))) {
+      if (
+        !scope &&
+        (toolName === "generate_image" ||
+          input?.path ||
+          input?.file_path ||
+          toolName === "run_command")
+      )
         return false;
+      if (
+        !scope &&
+        failure?.providerErrorScope !== "global" &&
+        structured.reason !== "quota_exhausted"
+      )
+        return false;
+      const delay =
+        typeof failure?.retryAfterMs === "number" &&
+        Number.isFinite(failure.retryAfterMs) &&
+        failure.retryAfterMs >= 0
+          ? failure.retryAfterMs
+          : structured.retryAfterMs;
+      if (http && scope && input && failure?.responseOrigin) {
+        const requestScope = this.getScope(toolName, input);
+        if (requestScope && requestScope !== scope) {
+          // Also cool down this exact redirect, keeping other paths on its origin available.
+          this.disable(toolName, this.redirectKey(input, requestScope), errorMessage, delay);
+        }
       }
+      return this.disable(toolName, scope, errorMessage, delay);
     }
-
-    // If it's a non-retryable error (quota, rate limit), disable immediately
-    if (isNonRetryableError(errorMessage) && !browserHttpStatusFailure) {
-      this.disabledTools.set(toolName, { disabledAt: Date.now(), reason: errorMessage });
-      console.log(
-        `[ToolFailureTracker] Tool ${toolName} disabled due to non-retryable error: ${errorMessage.substring(0, 100)}`,
-      );
-      return true;
-    }
+    // An ordinary HTTP rejection concerns this request. A status message or
+    // response body can contain arbitrary upstream prose.
+    if (http && structured.status !== undefined) return false;
+    const key = scope ?? toolName;
 
     const runtimeTimeoutFailure = this.isToolRuntimeTimeoutFailure(toolName, errorMessage);
 
@@ -1294,10 +1398,10 @@ export class ToolFailureTracker {
       !runtimeTimeoutFailure &&
       (browserHttpStatusFailure || isInputDependentError(errorMessage))
     ) {
-      const existing = this.inputDependentFailures.get(toolName) || { count: 0, lastError: "" };
+      const existing = this.inputDependentFailures.get(key) || { count: 0, lastError: "" };
       existing.count++;
       existing.lastError = errorMessage;
-      this.inputDependentFailures.set(toolName, existing);
+      this.inputDependentFailures.set(key, existing);
 
       const maxFailuresForTool = this.getMaxInputDependentFailures(toolName);
 
@@ -1308,30 +1412,28 @@ export class ToolFailureTracker {
       // If LLM keeps making the same mistake, disable the tool
       if (existing.count >= maxFailuresForTool) {
         const reason = `LLM failed to provide correct parameters ${existing.count} times: ${errorMessage}`;
-        this.disabledTools.set(toolName, { disabledAt: Date.now(), reason });
         console.log(
           `[ToolFailureTracker] Tool ${toolName} disabled after ${existing.count} consecutive input-dependent failures`,
         );
-        return true;
+        return this.disable(toolName, scope, reason);
       }
 
       return false;
     }
 
     // Track other failures (systemic issues)
-    const existing = this.failures.get(toolName) || { count: 0, lastError: "" };
+    const existing = this.failures.get(key) || { count: 0, lastError: "" };
     existing.count++;
     existing.lastError = errorMessage;
-    this.failures.set(toolName, existing);
+    this.failures.set(key, existing);
     const maxFailuresForTool = this.getMaxSystemicFailures(toolName, errorMessage);
 
     // If we've hit max failures for systemic issues, disable the tool
     if (existing.count >= maxFailuresForTool) {
-      this.disabledTools.set(toolName, { disabledAt: Date.now(), reason: errorMessage });
       console.log(
         `[ToolFailureTracker] Tool ${toolName} disabled after ${existing.count} consecutive systemic failures`,
       );
-      return true;
+      return this.disable(toolName, scope, errorMessage);
     }
 
     return false;
@@ -1340,54 +1442,56 @@ export class ToolFailureTracker {
   /**
    * Record a successful tool call (resets failure count for both types)
    */
-  recordSuccess(toolName: string): void {
+  recordSuccess(toolName: string, input?: Record<string, Any>): void {
     this.failures.delete(toolName);
     this.inputDependentFailures.delete(toolName);
+    const scope = this.getScope(toolName, input);
+    if (scope) {
+      this.failures.delete(scope);
+      this.inputDependentFailures.delete(scope);
+    }
   }
 
   /**
    * Check if a tool is disabled (with automatic re-enablement after cooldown)
    */
-  isDisabled(toolName: string): boolean {
-    const disabled = this.disabledTools.get(toolName);
-    if (!disabled) {
-      return false;
+  private activeCooldown(key?: string) {
+    if (!key) return undefined;
+    const entry = this.disabledTools.get(key);
+    if (entry && Date.now() >= entry.until) {
+      this.disabledTools.delete(key);
+      this.failures.delete(key);
+      this.inputDependentFailures.delete(key);
+      return undefined;
     }
+    return entry;
+  }
 
-    // Check if cooldown has passed - re-enable the tool
-    const elapsed = Date.now() - disabled.disabledAt;
-    if (elapsed >= this.cooldownMs) {
-      console.log(
-        `[ToolFailureTracker] Tool ${toolName} re-enabled after ${this.cooldownMs / 1000}s cooldown`,
-      );
-      this.disabledTools.delete(toolName);
-      this.failures.delete(toolName); // Also reset failure counter
-      return false;
-    }
+  private requestCooldown(toolName: string, input?: Record<string, Any>) {
+    const scope = this.getScope(toolName, input);
+    const direct = this.activeCooldown(toolName) || this.activeCooldown(scope);
+    if (direct || !scope || !input?.url || !this.disabledTools.size) return direct;
+    return this.activeCooldown(this.redirectKey(input, scope));
+  }
 
-    return true;
+  isDisabled(toolName: string, input?: Record<string, Any>): boolean {
+    return Boolean(this.requestCooldown(toolName, input));
   }
 
   /**
    * Get the names of all currently disabled tools.
    */
   getDisabledToolNames(): string[] {
-    // Clean up expired cooldowns first
-    const now = Date.now();
-    for (const [name, info] of this.disabledTools.entries()) {
-      if (now - info.disabledAt >= this.cooldownMs) {
-        this.disabledTools.delete(name);
-        this.failures.delete(name);
-      }
-    }
-    return Array.from(this.disabledTools.keys());
+    return Array.from(this.disabledTools.keys()).filter(
+      (key) => this.activeCooldown(key)?.toolWide,
+    );
   }
 
   /**
    * Get the last error for a tool with guidance for alternative approaches
    */
-  getLastError(toolName: string): string | undefined {
-    const disabled = this.disabledTools.get(toolName);
+  getLastError(toolName: string, input?: Record<string, Any>): string | undefined {
+    const disabled = this.requestCooldown(toolName, input);
     const baseError = disabled?.reason || this.failures.get(toolName)?.lastError;
 
     if (!baseError) return undefined;
@@ -1469,19 +1573,7 @@ export class ToolFailureTracker {
    * Get list of disabled tools (excluding those past cooldown)
    */
   getDisabledTools(): string[] {
-    const now = Date.now();
-    const activelyDisabled: string[] = [];
-
-    for (const [toolName, info] of this.disabledTools.entries()) {
-      if (now - info.disabledAt < this.cooldownMs) {
-        activelyDisabled.push(toolName);
-      } else {
-        // Cleanup expired entries
-        this.disabledTools.delete(toolName);
-      }
-    }
-
-    return activelyDisabled;
+    return this.getDisabledToolNames();
   }
 }
 

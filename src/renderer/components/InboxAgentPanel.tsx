@@ -34,10 +34,10 @@ import {
   ReplyAll,
   Search,
   Send,
-  SlidersHorizontal,
   Sparkles,
   Tag,
   Trash2,
+  Undo2,
   User,
   X,
   Zap,
@@ -62,10 +62,26 @@ import {
   MailboxThreadDetail,
   MailboxThreadListItem,
   MailboxThreadMailboxView,
+  type MailboxTriageCounts,
+  type MailboxTriageTab,
   MAILBOX_TODAY_BUCKET_LABELS,
   getMailboxNoReplySender,
   stripMailboxSummaryHtmlArtifacts,
 } from "../../shared/mailbox";
+import { InboxFilterMenu } from "./inbox/InboxFilterMenu";
+import { MenuItem, Popover } from "./inbox/InboxMenu";
+import { InboxRowMenu, type InboxRowMove } from "./inbox/InboxRowMenu";
+import { InboxTaskAction } from "./inbox/InboxTaskAction";
+import { InboxTriageBar } from "./inbox/InboxTriageBar";
+import {
+  buildThreadListInput,
+  emptyTriageMessage,
+  moveTriageCount,
+  nextSnoozeTime,
+  pendingSnoozeForThread,
+  triageTabsApply,
+} from "./inbox/inbox-triage";
+import { canCreateMailboxThreadTask, useMailboxThreadTask } from "../hooks/useMailboxThreadTask";
 import type { AgentRoleData } from "../../electron/preload";
 import type { Company } from "../../shared/types";
 import { GOOGLE_SCOPE_GMAIL_MODIFY, hasScope } from "../../shared/google-workspace";
@@ -80,6 +96,7 @@ import { normalizeEmailExternalWebUrl, sanitizeEmailHtml } from "../utils/email-
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
 import "./inbox-agent.css";
+import { TruncatedText } from "./TruncatedText";
 
 type QueueMode = "cleanup" | "follow_up" | null;
 type RightRailTab = "agent_rail" | "ask_inbox";
@@ -646,114 +663,19 @@ function RailAction({
   );
 }
 
-/** Anchored menu that closes on outside click, Escape, or when a child calls `close`. */
-function Popover({
-  trigger,
-  children,
-  align = "end",
-  placement = "down",
-  className,
-  anchorClassName,
-}: {
-  trigger: (state: { open: boolean; toggle: () => void }) => React.ReactNode;
-  children: (close: () => void) => React.ReactNode;
-  align?: "start" | "end";
-  placement?: "down" | "up";
-  className?: string;
-  anchorClassName?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!anchorRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  const close = () => setOpen(false);
-  return (
-    <div
-      ref={anchorRef}
-      className={["ibx-pop-anchor", anchorClassName || ""].filter(Boolean).join(" ")}
-    >
-      {trigger({ open, toggle: () => setOpen((current) => !current) })}
-      {open && (
-        <div
-          className={[
-            "ibx-pop",
-            `ibx-pop--${align}`,
-            placement === "up" ? "ibx-pop--up" : "",
-            className || "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          {children(close)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({
-  label,
-  onSelect,
-  checked,
-  icon,
-  meta,
-  disabled,
-  title,
-}: {
-  label: string;
-  onSelect: () => void;
-  checked?: boolean;
-  icon?: React.ReactNode;
-  meta?: React.ReactNode;
-  disabled?: boolean;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="ibx-menu-item"
-      role={checked === undefined ? "menuitem" : "menuitemradio"}
-      aria-checked={checked === undefined ? undefined : checked}
-      onClick={onSelect}
-      disabled={disabled}
-      title={title}
-    >
-      {checked !== undefined && (
-        <span className="ibx-menu-check">{checked ? <Check size={14} /> : null}</span>
-      )}
-      {icon}
-      <span className="ibx-menu-item-label">{label}</span>
-      {meta !== undefined && <span className="ibx-menu-item-meta">{meta}</span>}
-    </button>
-  );
-}
-
 export type InboxAgentPanelProps = {
   /** Ask Inbox request created from the global prompt composer. */
   externalAskRequest?: { id: number; query: string } | null;
   /** Open Mission Control focused on a company issue (e.g. from an inbox handoff). */
   onOpenMissionControlIssue?: (companyId: string, issueId: string) => void;
+  /** Open a session, such as the one Create task started from a message. */
+  onOpenTask?: (taskId: string) => void;
 };
 
 // ─── main component ───────────────────────────────────────────────────────────
 
 export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
-  const { externalAskRequest, onOpenMissionControlIssue } = props;
+  const { externalAskRequest, onOpenMissionControlIssue, onOpenTask } = props;
   const [status, setStatus] = useState<MailboxSyncStatus | null>(null);
   const [mailboxClientState, setMailboxClientState] = useState<MailboxClientState | null>(null);
   const [digest, setDigest] = useState<MailboxDigestSnapshot | null>(null);
@@ -771,7 +693,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const [category, setCategory] = useState<
     "all" | "priority" | "calendar" | "follow_up" | "promotions" | "updates"
   >("all");
-  const [focusFilter, setFocusFilter] = useState<FocusFilter>(null);
+  // Unread is the Unread only switch now; focusFilter holds the other focus filters.
+  const [focusFilter, setFocusFilter] = useState<Exclude<FocusFilter, "unread">>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [triageTab, setTriageTab] = useState<MailboxTriageTab>("primary");
+  const [triageCounts, setTriageCounts] = useState<MailboxTriageCounts | null>(null);
   const [queueMode, setQueueMode] = useState<QueueMode>(null);
   const [queueProposals, setQueueProposals] = useState<MailboxActionProposal[]>([]);
   const [automations, setAutomations] = useState<MailboxAutomationRecord[]>([]);
@@ -856,6 +782,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const [snippetShortcutDraft, setSnippetShortcutDraft] = useState("");
   const [snippetBodyDraft, setSnippetBodyDraft] = useState("");
   const requests = useInboxRequests();
+  const threadTask = useMailboxThreadTask(selectedThreadId);
   const filtersRef = useRef({
     query,
     category,
@@ -864,6 +791,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     mailboxView,
     selectedAccountId,
     domainFilter,
+    triageTab,
+    unreadOnly,
   });
   filtersRef.current = {
     query,
@@ -873,6 +802,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     mailboxView,
     selectedAccountId,
     domainFilter,
+    triageTab,
+    unreadOnly,
   };
   const handoffPanelOpenRef = useRef(handoffPanelOpen);
   handoffPanelOpenRef.current = handoffPanelOpen;
@@ -890,7 +821,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   };
 
   const retainReadThreadInUnreadFilter = (thread: MailboxThreadListItem) => {
-    if (focusFilter !== "unread") return;
+    if (!unreadOnly) return;
     const retainedThread = { ...thread, unreadCount: 0 };
     setUnreadFilterRetainedThread(retainedThread);
     setThreads((current) =>
@@ -938,13 +869,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
   const loadDigest = async () => {
     const isCurrent = requests.capture("loadDigest");
-    const [next, senders] = await Promise.all([
+    const accountId = filtersRef.current.selectedAccountId;
+    const [next, senders, counts] = await Promise.all([
       window.electronAPI.getMailboxDigest().catch(() => null),
       window.electronAPI.getMailboxSenderCleanupDigest({ limit: 6 }).catch(() => null),
+      window.electronAPI
+        .getMailboxTriageCounts({
+          accountId: accountId !== ALL_MAILBOX_ACCOUNTS_FILTER ? accountId : undefined,
+        })
+        .catch(() => null),
     ]);
     if (!isCurrent()) return;
     setDigest(next);
     setSenderCleanupDigest(senders);
+    setTriageCounts(counts);
   };
 
   const loadAutomations = async (threadId?: string) => {
@@ -964,8 +902,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     category?: typeof category;
     domainFilter?: DomainFilter;
     mailboxView?: ThreadMailboxView | undefined;
-    focusFilter?: FocusFilter | undefined;
+    focusFilter?: Exclude<FocusFilter, "unread"> | undefined;
     sortBy?: ThreadSortOrder | undefined;
+    triageTab?: MailboxTriageTab;
+    unreadOnly?: boolean;
   }) => {
     const currentFilters = filtersRef.current;
     const hasFocusFilter = opts && Object.prototype.hasOwnProperty.call(opts, "focusFilter");
@@ -986,6 +926,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     const nextDomainFilter = hasDomainFilter
       ? (opts?.domainFilter ?? currentFilters.domainFilter)
       : currentFilters.domainFilter;
+    const nextUnreadOnly = opts?.unreadOnly ?? currentFilters.unreadOnly;
     const expectedFilters = {
       query: opts?.query ?? currentFilters.query,
       category: opts?.category ?? currentFilters.category,
@@ -994,35 +935,37 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       mailboxView: nextMailboxView,
       selectedAccountId: nextAccountId,
       domainFilter: nextDomainFilter,
+      triageTab: opts?.triageTab ?? currentFilters.triageTab,
+      unreadOnly: nextUnreadOnly,
     };
     const filterKey = JSON.stringify(expectedFilters);
     const isCurrent = requests.capture(
       "threads",
       () => JSON.stringify(filtersRef.current) === filterKey,
     );
-    const list = await window.electronAPI.listMailboxThreads({
-      accountId: nextAccountId !== ALL_MAILBOX_ACCOUNTS_FILTER ? nextAccountId : undefined,
-      query: expectedFilters.query,
-      category: expectedFilters.category,
-      domainCategory: nextDomainFilter,
-      mailboxView: nextMailboxView,
-      unreadOnly: nextFocus === "unread" ? true : undefined,
-      needsReply: nextFocus === "needsReply" ? true : undefined,
-      hasSuggestedProposal: nextFocus === "queue" ? true : undefined,
-      hasOpenCommitment: nextFocus === "commitments" ? true : undefined,
-      sortBy: nextSort,
-      limit: 40,
-    });
+    const list = await window.electronAPI.listMailboxThreads(
+      buildThreadListInput({
+        accountId: nextAccountId !== ALL_MAILBOX_ACCOUNTS_FILTER ? nextAccountId : undefined,
+        query: expectedFilters.query,
+        category: expectedFilters.category,
+        domain: nextDomainFilter,
+        focus: nextFocus,
+        mailboxView: nextMailboxView,
+        triageTab: expectedFilters.triageTab,
+        unreadOnly: nextUnreadOnly,
+        sort: nextSort,
+      }),
+    );
     if (!isCurrent()) return;
     setThreadListAtLimit(list.length === 40);
-    if (nextFocus !== "unread" && unreadFilterRetainedThreadRef.current) {
+    if (!nextUnreadOnly && unreadFilterRetainedThreadRef.current) {
       setUnreadFilterRetainedThread(null);
     }
     const nextThreads = retainSelectedThreadInUnreadList(
       list,
       unreadFilterRetainedThreadRef.current,
       selectedThreadIdRef.current,
-      nextFocus,
+      nextUnreadOnly ? "unread" : null,
     );
     setThreads(nextThreads);
     setSelectedThreadIds((current) =>
@@ -1272,7 +1215,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       unreadFilterRetainedThreadRef.current?.id &&
       unreadFilterRetainedThreadRef.current.id !== thread.id
     ) {
-      clearUnreadFilterRetainedThread({ removeFromList: focusFilter === "unread" });
+      clearUnreadFilterRetainedThread({ removeFromList: unreadOnly });
     }
     selectedThreadIdRef.current = thread.id;
     setSelectedThreadId(thread.id);
@@ -1407,14 +1350,14 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   useEffect(() => {
     const retainedThread = unreadFilterRetainedThreadRef.current;
     if (!retainedThread) return;
-    if (focusFilter !== "unread") {
+    if (!unreadOnly) {
       clearUnreadFilterRetainedThread();
       return;
     }
     if (selectedThreadId !== retainedThread.id) {
       clearUnreadFilterRetainedThread({ removeFromList: true });
     }
-  }, [focusFilter, selectedThreadId]);
+  }, [unreadOnly, selectedThreadId]);
 
   useEffect(() => {
     try {
@@ -1606,29 +1549,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     onError: (message) => setError(message),
   });
 
-  const pulseCards = useMemo(
-    () => [
-      {
-        id: "unread" as const,
-        label: "Unread",
-        value: digest?.unreadCount ?? status?.unreadCount ?? 0,
-      },
-      {
-        id: "needsReply" as const,
-        label: "Needs reply",
-        value: digest?.needsReplyCount ?? status?.needsReplyCount ?? 0,
-      },
-      {
-        id: "queue" as const,
-        label: "Suggested actions",
-        value: digest?.proposalCount ?? status?.proposalCount ?? 0,
-      },
-      {
-        id: "commitments" as const,
-        label: "Open commitments",
-        value: digest?.commitmentCount ?? status?.commitmentCount ?? 0,
-      },
-    ],
+  const focusCounts = useMemo(
+    () => ({
+      needsReply: digest?.needsReplyCount ?? status?.needsReplyCount ?? 0,
+      queue: digest?.proposalCount ?? status?.proposalCount ?? 0,
+      commitments: digest?.commitmentCount ?? status?.commitmentCount ?? 0,
+    }),
     [digest, status],
   );
 
@@ -1936,6 +1862,56 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
         type,
       });
       await reloadAll(type === "archive" || type === "trash" ? undefined : selectedThread.id);
+    });
+  };
+
+  /**
+   * Moves a thread between the triage tabs with the existing actions: snooze (Later), mark
+   * done (Archived), and back to Primary by undoing the snooze or restoring it to the inbox.
+   */
+  const moveThreadToTab = async (threadId: string, move: InboxRowMove) => {
+    const from = triageTab;
+    await runAction(async () => {
+      if (move === "later") {
+        await window.electronAPI.applyMailboxAction({
+          threadId,
+          type: "snooze",
+          snoozeUntil: nextSnoozeTime(new Date()),
+        });
+      } else if (move === "archived") {
+        await window.electronAPI.applyMailboxAction({ threadId, type: "mark_done" });
+      } else {
+        const snooze = pendingSnoozeForThread(
+          mailboxClientState?.queuedActions || [],
+          threadId,
+          Date.now(),
+        );
+        if (snooze) {
+          await window.electronAPI.applyMailboxAction({
+            threadId,
+            type: "undo",
+            actionId: snooze.id,
+          });
+        } else if (from === "later") {
+          throw new Error("This snooze has already ended. Reload the Inbox to see it in Primary.");
+        }
+        if (from === "archived") {
+          await window.electronAPI.applyMailboxAction({ threadId, type: "restore_to_inbox" });
+        }
+      }
+      setTriageCounts((current) => (current ? moveTriageCount(current, from, move) : current));
+      setThreads((current) => current.filter((thread) => thread.id !== threadId));
+      await reloadAll();
+    });
+  };
+
+  const createTaskForThread = async (threadId: string) => {
+    if (selectedThreadIdRef.current !== threadId) {
+      selectedThreadIdRef.current = threadId;
+      setSelectedThreadId(threadId);
+    }
+    await runAction(async () => {
+      await threadTask.create(threadId);
     });
   };
 
@@ -2410,26 +2386,6 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     void runMailboxAsk(request.query);
   }, [externalAskRequest?.id, externalAskRequest?.query]);
 
-  const categories = [
-    { id: "all", label: "All" },
-    { id: "priority", label: "Priority" },
-    { id: "calendar", label: "Calendar" },
-    { id: "follow_up", label: "Follow-up" },
-    { id: "promotions", label: "Promo" },
-    { id: "updates", label: "Updates" },
-  ] as const;
-
-  const domainFilters = [
-    { id: "all" as const, label: "All domains" },
-    { id: "travel" as const, label: "Travel" },
-    { id: "packages" as const, label: "Packages" },
-    { id: "receipts" as const, label: "Receipts" },
-    { id: "bills" as const, label: "Bills" },
-    { id: "newsletters" as const, label: "Newsletters" },
-    { id: "shopping" as const, label: "Shopping" },
-    { id: "work" as const, label: "Work" },
-  ] as const;
-
   const sortedThreadMessages = useMemo(() => {
     const messages = selectedThread?.messages || [];
     const compare =
@@ -2498,6 +2454,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     const hasNarrowFilter = Boolean(
       query.trim() ||
       focusFilter ||
+      unreadOnly ||
+      (triageTabsApply(mailboxView) && triageTab !== "primary") ||
       category !== "all" ||
       domainFilter !== "all" ||
       mailboxView !== "inbox" ||
@@ -2515,10 +2473,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     }
 
     const needsReply = displayedThreads.filter((thread) => thread.needsReply);
-    const rest = displayedThreads.filter(
-      (thread) =>
-        !thread.needsReply && thread.priorityBand !== "critical" && thread.priorityBand !== "high",
-    );
+    // Everything else, high priority included: Primary must list all it counts.
+    const rest = displayedThreads.filter((thread) => !thread.needsReply);
 
     const groups: ThreadGroup[] = [];
     if (needsReply.length) {
@@ -2547,6 +2503,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     mailboxView,
     query,
     selectedAccountId,
+    triageTab,
+    unreadOnly,
   ]);
 
   useEffect(() => {
@@ -2849,13 +2807,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const folderLabel =
     mailboxView === "sent" ? "Sent" : mailboxView === "all" ? "All mail" : "Inbox";
   const unreadTotal = digest?.unreadCount ?? status?.unreadCount ?? 0;
-  const focusLabels: Record<NonNullable<FocusFilter>, string> = {
-    unread: "Unread",
-    needsReply: "To reply",
-    queue: "Suggested",
-    commitments: "Commitments",
-  };
-  const visibleFocusCards = pulseCards.filter((card) => card.value > 0 || focusFilter === card.id);
+  const showTriageTabs = triageTabsApply(mailboxView);
+  const listTriageTab = showTriageTabs ? triageTab : undefined;
+  const listIsNarrowed = Boolean(
+    query.trim() || focusFilter || unreadOnly || category !== "all" || domainFilter !== "all",
+  );
+  const emptyTriage = emptyTriageMessage(listTriageTab || "primary");
+  const snoozeUntilByThread = new Map(
+    (mailboxClientState?.queuedActions || [])
+      .filter((action) => action.type === "snooze" && action.status === "queued" && action.threadId)
+      .map((action) => [action.threadId as string, action.nextAttemptAt]),
+  );
   const troubledQueuedActions = (mailboxClientState?.queuedActions || []).filter(
     (action) => action.status === "failed" || action.status === "outcome_unknown",
   );
@@ -3122,99 +3084,40 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 </span>
               )}
               <span className="ibx-titlebar-spacer" />
-              <div className="ibx-segmented" role="tablist" aria-label="Inbox mode">
-                {[
-                  { id: "classic" as const, label: "Classic" },
-                  { id: "today" as const, label: "Today" },
-                ].map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={inboxMode === mode.id}
-                    onClick={() => setInboxMode(mode.id)}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
               <IconBtn
                 onClick={() => void syncMailboxWithProgress()}
                 icon={<RefreshCcw size={14} className={busy ? "ibx-spin" : undefined} />}
                 title="Sync mailbox"
               />
-              <Popover
-                trigger={({ open, toggle }) => (
-                  <IconBtn
-                    onClick={toggle}
-                    icon={<SlidersHorizontal size={14} />}
-                    title="Display options"
-                    active={open || threadSortOrder !== "recent" || domainFilter !== "all"}
-                  />
-                )}
-              >
-                {() => (
-                  <>
-                    <div className="ibx-pop-section">
-                      <div className="ibx-pop-title">Sort</div>
-                      <div className="ibx-pop-body">
-                        <div
-                          className="ibx-segmented ibx-segmented--block"
-                          role="group"
-                          aria-label="Sort threads"
-                        >
-                          {[
-                            { id: "recent" as const, label: "Recent" },
-                            { id: "priority" as const, label: "Priority" },
-                          ].map((sort) => (
-                            <button
-                              key={sort.id}
-                              type="button"
-                              aria-pressed={threadSortOrder === sort.id}
-                              onClick={() => {
-                                setThreadSortOrder(sort.id);
-                                void loadThreads({ sortBy: sort.id });
-                              }}
-                            >
-                              {sort.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="ibx-pop-section">
-                      <div className="ibx-pop-title">Topic</div>
-                      <div className="ibx-pop-body">
-                        <div className="ibx-chip-row" aria-label="Filter by domain">
-                          {domainFilters.map((filter) => (
-                            <button
-                              key={filter.id}
-                              type="button"
-                              className="ibx-chip"
-                              aria-pressed={domainFilter === filter.id}
-                              onClick={() => {
-                                setDomainFilter(filter.id);
-                                void loadThreads({ domainFilter: filter.id });
-                              }}
-                            >
-                              {filter.id === "all" ? "Any" : filter.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="ibx-pop-section">
-                      <MenuItem
-                        label="Reclassify backlog"
-                        icon={<Sparkles size={14} />}
-                        onSelect={() => void reclassifyMailboxBackfill()}
-                        disabled={busy || !status?.accounts[0]?.id}
-                        title="Re-run AI triage on threads already in the mailbox"
-                      />
-                    </div>
-                  </>
-                )}
-              </Popover>
+              <InboxFilterMenu
+                filters={{ category, focus: focusFilter, domain: domainFilter }}
+                sort={threadSortOrder}
+                layout={inboxMode}
+                focusCounts={focusCounts}
+                onChangeFilters={(next) => {
+                  setCategory(next.category);
+                  setFocusFilter(next.focus);
+                  setDomainFilter(next.domain);
+                  void loadThreads({
+                    category: next.category,
+                    focusFilter: next.focus,
+                    domainFilter: next.domain,
+                  });
+                }}
+                onClearFilters={() => {
+                  setCategory("all");
+                  setFocusFilter(null);
+                  setDomainFilter("all");
+                  void loadThreads({ category: "all", focusFilter: null, domainFilter: "all" });
+                }}
+                onChangeSort={(sort) => {
+                  setThreadSortOrder(sort);
+                  void loadThreads({ sortBy: sort });
+                }}
+                onChangeLayout={setInboxMode}
+                onReclassifyBacklog={() => void reclassifyMailboxBackfill()}
+                reclassifyDisabled={busy || !status?.accounts[0]?.id}
+              />
             </div>
 
             <div className="ibx-search">
@@ -3241,50 +3144,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               />
             </div>
 
-            <div className="ibx-tabs" role="tablist" aria-label="Filter by category">
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  role="tab"
-                  className="ibx-tab"
-                  aria-selected={category === cat.id}
-                  onClick={() => {
-                    setCategory(cat.id as Any);
-                    void loadThreads({ category: cat.id });
-                  }}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
+            <InboxTriageBar
+              tab={listTriageTab}
+              counts={triageCounts}
+              unreadOnly={unreadOnly}
+              onSelectTab={(tab) => {
+                setTriageTab(tab);
+                void loadThreads({ triageTab: tab });
+              }}
+              onToggleUnreadOnly={(next) => {
+                setUnreadOnly(next);
+                void loadThreads({ unreadOnly: next });
+              }}
+            />
           </header>
-
-          {visibleFocusCards.length > 0 && (
-            <div className="ibx-focus-row" role="group" aria-label="Focus filters">
-              {visibleFocusCards.map((card) => {
-                const active = focusFilter === card.id;
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    className="ibx-focus"
-                    aria-pressed={active}
-                    onClick={() => {
-                      const nextFocus = active ? null : card.id;
-                      setFocusFilter(nextFocus);
-                      void loadThreads({ focusFilter: nextFocus });
-                    }}
-                  >
-                    <strong>{card.value}</strong>
-                    {card.id === "commitments" && card.value === 1
-                      ? "Commitment"
-                      : focusLabels[card.id]}
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {showClassificationNotice && status && (
             <div className="ibx-notice" role="status">
@@ -3318,18 +3191,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   <div className="ibx-empty-title">
                     {status && status.accounts.length === 0
                       ? "No mailbox connected"
-                      : query.trim() || focusFilter || category !== "all" || domainFilter !== "all"
+                      : listIsNarrowed
                         ? "Nothing matches"
-                        : "You're all caught up"}
+                        : emptyTriage.title}
                   </div>
                   <div className="ibx-empty-text">
                     {status && status.accounts.length === 0
                       ? "Connect AgentMail, Gmail, or the Email channel in Settings → Integrations, then sync."
-                      : query.trim() || focusFilter || category !== "all" || domainFilter !== "all"
+                      : listIsNarrowed
                         ? "Try a different filter or search."
-                        : activeAccount
-                          ? "No threads yet for this account. Sync to pull in new mail."
-                          : "No threads yet. Sync to pull in new mail."}
+                        : listTriageTab && listTriageTab !== "primary"
+                          ? emptyTriage.text
+                          : activeAccount
+                            ? "No threads yet for this account. Sync to pull in new mail."
+                            : "No threads yet. Sync to pull in new mail."}
                   </div>
                   <ActionBtn
                     onClick={() => void syncMailboxWithProgress()}
@@ -3412,10 +3287,26 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               <span className="ibx-row-time">
                                 {formatTime(thread.lastMessageAt)}
                               </span>
+                              <InboxRowMenu
+                                tab={listTriageTab}
+                                disabled={busy}
+                                onCreateTask={
+                                  canCreateMailboxThreadTask()
+                                    ? () => void createTaskForThread(thread.id)
+                                    : undefined
+                                }
+                                onMove={(move) => void moveThreadToTab(thread.id, move)}
+                              />
                             </div>
                             <div className="ibx-row-subject">{thread.subject}</div>
                             {summaryLabel && <div className="ibx-row-snippet">{summaryLabel}</div>}
                             <div className="ibx-row-tags">
+                              {listTriageTab === "later" && snoozeUntilByThread.get(thread.id) && (
+                                <span className="ibx-tag" data-snoozed-until>
+                                  <Clock size={11} />
+                                  Until {formatFullTime(snoozeUntilByThread.get(thread.id))}
+                                </span>
+                              )}
                               {thread.needsReply && (
                                 <span className="ibx-tag ibx-tag--warn">
                                   <span className="ibx-dot" />
@@ -3697,22 +3588,41 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   }
                   disabled={busy || !canSelectedThread(selectedThreadReadAction)}
                 />
-                <IconBtn
-                  onClick={() => void snoozeSelectedThread()}
-                  icon={<Clock size={15} />}
-                  title="Snooze or remind later"
-                  disabled={busy}
-                />
-                <IconBtn
-                  onClick={() => void handleThreadAction("mark_done")}
-                  icon={<CheckSquare size={15} />}
-                  title={
-                    selectedThreadCanMarkDone
-                      ? "Mark done: clear Needs reply and close open commitments after you handled this outside CoWork"
-                      : "Nothing to mark done"
-                  }
-                  disabled={busy || !selectedThreadCanMarkDone}
-                />
+                {listTriageTab === "later" || listTriageTab === "archived" ? (
+                  <IconBtn
+                    onClick={() => void moveThreadToTab(selectedThread.id, "primary")}
+                    icon={<Undo2 size={15} />}
+                    title={
+                      listTriageTab === "later"
+                        ? "Move to Primary: end the snooze now"
+                        : "Move to Primary: show it in the inbox again (mail archived on the server stays archived there)"
+                    }
+                    disabled={busy}
+                  />
+                ) : (
+                  <IconBtn
+                    onClick={() => void moveThreadToTab(selectedThread.id, "later")}
+                    icon={<Clock size={15} />}
+                    title={
+                      listTriageTab
+                        ? "Snooze until tomorrow morning (moves it to Later)"
+                        : "Snooze until tomorrow morning"
+                    }
+                    disabled={busy}
+                  />
+                )}
+                {listTriageTab !== "archived" && (
+                  <IconBtn
+                    onClick={() => void moveThreadToTab(selectedThread.id, "archived")}
+                    icon={<CheckSquare size={15} />}
+                    title={
+                      selectedThreadCanMarkDone
+                        ? "Mark done: move it to Archived, clear Needs reply and close open commitments"
+                        : "Mark done: move it to Archived"
+                    }
+                    disabled={busy}
+                  />
+                )}
                 <span className="ibx-toolbar-sep" />
                 <IconBtn
                   onClick={() => openManualCompose("reply")}
@@ -3732,6 +3642,16 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     <RefreshCcw size={13} className="ibx-spin" />
                     Working…
                   </span>
+                )}
+                {canCreateMailboxThreadTask() && (
+                  <InboxTaskAction
+                    link={threadTask.link}
+                    notice={threadTask.notice}
+                    pending={threadTask.pending}
+                    disabled={busy}
+                    onCreate={() => void createTaskForThread(selectedThread.id)}
+                    onOpen={(taskId) => onOpenTask?.(taskId)}
+                  />
                 )}
                 <button
                   type="button"
@@ -3770,6 +3690,16 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             }}
                           />
                         )}
+                        <MenuItem
+                          label="Remind me tomorrow"
+                          icon={<Clock size={14} />}
+                          disabled={busy}
+                          title="Start a reminder task about this thread at 9:00 tomorrow"
+                          onSelect={() => {
+                            close();
+                            void snoozeSelectedThread();
+                          }}
+                        />
                         <MenuItem
                           label="Reclassify thread"
                           icon={<RefreshCcw size={14} />}
@@ -4054,7 +3984,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                         }
                       >
                         <Paperclip size={13} />
-                        <span>{attachment.filename}</span>
+                        <TruncatedText mode="middle" text={attachment.filename} title={null} />
                       </button>
                     ))}
                   </div>

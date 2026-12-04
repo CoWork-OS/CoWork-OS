@@ -38,6 +38,13 @@ export const COMMAND_OUTPUT_STYLES = ["terminal", "minimal"] as const;
 export type CommandOutputStyle = (typeof COMMAND_OUTPUT_STYLES)[number];
 
 /**
+ * Where the task panel lives: "docked" takes a column at the right of the workspace,
+ * "floating" opens as a card under its title-bar button and takes no layout width.
+ */
+export const RIGHT_PANEL_MODES = ["docked", "floating"] as const;
+export type RightPanelMode = (typeof RIGHT_PANEL_MODES)[number];
+
+/**
  * What Enter does with a message sent while the agent is working: "steer" gives it to the
  * running loop at its next step, "queue" holds it until the run finishes. Cmd/Ctrl+Enter does
  * the other one.
@@ -59,6 +66,8 @@ export interface AppearanceSettings {
   runningSendMode?: RunningSendMode; // Enter while the agent works: steer now or send after the run (default: steer)
   autoOpenTurnOutput?: boolean; // Open a turn's single new document/sheet/deck/page in the right panel when the turn finishes (default: off)
   subAgentStatsEnabled?: boolean; // Show sub-agent totals in the right panel (default: off)
+  todayFeedEnabled?: boolean; // Calm home Today: what was checked, list of waiting items, start in background, rate suggestions (default: off)
+  rightPanelMode?: RightPanelMode; // Task panel docked as a column or floating under its button (default: docked)
   language?: string; // Persisted language preference (e.g. 'en', 'ja', 'zh')
   disclaimerAccepted?: boolean;
   onboardingCompleted?: boolean;
@@ -1807,7 +1816,8 @@ export type ToolType =
   | "task_history"
   | "task_events"
   | "watchdog_status"
-  | "task_get";
+  | "task_get"
+  | "session_read";
 
 export type ApprovalType =
   | "delete_file"
@@ -2044,6 +2054,8 @@ export const TOOL_GROUPS = {
     "task_history",
     "task_events",
     "task_get",
+    // Reads an earlier session's conversation (only one the user mentioned)
+    "session_read",
     // Privacy-sensitive: exposes prior chat logs across chats
     "channel_list_chats",
     "channel_history",
@@ -2297,6 +2309,7 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   task_events: "read",
   watchdog_status: "read",
   task_get: "read",
+  session_read: "read",
 };
 
 /**
@@ -2580,6 +2593,17 @@ export interface AgentConfig {
   responsibilityRun?: import("./bot-responsibility").BotResponsibilityRun;
   /** Internal automatic source sample; stripped at task admission. */
   responsibilitySignal?: import("./bot-responsibility").BotResponsibilitySignal;
+  /**
+   * Untrusted content stored with the task: what its own first prompt carries (the email an
+   * Inbox Create task quotes), what the run that created it had read, and what its own runs
+   * have read since (added by the main process at the moment of each read, up to a fixed
+   * number of entries). The executor seeds these into the run's recent sensitive sources
+   * whenever it builds the run, so the taint holds from the first model call, while the
+   * task waits in the queue, and after a restart; tasks derived from this one inherit them.
+   * Only `trustLevel: "untrusted"` entries are honoured, and a stored entry is never removed
+   * by a later write: this field can add taint, never remove or vouch for anything.
+   */
+  initialUntrustedSources?: SensitiveSourceRef[];
   /** Internal durable reservation consumed atomically when this task is stored. */
   backgroundDispatchTicket?: string;
   /** Internal scheduler admission fence; stripped after atomic task creation. */
@@ -2682,6 +2706,12 @@ export interface AgentConfig {
   maxTokens?: number;
   /** Whether to retain memory/context after completion (default: false for sub-agents) */
   retainMemory?: boolean;
+  /**
+   * A temporary session: it doesn't use or add to memory, learning or Chronicle, and it is
+   * deleted for good once you leave it (or when the app next starts), with the sub-agent
+   * tasks it started. Those tasks do not carry this flag; the delete finds them by lineage.
+   */
+  temporary?: boolean;
   /**
    * Whether to bypass the global task queue concurrency limit.
    * Default behavior: sub-agents (tasks with parentTaskId) bypass to avoid deadlock.
@@ -3274,6 +3304,8 @@ export interface WorktreeSettings {
   autoCleanOnMerge: boolean; // Remove worktree after successful merge (default: true)
   branchPrefix: string; // Default: "cowork/"
   commitMessagePrefix: string; // Default: "[cowork] "
+  /** Setup for each workspace's new task worktrees, by workspace id. */
+  setupRecipes?: Record<string, import("./worktree-recipe").WorktreeSetupRecipe>;
 }
 
 export const DEFAULT_WORKTREE_SETTINGS: WorktreeSettings = {
@@ -3523,6 +3555,11 @@ export interface TaskFollowUpInput {
    * paths.
    */
   surfaceOrigin?: MessageSurfaceOrigin;
+  /**
+   * The person asked to redo this earlier reply (Retry under it). The app checked it is one of
+   * this task's replies; the conversation shows the new reply as another version of it.
+   */
+  retryOfEventId?: string;
   /**
    * "user_typed" only when a person typed `message` into this task's own conversation: the
    * desktop composer (local, or a remote device's view over the control plane), Web Access,
@@ -4935,6 +4972,10 @@ export interface FileAnnotationTargetRef {
   fileType?: string;
   page?: number;
   slideIndex?: number;
+  /** The shape a slide annotation points at, by its name in the file ("Title 1"). */
+  elementName?: string;
+  /** What kind of slide shape it is (title, text, picture, table, chart...). */
+  elementKind?: string;
   sheetName?: string;
   cellRange?: string;
   rect?: AnnotationRectRef;
@@ -7587,8 +7628,9 @@ export interface TaskSubscription {
 
 export type CronSchedule =
   | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  /** endAtMs: a repeating schedule's last moment; no run starts after it. */
+  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
+  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
 
 /**
  * Result from a heartbeat check
@@ -7995,6 +8037,8 @@ export interface ProactiveSuggestion {
   actionPrompt?: string;
   sourceTaskId?: string;
   sourceEntity?: string;
+  /** The user's thumbs on it from Today, when there is one. */
+  userRating?: "up" | "down";
   confidence: number;
   suggestionClass?:
     | "focus_support"
@@ -8298,6 +8342,7 @@ export const IPC_CHANNELS = {
   BROWSER_WORKBENCH_DIAGNOSTICS_GET: "browserWorkbench:diagnosticsGet",
   BROWSER_WORKBENCH_TRACE: "browserWorkbench:trace",
   BROWSER_WORKBENCH_SNAPSHOT_GET: "browserWorkbench:snapshotGet",
+  BROWSER_WORKBENCH_TABS_LIST: "browserWorkbench:tabsList",
   BROWSER_WORKBENCH_DRIVING: "browserWorkbench:driving",
   BROWSER_WORKBENCH_INSPECT_AREA: "browserWorkbench:inspectArea",
   BROWSER_WORKBENCH_STYLE_PREVIEW: "browserWorkbench:stylePreview",
@@ -8332,6 +8377,8 @@ export const IPC_CHANNELS = {
   // The files each turn changed, and putting a turn's files back
   TURN_CHANGES_LIST: "turnChanges:list",
   TURN_CHANGES_UNDO: "turnChanges:undo",
+  TURN_CHANGES_FILE_DIFF: "turnChanges:fileDiff",
+  TURN_CHANGES_REVERT_FILE: "turnChanges:revertFile",
   YOUTUBE_ASK_VIDEO: "youtube:askVideo",
   LLM_WIKI_GET_VAULT_SUMMARY: "llmWiki:getVaultSummary",
   FILE_IMPORT_TO_WORKSPACE: "file:importToWorkspace",
@@ -8343,6 +8390,9 @@ export const IPC_CHANNELS = {
   MAILBOX_CLIENT_STATE: "mailbox:clientState",
   MAILBOX_SYNC: "mailbox:sync",
   MAILBOX_LIST_THREADS: "mailbox:listThreads",
+  MAILBOX_TRIAGE_COUNTS: "mailbox:triageCounts",
+  MAILBOX_THREAD_TASK_GET: "mailbox:threadTaskGet",
+  MAILBOX_THREAD_TASK_CREATE: "mailbox:threadTaskCreate",
   MAILBOX_GET_THREAD: "mailbox:getThread",
   MAILBOX_LIST_EVENTS: "mailbox:listEvents",
   MAILBOX_GET_DIGEST: "mailbox:getDigest",
@@ -8562,6 +8612,14 @@ export const IPC_CHANNELS = {
   TASK_TRACE_LIST: "taskTrace:list",
   TASK_TRACE_GET: "taskTrace:get",
   TASK_LEARNING_PROGRESS: "task:learningProgress",
+  SESSION_CLEANUP_SETTINGS_GET: "sessionCleanup:getSettings",
+  SESSION_CLEANUP_SETTINGS_SAVE: "sessionCleanup:saveSettings",
+  SESSION_CLEANUP_RUN: "sessionCleanup:run",
+  IMAGE_VERSIONS_LIST: "image:versions-list",
+  LIFECYCLE_HOOKS_STATUS: "lifecycleHooks:status",
+  LIFECYCLE_HOOKS_SET_APPROVAL: "lifecycleHooks:setApproval",
+  TASK_PULL_REQUESTS: "task:pullRequests",
+  TASK_PULL_REQUEST_STATUS: "task:pullRequestStatus",
   TASK_LEARNING_EVENT: "task:learningEvent",
   TASK_SEND_MESSAGE: "task:sendMessage",
   TASK_QUEUED_INPUTS: "task:queuedInputs",
@@ -8598,6 +8656,9 @@ export const IPC_CHANNELS = {
   PROTECTED_CREDENTIAL_REQUEST_DENY: "protectedCredential:requestDeny",
   PROTECTED_CREDENTIAL_LIST: "protectedCredential:list",
   PROTECTED_CREDENTIAL_REVOKE: "protectedCredential:revoke",
+  PROTECTED_CREDENTIAL_ADD: "protectedCredential:add",
+  PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS: "protectedCredential:updateDestinations",
+  PROTECTED_CREDENTIAL_DELETE: "protectedCredential:delete",
   INPUT_REQUEST_LIST: "inputRequest:list",
   INPUT_REQUEST_DRAFT_REVIEW: "inputRequest:draftReview",
   INPUT_REQUEST_RESPOND: "inputRequest:respond",
@@ -8856,6 +8917,7 @@ export const IPC_CHANNELS = {
   MCP_GET_STATUS: "mcp:getStatus",
   MCP_GET_SERVER_STATUS: "mcp:getServerStatus",
   MCP_GET_SERVER_TOOLS: "mcp:getServerTools",
+  MCP_REFRESH_SERVER_TOOLS: "mcp:refreshServerTools",
   MCP_GET_ALL_TOOLS: "mcp:getAllTools",
   MCP_TEST_SERVER: "mcp:testServer",
 
@@ -8979,6 +9041,7 @@ export const IPC_CHANNELS = {
   NOTIFICATION_DELETE_ALL: "notification:deleteAll",
   NOTIFICATION_EVENT: "notification:event",
   NAVIGATE_TO_TASK: "navigate-to-task",
+  NAVIGATE_TO_PERSONAL_APP_RECORD: "navigate-to-personal-app-record",
   NAVIGATE_TO_BOT_CONVERSATION: "navigate-to-bot-conversation",
 
   // Hooks (Webhooks & Gmail Pub/Sub)
@@ -9074,6 +9137,7 @@ export const IPC_CHANNELS = {
   SSH_TUNNEL_DISCONNECT: "sshTunnel:disconnect",
   SSH_TUNNEL_GET_STATUS: "sshTunnel:getStatus",
   SSH_TUNNEL_TEST_CONNECTION: "sshTunnel:testConnection",
+  SSH_TUNNEL_SCAN_HOST_KEY: "sshTunnel:scanHostKey",
 
   // Live Canvas (Agent-driven visual workspace)
   CANVAS_GET_SESSION: "canvas:getSession",
@@ -9160,6 +9224,7 @@ export const IPC_CHANNELS = {
   MEMORY_HUB_HEALTH: "memoryHub:health",
 
   // Interactive answer surfaces: saved control values and host-fetched photos
+  PERSONAL_APPS_REQUEST: "personalApps:request",
   ANSWER_SURFACE_GET_STATE: "answerSurfaces:getState",
   ANSWER_SURFACE_SAVE_STATE: "answerSurfaces:saveState",
   ANSWER_SURFACE_RESOLVE_IMAGES: "answerSurfaces:resolveImages",
@@ -9307,6 +9372,7 @@ export const IPC_CHANNELS = {
   SUGGESTIONS_DISMISS: "suggestions:dismiss",
   SUGGESTIONS_SNOOZE: "suggestions:snooze",
   SUGGESTIONS_EDIT: "suggestions:edit",
+  SUGGESTIONS_RATE: "suggestions:rate",
   SUGGESTIONS_ACT: "suggestions:act",
   /** Keep a follow-up suggestion as a commitment. */
   SUGGESTIONS_ADD_COMMITMENT: "suggestions:addCommitment",
@@ -9320,6 +9386,9 @@ export const IPC_CHANNELS = {
   MAIL_REPLY_DRAFT_DISCARD: "mailReplyDrafts:discard",
   MAIL_REPLY_DRAFTS_SET_ENABLED: "mailReplyDrafts:setEnabled",
   MAIL_REPLY_DRAFTS_DISMISS_OFFER: "mailReplyDrafts:dismissOffer",
+  // Morning prep on Today (opt-in)
+  TODAY_PREP_GET_SETTINGS: "todayPrep:getSettings",
+  TODAY_PREP_SET_SETTINGS: "todayPrep:setSettings",
 
   // Shared "needs you" queue (shared/attention.ts): the snapshot, and a signal when it changed
   ATTENTION_LIST: "attention:list",
@@ -9455,6 +9524,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "xiaomi",
   "venice",
   "synthetic",
+  "morse",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",
@@ -10443,7 +10513,6 @@ export type SearchProviderType =
   | "exa"
   | "brave"
   | "serpapi"
-  | "google"
   | "searxng"
   | "keenable"
   | "duckduckgo";
@@ -10737,28 +10806,18 @@ export interface SharePointConnectionTestResult {
   userId?: string;
 }
 
-/** A provider whose upstream service is closing. */
-export interface SearchProviderRetirement {
-  /** ISO date the upstream service stops working. */
-  endsOn: string;
-  /** Plain-English notice shown to users who still have it set up. */
-  notice: string;
-}
-
 export interface SearchProviderInfo {
   type: SearchProviderType;
   name: string;
   description: string;
   configured: boolean;
   supportedTypes: SearchType[];
-  /** Set when the provider is closing: hidden from new setups, kept for existing ones. */
-  retirement?: SearchProviderRetirement;
 }
 
 /** Recorded when web search was moved off a provider whose service shut down. */
 export interface RetiredSearchProviderSwitch {
-  /** The shut-down provider that was primary or fallback. */
-  from: SearchProviderType;
+  /** The shut-down provider that was primary or fallback; it may no longer be a known type. */
+  from: string;
   fromName: string;
   /** The provider now used as primary. */
   to: SearchProviderType;
@@ -11500,6 +11559,8 @@ export interface AppNotification {
   cronJobId?: string;
   // Optional: workspace context
   workspaceId?: string;
+  personalAppId?: string;
+  personalAppRowId?: string;
   suggestionId?: string;
   recommendedDelivery?: "briefing" | "inbox" | "nudge";
   companionStyle?: "email" | "note";
@@ -11507,7 +11568,7 @@ export interface AppNotification {
   openTarget?: NotificationOpenTarget;
 }
 
-export type NotificationOpenTarget = "memory_review";
+export type NotificationOpenTarget = "memory_review" | "personal_app_record";
 
 export interface NotificationStoreFile {
   version: 1;
@@ -11808,6 +11869,28 @@ export interface SSHTunnelConfig {
   maxReconnectAttempts?: number;
   /** Connection timeout in milliseconds */
   connectionTimeoutMs?: number;
+  /**
+   * Host key the person confirmed in the app, as "<keytype> <base64>". When set it is the only
+   * key accepted for this host; when unset the user's own OpenSSH known_hosts decides.
+   */
+  hostKey?: string;
+}
+
+/**
+ * Why an SSH connection was refused at host-key verification:
+ * - "unknown": no trusted key for the host yet (not pinned, not in known_hosts)
+ * - "changed": the server presented a key that differs from the trusted one
+ */
+export type SSHHostKeyIssue = "unknown" | "changed";
+
+/** A host key read from the server, shown to the person before they trust it */
+export interface SSHHostKeyScanResult {
+  /** Key type, e.g. ssh-ed25519 */
+  keyType: string;
+  /** Public key as "<keytype> <base64>", the form stored in SSHTunnelConfig.hostKey */
+  publicKey: string;
+  /** OpenSSH-style fingerprint, "SHA256:<unpadded base64>" */
+  fingerprint: string;
 }
 
 /**
@@ -11828,6 +11911,8 @@ export interface SSHTunnelStatus {
   pid?: number;
   /** Local tunnel endpoint (e.g., ws://127.0.0.1:18789) */
   localEndpoint?: string;
+  /** Set when the last failure was a host-key verification failure */
+  hostKeyIssue?: SSHHostKeyIssue;
 }
 
 // ============ Remote Gateway Connection Types ============
@@ -13265,6 +13350,18 @@ export interface VoiceSettings {
 
   /** Enable audio feedback sounds */
   audioFeedback: boolean;
+
+  /**
+   * The microphone to record from, by its name (see shared/microphone-choice.ts); unset for
+   * the system default. Used by the message box, dictation, voice tasks and the meeting recorder.
+   */
+  microphoneLabel?: string;
+
+  /**
+   * Words and names speech-to-text should get right (see shared/dictation-vocabulary.ts), sent
+   * to the provider as its transcription hint.
+   */
+  vocabulary?: string[];
 }
 
 /**

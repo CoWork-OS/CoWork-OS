@@ -1,0 +1,265 @@
+/* Pull requests a session opened: chips beside the session title, with a details popover. */
+
+.prfu-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 1;
+  -webkit-app-region: no-drag;
+}
+
+.prfu-chip-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.prfu-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 240px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.prfu-chip:hover,
+.prfu-chip:focus-visible,
+.prfu-chip[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+.prfu-chip svg {
+  flex-shrink: 0;
+}
+
+.prfu-chip-number {
+  color: var(--color-text);
+}
+
+.prfu-chip-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prfu-tone-good .prfu-chip-status,
+.prfu-tone-good svg {
+  color: var(--color-success);
+}
+
+.prfu-tone-bad .prfu-chip-status,
+.prfu-tone-bad svg {
+  color: var(--color-error);
+}
+
+.prfu-tone-waiting .prfu-chip-status,
+.prfu-tone-waiting svg {
+  color: var(--color-warning);
+}
+
+.prfu-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--layer-popover);
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+  /* Opaque like the task menu beside it: the title bar's styles would otherwise let the
+     conversation show through. */
+  background: #1a1d23 !important;
+  background-color: #1a1d23 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  isolation: isolate;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+
+.theme-light .prfu-popover {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+.prfu-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.prfu-popover-repo,
+.prfu-popover-branch,
+.prfu-updated {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+
+.prfu-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.prfu-popover-branch {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.prfu-popover-note {
+  margin: 0 0 10px;
+  color: var(--color-text-muted);
+}
+
+.prfu-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 10px;
+}
+
+.prfu-facts dt {
+  color: var(--color-text-muted);
+}
+
+.prfu-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.prfu-check-names {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.prfu-failing {
+  color: var(--color-error);
+}
+
+.prfu-cancelled {
+  color: var(--color-warning);
+}
+
+.prfu-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.prfu-blockers {
+  margin-bottom: 10px;
+}
+
+.prfu-blockers ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.prfu-repair {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin-bottom: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.prfu-repair-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.prfu-repair-item:hover:not(:disabled),
+.prfu-repair-item:focus-visible {
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+.prfu-repair-item:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.prfu-popover-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.prfu-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.prfu-link:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.prfu-updated {
+  margin-left: auto;
+}
+
+.prfu-spin {
+  animation: prfu-spin 0.9s linear infinite;
+}
+
+@keyframes prfu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prfu-spin {
+    animation: none;
+  }
+}

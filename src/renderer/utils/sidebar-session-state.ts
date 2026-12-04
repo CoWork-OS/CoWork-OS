@@ -60,6 +60,17 @@ function hasMatchingSession<T extends SessionTreeNode<T>>(
   );
 }
 
+/**
+ * A session needs you when it, or one of its sub-agent sessions, does. The same rule backs the
+ * "Needs you" count and filter, so the group at the top of the list holds what the count says.
+ */
+export function sidebarSessionNeedsYou<T extends SessionTreeNode<T>>(
+  node: T,
+  activityOf: SidebarSessionActivityResolver = getSidebarSessionActivity,
+): boolean {
+  return hasMatchingSession(node, "needs-you", activityOf);
+}
+
 /** Counts are sessions (roots), including a session with an actionable child. */
 export function countSidebarSessionStates<T extends SessionTreeNode<T>>(
   nodes: readonly T[],

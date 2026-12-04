@@ -42,7 +42,11 @@ import { normalizeBrowserUrl } from "../../browser/browser-session-manager";
 import { isLocalHtmlFileUrl } from "../../browser/webview-url-policy";
 import { BrowserHistoryRepository } from "../../database/repository-facades";
 import { browserProfileKey } from "../../../shared/browser-profile";
-import { DEVELOPER_MODE_BROWSER_TOOLS } from "../../../shared/browser-settings";
+import {
+  agentSitePermission,
+  browserToolCapability,
+  DEVELOPER_MODE_BROWSER_TOOLS,
+} from "../../../shared/browser-settings";
 import { BrowserSettingsManager } from "../../settings/browser-settings-manager";
 import {
   evaluateNetworkPolicy,
@@ -223,6 +227,8 @@ export class BrowserTools {
   private browserUseCloudSession: BrowserUseCloudSessionState | null = null;
   /** Set while the agent browses with `browser_provider: "camofox"`, until browser_close. */
   private camofoxSession: CamofoxBrowserSession | null = null;
+  /** Sites and capabilities the user allowed when asked, for the rest of this task. */
+  private readonly siteApprovals = new Set<string>();
   private visibleWorkbenchApprovals = new Set<string>();
   private historySearchApproved = false;
   private developerAccessApprovals = new Set<string>();
@@ -1150,9 +1156,119 @@ export class BrowserTools {
     return null;
   }
 
+  /** The page CoWork is on in this tab (Camofox, the visible workbench, or headless). */
+  private currentPageUrl(input: Any, toolName: string): string {
+    try {
+      if (this.isCamofoxRouted(toolName, input) && this.camofoxSession?.active) {
+        return String((this.camofoxSession as Any).currentUrl || "");
+      }
+      const sessionId = this.getSessionId(input);
+      return (
+        (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)
+          ? this.browserWorkbenchService.getSession(this.taskId, sessionId)?.url
+          : typeof this.browserService.getUrl === "function"
+            ? this.browserService.getUrl()
+            : undefined) || ""
+      );
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Settings > Browser site rules: what CoWork may do on each website (browse, act). Checked on
+   * the page a tool would open (normalized like navigation, so `bank.com/x` is bank.com) or the
+   * page it works on; again before each step that acts on a page, and on the page a tool ends up
+   * on. Block refuses without asking; Ask asks once per site and capability for this task.
+   * Uploads and downloads are checked where they happen.
+   */
+  private async checkSitePermission(
+    toolName: string,
+    input: Any,
+  ): Promise<Record<string, unknown> | null> {
+    const capability = browserToolCapability(toolName);
+    if (capability !== "browse" && capability !== "act") return null;
+    const opensUrl =
+      (toolName === "browser_navigate" || toolName === "browser_new_tab") &&
+      typeof input?.url === "string" &&
+      input.url.trim() !== "";
+    const target = opensUrl ? normalizeBrowserUrl(input.url) : this.currentPageUrl(input, toolName);
+    return this.siteGate(capability, target, toolName, { opening: opensUrl });
+  }
+
+  /** The site rule for a page and capability: null when allowed, else the refusal to return. */
+  private async siteGate(
+    capability: "browse" | "act",
+    pageUrl: string,
+    toolName: string,
+    options: { opening?: boolean } = {},
+  ): Promise<Record<string, unknown> | null> {
+    const settings = BrowserSettingsManager.loadSettings();
+    if (!settings.agentSites?.length) return null;
+    let host = "";
+    let origin = "";
+    try {
+      const parsed = new URL(pageUrl);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        host = parsed.hostname;
+        origin = parsed.origin;
+      }
+    } catch {
+      host = "";
+    }
+    // An address that can't be read as a web page isn't let through on the default when the
+    // tool is opening it; a blank or local page CoWork is already on uses the default.
+    let mode = agentSitePermission(pageUrl, capability, settings);
+    if (!host && options.opening) mode = mode === "block" ? "block" : "ask";
+    if (mode === "allow") return null;
+    const where = host || "this page";
+    const verb = capability === "browse" ? "opening or reading pages" : "acting on pages";
+    if (mode === "block") {
+      return {
+        success: false,
+        error: "site_blocked",
+        message: `Your site settings block CoWork from ${verb} on ${where} (Settings > Browser > What CoWork may do on each site). Don't try another way around it; tell the user.`,
+      };
+    }
+    // A page whose address isn't known is never remembered as allowed.
+    const key = host ? `${host}|${capability}` : "";
+    if (key && this.siteApprovals.has(key)) return null;
+    const requester = (this.daemon as Any)?.requestApproval;
+    const approved =
+      typeof requester === "function" &&
+      (await requester.call(
+        this.daemon,
+        this.taskId,
+        "browser",
+        `Allow CoWork to ${capability === "browse" ? "open and read pages on" : "click, type and submit on"} ${where}?`,
+        {
+          kind: "browser_site_access",
+          tool: toolName,
+          capability,
+          host: host || undefined,
+          url: origin || undefined,
+        },
+        { allowAutoApprove: false },
+      ));
+    if (!approved) {
+      return {
+        success: false,
+        error: "site_not_allowed",
+        message: `The user did not allow CoWork ${verb} on ${where}.`,
+      };
+    }
+    if (key) this.siteApprovals.add(key);
+    return null;
+  }
+
   /** Uploads follow Settings > Browser "File uploads by CoWork" (ask each time by default). */
   private async checkUploadPermission(input: Any): Promise<Record<string, unknown> | null> {
-    const mode = BrowserSettingsManager.loadSettings().agentUploads;
+    // The page's site rule (Settings > Browser), else "File uploads by CoWork".
+    const mode = agentSitePermission(
+      this.currentPageUrl(input, "browser_upload_file"),
+      "upload",
+      BrowserSettingsManager.loadSettings(),
+    );
     if (mode === "allow") return null;
     const filePath =
       typeof input?.file_path === "string"
@@ -1163,7 +1279,7 @@ export class BrowserTools {
     if (mode === "block") {
       return {
         success: false,
-        error: "File uploads by CoWork are blocked in Settings > Browser.",
+        error: "File uploads by CoWork are blocked here in Settings > Browser.",
       };
     }
     const sessionId = this.getSessionId(input);
@@ -2366,6 +2482,10 @@ export class BrowserTools {
       const gate = await this.checkDeveloperModeAccess(toolName, input);
       if (gate) return gate;
     }
+    {
+      const gate = await this.checkSitePermission(toolName, input);
+      if (gate) return gate;
+    }
     if (
       PASSWORD_SENSITIVE_TOOLS.has(toolName) &&
       getBrowserCredentialService()?.hasPrivateSurface()
@@ -2443,6 +2563,12 @@ export class BrowserTools {
       if (drives) this.browserWorkbenchService.endDriving?.(this.taskId, sessionId);
     }
     if (toolName.startsWith("browser_")) this.updateComputerView(drives, sessionId);
+    // The page a tool ended up on (a redirect, back or forward, a tab switch, a link a click
+    // followed) is checked too; a page CoWork may not browse is withheld.
+    if (browserToolCapability(toolName) && result && result.success !== false) {
+      const landed = await this.siteGate("browse", this.currentPageUrl(input, toolName), toolName);
+      if (landed) return landed;
+    }
     // A password the user filled from their saved logins never reaches the model.
     result = maskFilledPasswords(this.taskId, sessionId || "default", result);
     if (BROWSER_PAGE_READ_TOOLS.has(toolName) && result && result.success !== false) {
@@ -2468,6 +2594,12 @@ export class BrowserTools {
     const admittedScope = scopeFingerprint(this.workspace);
     const beforeEffect = async () => {
       assertPrivateCapture?.();
+      // Each step that acts on a page checks that page's site rule (a batch step after a
+      // navigation is on a different site than the one admitted).
+      if (browserToolCapability(toolName) === "act") {
+        const refusal = await this.siteGate("act", this.currentPageUrl(input, toolName), toolName);
+        if (refusal) throw new Error(String(refusal.message));
+      }
       const checkScope = () => {
         const effective =
           typeof this.daemon.getEffectiveWorkspaceForTask === "function"
@@ -2976,6 +3108,7 @@ export class BrowserTools {
           tabId: "active",
           url: content.url,
           title: content.title,
+          publicationLabel: content.publicationLabel,
           nodes:
             interactive.length > 0
               ? interactive

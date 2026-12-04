@@ -20,3 +20,29 @@ describe("resizable sidebar layout", () => {
     expect(clampResizableSidebarWidth(420, 390)).toBe(0);
   });
 });
+
+describe("resizable sidebar layout beside a docked panel", () => {
+  it("takes the reserved width off the sidebar's maximum", () => {
+    expect(getResizableSidebarWidthConstraints(1400, 292)).toEqual({
+      minWidth: 420,
+      maxWidth: 710,
+    });
+    expect(clampResizableSidebarWidth(900, 1400, 292)).toBe(710);
+  });
+
+  it("lets the minimum shrink with the maximum when the reserved column leaves little room", () => {
+    expect(getResizableSidebarWidthConstraints(1000, 292)).toEqual({
+      minWidth: 310,
+      maxWidth: 310,
+    });
+  });
+
+  it("ignores a negative or invalid reservation", () => {
+    expect(getResizableSidebarWidthConstraints(1200, -40)).toEqual(
+      getResizableSidebarWidthConstraints(1200),
+    );
+    expect(getResizableSidebarWidthConstraints(1200, Number.NaN)).toEqual(
+      getResizableSidebarWidthConstraints(1200),
+    );
+  });
+});

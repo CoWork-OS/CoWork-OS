@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import vm from "node:vm";
+import { describe, expect, it, vi } from "vitest";
 import {
   createMatchTimeBudget,
   describePatternProblem,
@@ -39,16 +40,20 @@ describe("matchesPatternEach", () => {
   });
 
   it("does not drop a fast text that was running when a shared turn ran out", () => {
-    // Each text takes about a millisecond (\d+\d+x is cubic in the digit run) before y$ matches:
-    // far below the 50 ms limit even on a slow CI runner, while 250 of them still cross several
-    // 50 ms turns. Every one must still match.
-    const texts = Array.from({ length: 250 }, () => `${"1".repeat(150)}y`);
-    let results: boolean[] = [];
-    const ms = elapsed(() => {
-      results = matchesPatternEach("\\d+\\d+x|y$", texts);
+    // Interrupt the first turn after one result, as if the watchdog fired during the second text.
+    const runInContext = vi.spyOn(vm.Script.prototype, "runInContext");
+    runInContext.mockImplementationOnce((context) => {
+      context.results[0] = context.pattern.test(context.texts[0]);
+      context.index = 1;
+      throw new Error("Script execution timed out");
     });
-    expect(ms).toBeGreaterThan(MATCH_TIME_LIMIT_MS);
-    expect(results).toEqual(texts.map(() => true));
+    try {
+      expect(matchesPatternEach("^ok$", ["OK", "ok", "other"])).toEqual([true, true, false]);
+      expect(runInContext).toHaveBeenCalledTimes(2);
+      expect(runInContext.mock.calls[1][1]).toEqual({ timeout: MATCH_TIME_LIMIT_MS });
+    } finally {
+      runInContext.mockRestore();
+    }
   });
 
   it("throws once a shared budget is spent and stays within it", () => {

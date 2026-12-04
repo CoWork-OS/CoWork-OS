@@ -116,6 +116,7 @@ import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { SLIDE_ELEMENT_KINDS } from "../shared/presentation-elements";
 import { PulseService } from "./telemetry/pulse-service";
 import {
   HeartbeatService,
@@ -135,6 +136,11 @@ import { RecurringApprovalService } from "./security/recurring-approval-reposito
 import { ProactiveSuggestionsService } from "./agent/ProactiveSuggestionsService";
 import { AgentDaemon } from "./agent/daemon";
 import { setActiveTurnChangeJournal } from "./turn-changes/turn-change-journal";
+import { createSandbox } from "./agent/sandbox/sandbox-factory";
+import {
+  LifecycleHooksService,
+  setLifecycleHooksService,
+} from "./lifecycle-hooks/LifecycleHooksService";
 import { approvalPromptsDisabled } from "./agent/approval-policy";
 import { composerFollowUpProvenance } from "./agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "./agent/task-prompt-provenance";
@@ -194,6 +200,7 @@ import {
   type CronEvent,
 } from "./cron";
 import { resolveTaskResultText } from "./cron/result-text";
+import { shouldNotifyCronRun } from "./cron/run-notify";
 import {
   StrategicPlannerService,
   setStrategicPlannerService,
@@ -344,6 +351,7 @@ import { setupSpeculativeRunHandlers } from "./ipc/speculative-run-handlers";
 import { setupRoutineHandlers } from "./ipc/routine-handlers";
 import { RoutineService } from "./routines/service";
 import { createRoutineWorkflowActionExecutor } from "./routines/workflow/action-executor";
+import { routineStepAgentConfig } from "./routines/workflow/step-agent-config";
 import { GoogleWorkspaceWorkflowStarterWatcher } from "./routines/workflow/google-starter-watcher";
 import { DailyBriefingService } from "./briefing/DailyBriefingService";
 import { syncDailyBriefingCronJob, DAILY_BRIEFING_MARKER } from "./briefing/briefing-scheduler";
@@ -2951,6 +2959,26 @@ if (isMacSafeStorageMigrationWorker) {
       agentDaemon = new AgentDaemon(dbManager, { recurringApprovalService });
       // File tools record what each turn changes, so the user can undo a turn.
       setActiveTurnChangeJournal(agentDaemon.getTurnChangeJournal());
+      // Workspace lifecycle hooks (.cowork/policy/hooks.json): only hooks the person approved
+      // run, inside the OS sandbox.
+      setLifecycleHooksService(
+        new LifecycleHooksService({
+          loadApprovals: () =>
+            (SecureSettingsRepository.isInitialized()
+              ? SecureSettingsRepository.getInstance().load<{
+                  approvals?: Record<string, string[]>;
+                }>("lifecycle-hooks")?.approvals
+              : undefined) ?? {},
+          saveApprovals: (approvals) => {
+            if (!SecureSettingsRepository.isInitialized())
+              throw new Error("Settings storage isn't ready yet.");
+            SecureSettingsRepository.getInstance().save("lifecycle-hooks", { approvals });
+          },
+          createSandbox: (workspace) =>
+            createSandbox(workspace, workspace.permissions?.sandboxType || "auto"),
+          log: (message, error) => console.warn(`[LifecycleHooks] ${message}`, error),
+        }),
+      );
       automationRuntime.registerRecovery(
         new BotWorkControlRecovery(
           dbManager.getDatabase(),
@@ -3253,6 +3281,8 @@ if (isMacSafeStorageMigrationWorker) {
               try {
                 // Get job name for the notification
                 const job = cronService ? await cronService.get(evt.jobId) : null;
+                // The automation's own setting: every run, only one needing attention, or none.
+                if (!shouldNotifyCronRun(job?.notify, evt.status)) return;
                 const jobName = job?.name || "Scheduled Task";
                 const task = evt.taskId ? taskRepo.findById(evt.taskId) : null;
                 if (
@@ -3420,6 +3450,8 @@ if (isMacSafeStorageMigrationWorker) {
             });
             return { id: task.id };
           },
+          takeOnUntrustedSources: (taskId, sources) =>
+            agentDaemon.takeOnUntrustedSources(taskId, sources),
           sendTaskMessage: async (params) => {
             await automationRuntime.assertOwnership();
             const task = taskRepo.findById(params.taskId);
@@ -4502,15 +4534,16 @@ if (isMacSafeStorageMigrationWorker) {
             resolveTaskResultText({
               events: await routineEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
             }),
+          // Access profile, chat mode and the untrusted sources of the text the step quotes.
+          stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
           createAgentTask: async (params) => {
             const task = await agentDaemon.createTask({
               title: params.title,
               prompt: params.prompt,
               workspaceId: params.workspaceId,
               agentConfig: {
+                ...params.agentConfig,
                 backgroundSchedulerFence: automationRuntime.captureFence(),
-                ...(params.readOnlySummary ? { interactionMode: { mode: "chat" as const } } : {}),
-                ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
               },
               source: "api",
             });
@@ -6209,6 +6242,21 @@ if (isMacSafeStorageMigrationWorker) {
       if (!data.targetRef || typeof data.targetRef !== "object") {
         throw new Error("Annotation targetRef is required");
       }
+      // The target goes into the agent's next prompt: keep it small, and the slide element
+      // fields to their own shapes.
+      if (JSON.stringify(data.targetRef).length > 32_000) {
+        throw new Error("Annotation targetRef is too large");
+      }
+      const targetRef = { ...data.targetRef };
+      if (targetRef.elementName !== undefined) {
+        targetRef.elementName =
+          typeof targetRef.elementName === "string"
+            ? targetRef.elementName.replace(/\p{Cc}|\p{Cf}/gu, " ").slice(0, 80)
+            : undefined;
+      }
+      if (targetRef.elementKind !== undefined && !SLIDE_ELEMENT_KINDS.has(targetRef.elementKind)) {
+        delete targetRef.elementKind;
+      }
 
       const annotation = await getAnnotationRepo().create({
         taskId,
@@ -6216,7 +6264,7 @@ if (isMacSafeStorageMigrationWorker) {
         surfaceType: surfaceType as Any,
         surfaceId: typeof data.surfaceId === "string" ? data.surfaceId : undefined,
         body,
-        targetRef: data.targetRef,
+        targetRef,
         stylePatch:
           data.stylePatch && typeof data.stylePatch === "object" ? data.stylePatch : undefined,
         artifactId: typeof data.artifactId === "string" ? data.artifactId : undefined,
@@ -6300,6 +6348,42 @@ if (isMacSafeStorageMigrationWorker) {
       return await agentDaemon.undoTurnChanges(
         turnChangeId(data?.taskId, "task id"),
         turnChangeId(data?.turnKey, "turn key"),
+      );
+    });
+
+    // One file of a turn: its two versions for review, and putting back the file or one change.
+    // The path must be one the turn itself changed; the journal refuses any other.
+    const turnChangePath = (value: unknown): string => {
+      if (typeof value !== "string" || !value || value.length > 4096 || !path.isAbsolute(value))
+        throw new Error("A valid file path is required");
+      return value;
+    };
+    const turnChangeHunk = (value: unknown): { index: number; key: string } | undefined => {
+      if (value === undefined || value === null) return undefined;
+      const hunk = value as { index?: unknown; key?: unknown };
+      if (
+        !Number.isInteger(hunk.index) ||
+        (hunk.index as number) < 0 ||
+        (hunk.index as number) > 100_000 ||
+        typeof hunk.key !== "string" ||
+        !/^[0-9a-f-]{1,100}$/.test(hunk.key)
+      )
+        throw new Error("A valid change is required");
+      return { index: hunk.index as number, key: hunk.key };
+    };
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, async (_event, data: Any) => {
+      return await agentDaemon.turnFileDiff(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+      );
+    });
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, async (_event, data: Any) => {
+      return await agentDaemon.revertTurnFile(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+        turnChangeHunk(data?.hunk),
       );
     });
 

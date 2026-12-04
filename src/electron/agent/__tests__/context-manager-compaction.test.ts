@@ -87,6 +87,10 @@ describe("ContextManager.compactMessagesWithMeta", () => {
 
   it("uses the generated catalogue windows for listed models", () => {
     const limit = (key: string) => new ContextManager(key).getModelTokenLimit();
+    expect(limit("gpt-4.1")).toBe(1_047_576);
+    expect(limit("gpt-4.1-mini")).toBe(1_047_576);
+    expect(limit("claude-haiku-5-5")).toBe(1_000_000);
+    expect(limit("anthropic/claude-sonnet-4.5")).toBe(200_000);
     expect(limit("glm-5.3")).toBe(1_000_000);
     expect(limit("deepseek-v4-flash")).toBe(1_048_576);
     expect(limit("minimax-m2.7")).toBe(204_800);

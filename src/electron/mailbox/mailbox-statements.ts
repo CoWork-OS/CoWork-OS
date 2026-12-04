@@ -21,6 +21,8 @@ import {
  * other workspaces, threads only in views hidden from the inbox, and obsolete duplicate
  * accounts are excluded. Shape: `alias` ("mailbox_threads" or "mt"), `withWorkspace`
  * (three workspace parameters follow), `obsoleteAccounts` (that many account ids follow).
+ * With `hiddenFromInbox`, the same filter selects the threads hidden from the inbox instead
+ * (the Inbox's Archived tab): only the `local_inbox_hidden` test flips.
  */
 export function inboxVisibleThreadFilterSql(shape: StatementShape): string {
   const alias = requireShapeEnum(shape, "alias", ["mailbox_threads", "mt"] as const);
@@ -28,7 +30,7 @@ export function inboxVisibleThreadFilterSql(shape: StatementShape): string {
   const obsoleteAccounts = requireShapeInteger(shape, "obsoleteAccounts");
   const threadRef = `${alias}.id`;
   const conditions = [
-    `${alias}.local_inbox_hidden = 0`,
+    `${alias}.local_inbox_hidden = ${shape.hiddenFromInbox === true ? 1 : 0}`,
     `EXISTS (
         SELECT 1
         FROM mailbox_messages m
@@ -107,6 +109,29 @@ const THREAD_LIST_CONDITIONS: Readonly<
             AND mqa.status IN ('queued', 'running', 'failed')
         )`,
   inboxVisible: (shape) => visible(shape, "mailbox_threads"),
+  // Triage tabs (MailboxTriageTab). Each snooze condition takes the current time.
+  inboxHidden: (shape) =>
+    inboxVisibleThreadFilterSql({ ...shape, alias: "mailbox_threads", hiddenFromInbox: true }),
+  snoozed: `EXISTS (
+          SELECT 1 FROM mailbox_queued_actions mqa
+          WHERE mqa.thread_id = mailbox_threads.id
+            AND mqa.action_type = 'snooze'
+            AND mqa.status = 'queued'
+            AND mqa.next_attempt_at > ?
+        )`,
+  notSnoozed: `NOT EXISTS (
+          SELECT 1 FROM mailbox_queued_actions mqa
+          WHERE mqa.thread_id = mailbox_threads.id
+            AND mqa.action_type = 'snooze'
+            AND mqa.status = 'queued'
+            AND mqa.next_attempt_at > ?
+        )`,
+  notTrashed: `NOT EXISTS (
+          SELECT 1 FROM mailbox_triage_feedback mtf
+          WHERE mtf.thread_id = mailbox_threads.id
+            AND mtf.feedback_kind = 'trash'
+            AND mtf.created_at >= mailbox_threads.last_message_at
+        )`,
   sentOnly: `NOT EXISTS (
           SELECT 1
           FROM mailbox_messages m
@@ -186,16 +211,28 @@ function encryptedColumn(shape: StatementShape) {
   ];
 }
 
-function listThreadsSql(shape: StatementShape): string {
+function threadListConditionsSql(shape: StatementShape): string[] {
   const keys =
     typeof shape.conditions === "string" && shape.conditions ? shape.conditions.split(",") : [];
-  const conditions = keys.map((key) => {
+  return keys.map((key) => {
     const fragment = Object.prototype.hasOwnProperty.call(THREAD_LIST_CONDITIONS, key)
       ? THREAD_LIST_CONDITIONS[key]
       : undefined;
     if (fragment === undefined) throw new StatementCatalogError(`Unknown thread condition: ${key}`);
     return typeof fragment === "string" ? fragment : fragment(shape);
   });
+}
+
+/** How many threads `listThreads` would match with the same conditions and no limit. */
+function countThreadsSql(shape: StatementShape): string {
+  const conditions = threadListConditionsSql(shape);
+  return `SELECT COUNT(*) AS count
+         FROM mailbox_threads
+         ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}`;
+}
+
+function listThreadsSql(shape: StatementShape): string {
+  const conditions = threadListConditionsSql(shape);
   const sortBy = requireShapeEnum(shape, "sortBy", ["recent", "priority"] as const);
   const orderBy =
     sortBy === "recent"
@@ -1045,10 +1082,13 @@ export const MAILBOX_STATEMENTS = {
          FROM mailbox_commitments
          WHERE thread_id = ?
            AND state IN ('suggested', 'accepted')`,
+  // Done means dealt with: the thread also leaves the inbox for the Archived tab, in CoWork
+  // only (nothing changes on the mail server). A new message brings it back.
   applyMarkDone_2: `UPDATE mailbox_threads
          SET needs_reply = 0,
              stale_followup = 0,
              handled = 1,
+             local_inbox_hidden = 1,
              today_bucket = CASE WHEN today_bucket = 'needs_action' THEN 'good_to_know' ELSE today_bucket END,
              updated_at = ?
          WHERE id = ?`,
@@ -1338,6 +1378,14 @@ export const MAILBOX_STATEMENTS = {
   visibleTodayBucketCount: (shape: StatementShape) =>
     `SELECT COUNT(*) AS count FROM mailbox_threads WHERE today_bucket = ? AND ${visible(shape, "mailbox_threads")}`,
   listThreads: listThreadsSql,
+  countThreads: countThreadsSql,
+  restoreThreadToInbox: `UPDATE mailbox_threads SET local_inbox_hidden = 0, updated_at = ? WHERE id = ?`,
+  latestThreadTaskEvents: `SELECT payload_json, created_at
+         FROM mailbox_events
+         WHERE thread_id = ?
+           AND event_type = 'task_created'
+         ORDER BY created_at DESC
+         LIMIT 5`,
   // Lists as a JSON array parameter instead of a variable number of placeholders.
   existingThreadIds: `SELECT id FROM mailbox_threads
          WHERE id IN (SELECT value FROM json_each(?))

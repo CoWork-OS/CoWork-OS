@@ -18,6 +18,8 @@ import {
 
 const READ_PARALLEL_TOOLS = new Set([
   "local_photoshop_inspect",
+  // An earlier session the user mentioned, read only.
+  "session_read",
   // Saved meeting transcripts, read only.
   "meeting_artifacts_list",
   "meeting_artifact_get",

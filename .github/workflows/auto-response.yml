@@ -3,7 +3,7 @@ name: Auto Response
 on:
   issues:
     types: [opened]
-  pull_request_target:
+  pull_request:
     types: [opened]
 
 permissions:
@@ -36,7 +36,10 @@ jobs:
             }
 
   welcome-pr:
-    if: github.event_name == 'pull_request_target'
+    # Runs on `pull_request`, not `pull_request_target` (GitHub restricts that trigger on public
+    # repositories by default). Fork and Dependabot PRs get a read-only token on `pull_request`,
+    # so they are skipped instead of failing.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v8

@@ -161,6 +161,8 @@ export type SettingsCategory =
   | "mail-reply-drafts"
   // Morning prep on Today: on/off, its time, and which suggestions it prepared.
   | "today-prep"
+  // The user's design taste: interests, looks, saved references and their summary.
+  | "taste"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"

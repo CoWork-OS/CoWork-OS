@@ -7,6 +7,9 @@ import type { LLMProviderType } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { STARTER_MISSIONS } from "../../../shared/starter-missions";
 import { OnboardingImportStep } from "./OnboardingImportStep";
+import { TasteEditor } from "../taste/TasteEditor";
+import { useTasteProfile } from "../../hooks/useTasteProfile";
+import { TASTE_MIN_REFERENCES } from "../../../shared/taste";
 import {
   buildOnboardingWorkspaceSummary,
   getPriorityTitles,
@@ -233,6 +236,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
   const ambientAudioRef = useRef<OnboardingAmbientAudio | null>(null);
 
   const onboarding = useOnboardingFlow({ onComplete: handleFlowComplete, workspaceId });
+  const taste = useTasteProfile();
   const isSensitiveInputState =
     onboarding.state === "llm_api_key" || onboarding.state === "llm_testing";
   const isCompactRecapStep =
@@ -1002,6 +1006,35 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
       </div>
     </div>
   );
+
+  const renderTasteStep = () => {
+    const profile = taste.view?.profile;
+    const refCount = profile?.references.length ?? 0;
+    const ready = refCount >= TASTE_MIN_REFERENCES;
+    return (
+      <div className="onboarding-step-panel onboarding-taste-panel">
+        {taste.available && !taste.loading && <TasteEditor taste={taste} variant="onboarding" />}
+        <div className="onboarding-actions">
+          <button
+            className="onboarding-btn onboarding-btn-secondary"
+            type="button"
+            onClick={() => onboarding.submitTaste(true)}
+          >
+            Skip for now
+          </button>
+          <button
+            className="onboarding-btn onboarding-btn-primary"
+            type="button"
+            onClick={() => onboarding.submitTaste(false)}
+            disabled={!ready}
+            title={ready ? undefined : `Save ${TASTE_MIN_REFERENCES - refCount} more`}
+          >
+            Continue
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const renderTimeDrainsStep = () => {
     const showOther = onboarding.data.timeDrains.includes("other");
@@ -2082,6 +2115,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
                 onboarding.state !== "ask_name" &&
                 onboarding.state !== "ask_assistant_traits" &&
                 onboarding.state !== "ask_user_profile" &&
+                onboarding.state !== "ask_taste" &&
                 onboarding.state !== "ask_time_drains" &&
                 onboarding.state !== "ask_priorities" &&
                 onboarding.state !== "ask_tools" &&
@@ -2106,6 +2140,8 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
         {onboarding.state === "ask_assistant_traits" && renderAssistantTraitStep()}
 
         {onboarding.state === "ask_user_profile" && renderUserProfileStep()}
+
+        {onboarding.state === "ask_taste" && renderTasteStep()}
 
         {onboarding.state === "ask_time_drains" && renderTimeDrainsStep()}
 

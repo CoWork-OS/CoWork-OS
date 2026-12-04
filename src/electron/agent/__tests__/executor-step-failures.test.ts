@@ -3034,6 +3034,62 @@ relationship_memory:
     });
   });
 
+  it.each([
+    {
+      tool: "run_command",
+      error: { status: 429 },
+      message: "HTTP 429 Too Many Requests",
+      pauses: false,
+    },
+    { tool: "web_fetch", error: { status: 403 }, message: "HTTP 403 Forbidden", pauses: false },
+    { tool: "read_file", error: { code: "EACCES" }, message: "Permission denied", pauses: false },
+    { tool: "web_fetch", error: { code: "EAUTH" }, message: "認証に失敗しました", pauses: true },
+    {
+      tool: "web_fetch",
+      error: { code: "INTEGRATION_DISCONNECTED" },
+      message: "接続不可",
+      returnsFailure: true,
+      pauses: true,
+    },
+  ])(
+    "routes $tool failures using the actual tool error: $message",
+    async ({ tool, error, message, pauses, returnsFailure }) => {
+      const input =
+        tool === "run_command"
+          ? { command: "node script.js" }
+          : tool === "web_fetch"
+            ? { url: "https://example.test/data" }
+            : { path: "data.txt" };
+      const executor = createExecutorWithStubs(
+        [toolUseResponse(tool, input), textResponse("Could not retrieve the source data.")],
+        {},
+      ) as Any;
+      executor.shouldPauseForQuestions = true;
+      executor.maxPlanRevisions = 0;
+      executor.toolRegistry.executeTool = vi.fn(async () => {
+        if (returnsFailure) return { success: false, error: message, ...error };
+        throw Object.assign(new Error(message), error);
+      });
+
+      const step: Any = {
+        id: "typed-tool-failure",
+        description: "Retrieve the source data",
+        status: "pending",
+      };
+      const execution = executor.executeStep(step);
+      if (pauses) {
+        await expect(execution).rejects.toMatchObject({
+          name: "AwaitingUserInputError",
+          reasonCode: "user_action_required_failure",
+        });
+      } else {
+        await execution;
+        expect(step.status).toBe("failed");
+      }
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("fails with user_action_required when required-input pauses are disabled", async () => {
     executor = createExecutorWithStubs(
       [
@@ -6839,6 +6895,70 @@ relationship_memory:
     ).toBe(true);
     expect(planDescriptions.length).toBeGreaterThan(2);
   });
+
+  it.each([
+    {
+      tool: "web_search",
+      input: { query: "source of the public figures" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: "Use an alternate source or provider for this step",
+    },
+    {
+      tool: "run_command",
+      input: { command: "node script.js" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: "Use an alternate source or provider for this step",
+    },
+    {
+      tool: "web_search",
+      input: { query: "source of the public figures" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: null,
+      recoveryBudgetExhausted: true,
+    },
+    {
+      tool: "read_file",
+      input: { path: "data.txt" },
+      result: { code: "EACCES", error: "アクセスに失敗しました" },
+      recoveryText: "Try a local-runtime remediation path",
+    },
+    {
+      tool: "read_file",
+      input: { path: "data.txt" },
+      result: { error: "アクセスに失敗しました" },
+      recoveryText: null,
+    },
+  ])(
+    "plans bounded automatic recovery from the $tool failure code",
+    async ({ tool, input, result, recoveryText, recoveryBudgetExhausted }) => {
+      const executor = createExecutorWithStubs(
+        [toolUseResponse(tool, input), textResponse("Could not retrieve the source data.")],
+        { [tool]: { success: false, ...result } },
+      ) as Any;
+      executor.shouldPauseForQuestions = true;
+      const failedStep: Any = { id: "1", description: "Retrieve source data", status: "pending" };
+      const pendingStep: Any = { id: "2", description: "Validate output", status: "pending" };
+      executor.plan = { description: "Plan", steps: [failedStep, pendingStep] };
+      executor.maxPlanRevisions = 1;
+      const initialRevisions = recoveryBudgetExhausted ? 1 : 0;
+      executor.planRevisionCount = initialRevisions;
+
+      await executor.executeStep(failedStep);
+      expect(failedStep.status).toBe("failed");
+      const plannedRecovery = executor.plan.steps
+        .filter((step: Any) => step.kind === "recovery")
+        .map((step: Any) => step.description);
+      if (recoveryText) {
+        expect(plannedRecovery).toEqual(
+          expect.arrayContaining([expect.stringContaining(recoveryText)]),
+        );
+        expect(executor.planRevisionCount).toBe(1);
+      } else {
+        expect(plannedRecovery).toEqual([]);
+        expect(executor.planRevisionCount).toBe(initialRevisions);
+      }
+    },
+  );
 
   it("allows a new recovery revision when the failure signature changes between retries", async () => {
     const executor = createExecutorWithStubs(

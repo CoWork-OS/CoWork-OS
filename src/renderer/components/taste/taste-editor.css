@@ -256,10 +256,13 @@
   margin: 0;
 }
 
-.taste-link-form .taste-link-input {
+/* Settings caps text inputs at 560px (settings.css); the link field shares its row with
+   "Add images" and should run to the editor's edge like the rest of the editor. */
+.taste-editor .taste-link-form .taste-link-input {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
+  max-width: none;
 }
 
 .taste-editor-settings {

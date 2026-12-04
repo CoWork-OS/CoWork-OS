@@ -235,6 +235,8 @@ export interface RoutineWorkflowApprovalRequest {
   runId: string;
   stepId: string;
   approved: boolean;
+  /** ID of the displayed approval instance, including freshly requested retries. */
+  approvalId?: string;
   /** Digest of the action revision displayed by the client; absent legacy reviews are refreshed. */
   reviewDigest?: string;
 }

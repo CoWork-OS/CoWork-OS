@@ -468,15 +468,15 @@ describe("AnthropicProvider", () => {
       expect(sentPayload().output_config).toEqual({ effort: "low" });
     });
 
-    it("uses budget thinking on Sonnet 4.5 only when an effort is chosen", async () => {
-      await providerFor("claude-sonnet-4-5").createMessage({
+    it("uses budget thinking on Sonnet 4 only when an effort is chosen", async () => {
+      await providerFor("claude-sonnet-4-20250514").createMessage({
         ...makeRequest(),
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-20250514",
         maxTokens: 16_000,
       });
-      await providerFor("claude-sonnet-4-5", "high").createMessage({
+      await providerFor("claude-sonnet-4-20250514", "high").createMessage({
         ...makeRequest(),
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-20250514",
         maxTokens: 16_000,
       });
 
@@ -484,7 +484,7 @@ describe("AnthropicProvider", () => {
       const enabled = sentPayload(1);
       expect(enabled.thinking).toEqual({ type: "enabled", budget_tokens: 16_384 });
       expect(enabled.max_tokens).toBeGreaterThan(enabled.thinking.budget_tokens);
-      // Sonnet 4.5 rejects effort.
+      // Sonnet 4 rejects effort.
       expect(enabled).not.toHaveProperty("output_config");
       expectNoSamplingOrForcedToolChoice(enabled);
     });
@@ -579,14 +579,24 @@ describe("AnthropicProvider", () => {
       return { provider, messages };
     }
 
-    it("replays the exact thinking blocks before tool_use in the next tool-loop request", async () => {
-      const { provider, messages } = await runFirstToolRound("claude-opus-4-8");
+    it.each(["claude-opus-4-8", "claude-fable-5-2"])(
+      "replays signed thinking before the tool result with %s",
+      async (model) => {
+        const { provider, messages } = await runFirstToolRound(model);
 
-      await provider.createMessage({ ...makeRequest(), model: "claude-opus-4-8", messages });
+        await provider.createMessage({ ...makeRequest(), model, messages });
 
-      expect(sentPayload(1).messages[1]).toEqual({ role: "assistant", content: firstTurnContent });
-      expect(sentPayload(1).messages[2].content[0].type).toBe("tool_result");
-    });
+        expect(sentPayload(1)).toMatchObject({ model, thinking: { type: "adaptive" } });
+        expect(sentPayload(1).messages[1]).toEqual({
+          role: "assistant",
+          content: firstTurnContent,
+        });
+        expect(sentPayload(1).messages[2].content[0]).toMatchObject({
+          type: "tool_result",
+          tool_use_id: "tool-1",
+        });
+      },
+    );
 
     it("replays thinking blocks under explicit prompt caching without marking them", async () => {
       const { provider, messages } = await runFirstToolRound("claude-opus-4-8");
@@ -627,14 +637,18 @@ describe("AnthropicProvider", () => {
       });
     });
 
-    it("strips the blocks when history before them was edited", async () => {
-      const { provider, messages } = await runFirstToolRound("claude-opus-4-8");
-      messages[0] = { role: "user", content: "Read a.ts (edited reminder)" };
+    it.each(["claude-opus-4-8", "claude-fable-5-2"])(
+      "drops the signed thinking block for %s after a prefix edit",
+      async (model) => {
+        const { provider, messages } = await runFirstToolRound(model);
+        messages[0] = { role: "user", content: "Read a.ts (edited reminder)" };
 
-      await provider.createMessage({ ...makeRequest(), model: "claude-opus-4-8", messages });
+        await provider.createMessage({ ...makeRequest(), model, messages });
 
-      expect(JSON.stringify(sentPayload(1))).not.toContain("sig-1");
-    });
+        expect(JSON.stringify(sentPayload(1))).not.toContain("sig-1");
+        expect(sentPayload(1).messages[1].content).toContainEqual(firstTurnContent.at(-1));
+      },
+    );
 
     it("keeps compacted turns whole and drops blocks whose earlier turns were removed", async () => {
       const { provider, messages } = await runFirstToolRound("claude-opus-4-8");
@@ -737,6 +751,85 @@ describe("AnthropicProvider", () => {
       expect(sentPayload(1)).not.toHaveProperty("output_config");
       expect(sentPayload(2)).not.toHaveProperty("output_config");
       expect(sentPayload(2)).not.toHaveProperty("thinking");
+    });
+  });
+
+  describe("tool names", () => {
+    const tool = (name: string) => ({
+      name,
+      description: "Fixture tool",
+      input_schema: { type: "object" as const, properties: {} },
+    });
+    const mcpName = "mcp_google-workspace.calendar_events_list";
+    const safeName = "mcp_google-workspace_calendar_events_list";
+
+    it("sends a dotted MCP tool name under a safe alias and returns the original name", async () => {
+      const provider = new AnthropicProvider({
+        type: "anthropic",
+        model: "claude-opus-4-8",
+        anthropicApiKey: "sk-ant-api-test",
+      });
+      const aliasTurn = [
+        { type: "thinking", thinking: "", signature: "sig-mcp" },
+        { type: "tool_use", id: "tool-1", name: safeName, input: {} },
+      ];
+      anthropicCreateMock.mockResolvedValueOnce({
+        content: aliasTurn,
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+      const request = {
+        ...makeRequest(),
+        model: "claude-opus-4-8",
+        tools: [tool(mcpName), tool("read_file")],
+      };
+      const messages: LLMMessage[] = [{ role: "user", content: "What is on my calendar today?" }];
+
+      const response = await provider.createMessage({ ...request, messages });
+
+      const first = anthropicCreateMock.mock.calls[0][0];
+      expect(first.tools.map((item: Any) => item.name)).toEqual([safeName, "read_file"]);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "tool-1", name: mcpName, input: {} },
+      ]);
+
+      appendAssistantResponseToConversation(messages, response, 0);
+      messages.push({
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "tool-1", content: "[]" }],
+      });
+      await provider.createMessage({ ...request, messages });
+
+      // The history goes back under the alias, so the signed thinking still replays.
+      const second = anthropicCreateMock.mock.calls[1][0];
+      expect(second.messages[1]).toEqual({ role: "assistant", content: aliasTurn });
+      expect(JSON.stringify(second)).not.toContain(mcpName);
+    });
+
+    it("sends tool names that already match the API pattern unchanged", async () => {
+      const provider = new AnthropicProvider({
+        type: "anthropic",
+        model: "claude-sonnet-4-6",
+        anthropicApiKey: "sk-ant-api-test",
+      });
+      anthropicCreateMock.mockResolvedValueOnce({
+        content: [{ type: "tool_use", id: "tool-1", name: "mcp_github-search", input: {} }],
+        stop_reason: "tool_use",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+      const response = await provider.createMessage({
+        ...makeRequest(),
+        tools: [tool("read_file"), tool("mcp_github-search")],
+      });
+
+      expect(anthropicCreateMock.mock.calls[0][0].tools.map((item: Any) => item.name)).toEqual([
+        "read_file",
+        "mcp_github-search",
+      ]);
+      expect(response.content).toEqual([
+        { type: "tool_use", id: "tool-1", name: "mcp_github-search", input: {} },
+      ]);
     });
   });
 });

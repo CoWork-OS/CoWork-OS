@@ -16,6 +16,7 @@
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://github.com/CoWork-OS/CoWork-OS/discussions"><img src="https://img.shields.io/github/discussions/CoWork-OS/CoWork-OS" alt="Discussions"></a>
   <a href="https://discord.gg/UjykKwjhRC"><img src="https://img.shields.io/discord/1561115815695097986?label=Discord&logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://x.com/Cowork_os"><img src="https://img.shields.io/badge/X-%40Cowork__os-black?logo=x&logoColor=white" alt="X: @Cowork_os"></a>
   <a href="https://github.com/CoWork-OS/CoWork-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22"><img src="https://img.shields.io/github/issues/CoWork-OS/CoWork-OS/good%20first%20issue" alt="Good first issues"></a>
 </p>
 
@@ -23,13 +24,13 @@
   <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a>
 </p>
 
-CoWork OS is a free, open-source desktop app for macOS and Windows that does real work for you: files, documents, the browser, your inbox and scheduled jobs. You watch every step as it happens, and with the default **Ask for approval** profile the agent works freely inside your workspace but stops and asks before anything that leaves it: sending, network access, credentials, exports, or files outside the workspace. Use the model you choose; your workspace, memory, skills and history stay on your machine. Model providers may charge for usage and receive the data needed for the tasks you run. [What you own](docs/what-you-own.md)
+CoWork OS is a free, open-source AI agent desktop app for macOS and Windows that does real work for you: files, documents, the browser, your inbox and scheduled jobs. It is a local-first alternative to Claude Cowork and OpenClaw: bring your own API key for OpenAI, Anthropic, Gemini, OpenRouter and other providers, or run local models through Ollama, and message it from WhatsApp, Telegram or Slack. You watch every step as it happens, and with the default **Ask for approval** profile the agent works freely inside your workspace but stops and asks before anything that leaves it: sending, network access, credentials, exports, or files outside the workspace. Use the model you choose; your workspace, memory, skills and history stay on your machine. Model providers may charge for usage and receive the data needed for the tasks you run. [What you own](docs/what-you-own.md)
 
 <p align="center">
   <img src="resources/branding/images/readme-demo.gif" alt="A task in CoWork OS: the plan fills in, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="820">
 </p>
 
-<p align="center"><sub>MIT licensed · runs on your machine · 17,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · contributions welcome</sub></p>
+<p align="center"><sub>MIT licensed · runs on your machine · 17,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
 
 ## What you can do with it
 
@@ -63,6 +64,7 @@ CoWork OS is a free, open-source desktop app for macOS and Windows that does rea
 | **Bots that work while you don't** | Bots with their own memory, model and schedule, reachable on Telegram, Slack, Discord, WhatsApp and more. [Bots](docs/bots-and-conversations.md) · [Channels](docs/channels.md) |
 | **Memory you can open and edit** | What CoWork knows about you is plain markdown in a local git folder: read it, change it, sync it or delete it. [Memory](docs/features.md#persistent-memory-system) |
 | **Any model you choose, switch any time** | OpenRouter sign-in with free models, ChatGPT sign-in, local Ollama or LM Studio, or API keys for Claude, OpenAI, Gemini, Groq and more, per conversation. [Models & Access](docs/providers.md) |
+| **Post-quantum ready security** | Connections to Claude, OpenAI, Gemini, OpenRouter and Groq already use hybrid post-quantum key exchange, which protects traffic recorded today from being decrypted later by a quantum computer. Saved secrets are encrypted with AES-256, SSH tunnels refuse hosts you have not trusted, and the update check is built for a classical plus a post-quantum signature (not switched on yet). [What is covered today](docs/security-guide.md#post-quantum-readiness) |
 
 ## Why CoWork OS?
 
@@ -126,7 +128,7 @@ cowork import --from hermes --dry-run
 cowork import --from hermes
 ```
 
-Use `--from openclaw` for OpenClaw, or **Settings > Import** in the app; first-run setup offers it when it finds either folder. You can also keep running your existing Hermes and hand tasks to it from CoWork over ACP. Guides: [Migrating from Hermes](docs/migrating-from-hermes.md) · [Migrating from OpenClaw](docs/migrating-from-openclaw.md)
+Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for your coding tools' instructions, skills, MCP servers and allowed commands, or **Settings > Import** in the app; first-run setup offers it when it finds any of them. You can also keep running your existing Hermes and hand tasks to it from CoWork over ACP. Guides: [Migrating from Hermes](docs/migrating-from-hermes.md) · [Migrating from OpenClaw](docs/migrating-from-openclaw.md) · [Importing from Claude Code and Cursor](docs/migrating-from-claude-code-and-cursor.md)
 
 ## Documentation
 
@@ -136,16 +138,17 @@ Use `--from openclaw` for OpenClaw, or **Settings > Import** in the app; first-r
 | [Feature Tour](docs/feature-tour.md) | Why CoWork OS, how a task runs, and the full feature inventory |
 | [Features](docs/features.md) | Categorized feature reference |
 | [Models & Access](docs/providers.md) | Provider routes, sign-ins, local models, fallbacks |
-| [Migrating from Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-from-openclaw.md) | Import persona, memory, skills, bots and schedules |
+| [Migrating from Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-from-openclaw.md) · [Claude Code and Cursor](docs/migrating-from-claude-code-and-cursor.md) | Import persona, memory, skills, MCP servers, bots and schedules |
 | [Access Profiles](docs/access-profiles.md) | Approvals, sandbox, network and filesystem policy |
-| [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage |
+| [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage, post-quantum status |
 | [Self-Hosting](docs/self-hosting.md) | Linux server, Docker and remote access |
 | [Development](docs/development.md) | Build from source and run the tests |
-| [All docs](docs/) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.62](docs/release-notes-0.5.62.md) | |
+| [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.63](docs/release-notes-0.5.63.md) | |
 
 ## Community
 
 - **Chat:** [Discord](https://discord.gg/UjykKwjhRC): #help for questions, #show-and-tell for what you built, #contributors for working on CoWork OS
+- **News and updates:** [@Cowork_os on X](https://x.com/Cowork_os)
 - **Questions and ideas:** [GitHub Discussions](https://github.com/CoWork-OS/CoWork-OS/discussions)
 - **Bugs and requests:** [Issues](https://github.com/CoWork-OS/CoWork-OS/issues). We reply within a day.
 - **Contribute:** start with a [good first issue](https://github.com/CoWork-OS/CoWork-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -157,15 +160,15 @@ Use `--from openclaw` for OpenClaw, or **Settings > Import** in the app; first-r
 
 | Signal | Current | All time |
 |---|---:|---:|
-| GitHub stars | 517 | n/a |
-| GitHub forks | 95 | n/a |
-| Installer/server downloads | 2,568 | 2,568 |
-| Download delta | +42 | n/a |
-| npm downloads | 102 (last week) | 10,048 |
-| GitHub views, last 14-ish days | 1,288 total / 791 unique | n/a |
-| GitHub clones, last 14-ish days | 12,609 total / 1,220 unique | n/a |
+| GitHub stars | 562 | n/a |
+| GitHub forks | 108 | n/a |
+| Installer/server downloads | 4,485 | 4,485 |
+| Download delta | +78 | n/a |
+| npm downloads | 59 (last week) | 11,329 |
+| GitHub views, last 14-ish days | 1,405 total / 757 unique | n/a |
+| GitHub clones, last 14-ish days | 6,296 total / 807 unique | n/a |
 
-Generated 2026-11-02T10:58:47.160Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
+Generated 2026-12-04T04:11:47.566Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
 <!-- COWORK_PUBLIC_ADOPTION_STATS_END -->
 
 ## License

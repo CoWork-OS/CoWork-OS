@@ -10,7 +10,6 @@ import {
   ApprovalRepository,
   ArtifactRepository,
   ChannelRepository,
-  DeviceProfileRepository,
   InputRequestRepository,
   TaskRepository,
   WorkspaceRepository,
@@ -29,6 +28,8 @@ import {
   type FleetConnectionManager,
 } from "../../electron/control-plane/fleet-manager";
 import { RemoteGatewayClient } from "../../electron/control-plane/remote-client";
+import { SSHHostKeyError } from "../../electron/control-plane/ssh-tunnel";
+import { isValidSshHostKey } from "../../shared/ssh-host-key";
 import {
   isTempWorkspaceId,
   LOCAL_MANAGED_DEVICE_ID,
@@ -209,6 +210,9 @@ const SshTunnelSchema = z
     reconnectDelayMs: z.number().int().min(100).max(120_000).optional(),
     maxReconnectAttempts: z.number().int().min(0).max(100).optional(),
     connectionTimeoutMs: z.number().int().min(500).max(120_000).optional(),
+    // A public key, not a secret, but it becomes a trusted known_hosts line:
+    // only exactly one valid "<keytype> <base64>" value is accepted.
+    hostKey: z.string().max(4200).refine(isValidSshHostKey).optional(),
   })
   .strip();
 
@@ -326,6 +330,7 @@ function safeConfigInput(value: z.infer<typeof RemoteConfigSchema>): RemoteGatew
           ? { maxReconnectAttempts: ssh.maxReconnectAttempts }
           : {}),
         ...(ssh.connectionTimeoutMs ? { connectionTimeoutMs: ssh.connectionTimeoutMs } : {}),
+        ...(ssh.hostKey ? { hostKey: ssh.hostKey } : {}),
       }
     : undefined;
   return {
@@ -401,7 +406,14 @@ function displayStatus(status: RemoteGatewayStatus): RemoteGatewayStatus {
             ...(status.sshTunnel.reconnectAttempts !== undefined
               ? { reconnectAttempts: status.sshTunnel.reconnectAttempts }
               : {}),
-            ...(status.sshTunnel.error ? { error: "SSH tunnel failed." } : {}),
+            ...(status.sshTunnel.hostKeyIssue
+              ? {
+                  hostKeyIssue: status.sshTunnel.hostKeyIssue,
+                  error: hostKeyIssueBrowserMessage(status.sshTunnel.hostKeyIssue),
+                }
+              : status.sshTunnel.error
+                ? { error: "SSH tunnel failed." }
+                : {}),
           },
         }
       : {}),
@@ -543,6 +555,7 @@ function mergeRemoteConfig(
       ...(base?.connectionTimeoutMs !== undefined
         ? { connectionTimeoutMs: base.connectionTimeoutMs }
         : {}),
+      ...(base?.hostKey && isValidSshHostKey(base.hostKey) ? { hostKey: base.hostKey } : {}),
       ...(current?.sshTunnel?.keyPath ? { keyPath: current.sshTunnel.keyPath } : {}),
     };
   }
@@ -976,6 +989,20 @@ function safeError(): { ok: false; error: string } {
   return { ok: false, error: "The device operation failed. Check the saved device configuration." };
 }
 
+/** Fixed copy for host-key failures; ssh's own output is not passed to the browser. */
+function hostKeyIssueBrowserMessage(issue: "unknown" | "changed"): string {
+  return issue === "unknown"
+    ? "The SSH host key for this device is not trusted yet. On the host, open Settings > Access > Remote Access > SSH Tunnel, run Test SSH, check the fingerprint, and trust the host."
+    : "The SSH host key for this device does not match the trusted key, so the connection was blocked. Confirm the new key with the server's administrator before trusting it again.";
+}
+
+function connectError(error: unknown): { ok: false; error: string } {
+  if (error instanceof SSHHostKeyError) {
+    return { ok: false, error: hostKeyIssueBrowserMessage(error.issue) };
+  }
+  return safeError();
+}
+
 function mergeSettingsDevices(
   input: Record<string, unknown>,
   current: ControlPlaneSettings,
@@ -1081,18 +1108,6 @@ function saveRemoteDevice(
   return device;
 }
 
-function sanitizeDeviceProfile(profile: Record<string, unknown>): Record<string, unknown> {
-  return {
-    deviceId: typeof profile.deviceId === "string" ? profile.deviceId : "",
-    customName: typeof profile.customName === "string" ? profile.customName : null,
-    platform: typeof profile.platform === "string" ? profile.platform : null,
-    modelIdentifier: typeof profile.modelIdentifier === "string" ? profile.modelIdentifier : null,
-    lastSeenAt: typeof profile.lastSeenAt === "number" ? profile.lastSeenAt : null,
-    createdAt: typeof profile.createdAt === "number" ? profile.createdAt : 0,
-    updatedAt: typeof profile.updatedAt === "number" ? profile.updatedAt : 0,
-  };
-}
-
 export interface BrowserDeviceOptions {
   db: Database.Database;
   identity: HostIdentity;
@@ -1114,7 +1129,6 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
   const approvals = new ApprovalRepository(db);
   const inputs = new InputRequestRepository(db);
   const artifactRepository = new ArtifactRepository(db);
-  const profileRepository = new DeviceProfileRepository(db);
 
   const workspaceSnapshot = async () => {
     const all = await workspaces.findAll();
@@ -1446,8 +1460,8 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
           const device = requireRemoteDevice(settings, deviceId as string);
           const status = await (getFleet(true) as FleetConnectionManager).connectDevice(device);
           return { ok: true, status: displayStatus(status) };
-        } catch {
-          return safeError();
+        } catch (error) {
+          return connectError(error);
         }
       },
     },
@@ -1552,8 +1566,8 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
             remote: device.config,
           });
           return { ok: true, status: displayStatus(status) };
-        } catch {
-          return safeError();
+        } catch (error) {
+          return connectError(error);
         }
       },
     },
@@ -1696,29 +1710,6 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
         }
       },
     },
-    deviceGetProfiles: {
-      capability: "devices.manage",
-      handler: async () => ({
-        ok: true,
-        profiles: (await profileRepository.list()).map((profile) =>
-          sanitizeDeviceProfile(profile as unknown as Record<string, unknown>),
-        ),
-      }),
-    },
-    deviceUpdateProfile: {
-      capability: "devices.manage",
-      mutation: true,
-      minArgs: 2,
-      maxArgs: 2,
-      validate: (args) => parsePositional([ID, DeviceProfileUpdateSchema], args),
-      handler: async ([deviceId, input]) => {
-        const target = deviceId as string;
-        if (!isLocalDevice(target) && !findDevice(getSettings(), target))
-          return invalid("Device was not found.");
-        await profileRepository.upsert(target, input as Record<string, unknown>);
-        return { ok: true };
-      },
-    },
   };
 
   async function runProxyRequest(
@@ -1849,14 +1840,6 @@ const DeviceFilesSchema = z
       !path.split(/[\\/]/).includes("..")
     );
   });
-
-const DeviceProfileUpdateSchema = z
-  .object({
-    customName: z.string().trim().max(128).optional(),
-    platform: z.enum(NODE_PLATFORMS).optional(),
-    modelIdentifier: z.string().trim().max(256).optional(),
-  })
-  .strict();
 
 async function getDiskSummary(
   workspacePath?: string,

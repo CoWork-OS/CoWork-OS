@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ChevronDown,
   Copy,
+  Crosshair,
   ExternalLink,
   FolderOpen,
   Maximize2,
@@ -30,6 +31,11 @@ import { PresentationViewer, type PresentationPreview } from "./PresentationView
 import { FileTypeIcon } from "./FileTypeIcon";
 import "./artifact-viewers.css";
 import { AttachmentTile } from "./AttachmentTile";
+import {
+  buildSlidePointerAnnotation,
+  describeSlideElement,
+  type SlideElement,
+} from "../../shared/presentation-elements";
 
 type PresentationArtifactViewerMode = "sidebar" | "fullscreen";
 type PresentationSettingsTab = Any;
@@ -49,7 +55,7 @@ type PresentationArtifactViewerProps = {
   onClose: () => void;
   onFullscreen: () => void;
   onExitFullscreen: () => void;
-  onSendMessage?: (message: string, images?: ImageAttachment[]) => Promise<void>;
+  onSendMessage?: (message: string, images?: ImageAttachment[]) => Promise<void | boolean>;
   selectedModelLabel?: string;
   selectedModel?: string;
   selectedProvider?: LLMProviderType;
@@ -65,6 +71,8 @@ type PresentationArtifactViewerProps = {
   onOpenSettings?: (tab?: PresentationSettingsTab) => void;
   turnContext?: SpreadsheetTurnContext | null;
   refreshKey?: string | number | null;
+  /** The session a pointed-at slide element is sent to. */
+  taskId?: string;
 };
 
 type ViewerData = NonNullable<FileViewerResult["data"]>;
@@ -130,11 +138,19 @@ export function PresentationArtifactViewer({
   onOpenSettings,
   turnContext,
   refreshKey,
+  taskId,
 }: PresentationArtifactViewerProps) {
+  // Pointing at a part of a slide: the next request is about that part.
+  const [pointMode, setPointMode] = useState(false);
+  const [pointedElement, setPointedElement] = useState<{
+    slideIndex: number;
+    element: SlideElement;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [renderingImages, setRenderingImages] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fileData, setFileData] = useState<ViewerData | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState("");
   const [fullscreenMessage, setFullscreenMessage] = useState("");
   const [fullscreenSending, setFullscreenSending] = useState(false);
@@ -145,6 +161,7 @@ export function PresentationArtifactViewer({
   const [voiceNotice, setVoiceNotice] = useState("");
   const [turnContextExpanded, setTurnContextExpanded] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const actionRequest = useRef(0);
   const fileName = fileData?.fileName || getFileName(filePath);
   const formatLabel = getPresentationFormatLabel(fileName);
   const fullscreenLabel =
@@ -168,12 +185,34 @@ export function PresentationArtifactViewer({
 
   useEffect(() => {
     let cancelled = false;
+    setActionError(null);
     setError(null);
     setCopyMessage("");
+
+    const cleanup = () => {
+      cancelled = true;
+      actionRequest.current += 1;
+    };
 
     const applyViewerData = (data: ViewerData) => {
       presentationViewerDataCache.set(cacheKey, data);
       setFileData(data);
+    };
+
+    const showTextFallback = () => {
+      if (cancelled) return;
+      setFileData((current) =>
+        current?.presentationPreview
+          ? {
+              ...current,
+              presentationPreview: {
+                ...current.presentationPreview,
+                renderStatus: "failed",
+                renderMessage: "Could not render slide images. Slide text is still available.",
+              },
+            }
+          : current,
+      );
     };
 
     const loadFullPreview = () => {
@@ -185,14 +224,15 @@ export function PresentationArtifactViewer({
           if (
             result.success &&
             result.data?.fileType === "pptx" &&
-            result.data.presentationPreview
+            result.data.presentationPreview &&
+            !presentationPreviewNeedsRender(result.data.presentationPreview)
           ) {
             applyViewerData(result.data);
+          } else {
+            showTextFallback();
           }
         })
-        .catch(() => {
-          // The fast text preview remains usable if high-fidelity rendering fails.
-        })
+        .catch(showTextFallback)
         .finally(() => {
           if (!cancelled) setRenderingImages(false);
         });
@@ -207,9 +247,7 @@ export function PresentationArtifactViewer({
       } else {
         setRenderingImages(false);
       }
-      return () => {
-        cancelled = true;
-      };
+      return cleanup;
     }
 
     setLoading(true);
@@ -243,9 +281,7 @@ export function PresentationArtifactViewer({
         if (!cancelled) setLoading(false);
       });
 
-    return () => {
-      cancelled = true;
-    };
+    return cleanup;
   }, [cacheKey, filePath, workspacePath]);
 
   useEffect(() => {
@@ -273,13 +309,28 @@ export function PresentationArtifactViewer({
     }
   };
 
-  const handleOpenExternal = () => {
-    void window.electronAPI.openFile(filePath, workspacePath);
+  const runFileAction = async (action: () => Promise<string | void>, fallback: string) => {
+    const request = ++actionRequest.current;
+    setActionError(null);
+    try {
+      const message = await action();
+      if (message && request === actionRequest.current) setActionError(message);
+    } catch {
+      if (request === actionRequest.current) setActionError(fallback);
+    }
   };
 
-  const handleShowInFinder = () => {
-    void window.electronAPI.showInFinder(filePath, workspacePath);
-  };
+  const handleOpenExternal = () =>
+    runFileAction(
+      () => window.electronAPI.openFile(filePath, workspacePath),
+      "Could not open the presentation in an external app.",
+    );
+
+  const handleShowInFinder = () =>
+    runFileAction(
+      () => window.electronAPI.showInFinder(filePath, workspacePath),
+      "Could not show the presentation in its folder.",
+    );
 
   const handleAttachFiles = useCallback(async () => {
     try {
@@ -339,23 +390,50 @@ export function PresentationArtifactViewer({
     const message = fullscreenMessage.trim();
     if ((!message && fullscreenAttachments.length === 0) || !onSendMessage || fullscreenSending)
       return;
-    const previousMessage = fullscreenMessage;
-    const previousAttachments = fullscreenAttachments;
+    const submittedDraft = fullscreenMessage;
+    const submittedAttachments = fullscreenAttachments;
     setFullscreenSending(true);
-    setFullscreenMessage("");
-    setFullscreenAttachments([]);
     try {
       setAttachmentError("");
+      if (pointedElement && taskId && message) {
+        // Point at the slide: the agent gets the slide, the element and its text, and the
+        // change it makes can be undone from the session.
+        try {
+          await window.electronAPI.createAnnotation(
+            buildSlidePointerAnnotation({
+              taskId,
+              workspaceId,
+              filePath: fileData?.path || filePath,
+              slideIndex: pointedElement.slideIndex,
+              element: pointedElement.element,
+              request: message,
+            }),
+          );
+          setPointedElement(null);
+          setPointMode(false);
+        } catch {
+          // The request still goes out, without the element.
+        }
+      }
       const payload = await buildMessageWithAttachments(message);
-      await onSendMessage(payload.message, payload.images);
+      const accepted = await onSendMessage(payload.message, payload.images);
+      if (accepted === false) throw new Error("Artifact follow-up was rejected");
+      setFullscreenMessage((current) => (current === submittedDraft ? "" : current));
+      setFullscreenAttachments((current) =>
+        current.filter((attachment) => !submittedAttachments.includes(attachment)),
+      );
     } catch {
-      setFullscreenMessage(previousMessage);
-      setFullscreenAttachments(previousAttachments);
       setAttachmentError("Failed to send message. Please try again.");
     } finally {
       setFullscreenSending(false);
     }
   };
+
+  const canPoint =
+    mode === "fullscreen" &&
+    Boolean(onSendMessage && taskId) &&
+    typeof window.electronAPI?.createAnnotation === "function" &&
+    Boolean(preview?.slides.some((slide) => slide.elements?.length));
 
   const renderBody = () => {
     if (loading && !preview)
@@ -373,6 +451,23 @@ export function PresentationArtifactViewer({
         onShowInFinder={handleShowInFinder}
         showExternalActions={false}
         className="presentation-artifact-inner-viewer"
+        pointing={
+          canPoint
+            ? {
+                active: pointMode,
+                selected: pointedElement
+                  ? {
+                      slideIndex: pointedElement.slideIndex,
+                      elementId: pointedElement.element.id,
+                    }
+                  : undefined,
+                onPoint: (slideIndex, element) => {
+                  setPointedElement({ slideIndex, element });
+                  setPointMode(false);
+                },
+              }
+            : undefined
+        }
       />
     );
   };
@@ -414,6 +509,18 @@ export function PresentationArtifactViewer({
             </span>
           ) : null}
         </div>
+        {canPoint && (
+          <button
+            type="button"
+            className={`presentation-artifact-viewer-tool-btn${pointMode ? " active" : ""}`}
+            onClick={() => setPointMode((current) => !current)}
+            aria-pressed={pointMode}
+            title="Point at a part of the slide to ask for a change there"
+          >
+            <Crosshair size={14} />
+            {pointMode ? "Click a part of the slide" : "Point"}
+          </button>
+        )}
         <button
           type="button"
           className="presentation-artifact-viewer-tool-btn"
@@ -442,6 +549,11 @@ export function PresentationArtifactViewer({
           <FolderOpen size={14} />
           Folder
         </button>
+        {actionError && (
+          <div className="presentation-artifact-viewer-message" role="alert">
+            {actionError}
+          </div>
+        )}
         {(copyMessage || renderNotice) && (
           <div className="presentation-artifact-viewer-message">{copyMessage || renderNotice}</div>
         )}
@@ -496,6 +608,23 @@ export function PresentationArtifactViewer({
             </div>
           )}
           <div className="spreadsheet-viewer-composer">
+            {pointedElement && (
+              <div className="spreadsheet-viewer-pointer">
+                <span>
+                  Asking about slide {pointedElement.slideIndex}:{" "}
+                  {describeSlideElement(pointedElement.element)}
+                </span>
+                <button
+                  type="button"
+                  className="spreadsheet-viewer-pointer-clear"
+                  onClick={() => setPointedElement(null)}
+                  aria-label="Don't point at this part of the slide"
+                  title="Don't point at this part of the slide"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             {(fullscreenAttachments.length > 0 || attachmentError || voiceNotice) && (
               <div className="attachment-panel spreadsheet-viewer-attachment-panel">
                 {attachmentError && <div className="attachment-error">{attachmentError}</div>}
@@ -531,6 +660,7 @@ export function PresentationArtifactViewer({
                     className="input-field input-textarea"
                     placeholder="Ask for follow-up changes"
                     value={fullscreenMessage}
+                    readOnly={fullscreenSending}
                     rows={1}
                     onChange={(event) => setFullscreenMessage(event.target.value)}
                     onKeyDown={(event) => {

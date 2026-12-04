@@ -37,8 +37,10 @@ export function withAttentionOverlay(
 export function getSidebarSessionRowHeight(
   task: Task,
   activityOf: SidebarSessionActivityResolver = getSidebarSessionActivity,
+  /** The row shows another second line, such as a result line. */
+  hasSecondLine = false,
 ): number {
-  return activityOf(task) ? 46 : 32;
+  return activityOf(task) || hasSecondLine ? 46 : 32;
 }
 
 interface SessionTreeNode<T> {
@@ -56,6 +58,17 @@ function hasMatchingSession<T extends SessionTreeNode<T>>(
     (!node.synthetic && activityOf(node.task)?.category === filter) ||
     node.children.some((child) => hasMatchingSession(child, filter, activityOf))
   );
+}
+
+/**
+ * A session needs you when it, or one of its sub-agent sessions, does. The same rule backs the
+ * "Needs you" count and filter, so the group at the top of the list holds what the count says.
+ */
+export function sidebarSessionNeedsYou<T extends SessionTreeNode<T>>(
+  node: T,
+  activityOf: SidebarSessionActivityResolver = getSidebarSessionActivity,
+): boolean {
+  return hasMatchingSession(node, "needs-you", activityOf);
 }
 
 /** Counts are sessions (roots), including a session with an actionable child. */

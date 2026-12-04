@@ -354,6 +354,28 @@ export class MCPClientManager extends EventEmitter {
   }
 
   /**
+   * Rebuild the tool catalog now, after a server's settings changed which tools it offers.
+   */
+  refreshToolCatalog(): void {
+    this.rebuildToolMapImmediate();
+    this.broadcastStatusChange();
+  }
+
+  /**
+   * Ask a connected server for its tool list again (Settings > MCP Servers > Refresh tools).
+   * Returns the server's tools, as Settings lists them.
+   */
+  async refreshServerTools(serverId: string): Promise<MCPTool[]> {
+    this.assertServerNotBlocked(serverId);
+    const connection = this.connections.get(serverId);
+    if (!connection) throw new Error("That server isn't connected.");
+    await connection.refreshTools();
+    this.rebuildToolMapImmediate();
+    this.broadcastStatusChange();
+    return connection.getTools();
+  }
+
+  /**
    * Get tools from a specific server
    */
   getServerTools(serverId: string): MCPTool[] {
@@ -435,6 +457,11 @@ export class MCPClientManager extends EventEmitter {
 
   getServerIdForTool(toolName: string): string | null {
     return this.toolServerMap.get(toolName) || null;
+  }
+
+  hasConnectedReadReviewRoute(toolName: string, route?: string): boolean {
+    const serverId = this.getServerIdForTool(toolName);
+    return !!serverId && this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
   }
 
   /** The server's own name for an exposed tool (they differ only for namespaced collisions). */
@@ -557,6 +584,10 @@ export class MCPClientManager extends EventEmitter {
     args: Record<string, Any> = {},
   ): Promise<MCPCallResult> {
     this.assertServerNotBlocked(serverId);
+    // A tool the person turned off is refused here too, for background callers (Box Brain).
+    if (MCPSettingsManager.getServer(serverId)?.disabledTools?.includes(toolName)) {
+      throw new Error(`Tool ${toolName} is turned off for this server in Settings.`);
+    }
 
     const connection = this.connections.get(serverId);
     if (!connection) {
@@ -878,17 +909,28 @@ export class MCPClientManager extends EventEmitter {
    */
   private rebuildToolMapImmediate(): void {
     const catalogs: ServerToolCatalog[] = [];
+    const disabledByServer = new Map<string, Set<string>>();
     for (const [serverId, connection] of this.connections) {
       if (connection.getStatus().status !== "connected") continue;
       let serverName = serverId;
       try {
-        serverName = MCPSettingsManager.getServer(serverId)?.name || serverId;
+        const config = MCPSettingsManager.getServer(serverId);
+        serverName = config?.name || serverId;
+        if (config?.disabledTools?.length) {
+          disabledByServer.set(serverId, new Set(config.disabledTools));
+        }
       } catch {
         /* Settings unavailable: the id still yields a stable prefix. */
       }
       catalogs.push({ serverId, serverName, tools: connection.getTools() });
     }
-    const { tools, ambiguous } = assignExposedToolNames(catalogs);
+    // Names are given with every tool, so turning one off never renames another server's tool;
+    // then the tools the person turned off are left out: never offered, and a call finds none.
+    const assigned = assignExposedToolNames(catalogs);
+    const tools = assigned.tools.filter(
+      (entry) => !disabledByServer.get(entry.serverId)?.has(entry.serverToolName),
+    );
+    const { ambiguous } = assigned;
     for (const [name, namespaced] of ambiguous)
       logger.info(
         `Tool name ${name} is offered by several servers; exposed as ${namespaced.join(", ")}`,

@@ -1,3 +1,4 @@
+import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { randomUUID } from "crypto";
@@ -89,15 +90,6 @@ const OVERFLOW_RECOVERY_MIN_TARGET_RATIO = 0.05;
 // Clock skew tolerated on a workspace checkpoint's timestamp before it stops
 // counting as a freshness signal. Mirrors TranscriptStore's write-side guard.
 const CHECKPOINT_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
-
-interface WebEvidenceEntry {
-  tool: "web_search" | "web_fetch";
-  url: string;
-  title?: string;
-  sourceClass?: "reddit" | "x" | "tech_news";
-  publishDate?: string;
-  timestamp: number;
-}
 
 export interface SessionRuntimeTaskProjection {
   budgetUsage?: Task["budgetUsage"];
@@ -481,7 +473,7 @@ export interface SessionRuntimeDeps {
     providerType: string;
     modelId: string;
     modelKey: string;
-    llmProfileUsed: LlmProfile;
+    llmProfileUsed?: LlmProfile;
     resolvedModelKey: string;
   };
   getWebSearchMode: () => WebSearchMode;
@@ -700,6 +692,7 @@ export class SessionRuntime {
   private lastCompactionInputGeneration = 0;
   private lastCompactionInstalledGeneration = 0;
   private readonly restartRecoveredCompactionIds = new Set<string>();
+  private pinnedSensitiveSources: SensitiveSourceRef[] = [];
 
   constructor(
     readonly deps: SessionRuntimeDeps,
@@ -1201,9 +1194,20 @@ export class SessionRuntime {
       const cumulativeOutput = this.getCumulativeOutputTokens();
       const cumulativeCost = this.getCumulativeCost();
       const cacheInvalidation = this.state.promptCache?.promptCacheInvalidationReason;
+      // How full the context was on this turn, for the composer's context meter. The prompt
+      // size counts cached input (the shared usage contract includes it in inputTokens).
+      let contextWindowTokens = 0;
+      try {
+        contextWindowTokens = this.deps.getContextManager().getModelTokenLimit();
+      } catch {
+        contextWindowTokens = 0;
+      }
       this.deps.emitEvent("llm_usage", {
         providerType: this.deps.getModelMetadata().providerType,
         modelId: this.deps.getModelMetadata().modelId,
+        ...(safeInput > 0 && contextWindowTokens > 0
+          ? { context: { promptTokens: safeInput, windowTokens: contextWindowTokens } }
+          : {}),
         delta: {
           inputTokens: safeInput,
           outputTokens: safeOutput,
@@ -1612,6 +1616,7 @@ export class SessionRuntime {
     surfaceOrigin?: TaskFollowUpInput["surfaceOrigin"],
     textProvenance?: TaskFollowUpInput["textProvenance"],
     notificationKind?: TaskFollowUpInput["notificationKind"],
+    waitForTurn?: boolean,
   ): void {
     this.state.queues.pendingFollowUps.push({
       message,
@@ -1631,6 +1636,7 @@ export class SessionRuntime {
       // Kept with the queued item so a drain after this turn still knows who wrote it.
       ...(textProvenance !== undefined ? { textProvenance } : {}),
       ...(notificationKind !== undefined ? { notificationKind } : {}),
+      ...(waitForTurn ? { waitForTurn: true } : {}),
     });
     this.saveSnapshot();
   }
@@ -1757,6 +1763,9 @@ export class SessionRuntime {
     // Only a change in user preference requires a new turn. Keep ordinary
     // same-mode steering available, without letting later messages jump the queue.
     const pending = this.state.queues.pendingFollowUps[0];
+    // The user asked this message to wait for the run to finish: the turn-boundary drain
+    // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
+    if (pending?.waitForTurn) return undefined;
     const requested = pending?.interactionMode;
     const active = getInteractionModeSelection(this.deps.getTask().agentConfig);
     if (
@@ -4837,6 +4846,8 @@ export class SessionRuntime {
     )
       ? payload.permissions.recentSensitiveSources
       : [];
+    // A snapshot never drops the taint the task's own prompt carries.
+    this.mergePinnedSensitiveSources();
   }
 
   private restoreFromV2Payload(
@@ -5153,6 +5164,30 @@ export class SessionRuntime {
     );
     deduped.push(next);
     this.state.permissions.recentSensitiveSources = deduped.slice(-12);
+    this.mergePinnedSensitiveSources();
+  }
+
+  /**
+   * Sources the task carries from its creation (`AgentConfig.initialUntrustedSources`). They
+   * are recorded now and restored after any snapshot restore, so the run is tainted before
+   * its first model call and stays tainted across queueing and resume.
+   */
+  pinSensitiveSources(sources: SensitiveSourceRef[]): void {
+    this.pinnedSensitiveSources = sources.filter((source) => String(source?.path || "").trim());
+    this.mergePinnedSensitiveSources();
+  }
+
+  /** Puts back any pinned source missing from the recent list (restored or rolled off). */
+  private mergePinnedSensitiveSources(): void {
+    const current = this.state.permissions.recentSensitiveSources;
+    const missing = this.pinnedSensitiveSources
+      .filter((source) => !current.some((item) => item.path === source.path.trim()))
+      .map((source) => ({
+        ...source,
+        path: source.path.trim(),
+        recordedAt: typeof source.recordedAt === "number" ? source.recordedAt : Date.now(),
+      }));
+    if (missing.length) this.state.permissions.recentSensitiveSources = [...missing, ...current];
   }
 
   listRecentSensitiveSources(): SensitiveSourceRef[] {

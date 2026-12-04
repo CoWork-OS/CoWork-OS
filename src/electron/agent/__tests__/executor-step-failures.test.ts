@@ -2,17 +2,24 @@
  * Tests for step failure/verification behavior in TaskExecutor.executeStep
  */
 
+import { FileTools } from "../tools/file-tools";
 import { GENERATED_HANDOFF_STEP_DESCRIPTION } from "../executor-verification-repair-utils";
+import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { checkpointCrashRoundTrip } from "../../../../tests/helpers/checkpoint-crash-roundtrip";
 import { AwaitingUserInputError, CANVAS_EXPORT_STEP_DESCRIPTION, TaskExecutor } from "../executor";
-import type { LLMResponse } from "../llm";
-import { FileOperationTracker, ToolCallDeduplicator } from "../executor-helpers";
+import type { LLMMessage, LLMResponse } from "../llm";
+import {
+  FileOperationTracker,
+  ToolCallDeduplicator,
+  ToolFailureTracker,
+} from "../executor-helpers";
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
+import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
 vi.mock("electron", () => ({
   app: {
@@ -239,7 +246,6 @@ function createExecutorWithStubs(responses: LLMResponse[], toolResults: Record<s
   executor.getToolTimeoutMs = vi.fn().mockReturnValue(1000);
   executor.checkFileOperation = vi.fn().mockReturnValue({ blocked: false });
   executor.recordFileOperation = vi.fn();
-  executor.recordCommandExecution = vi.fn();
   executor.fileOperationTracker = {
     getKnowledgeSummary: vi.fn().mockReturnValue(""),
     getCreatedFiles: vi.fn().mockReturnValue([]),
@@ -334,7 +340,6 @@ function createExecutorWithLLMHandler(handler: (messages: Any[]) => LLMResponse)
   executor.getToolTimeoutMs = vi.fn().mockReturnValue(1000);
   executor.checkFileOperation = vi.fn().mockReturnValue({ blocked: false });
   executor.recordFileOperation = vi.fn();
-  executor.recordCommandExecution = vi.fn();
   executor.fileOperationTracker = {
     getKnowledgeSummary: vi.fn().mockReturnValue(""),
     getCreatedFiles: vi.fn().mockReturnValue([]),
@@ -920,7 +925,7 @@ describe("TaskExecutor executeStep failure handling", () => {
   it("keeps a step that reads an absolute path with spaces read-only", () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
     const packFile =
-      "/Users/mesut/Library/Application Support/cowork-os/extensions/unity/skills/implement-in-app-purchases/references/pre-check.md";
+      "/Users/alex/Library/Application Support/cowork-os/extensions/unity/skills/implement-in-app-purchases/references/pre-check.md";
     const step: Any = {
       id: "read-pack-reference",
       description: `Read the skill instructions and ${packFile}, check repository status, and scan existing purchasing integrations to resolve the required implementation route before reading other references or changing files.`,
@@ -1005,6 +1010,34 @@ describe("TaskExecutor executeStep failure handling", () => {
       // A request that asks for a change keeps the write contract.
       (executor as Any).task.prompt = "Clean up README.md.";
       expect((executor as Any).stepRequiresArtifactEvidence(explain)).toBe(true);
+    } finally {
+      fs.rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  // Live 2026-11-09: "Count the lines in notes.txt" in a folder without the file made the
+  // only step "mutation_required" with write_file on notes.txt, so the model created it.
+  it("does not require a write to count what a file holds", () => {
+    executor = createExecutorWithStubs([textResponse("OK")], {});
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-ws-"));
+    (executor as Any).workspace.path = workspaceDir;
+    (executor as Any).task.title = "Count the lines in notes.txt";
+    (executor as Any).task.prompt = "Count the lines in notes.txt";
+    const count: Any = { id: "1", status: "pending", description: "Count the lines in notes.txt" };
+    (executor as Any).plan = { description: "Execute task", steps: [count] };
+
+    try {
+      const contract = (executor as Any).resolveStepExecutionContract(count);
+      expect(contract.mode).not.toBe("mutation_required");
+      expect(Array.from(contract.requiredTools)).not.toContain("write_file");
+
+      const write: Any = {
+        id: "1",
+        status: "pending",
+        description: "Count the lines in notes.txt and write the total to count.md",
+      };
+      (executor as Any).plan = { description: "Execute task", steps: [write] };
+      expect((executor as Any).resolveStepExecutionContract(write).mode).toBe("mutation_required");
     } finally {
       fs.rmSync(workspaceDir, { recursive: true, force: true });
     }
@@ -2519,6 +2552,48 @@ relationship_memory:
     );
   });
 
+  // Live 2026-11-09: Plan mode + "Build a newsletter signup page in index.html" failed with
+  // "Task failed: mutation-required contract unmet - ..." and no hint to switch to Do.
+  it("says Plan mode does not change files when a user-locked plan blocks a write step", async () => {
+    executor = createExecutorWithStubs([textResponse("done")], {});
+    const step: Any = {
+      id: "1",
+      description: "Build a newsletter signup page in index.html",
+      status: "pending",
+    };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+    (executor as Any).executeStep = vi.fn(async (target: Any) => {
+      target.status = "failed";
+      target.error =
+        'Plan contract conflict: step "1" requires mutation, but execution mode "plan" is user-locked and blocks required tools (write_file). Switch to execute mode and retry.';
+      target.completedAt = Date.now();
+    });
+
+    const failure = await (executor as Any).executePlan().catch((error: Error) => error);
+    expect(failure.message).toBe(
+      "Plan mode doesn't create or change files, so this step was not run: Build a newsletter signup page in index.html. Switch the mode under the message box to Do, then send your request again.",
+    );
+    expect((executor as Any).classifyFailure(failure)).toBe("contract_unmet_write_required");
+  });
+
+  // Live 2026-11-09: "Ask a helper agent ..." failed with "Task failed: 1 step(s) failed - Use
+  // orchestrate_agents to dispatch the explicitly requested independent scopes ...".
+  it("names a runtime-written step by its label when it fails", async () => {
+    executor = createExecutorWithStubs([textResponse("done")], {});
+    const step: Any = { id: "1", description: AGENT_DISPATCH_STEP_DESCRIPTION, status: "pending" };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+    (executor as Any).executeStep = vi.fn(async (target: Any) => {
+      target.status = "failed";
+      target.error = "No child agent was started.";
+      target.completedAt = Date.now();
+    });
+
+    const failure = await (executor as Any).executePlan().catch((error: Error) => error);
+    expect(failure.message).toBe(
+      "Task failed: 1 step(s) failed - Hand the separate parts to sub-agents",
+    );
+  });
+
   it("fails executePlan when a verification-labeled step fails", async () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
     const step: Any = {
@@ -3973,6 +4048,8 @@ relationship_memory:
         toolUseResponse("read_file", { path: "README.md" }),
         toolUseResponse("list_directory", { path: "." }),
         toolUseResponse("read_file", { path: "README.md" }),
+        toolUseResponse("list_directory", { path: "." }),
+        toolUseResponse("read_file", { path: "README.md" }),
         toolUseResponse("edit_file", {
           file_path: "README.md",
           old_string: "Existing docs.",
@@ -4626,6 +4703,82 @@ relationship_memory:
         .replace(/\\/g, "/")
         .toLowerCase();
       expect((executor as Any).artifactMutationLedger[normalizedTarget]).toBeTruthy();
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("captures the change baseline before the stub and removes the unchanged stub on failure", async () => {
+    executor = createExecutorWithStubs([textResponse("OK")], {});
+    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-baseline-");
+    (executor as Any).workspace.path = tempDir;
+    const target = path.join(tempDir, "notes.md");
+    const existedAtBaseline: boolean[] = [];
+    (executor as Any).daemon.captureTaskMutationBaseline = vi.fn(async (_taskId, file) => {
+      existedAtBaseline.push(fs.existsSync(file));
+    });
+
+    const step: Any = { id: "bootstrap-md", description: "Write notes", status: "pending" };
+    const stepContract: Any = {
+      requiredTools: new Set(["write_file"]),
+      mode: "mutation_required",
+      requiresMutation: true,
+      requiresArtifactEvidence: true,
+      targetPaths: ["notes.md"],
+      requiredExtensions: [".md"],
+      enforcementLevel: "strict",
+      contractReason: "step_requires_artifact_mutation",
+      verificationMode: "none",
+      artifactKind: "file",
+    };
+
+    try {
+      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
+        step,
+        stepContract,
+      );
+      expect(bootstrap.succeeded).toBe(true);
+      expect(existedAtBaseline).toEqual([false]);
+      expect(fs.existsSync(target)).toBe(true);
+      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toEqual({
+        previousContent: null,
+      });
+
+      (executor as Any).discardProvisionalBootstrapArtifacts("failed");
+      expect(fs.existsSync(target)).toBe(false);
+      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toBeNull();
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops treating the stub as scaffolding once the agent writes over it", async () => {
+    executor = createExecutorWithStubs([textResponse("OK")], {});
+    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-written-");
+    (executor as Any).workspace.path = tempDir;
+    const step: Any = { id: "bootstrap-md", description: "Write notes", status: "pending" };
+    const stepContract: Any = {
+      requiredTools: new Set(["write_file"]),
+      mode: "mutation_required",
+      requiresMutation: true,
+      requiresArtifactEvidence: true,
+      targetPaths: ["notes.md"],
+      requiredExtensions: [".md"],
+      enforcementLevel: "strict",
+      contractReason: "step_requires_artifact_mutation",
+      verificationMode: "none",
+      artifactKind: "file",
+    };
+
+    try {
+      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
+        step,
+        stepContract,
+      );
+      fs.writeFileSync(bootstrap.path, "# Real notes\n");
+      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toBeNull();
+      (executor as Any).discardProvisionalBootstrapArtifacts("failed");
+      expect(fs.readFileSync(bootstrap.path, "utf8")).toBe("# Real notes\n");
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
@@ -6279,6 +6432,54 @@ relationship_memory:
     expect(executor.getDataUnitGuidance("Tell a short joke.")).toBeUndefined();
   });
 
+  it.each([
+    ["The amounts are in US dollars.", "Total amount: $15."],
+    ["Give the team actionable advice.", "## Recommendations\nPrioritize the larger North orders."],
+    ["Focus on North.", "| Region | Amount |\n| --- | ---: |\n| North | 10 |\n| Total | 10 |"],
+    ["Refer to net_earnings as Profit.", "Profit: 7."],
+  ])("allows the requested CSV report to reach write_file: %s", async (instruction, report) => {
+    const executor = createExecutorWithStubs([], {}) as Any;
+    const request = "Read orders.csv and write a Markdown report. " + instruction;
+    executor.task.title = "Orders report";
+    executor.task.prompt = request;
+    executor.task.rawPrompt = undefined;
+    executor.task.userPrompt = undefined;
+    executor.workspace.path = "/workspace";
+    executor.recordWebEvidence = vi.fn();
+    executor.trackFileRead = vi.fn();
+    executor.summarizeToolResult = vi.fn().mockReturnValue("");
+    executor.recordToolResult(
+      "read_file",
+      {
+        success: true,
+        path: "orders.csv",
+        truncated: false,
+        content: "order_id,region,amount,net_earnings\n1,North,10,5\n2,South,5,2",
+      },
+      { path: "orders.csv" },
+    );
+    const check = await executor.preflightToolInvocation({
+      content: { id: "report", name: "write_file", input: { path: "report.md", content: report } },
+      contextText: request,
+      stepMode: "mutation_required",
+      stepId: "2",
+      rewriteReason: "tool_pre_execution",
+    });
+    expect(check.status).toBe("ok");
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-csv-report-"));
+    try {
+      const files = new FileTools(
+        { ...executor.workspace, path: directory },
+        executor.daemon,
+        executor.task.id,
+      );
+      await files.writeFile(check.inputValidation.input.path, check.inputValidation.input.content);
+      expect(fs.readFileSync(path.join(directory, "report.md"), "utf8")).toBe(report);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("blocks unsupported CSV report claims before write_file mutates the workspace", async () => {
     const executor = createExecutorWithStubs([], {}) as Any;
     const request =
@@ -7109,6 +7310,16 @@ describe("TaskExecutor step loop control", () => {
       );
     const executedTools = (executor: Any): string[] =>
       executor.toolRegistry.executeTool.mock.calls.map((call: Any[]) => call[0]);
+    function enableCodeInspectionTools(executor: Any) {
+      executor.getAvailableTools.mockReturnValue([
+        ...executor.getAvailableTools(),
+        ...["grep", "git_status", "git_diff"].map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      ]);
+    }
 
     it("lets a fix step investigate with reads and a test run before its first edit", async () => {
       const executor = createCodeStepExecutor([
@@ -7142,8 +7353,8 @@ describe("TaskExecutor step loop control", () => {
       const executor = createCodeStepExecutor([
         toolCall("read_file", { path: "src/auth/login.ts" }, "r1"),
         toolCall("list_directory", { path: "src/auth" }, "l1"),
-        toolCall("read_file", { path: "src/auth/session.ts" }, "r2"),
-        toolCall("read_file", { path: "src/auth/token.ts" }, "r3"),
+        toolCall("read_file", { path: "src/auth/login.ts" }, "r2"),
+        toolCall("read_file", { path: "src/auth/login.ts" }, "r3"),
         toolCall("read_file", { path: "src/auth/token.ts" }, "r4"),
         toolCall("edit_file", fixLoginEdit, "e1"),
         textResponse("Fixed the null check in src/auth/login.ts."),
@@ -7164,6 +7375,61 @@ describe("TaskExecutor step loop control", () => {
       expect(userTexts(executor).some((text) => text.includes("Mutation starvation guard"))).toBe(
         true,
       );
+    });
+
+    it("credits grep, glob and Git evidence before the first edit", async () => {
+      const executor = createCodeStepExecutor(
+        [
+          toolCall("grep", { path: "src", pattern: "login" }, "g1"),
+          toolCall("glob", { path: "src", pattern: "**/*auth*" }, "g2"),
+          toolCall("grep", { path: "src", pattern: "session" }, "g3"),
+          toolCall("glob", { path: "test", pattern: "**/*token*" }, "g4"),
+          toolCall("grep", { path: "src", pattern: "refreshToken" }, "g5"),
+          toolCall("git_status", {}, "s1"),
+          toolCall("git_diff", { file: "src/auth/login.ts" }, "d1"),
+          toolCall("run_command", { command: "git log -1 -- src/auth" }, "c1"),
+          toolCall("edit_file", fixLoginEdit, "e1"),
+          textResponse("Fixed the null check in src/auth/login.ts."),
+        ],
+        {
+          grep: ({ pattern }) => ({ success: true, matches: [{ file: pattern + ".ts", line: 7 }] }),
+          glob: ({ path }) => ({ success: true, matches: [{ path: path + "/auth.ts" }] }),
+          git_status: () => "On branch: main\n M src/auth/login.ts",
+          git_diff: () => "-return null\n+return user.name",
+          run_command: () => ({ success: true, exitCode: 0, stdout: "a1b2 Fix login flow" }),
+        },
+      );
+      const step = fixStep("inspect-then-edit");
+      enableCodeInspectionTools(executor);
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(executedTools(executor)).toEqual([
+        "grep",
+        "glob",
+        "grep",
+        "glob",
+        "grep",
+        "git_status",
+        "git_diff",
+        "run_command",
+        "edit_file",
+      ]);
+      expect(starvationBlocks(executor)).toHaveLength(0);
+    });
+
+    it("keeps the first-write deadline for scans returning the same match", async () => {
+      const executor = createCodeStepExecutor(
+        Array.from({ length: 14 }, (_, i) =>
+          toolCall("grep", { path: "src", pattern: "login" + "?".repeat(i) }, "scan" + i),
+        ),
+        { grep: () => ({ success: true, matches: [{ file: "login.ts", line: 7 }] }) },
+      );
+      const step = fixStep("repeated-scan");
+      enableCodeInspectionTools(executor);
+      await (executor as Any).executeStep(step);
+      expect(String(step.error)).toContain("artifact_write_checkpoint_failed");
+      // Only the first match earns a turn, even as the query changes.
+      expect(executedTools(executor).length).toBeLessThanOrEqual(7);
     });
 
     it("gives a fix step that keeps investigating extra turns before the first-write checkpoint", async () => {
@@ -7420,6 +7686,158 @@ describe("TaskExecutor step loop control", () => {
       executor.sendMessageUnified(message, undefined, undefined, {
         suppressUserMessageEvent: true,
       });
+
+    it("reloads authorized project guidance between actual follow-up dispatches", async () => {
+      const executor = createFollowUpExecutor([
+        textResponse("The login module checks the account."),
+        textResponse("The second review found the same behavior."),
+        textResponse("The restricted review is complete."),
+      ]);
+      executor.resolveMemoryInjectionForPrompt = async () => resolveMemoryInjection({});
+      const rules = path.join(executor.workspace.path, "AGENTS.md");
+      executor.canReadWorkspacePath = (candidate: string) => candidate === rules;
+      fs.writeFileSync(rules, "# Project\nParser guide revision one.");
+      await sendFollowUp(executor, "Inspect the login module");
+      expect(executor.systemPrompt.split("Parser guide revision one.")).toHaveLength(2);
+      fs.writeFileSync(rules, "# Project\nParser guide revision two.");
+      await sendFollowUp(executor, "Explain the login module again");
+      expect(executor.systemPrompt.split("Parser guide revision two.")).toHaveLength(2);
+      expect(executor.systemPrompt).not.toContain("Parser guide revision one.");
+      executor.canReadWorkspacePath = () => false;
+      await sendFollowUp(executor, "Explain the login module for the restricted workspace");
+      expect(executor.systemPrompt).not.toMatch(/Parser guide revision/);
+    });
+
+    it.each(["distinct", "identical", "failed"])(
+      "counts %s fetch results during a research follow-up",
+      async (mode) => {
+        const responses = Array.from({ length: 12 }, (_, i) =>
+          toolCall("web_fetch", { url: "https://source" + i + ".fixture.test/page" }, "fetch" + i),
+        );
+        responses.push(textResponse("Compared the sources and recorded their findings."));
+        const executor = createFollowUpExecutor(responses, {
+          web_fetch: ({ url }) =>
+            mode === "failed"
+              ? { success: false, error: "Source unavailable", url }
+              : {
+                  success: true,
+                  url,
+                  content: mode === "distinct" ? "Finding " + url : "Mirror page",
+                },
+        });
+        executor.guardrailPhaseAEnabled = true;
+        await sendFollowUp(executor, "Inspect the twelve sources and compare them.");
+        const locked = executor.daemon.logEvent.mock.calls.some(
+          (call: Any[]) => call[1] === "tool_use_lock_enabled",
+        );
+        expect(
+          locked,
+          JSON.stringify(
+            executor.daemon.logEvent.mock.calls
+              .map((c: Any[]) => [c[1], c[2]?.metric, c[2]?.reason, c[2]?.error, c[2]?.message])
+              .slice(-25),
+          ),
+        ).toBe(mode !== "distinct");
+        if (mode === "distinct") {
+          expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(12);
+          expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
+        }
+      },
+    );
+
+    it.each(["step", "follow-up"])(
+      "records %s loop guidance after the exchange that triggered it",
+      async (phase) => {
+        const responses = Array.from({ length: 5 }, (_, i) =>
+          toolCall("read_file", { path: "src/module.ts", offset: i }, `read-${i}`),
+        );
+        responses.push(textResponse("The module handles login."));
+        const executor = createFollowUpExecutor(responses);
+        executor.guardrailPhaseAEnabled = true;
+        const config = executor.getLoopGuardrailForMode("analysis_only");
+        executor.getLoopGuardrailForMode = () => ({
+          ...config,
+          stopReasonToolUseStreak: 2,
+          followUpLockMinStreak: 3,
+          followUpLockMinToolCalls: 2,
+        });
+        if (phase === "follow-up") {
+          await sendFollowUp(executor, "Inspect the module and explain login");
+        } else {
+          await executor.executeStep({
+            id: "inspect-module",
+            description: "Inspect the module and explain login",
+            status: "pending",
+          });
+        }
+
+        const history = executor.conversationHistory as LLMMessage[];
+        function expectGuidanceAfterResult(guidance: string, id: string) {
+          const nudge = history.findIndex((message) =>
+            JSON.stringify(message.content).includes(guidance),
+          );
+          const result = history.findIndex(
+            (message) =>
+              Array.isArray(message.content) &&
+              message.content.some(
+                (block) => block.type === "tool_result" && block.tool_use_id === id,
+              ),
+          );
+          expect(result).toBeGreaterThan(0);
+          expect(nudge).toBeGreaterThan(result);
+        }
+        // The first read makes progress. The second starts a fresh tool-use streak.
+        expectGuidanceAfterResult("You have been in repeated tool-use turns", "read-2");
+        if (phase === "follow-up") {
+          expectGuidanceAfterResult("Tool calls are now disabled for this follow-up", "read-3");
+          expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
+        }
+      },
+    );
+
+    it.each(["step", "follow-up"])(
+      "can read another file and fetch another origin after %s failures",
+      async (phase) => {
+        const missing = "billing/429.txt";
+        const goodFile = "src/auth/login.ts";
+        const limitedUrl = "https://limited.example/first";
+        const throttledUrl = "https://limited.example/second";
+        const goodUrl = "https://available.example/second";
+        const executor = createFollowUpExecutor(
+          [
+            toolCall("read_file", { path: missing }, "missing"),
+            toolCall("read_file", { path: goodFile }, "present"),
+            toolCall("web_fetch", { url: limitedUrl }, "throttled"),
+            toolCall("web_fetch", { url: throttledUrl }, "cooldown"),
+            toolCall("web_fetch", { url: goodUrl }, "available"),
+            textResponse("Read the available file and source."),
+          ],
+          {
+            read_file: ({ path }) => {
+              if (path === missing)
+                throw Object.assign(new Error("could not read billing/429.txt"), {
+                  code: "ENOENT",
+                });
+              return { success: true, path, content: "local evidence" };
+            },
+            web_fetch: ({ url }) =>
+              url === limitedUrl
+                ? { success: false, error: "service throttled", status: 429, retryAfterMs: 60_000 }
+                : { success: true, url, content: "remote evidence" },
+          },
+        );
+        executor.toolFailureTracker = new ToolFailureTracker();
+        const description = "Read the local files and inspect the external sources.";
+        if (phase === "follow-up") await sendFollowUp(executor, description);
+        else await executor.executeStep({ id: "read-sources", description, status: "pending" });
+        expect(
+          executor.toolRegistry.executeTool.mock.calls.map(
+            ([, input]: [string, Any]) => input.path || input.url,
+          ),
+        ).toEqual([missing, goodFile, limitedUrl, goodUrl]);
+        expect(executor.toolFailureTracker.getDisabledTools()).toEqual([]);
+      },
+    );
 
     it.each(["User denied command execution", "Approval request timed out"])(
       "does not replay the paused plan after a successful explicit retry: %s",
@@ -8255,6 +8673,7 @@ describe("TaskExecutor step loop control", () => {
             ? { success: false, exitCode: 1, stdout: "1 failing", stderr: "" }
             : { success: true, exitCode: 0, stdout: "5 passing", stderr: "" },
       });
+      executor.toolFailureTracker = new ToolFailureTracker();
       const step: Any = {
         id: "red-green-loop",
         description: "Fix the null check bug in src/auth/login.ts",
@@ -8265,6 +8684,7 @@ describe("TaskExecutor step loop control", () => {
 
       expect(step.status, String(step.error || "")).toBe("completed");
       expect(runs).toBe(7);
+      expect(executor.toolFailureTracker.isDisabled("run_command")).toBe(false);
       const variedFailureEvents = (executor as Any).daemon.logEvent.mock.calls.filter(
         (call: Any[]) => call[1] === "varied_failure_loop_detected",
       );
@@ -8281,6 +8701,7 @@ describe("TaskExecutor step loop control", () => {
       const executor = createCodeStepExecutor(responses, {
         run_command: () => ({ success: false, exitCode: 1, stdout: "1 failing", stderr: "" }),
       });
+      executor.toolFailureTracker = new ToolFailureTracker();
       const step: Any = {
         id: "unchanged-red-runs",
         description: "Run the login tests and report the result",

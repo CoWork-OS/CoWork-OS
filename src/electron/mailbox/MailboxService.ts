@@ -94,7 +94,6 @@ import {
   MailboxComposeDraftPatch,
   MailboxClientSettingsPatch,
   MailboxDomainCategory,
-  MAILBOX_TODAY_BUCKET_LABELS,
   MailboxDigestSnapshot,
   MailboxDraftOptions,
   MailboxDraftAttachmentInput,
@@ -149,8 +148,10 @@ import {
   MailboxThreadListItem,
   MailboxThreadSortOrder,
   MailboxThreadMailboxView,
+  MailboxThreadTaskLink,
   MailboxTodayBucket,
-  MailboxTodayDigest,
+  MailboxTriageCounts,
+  MailboxTriageTab,
   RelationshipTimelineEvent,
   RelationshipTimelineQuery,
   getMailboxNoReplySender,
@@ -2319,21 +2320,6 @@ export class MailboxService {
     return (await this.getMailboxComposeDraft(draftId))!;
   }
 
-  async removeMailboxDraftAttachment(
-    draftId: string,
-    attachmentId: string,
-  ): Promise<MailboxComposeDraft> {
-    const draft = await this.getMailboxComposeDraft(draftId);
-    if (!draft) throw new Error("Mailbox compose draft not found");
-    const attachments = draft.attachments.filter((attachment) => attachment.id !== attachmentId);
-    await this.sql.run("addMailboxDraftAttachment_1", [
-      JSON.stringify(attachments),
-      Date.now(),
-      draftId,
-    ]);
-    return (await this.getMailboxComposeDraft(draftId))!;
-  }
-
   async updateMailboxClientSettings(
     patch: MailboxClientSettingsPatch,
   ): Promise<MailboxClientState["settings"]> {
@@ -2414,13 +2400,6 @@ export class MailboxService {
     });
     void this.processMailboxQueue();
     return (await this.getMailboxOutgoingMessage(outgoingId))!;
-  }
-
-  async scheduleMailboxSend(draftId: string, scheduledAt: number): Promise<MailboxComposeDraft> {
-    if (!Number.isFinite(scheduledAt) || scheduledAt <= Date.now()) {
-      throw new Error("Scheduled send time must be in the future.");
-    }
-    return this.updateMailboxDraft(draftId, { scheduledAt });
   }
 
   async discardMailboxDraft(draftId: string): Promise<boolean> {
@@ -2841,6 +2820,73 @@ export class MailboxService {
     return record;
   }
 
+  /**
+   * A thread's messages for a Create task hand-off (mailbox-thread-task.ts). Unlike
+   * `getThread`, it never runs the AI summary or contact research.
+   */
+  async getThreadForTaskHandoff(threadId: string): Promise<
+    | (MailboxThreadListItem & {
+        messages: MailboxMessage[];
+        sensitiveContent: MailboxSensitiveContent;
+      })
+    | null
+  > {
+    const row = (await this.sql.get("getThread_1", [threadId])) as MailboxThreadRow | undefined;
+    if (!row) return null;
+    return {
+      ...(await this.mapThreadRow(row, (await this.getSummaryForThread(threadId)) || undefined)),
+      messages: await this.getMessagesForThread(threadId),
+      sensitiveContent: this.readThreadSensitiveContent(row),
+    };
+  }
+
+  /** The workspace a session started from this account's mail runs in. */
+  async resolveThreadTaskWorkspaceId(accountId: string): Promise<string | undefined> {
+    return this.resolveThreadWorkspaceId(accountId);
+  }
+
+  /** Sessions started from this thread with Create task, newest first. */
+  async listThreadTaskLinks(threadId: string): Promise<MailboxThreadTaskLink[]> {
+    const rows = (await this.sql.all("latestThreadTaskEvents", [threadId])) as Array<{
+      payload_json: string;
+      created_at: number;
+    }>;
+    const links: MailboxThreadTaskLink[] = [];
+    for (const row of rows) {
+      const payload = parseJsonObject(row.payload_json);
+      const taskId = asString(payload.taskId);
+      if (!taskId) continue;
+      links.push({
+        threadId,
+        taskId,
+        taskTitle: asString(payload.taskTitle) || "Task",
+        createdAt: row.created_at,
+      });
+    }
+    return links;
+  }
+
+  /**
+   * Records that a session was started from this thread, as a mailbox event: the link back
+   * from the message to its task, and what Create task checks before starting another.
+   */
+  async recordThreadTask(
+    thread: Pick<MailboxThreadListItem, "id" | "accountId" | "provider" | "subject">,
+    task: { id: string; title: string },
+  ): Promise<void> {
+    await this.emitMailboxEvent({
+      type: "task_created",
+      threadId: thread.id,
+      accountId: thread.accountId,
+      provider: thread.provider,
+      // Empty for a sensitive email: the caller leaves its subject out of the event.
+      subject: thread.subject || undefined,
+      summary: "Task created from this email",
+      evidenceRefs: [thread.id, task.id],
+      payload: { taskId: task.id, taskTitle: task.title },
+    });
+  }
+
   async listMissionControlHandoffs(
     threadId: string,
   ): Promise<MailboxMissionControlHandoffRecord[]> {
@@ -2954,57 +3000,6 @@ export class MailboxService {
       syncHealth: clientState.syncHealth,
       recentEventTypes: recentEventRows.map((row) => ({ type: row.event_type, count: row.count })),
     };
-  }
-
-  async getMailboxTodayDigest(
-    input: { limitPerBucket?: number } = {},
-  ): Promise<MailboxTodayDigest> {
-    const limitPerBucket = Math.min(Math.max(input.limitPerBucket ?? 8, 1), 20);
-    const buckets = await Promise.all(
-      VALID_MAILBOX_TODAY_BUCKETS.map(async (bucket) => ({
-        bucket,
-        label: MAILBOX_TODAY_BUCKET_LABELS[bucket],
-        count: await this.countThreadsByTodayBucket(bucket),
-        threads: await this.listThreads({
-          todayBucket: bucket,
-          mailboxView: "inbox",
-          sortBy: "priority",
-          limit: limitPerBucket,
-        }),
-      })),
-    );
-    const domainRows = (await this.sql.all("getMailboxTodayDigest_1", [])) as Array<{
-      domain_category: MailboxDomainCategory;
-      count: number;
-    }>;
-    const clientState = await this.getMailboxClientState();
-    return {
-      buckets,
-      domainCounts: domainRows.map((row) => ({
-        category: normalizeDomainCategory(row.domain_category, "other"),
-        count: row.count,
-      })),
-      syncHealth: clientState.syncHealth,
-      queuedActionCount: clientState.queuedActions.filter((action) => action.status === "queued")
-        .length,
-      failedActionCount: clientState.queuedActions.filter((action) => action.status === "failed")
-        .length,
-      composeDraftCount: clientState.composeDrafts.filter((draft) => draft.status !== "sent")
-        .length,
-      scheduledSendCount: clientState.composeDrafts.filter((draft) => draft.status === "scheduled")
-        .length,
-      generatedAt: Date.now(),
-    };
-  }
-
-  private async countThreadsByTodayBucket(bucket: MailboxTodayBucket): Promise<number> {
-    const inboxVisibleFilter = await this.buildInboxVisibleThreadFilter();
-    const row = (await this.sql.get(
-      "visibleTodayBucketCount",
-      [bucket, ...inboxVisibleFilter.params],
-      inboxVisibleFilter.shape,
-    )) as { count: number } | undefined;
-    return row?.count || 0;
   }
 
   async getMailboxSenderCleanupDigest(
@@ -4932,75 +4927,9 @@ export class MailboxService {
   }
 
   async listThreads(input: MailboxListThreadsInput = {}): Promise<MailboxThreadListItem[]> {
-    // Condition keys from the catalog's thread-list vocabulary, in parameter order (DB6).
-    const conditions: string[] = [];
-    const values: Array<string | number> = [];
-    let visibleShape: { withWorkspace: boolean; obsoleteAccounts: number } | undefined;
     const queryText = input.query?.trim() || "";
-
-    if (input.accountId) {
-      conditions.push("account");
-      values.push(input.accountId);
-    }
-    if (input.category && input.category !== "all") {
-      conditions.push("category");
-      values.push(input.category);
-    }
-    if (input.todayBucket && input.todayBucket !== "all") {
-      conditions.push("todayBucket");
-      values.push(input.todayBucket);
-    }
-    if (input.domainCategory && input.domainCategory !== "all") {
-      conditions.push("domainCategory");
-      values.push(input.domainCategory);
-    }
-    if (input.folderId) {
-      conditions.push("folder");
-      values.push(`%"${input.folderId}"%`, `%"folderId":"${input.folderId}"%`);
-    }
-    if (input.labelId) {
-      conditions.push("label");
-      values.push(`%"${input.labelId}"%`, `%"labelId":"${input.labelId}"%`);
-    }
-    if (input.scheduledOnly) conditions.push("scheduledOnly");
-    if (input.draftOnly) conditions.push("draftOnly");
-    if (input.queuedOnly) conditions.push("queuedOnly");
-    const mailboxView: MailboxThreadMailboxView = input.mailboxView || "inbox";
-    if (mailboxView === "inbox") {
-      const inboxVisibleFilter = await this.buildInboxVisibleThreadFilter();
-      conditions.push("inboxVisible");
-      values.push(...inboxVisibleFilter.params);
-      visibleShape = inboxVisibleFilter.shape;
-    } else if (mailboxView === "sent") {
-      conditions.push("sentOnly");
-    }
-    if (typeof input.unreadOnly === "boolean") {
-      conditions.push(input.unreadOnly ? "unread" : "read");
-    }
-    if (typeof input.needsReply === "boolean") {
-      conditions.push("needsReply");
-      values.push(input.needsReply ? 1 : 0);
-    }
-    if (typeof input.hasSuggestedProposal === "boolean") {
-      conditions.push(input.hasSuggestedProposal ? "hasSuggestedProposal" : "noSuggestedProposal");
-    }
-    if (typeof input.hasOpenCommitment === "boolean") {
-      conditions.push(input.hasOpenCommitment ? "hasOpenCommitment" : "noOpenCommitment");
-    }
-    if (typeof input.cleanupCandidate === "boolean") {
-      conditions.push("cleanupCandidate");
-      values.push(input.cleanupCandidate ? 1 : 0);
-    }
-    if (typeof input.hasAttachment === "boolean") {
-      conditions.push(input.hasAttachment ? "hasAttachment" : "noAttachment");
-    }
+    const { conditions, values, visibleShape } = await this.buildThreadListConditions(input);
     const attachmentQuery = input.attachmentQuery?.trim();
-    if (attachmentQuery) conditions.push("hasAttachment");
-    const savedViewId = input.savedViewId?.trim();
-    if (savedViewId) {
-      conditions.push("savedView");
-      values.push(savedViewId);
-    }
 
     const limit = Math.min(Math.max(input.limit ?? 40, 1), 100);
     const sortBy: MailboxThreadSortOrder = input.sortBy === "recent" ? "recent" : "priority";
@@ -5027,6 +4956,116 @@ export class MailboxService {
     }
 
     return this.mapThreadRowsWithSummaries(filteredRows);
+  }
+
+  /**
+   * Thread counts of the Inbox's triage tabs for one account (or all), ignoring the list's
+   * other filters. See `MailboxTriageTab` for how each tab is defined.
+   */
+  async getTriageCounts(input: { accountId?: string } = {}): Promise<MailboxTriageCounts> {
+    const now = Date.now();
+    const count = async (triageTab: MailboxTriageTab): Promise<number> => {
+      const { conditions, values, visibleShape } = await this.buildThreadListConditions(
+        { accountId: input.accountId, mailboxView: "inbox", triageTab },
+        now,
+      );
+      const row = await this.sql.get<{ count: number }>("countThreads", values, {
+        conditions: conditions.join(","),
+        ...(visibleShape ?? { withWorkspace: false, obsoleteAccounts: 0 }),
+      });
+      return row?.count || 0;
+    };
+    return {
+      primary: await count("primary"),
+      later: await count("later"),
+      archived: await count("archived"),
+    };
+  }
+
+  /** Condition keys from the catalog's thread-list vocabulary, in parameter order (DB6). */
+  private async buildThreadListConditions(
+    input: MailboxListThreadsInput,
+    now = Date.now(),
+  ): Promise<{
+    conditions: string[];
+    values: Array<string | number>;
+    visibleShape?: { withWorkspace: boolean; obsoleteAccounts: number };
+  }> {
+    const conditions: string[] = [];
+    const values: Array<string | number> = [];
+    let visibleShape: { withWorkspace: boolean; obsoleteAccounts: number } | undefined;
+
+    if (input.accountId) {
+      conditions.push("account");
+      values.push(input.accountId);
+    }
+    if (input.category && input.category !== "all") {
+      conditions.push("category");
+      values.push(input.category);
+    }
+    if (input.todayBucket && input.todayBucket !== "all") {
+      conditions.push("todayBucket");
+      values.push(input.todayBucket);
+    }
+    if (input.domainCategory === "work") {
+      conditions.push("workDomains");
+    } else if (input.domainCategory && input.domainCategory !== "all") {
+      conditions.push("domainCategory");
+      values.push(input.domainCategory);
+    }
+    if (input.folderId) {
+      conditions.push("folder");
+      values.push(`%"${input.folderId}"%`, `%"folderId":"${input.folderId}"%`);
+    }
+    if (input.labelId) {
+      conditions.push("label");
+      values.push(`%"${input.labelId}"%`, `%"labelId":"${input.labelId}"%`);
+    }
+    if (input.scheduledOnly) conditions.push("scheduledOnly");
+    if (input.draftOnly) conditions.push("draftOnly");
+    if (input.queuedOnly) conditions.push("queuedOnly");
+    const mailboxView: MailboxThreadMailboxView = input.mailboxView || "inbox";
+    if (mailboxView === "inbox") {
+      const inboxVisibleFilter = await this.buildInboxVisibleThreadFilter();
+      conditions.push(input.triageTab === "archived" ? "inboxHidden" : "inboxVisible");
+      values.push(...inboxVisibleFilter.params);
+      visibleShape = inboxVisibleFilter.shape;
+      if (input.triageTab === "archived") {
+        conditions.push("notTrashed");
+      } else if (input.triageTab === "later" || input.triageTab === "primary") {
+        conditions.push(input.triageTab === "later" ? "snoozed" : "notSnoozed");
+        values.push(now);
+      }
+    } else if (mailboxView === "sent") {
+      conditions.push("sentOnly");
+    }
+    if (typeof input.unreadOnly === "boolean") {
+      conditions.push(input.unreadOnly ? "unread" : "read");
+    }
+    if (typeof input.needsReply === "boolean") {
+      conditions.push("needsReply");
+      values.push(input.needsReply ? 1 : 0);
+    }
+    if (typeof input.hasSuggestedProposal === "boolean") {
+      conditions.push(input.hasSuggestedProposal ? "hasSuggestedProposal" : "noSuggestedProposal");
+    }
+    if (typeof input.hasOpenCommitment === "boolean") {
+      conditions.push(input.hasOpenCommitment ? "hasOpenCommitment" : "noOpenCommitment");
+    }
+    if (typeof input.cleanupCandidate === "boolean") {
+      conditions.push("cleanupCandidate");
+      values.push(input.cleanupCandidate ? 1 : 0);
+    }
+    if (typeof input.hasAttachment === "boolean") {
+      conditions.push(input.hasAttachment ? "hasAttachment" : "noAttachment");
+    }
+    if (input.attachmentQuery?.trim()) conditions.push("hasAttachment");
+    const savedViewId = input.savedViewId?.trim();
+    if (savedViewId) {
+      conditions.push("savedView");
+      values.push(savedViewId);
+    }
+    return { conditions, values, visibleShape };
   }
 
   async listThreadsForAccount(
@@ -5615,10 +5654,10 @@ export class MailboxService {
         type: "cleanup",
         title: `Queue cleanup for ${row.subject}`,
         reasoning:
-          "Hide this low-priority handled thread from the Cowork inbox. Use Archive or Trash for a server-side mailbox change.",
+          "Hide this low-priority handled thread from the CoWork inbox. Use Archive or Trash for a server-side mailbox change.",
         preview: {
           threadId: row.id,
-          suggestedAction: "hide from Cowork inbox",
+          suggestedAction: "hide from CoWork inbox",
         },
       });
     }
@@ -6036,6 +6075,11 @@ export class MailboxService {
         case "undo":
           if (!input.actionId) throw new Error("Missing action id for undo");
           await this.undoMailboxAction(input.actionId);
+          break;
+        case "restore_to_inbox":
+          // Brings an Archived thread back to Primary in CoWork. It does not move mail on
+          // the server: a thread archived there stays archived there.
+          await this.sql.run("restoreThreadToInbox", [Date.now(), thread.id]);
           break;
         case "send_message":
           await this.applySendMessage(thread, {
@@ -8203,7 +8247,7 @@ export class MailboxService {
         type: "cleanup",
         title: `Clean up ${thread.subject}`,
         reasoning:
-          "Hide this thread from the Cowork inbox. Use Archive or Trash if you want to change the server-side mailbox.",
+          "Hide this thread from the CoWork inbox. Use Archive or Trash if you want to change the server-side mailbox.",
       });
     }
     if (thread.staleFollowup) {
@@ -11544,48 +11588,6 @@ export class MailboxService {
       summary: summaryText,
       latestSnippet,
     });
-  }
-
-  async createReviewScheduleForSavedView(viewId: string): Promise<MailboxAutomationRecord> {
-    const workspaceId = await this.resolveDefaultWorkspaceId();
-    if (!workspaceId) {
-      throw new Error("No workspace for mailbox automation");
-    }
-    const row = (await this.sql.get("createReviewScheduleForSavedView_1", [
-      viewId,
-      workspaceId,
-    ])) as { id: string; name: string; instructions: string } | undefined;
-    if (!row) {
-      throw new Error("Saved view not found");
-    }
-    try {
-      return await MailboxAutomationRegistry.createSchedule({
-        workspaceId,
-        name: `Inbox view review: ${row.name}`,
-        description: row.instructions,
-        kind: "reminder",
-        schedule: {
-          kind: "cron",
-          expr: "0 9 * * 1",
-          tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-        taskTitle: `Review saved inbox view: ${row.name}`,
-        taskPrompt: [
-          `Review and triage threads in the Inbox Agent saved view "${row.name}".`,
-          `View instructions: ${row.instructions}`,
-          "Open Inbox Agent, select this saved view filter, and process outstanding threads.",
-        ].join("\n"),
-        enabled: true,
-      });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("Cron service") || msg.toLowerCase().includes("cron")) {
-        throw new Error(
-          "The automation scheduler is not available, so weekly reminders cannot be created. Enable automation/cron in your environment and try again.",
-        );
-      }
-      throw e;
-    }
   }
 
   private async resolveFollowUpWorkspaceId(): Promise<string | null> {

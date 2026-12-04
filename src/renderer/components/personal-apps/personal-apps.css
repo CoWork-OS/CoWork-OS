@@ -1,0 +1,736 @@
+.personal-apps {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  color: var(--color-text);
+  background: var(--color-bg-primary);
+}
+.pa-container {
+  max-width: 1090px;
+  margin: 0 auto;
+  padding: 18px clamp(18px, 4vw, 58px) 55px;
+}
+.personal-apps :is(h2, h3, p, dl, dd) {
+  margin: 0;
+}
+.personal-apps h2 {
+  font-size: clamp(26px, 3.4vw, 38px);
+  line-height: 1.15;
+  font-weight: 640;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.personal-apps h3 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.personal-apps p {
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pa-page {
+  display: grid;
+  gap: 30px;
+  padding: 32px 0 0;
+}
+.pa-stack {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+}
+.pa-bar,
+.pa-heading,
+.pa-actions,
+.pa-folder,
+.pa-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pa-heading,
+.pa-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.pa-hero {
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--color-border);
+}
+.pa-hero p,
+.pa-author header p {
+  margin-top: 6px;
+}
+.pa-hero .pa-actions {
+  align-self: flex-end;
+}
+.pa-bar {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 36px;
+}
+.pa-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.personal-apps button:not(.pa-template, .pa-card-link) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-glass);
+  color: var(--color-text);
+  padding: 7px 11px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 530;
+  cursor: pointer;
+}
+.personal-apps button:not(:disabled):hover {
+  background: var(--color-bg-hover);
+}
+.personal-apps button:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+.personal-apps button.pa-primary {
+  color: var(--color-bg-primary);
+  background: var(--color-text);
+  border-color: transparent;
+}
+.personal-apps button.pa-primary:not(:disabled):hover {
+  background: var(--color-text-secondary);
+}
+.personal-apps button:is(.pa-quiet, .pa-folder, .pa-icon, .pa-back) {
+  border-color: transparent;
+  background: transparent;
+}
+.personal-apps button.pa-icon,
+.personal-apps button.pa-back {
+  padding: 6px;
+}
+.personal-apps .pa-folder {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.pa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+.pa-card,
+.pa-template,
+.pa-box,
+.pa-preview,
+.pa-empty {
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-bg-glass);
+}
+.pa-card,
+.pa-template {
+  min-width: 0;
+  padding: 16px;
+}
+.pa-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.pa-card p,
+.pa-template small,
+.pa-label small,
+.pa-preview p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.pa-symbol {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+  border-radius: 10px;
+}
+.pa-card-link,
+.pa-template {
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.pa-card-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  font-size: 17px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.pa-card-link svg {
+  flex-shrink: 0;
+}
+.pa-template {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+.pa-template strong,
+.pa-template small {
+  display: block;
+}
+.pa-template small {
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.pa-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 28px 18px;
+  gap: 8px;
+  border-style: dashed;
+}
+.pa-box,
+.pa-preview {
+  padding: clamp(14px, 2.5vw, 24px);
+}
+.pa-author {
+  max-width: 780px;
+  gap: 18px;
+}
+.pa-author header {
+  margin-bottom: 8px;
+}
+.pa-preview {
+  display: grid;
+  gap: 8px;
+}
+.pa-version,
+.pa-stats {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.pa-total {
+  border-left: 1px solid var(--color-border);
+  padding-left: 12px;
+  margin-left: 12px;
+}
+.pa-total b,
+.pa-stats strong {
+  color: var(--color-text);
+}
+.pa-definition {
+  display: grid;
+  grid-template-columns: minmax(65px, auto) 1fr;
+  gap: 10px 16px;
+  margin-top: 10px !important;
+}
+.pa-definition dt,
+.pa-record-detail dt {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.pa-definition dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pa-tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 3px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+}
+.pa-tag small {
+  color: var(--color-text-secondary);
+}
+.personal-apps :is(input:not([type="file"]), textarea, select) {
+  width: 100%;
+  color: var(--color-text);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+}
+.personal-apps textarea {
+  resize: vertical;
+  min-height: 70px;
+  line-height: 1.5;
+}
+.personal-apps :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.personal-apps input::placeholder,
+.personal-apps textarea::placeholder {
+  color: var(--color-text-muted);
+}
+.pa-label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 520;
+}
+.pa-form-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+}
+.pa-extract {
+  font-size: 13px;
+}
+.pa-extract summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  font-weight: 550;
+  margin-bottom: 10px;
+}
+.pa-extract button {
+  margin: 8px 0;
+}
+.pa-evidence {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.pa-record-detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 16px;
+}
+.pa-record-detail dd {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pa-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.personal-apps table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.personal-apps :is(th, td) {
+  text-align: left;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  white-space: nowrap;
+  max-width: 310px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.personal-apps th {
+  background: var(--color-bg-glass);
+  font-weight: 550;
+  color: var(--color-text-secondary);
+}
+.personal-apps tbody tr:last-child td {
+  border-bottom: 0;
+}
+.pa-search {
+  max-width: 250px;
+  gap: 5px;
+}
+.pa-search svg {
+  color: var(--color-text-secondary);
+}
+.personal-apps .pa-error {
+  background: var(--color-error-subtle);
+  border-radius: 8px;
+  color: var(--color-text);
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.pa-status {
+  margin-top: 8px !important;
+}
+.pa-spin {
+  animation: pa-spin 1.5s linear infinite;
+}
+@keyframes pa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-spin {
+    animation: none;
+  }
+}
+.pa-sr {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.pa-export-json {
+  max-height: 36vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.personal-apps .pa-table-empty {
+  text-align: center;
+  padding: 28px 14px;
+  white-space: normal;
+}
+.pa-table-empty p {
+  margin-top: 6px;
+}
+.pa-search {
+  position: relative;
+}
+.pa-search svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+}
+.personal-apps .pa-search input {
+  padding-left: 32px;
+}
+.personal-apps :is(textarea, input, select) {
+  font-weight: 400;
+}
+.pa-manage {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.pa-gmail-envelope {
+  display: grid;
+  grid-template-columns: minmax(75px, auto) 1fr;
+  gap: 7px 14px;
+  align-items: baseline;
+}
+.pa-gmail-envelope dt,
+.pa-message-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.pa-gmail-envelope dd,
+.pa-review-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pa-message-label {
+  margin: 0 0 8px;
+}
+.pa-review-message {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-primary);
+  line-height: 1.5;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.pa-gmail-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.pa-action-mapping {
+  min-width: 0;
+  font-size: 13px;
+}
+.pa-action-mapping summary {
+  font-weight: 550;
+  cursor: pointer;
+}
+.pa-action-mapping[open] .pa-gmail-envelope {
+  margin-top: 8px;
+}
+.pa-folder-import h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.pa-folder-import h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pa-pick-list,
+.pa-import-list {
+  display: grid;
+  align-content: start;
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+.pa-pick-list label,
+.pa-import-list > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.pa-pick-list label + label,
+.pa-import-list > div + div {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.pa-pick-list label > span,
+.pa-import-list button > span {
+  overflow-wrap: anywhere;
+}
+.pa-pick-list label > small {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+.personal-apps .pa-folder-import input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--color-accent);
+}
+.pa-import-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.75fr) minmax(0, 2fr);
+  gap: 12px;
+  align-items: start;
+}
+.pa-import-list > div.is-current {
+  background: var(--color-bg-secondary);
+}
+.personal-apps .pa-import-list button:not(:disabled) {
+  flex: 1;
+  display: grid;
+  justify-items: start;
+  justify-content: start;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  min-width: 0;
+  padding: 3px;
+}
+.pa-import-list button small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+@media (max-width: 1020px) {
+  .pa-import-layout {
+    grid-template-columns: 1fr;
+  }
+  .pa-import-list {
+    max-height: 180px;
+  }
+}
+
+.pa-reminder-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.pa-reminder-list li {
+  border-top: 1px solid var(--pa-line, var(--border-color));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.pa-collections {
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 12px;
+}
+.pa-collections [aria-current="true"] {
+  font-weight: 700;
+  box-shadow: inset 0 -2px currentColor;
+}
+.pa-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(180px, 1fr);
+  align-items: start;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.pa-board-lane {
+  min-height: 100px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.pa-board-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pa-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(95px, 1fr));
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.pa-calendar-weekday,
+.pa-calendar-blank,
+.pa-calendar-day {
+  padding: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+.pa-calendar-day,
+.pa-calendar-blank {
+  min-height: 84px;
+  border-right: 1px solid var(--color-border);
+}
+.pa-calendar-event {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.pa-attachment-picker {
+  position: relative;
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-glass);
+  border-radius: 8px;
+  padding: 7px 11px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.pa-attachment-picker span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.pa-attachment-picker input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pa-attachment-picker:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.pa-attachment-picker:has(input:disabled) {
+  opacity: 0.55;
+}
+.pa-attachment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-attachment-list li {
+  border-top: 1px solid var(--color-border-subtle);
+  padding: 10px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.pa-chart td:nth-child(2) {
+  width: 58%;
+}
+.pa-chart-track {
+  position: relative;
+  height: 7px;
+  margin-top: 6px;
+  background: var(--color-border-subtle);
+  border-radius: 4px;
+}
+.pa-chart-zero,
+.pa-chart-bar {
+  position: absolute;
+  inset-block: 0;
+}
+.pa-chart-zero {
+  width: 1px;
+  background: var(--color-text-secondary);
+}
+.pa-chart-bar {
+  border-radius: 4px;
+  background: var(--color-accent, #247ac3);
+}
+.pa-chart-bar[data-negative="true"] {
+  background: var(--color-text-secondary);
+}
+
+.pa-migration-field {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.pa-migration-field h4 {
+  margin: 0;
+}
+
+.pa-migration-field table {
+  width: 100%;
+}
+
+.pa-migration-field caption {
+  padding: 6px 0;
+  text-align: left;
+}
+
+.personal-apps .pa-migration-field :is(td, th) {
+  white-space: normal;
+}
+
+.pa-revision-diff h4 {
+  margin: 0;
+}
+
+.pa-revision-diff .pa-table-wrap {
+  margin: 8px 0 0;
+}
+
+.personal-apps .pa-revision-diff :is(td, th) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

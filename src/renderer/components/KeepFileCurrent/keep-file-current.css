@@ -1,0 +1,119 @@
+/* "Keep current" dialog (KeepFileCurrentDialog.tsx), built on confirm-dialog.css. */
+.confirm-dialog.keep-current-dialog {
+  width: min(460px, 100%);
+}
+
+.keep-current-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.keep-current-label {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.keep-current-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keep-current-row .keep-current-label {
+  min-width: 52px;
+}
+
+.keep-current-select,
+.keep-current-time {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-input, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.keep-current-select:focus-visible,
+.keep-current-time:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-subtle);
+}
+
+.keep-current-run-in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.keep-current-run-in legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.keep-current-run-in label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.keep-current-run-in input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: var(--color-accent);
+}
+
+.keep-current-run-in small {
+  display: block;
+  margin-top: 1px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.keep-current-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-dialog-input.keep-current-notes-input {
+  height: auto;
+  min-height: 64px;
+  padding: 8px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.keep-current-status {
+  margin: 12px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+}
+
+.keep-current-status.is-error {
+  color: var(--color-error);
+}
+
+.keep-current-actions-spacer {
+  flex: 1 1 auto;
+}
+
+.confirm-dialog-actions .keep-current-stop {
+  color: var(--color-error);
+}
+
+.confirm-dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

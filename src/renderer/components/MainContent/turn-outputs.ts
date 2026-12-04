@@ -1,7 +1,11 @@
 import type { TaskEvent, TaskStatus } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
-import { dedupeOutputPaths } from "../../utils/task-outputs";
+import { dedupeOutputPaths, getUndoneFilePaths, isSameOutputPath } from "../../utils/task-outputs";
 import { getSidePanelViewerKind } from "../../utils/open-file-in-panel";
+import { isScratchOutputPath } from "../../../shared/scratch-paths";
+import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
+
+export { isScratchOutputPath };
 
 export type TurnOutputAction = "created" | "updated";
 
@@ -14,41 +18,16 @@ export interface TurnOutputFile {
 export interface TurnOutputSummary {
   /** Stable for the turn: the id of the event that opened it. */
   key: string;
+  /** The turn's key in the main process's change record (see `shared/turn-changes`). */
+  changeKey: string;
   files: TurnOutputFile[];
   /** Event-stream index range [startIndex, endIndex] the turn covers. */
   startIndex: number;
   endIndex: number;
 }
 
-// Working files the agent writes for itself: never deliverables.
-const SCRATCH_PATH_SEGMENTS = new Set([
-  ".cowork",
-  ".git",
-  ".cache",
-  ".venv",
-  ".tmp",
-  "__pycache__",
-  "node_modules",
-  "scratch",
-  "tmp",
-  "temp",
-  "venv",
-]);
-const SCRATCH_ABSOLUTE_PREFIX_RE = /^\/(?:private\/)?(?:tmp|var\/folders)\//;
-const SCRATCH_FILE_NAME_RE = /^(?:~\$|\.DS_Store$|\.~lock\.)/;
-
 function normalizeOutputPath(raw: unknown): string {
   return typeof raw === "string" ? raw.trim().replace(/\\/g, "/") : "";
-}
-
-export function isScratchOutputPath(filePath: string): boolean {
-  const normalized = normalizeOutputPath(filePath);
-  if (!normalized) return true;
-  if (SCRATCH_ABSOLUTE_PREFIX_RE.test(normalized)) return true;
-  const segments = normalized.split("/").filter(Boolean);
-  const fileName = segments[segments.length - 1] || "";
-  if (SCRATCH_FILE_NAME_RE.test(fileName)) return true;
-  return segments.slice(0, -1).some((segment) => SCRATCH_PATH_SEGMENTS.has(segment.toLowerCase()));
 }
 
 /** Paths an event says the agent wrote, split into newly created and changed files. */
@@ -56,7 +35,11 @@ function getWrittenPaths(event: TaskEvent): { created: string[]; updated: string
   const effectiveType = getEffectiveTaskEventType(event);
   if (effectiveType === "file_created") {
     if (event.payload?.type === "directory") return { created: [], updated: [] };
-    return { created: [normalizeOutputPath(event.payload?.path)], updated: [] };
+    const filePath = normalizeOutputPath(event.payload?.path);
+    // write_file reports every write as file_created; `existed` marks an overwrite.
+    return event.payload?.existed === true
+      ? { created: [], updated: [filePath] }
+      : { created: [filePath], updated: [] };
   }
   if (effectiveType === "artifact_created") {
     return { created: [normalizeOutputPath(event.payload?.path)], updated: [] };
@@ -74,6 +57,7 @@ function summarizeTurn(
   events: TaskEvent[],
   startIndex: number,
   endIndex: number,
+  removedFilesByTurn: Map<string, string[]>,
 ): TurnOutputSummary | null {
   const created: string[] = [];
   const updated: string[] = [];
@@ -86,16 +70,25 @@ function summarizeTurn(
       if (path && !isScratchOutputPath(path)) updated.push(path);
     }
   }
-  // A turn that made new files lists those; edits only show when nothing new was made.
+  // New files first, then edited ones: the line's counts, Review and Undo cover both. A file
+  // the turn created and then edited stays new.
   const createdPaths = dedupeOutputPaths(created);
-  const files: TurnOutputFile[] =
-    createdPaths.length > 0
-      ? createdPaths.map((path) => ({ path, action: "created" }))
-      : dedupeOutputPaths(updated).map((path) => ({ path, action: "updated" }));
-  if (files.length === 0) return null;
+  const createdSet = new Set(createdPaths);
   const opener = events[startIndex];
+  const openedByUserMessage = !!opener && getEffectiveTaskEventType(opener) === "user_message";
+  const changeKey = openedByUserMessage && opener.id ? opener.id : FIRST_TURN_KEY;
+  // Files Review put back one at a time (Remove file / Revert file) are no longer this turn's.
+  const removed = removedFilesByTurn.get(changeKey) || [];
+  const files: TurnOutputFile[] = [
+    ...createdPaths.map((path): TurnOutputFile => ({ path, action: "created" })),
+    ...dedupeOutputPaths(updated)
+      .filter((path) => !createdSet.has(path))
+      .map((path): TurnOutputFile => ({ path, action: "updated" })),
+  ].filter((file) => !removed.some((path) => isSameOutputPath(file.path, path)));
+  if (files.length === 0) return null;
   return {
     key: opener?.id || `index:${startIndex}`,
+    changeKey,
     files,
     startIndex,
     endIndex,
@@ -115,12 +108,22 @@ export function collectTurnOutputSummaries(
   events.forEach((event, index) => {
     if (index > 0 && getEffectiveTaskEventType(event) === "user_message") turnStarts.push(index);
   });
+  // Per-file reverts only: a whole-turn undo keeps its files and shows "Undone" instead.
+  const removedFilesByTurn = new Map<string, string[]>();
+  for (const event of events) {
+    const undone = getUndoneFilePaths(event);
+    if (!undone || event.payload?.part !== "file") continue;
+    removedFilesByTurn.set(undone.turnKey, [
+      ...(removedFilesByTurn.get(undone.turnKey) || []),
+      ...undone.paths,
+    ]);
+  }
   const summaries: TurnOutputSummary[] = [];
   turnStarts.forEach((startIndex, turnIndex) => {
     const isLastTurn = turnIndex === turnStarts.length - 1;
     if (isLastTurn && options.isTaskWorking) return;
     const endIndex = isLastTurn ? events.length - 1 : turnStarts[turnIndex + 1] - 1;
-    const summary = summarizeTurn(events, startIndex, endIndex);
+    const summary = summarizeTurn(events, startIndex, endIndex, removedFilesByTurn);
     if (summary) summaries.push(summary);
   });
   return summaries;

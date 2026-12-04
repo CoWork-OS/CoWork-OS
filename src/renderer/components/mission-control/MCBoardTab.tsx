@@ -1,3 +1,5 @@
+import { CreateWorkflowDialog } from "./MissionBoardWorkflow";
+import { hasHostMethod } from "../../host/browser-capabilities";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -6,6 +8,7 @@ import {
   Clock3,
   Eye,
   Flag,
+  Plus,
   Search,
   User,
   Zap,
@@ -48,6 +51,8 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
     agentContext,
     isAllWorkspacesSelected,
     getWorkspaceName,
+    selectedWorkspaceId,
+    openCreatedBoardWorkflow,
   } = data;
 
   const [viewMode, setViewMode] = useState<"active" | "attention" | "all">("active");
@@ -60,6 +65,8 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
   const [sortMode, setSortMode] = useState<"urgency" | "updated" | "due" | "priority">("urgency");
   const [hideEmptyColumns, setHideEmptyColumns] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const savedWorkspaces = workspaces.filter((workspace) => !workspace.isTemp);
 
   const selectedTaskId = detailPanel?.kind === "task" ? detailPanel.taskId : null;
   const query = searchQuery.trim().toLowerCase();
@@ -84,7 +91,8 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
       const labels = getTaskLabels(task).map((label) => label.name.toLowerCase());
       const workspaceName = getWorkspaceName(task.workspaceId).toLowerCase();
 
-      if (viewMode === "active" && isTaskTerminal(task)) return false;
+      if (task.agentConfig?.missionBoardStage) return false;
+      if (viewMode === "active" && !showHistory && isTaskTerminal(task)) return false;
       if (
         viewMode === "attention" &&
         task.status !== "failed" &&
@@ -197,6 +205,26 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
 
   return (
     <div className="mc-v2-board">
+      {creating && (
+        <CreateWorkflowDialog
+          workspaces={savedWorkspaces}
+          initialWorkspaceId={selectedWorkspaceId}
+          agents={agents}
+          tasks={tasks}
+          onClose={() => setCreating(false)}
+          onCreated={(task) => {
+            setCreating(false);
+            setViewMode("active");
+            setSearchQuery("");
+            setWorkspaceFilter("all");
+            setAgentFilter("all");
+            setLabelFilter("all");
+            setPriorityFilter("all");
+            setStatusFilter("all");
+            openCreatedBoardWorkflow(task);
+          }}
+        />
+      )}
       <div className="mc-v2-board-header">
         <div className="mc-v2-board-header-main">
           <div>
@@ -207,6 +235,15 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
             </p>
           </div>
           <div className="mc-v2-board-summary">
+            {hasHostMethod("createMissionBoardWorkflow") && (
+              <button
+                type="button"
+                className="mc-v2-icon-btn mc-v2-workflow-primary"
+                onClick={() => setCreating(true)}
+              >
+                <Plus size={15} aria-hidden="true" /> New work item
+              </button>
+            )}
             <span className="mc-v2-board-summary-pill">
               <AlertTriangle size={12} />
               {summary.attention} attention
@@ -402,14 +439,28 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
                   const agentStatus = assignedAgent ? getAgentStatus(assignedAgent.id) : "offline";
                   const hasBadges = Boolean(task.priority) || labels.length > 0;
                   const taskUpdatedAt = formatRelativeTime(task.updatedAt || task.createdAt);
+                  const workflow = task.agentConfig?.missionBoardWorkflow;
+                  const workflowLabel =
+                    !workflow || isTaskTerminal(task)
+                      ? task.status
+                      : task.status === "paused"
+                        ? "Needs review"
+                        : task.boardColumn === "review"
+                          ? "With reviewer"
+                          : task.boardColumn === "in_progress"
+                            ? "Worker in progress"
+                            : workflow.dependencyTaskId
+                              ? "Waiting for dependency"
+                              : "Ready to start";
 
                   return (
                     <div
                       key={task.id}
                       className={`mc-v2-task-card ${selectedTaskId === task.id ? "selected" : ""} ${attentionReason ? "attention" : ""}`}
-                      draggable
+                      draggable={!workflow}
                       tabIndex={0}
                       onDragStart={(event) => {
+                        if (workflow) return;
                         event.dataTransfer.setData("text/plain", task.id);
                         event.dataTransfer.effectAllowed = "move";
                       }}
@@ -476,7 +527,7 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
                           >
                             <Flag size={12} />
                           </button>
-                          {assignedAgent && !isTaskTerminal(task) && (
+                          {!workflow && assignedAgent && !isTaskTerminal(task) && (
                             <button
                               className="mc-v2-task-action-btn"
                               title="Wake owner"
@@ -488,7 +539,7 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
                               <Zap size={12} />
                             </button>
                           )}
-                          {getMissionColumnForTask(task) !== "done" && (
+                          {!workflow && getMissionColumnForTask(task) !== "done" && (
                             <button
                               className="mc-v2-task-action-btn"
                               title="Move to next stage"
@@ -505,7 +556,7 @@ export function MCBoardTab({ data }: MCBoardTabProps) {
                       <div className="mc-v2-task-title">{task.title}</div>
                       <div className="mc-v2-task-meta">
                         <span className={`mc-v2-status-pill status-${task.status}`}>
-                          {task.status}
+                          {workflowLabel}
                         </span>
                         {taskUpdatedAt && (
                           <span className="mc-v2-task-time">Updated {taskUpdatedAt}</span>

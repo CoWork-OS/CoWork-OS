@@ -1909,103 +1909,110 @@ describe("AgentDaemon agent-message receipts", () => {
     expect(executor.suppressNextUserMessageEvent).not.toHaveBeenCalled();
   });
 
-  it("returns ordinary follow-ups at durable admission while execution continues", async () => {
-    const task = makeTask({
-      id: "child-task",
-      title: "Child",
-      prompt: "Prompt",
-      workspaceId: "workspace-1",
-      agentConfig: {},
-    });
-    const workspace = {
-      id: "workspace-1",
-      name: "Workspace",
-      path: "/tmp/workspace",
-      permissions: { read: true, write: true, delete: false, network: true, shell: false },
-      createdAt: 1,
-    };
-    let finishExecution!: () => void;
-    const executionFinished = new Promise<void>((resolve) => {
-      finishExecution = resolve;
-    });
-    let commitReceipt!: () => void;
-    const receiptCommitted = new Promise<void>((resolve) => {
-      commitReceipt = resolve;
-    });
-    let providerStarted = false;
-    let resultSettled = false;
-    const sendMessage = vi
-      .fn()
-      .mockImplementation(async (...args: Parameters<TaskExecutor["sendMessage"]>) => {
-        await args[3]?.onExecutionAccepted?.();
-        providerStarted = true;
-        await executionFinished;
+  it.each(["success", "failure"])(
+    "retains resources after durable admission until execution ends in %s",
+    async (outcome) => {
+      const task = makeTask({
+        id: "child-task",
+        title: "Child",
+        prompt: "Prompt",
+        workspaceId: "workspace-1",
+        agentConfig: {},
       });
-    const executor = {
-      isRunning: false,
-      sendMessage,
-      suppressNextUserMessageEvent: vi.fn(),
-      updateTaskAgentConfig: vi.fn(),
-      updateWorkspace: vi.fn(),
-    };
-    const daemonLike = {
-      activeTasks: new Map([["child-task", { executor, lastAccessed: 0, status: "active" }]]),
-      taskRepo: {
-        findById: vi.fn().mockReturnValue(task),
-        touch: vi.fn(),
-      },
-      workspaceRepo: { findById: vi.fn().mockReturnValue(workspace) },
-      annotationRepo: { listOpenByTask: vi.fn().mockReturnValue([]) },
-      getTaskEvents: vi.fn().mockReturnValue([]),
-      processOrphanedFollowUps: vi.fn(),
-      isSideChatTask: vi.fn().mockReturnValue(false),
-      buildSideChatTurnAgentConfigOverride: vi.fn().mockReturnValue(undefined),
-      applyTaskFollowUpOverrides: vi.fn((nextTask: Task) => ({ changed: false, task: nextTask })),
-      applyAgentRoleOverrides: vi.fn((nextTask: Task) => ({ task: nextTask })),
-      applyTaskWorkspaceOverridesForPath: vi.fn(
-        (_task: Task, nextWorkspace: Workspace) => nextWorkspace,
-      ),
-      logEvent: vi.fn(),
-      timelineRowsCommitted: vi.fn(() => receiptCommitted),
-    };
-    Object.setPrototypeOf(daemonLike, AgentDaemon.prototype);
+      const workspace = {
+        id: "workspace-1",
+        name: "Workspace",
+        path: "/tmp/workspace",
+        permissions: { read: true, write: true, delete: false, network: true, shell: false },
+        createdAt: 1,
+      };
+      let finishExecution!: () => void;
+      const executionFinished = new Promise<void>((resolve) => {
+        finishExecution = resolve;
+      });
+      let commitReceipt!: () => void;
+      const receiptCommitted = new Promise<void>((resolve) => {
+        commitReceipt = resolve;
+      });
+      let providerStarted = false;
+      let resultSettled = false;
+      const releaseResources = vi.fn().mockResolvedValue(undefined);
+      const sendMessage = vi
+        .fn()
+        .mockImplementation(async (...args: Parameters<TaskExecutor["sendMessage"]>) => {
+          await args[3]?.onExecutionAccepted?.();
+          providerStarted = true;
+          await executionFinished;
+          if (outcome === "failure") throw new Error("background provider failed");
+        });
+      const executor = {
+        isRunning: false,
+        sendMessage,
+        suppressNextUserMessageEvent: vi.fn(),
+        updateTaskAgentConfig: vi.fn(),
+        updateWorkspace: vi.fn(),
+      };
+      const daemonLike = {
+        activeTasks: new Map([["child-task", { executor, lastAccessed: 0, status: "active" }]]),
+        taskRepo: {
+          findById: vi.fn().mockReturnValue(task),
+          touch: vi.fn(),
+        },
+        workspaceRepo: { findById: vi.fn().mockReturnValue(workspace) },
+        annotationRepo: { listOpenByTask: vi.fn().mockReturnValue([]) },
+        getTaskEvents: vi.fn().mockReturnValue([]),
+        processOrphanedFollowUps: vi.fn(),
+        isSideChatTask: vi.fn().mockReturnValue(false),
+        buildSideChatTurnAgentConfigOverride: vi.fn().mockReturnValue(undefined),
+        applyTaskFollowUpOverrides: vi.fn((nextTask: Task) => ({ changed: false, task: nextTask })),
+        applyAgentRoleOverrides: vi.fn((nextTask: Task) => ({ task: nextTask })),
+        applyTaskWorkspaceOverridesForPath: vi.fn(
+          (_task: Task, nextWorkspace: Workspace) => nextWorkspace,
+        ),
+        logEvent: vi.fn(),
+        timelineRowsCommitted: vi.fn(() => receiptCommitted),
+      };
+      Object.setPrototypeOf(daemonLike, AgentDaemon.prototype);
 
-    const resultPromise = AgentDaemon.prototype.sendMessage.call(
-      daemonLike,
-      "child-task",
-      "Continue normally",
-      undefined,
-      undefined,
-      { returnOnAccepted: true },
-    );
-    void resultPromise.then(
-      () => {
-        resultSettled = true;
-      },
-      () => {
-        resultSettled = true;
-      },
-    );
+      const resultPromise = AgentDaemon.prototype.sendMessage.call(
+        daemonLike,
+        "child-task",
+        "Continue normally",
+        undefined,
+        undefined,
+        { returnOnAccepted: true, onAcceptedTurnFinished: releaseResources },
+      );
+      void resultPromise.then(
+        () => {
+          resultSettled = true;
+        },
+        () => {
+          resultSettled = true;
+        },
+      );
 
-    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() =>
-      expect(daemonLike.timelineRowsCommitted).toHaveBeenCalledWith("child-task"),
-    );
-    expect(providerStarted).toBe(false);
-    expect(resultSettled).toBe(false);
-    commitReceipt();
-    await expect(resultPromise).resolves.toMatchObject({
-      queued: false,
-      deliveryMode: "follow_up",
-      deliveryStatus: "accepted",
-      acceptedAt: expect.any(Number),
-    });
-    expect(daemonLike.processOrphanedFollowUps).not.toHaveBeenCalled();
-    expect(providerStarted).toBe(true);
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() =>
+        expect(daemonLike.timelineRowsCommitted).toHaveBeenCalledWith("child-task"),
+      );
+      expect(providerStarted).toBe(false);
+      expect(resultSettled).toBe(false);
+      commitReceipt();
+      await expect(resultPromise).resolves.toMatchObject({
+        queued: false,
+        deliveryMode: "follow_up",
+        deliveryStatus: "accepted",
+        acceptedAt: expect.any(Number),
+      });
+      expect(daemonLike.processOrphanedFollowUps).not.toHaveBeenCalled();
+      expect(providerStarted).toBe(true);
+      expect(releaseResources).not.toHaveBeenCalled();
 
-    finishExecution();
-    await vi.waitFor(() => expect(daemonLike.processOrphanedFollowUps).toHaveBeenCalledTimes(1));
-  });
+      finishExecution();
+      await vi.waitFor(() => expect(daemonLike.processOrphanedFollowUps).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(releaseResources).toHaveBeenCalledTimes(1));
+    },
+  );
 
   it("commits a busy executor follow-up before enqueue and return", async () => {
     const task = makeTask({

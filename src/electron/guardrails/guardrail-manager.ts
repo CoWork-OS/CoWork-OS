@@ -13,6 +13,7 @@ import {
   DEFAULT_TRUSTED_COMMAND_PATTERNS,
 } from "../../shared/types";
 import { getDefaultGuardrailSettings } from "../../shared/guardrail-defaults";
+import { maskShellDataArguments } from "../../shared/shell-network";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { getUserDataDir } from "../utils/user-data-dir";
 
@@ -182,26 +183,37 @@ export class GuardrailManager {
    * Check if a command matches any blocked pattern
    * @returns Object with blocked status and matched pattern if blocked
    */
-  static isCommandBlocked(command: string): { blocked: boolean; pattern?: string } {
+  static isCommandBlocked(
+    command: string,
+    rawCommand = command,
+  ): { blocked: boolean; pattern?: string } {
     const settings = this.loadSettings();
 
     if (!settings.blockDangerousCommands) {
       return { blocked: false };
     }
 
-    // Combine default patterns with custom patterns
+    // Built-in patterns inspect executable text. User rules still match the whole command.
     const allPatterns = [...DEFAULT_BLOCKED_COMMAND_PATTERNS, ...settings.customBlockedPatterns];
+    const executable = maskShellDataArguments(rawCommand);
+    // PermissionEngine historically passed collapsed whitespace. Preserve matching for that
+    // representation after masking, while retaining line boundaries and exact custom rules.
+    const executableTexts =
+      command === rawCommand ? [executable] : [executable, executable.replace(/\s+/g, " ").trim()];
+    const originalTexts = command === rawCommand ? [command] : [rawCommand, command];
 
-    for (const pattern of allPatterns) {
+    for (const [index, pattern] of allPatterns.entries()) {
+      const texts =
+        index < DEFAULT_BLOCKED_COMMAND_PATTERNS.length ? executableTexts : originalTexts;
       try {
         // Try to compile as regex
         const regex = new RegExp(pattern, "i");
-        if (regex.test(command)) {
+        if (texts.some((text) => regex.test(text))) {
           return { blocked: true, pattern };
         }
       } catch {
         // If invalid regex, try simple case-insensitive substring match
-        if (command.toLowerCase().includes(pattern.toLowerCase())) {
+        if (texts.some((text) => text.toLowerCase().includes(pattern.toLowerCase()))) {
           return { blocked: true, pattern };
         }
       }

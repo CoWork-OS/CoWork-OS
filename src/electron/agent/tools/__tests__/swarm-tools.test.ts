@@ -57,6 +57,7 @@ function fakeDaemon(sources: Array<Record<string, unknown>> = []) {
     ),
     findTeamRunByRootTaskId: vi.fn(() => null),
     listRecentSensitiveSources: vi.fn(() => sources),
+    carryUntrustedSources: vi.fn(),
   } as unknown as AgentDaemon;
 }
 
@@ -146,6 +147,33 @@ describeWithGit("SwarmTools.note", () => {
       daemon,
     );
     expect(result).toMatchObject({ success: true, tainted: true, file: `${PREFIX}/questions.md` });
+    // Every member reads the note in its prompt, so each takes on what the writer has read.
+    expect(vi.mocked(daemon.carryUntrustedSources).mock.calls).toEqual(
+      expect.arrayContaining([
+        [ROOT_ID, "child-1"],
+        [ROOT_ID, "verifier-1"],
+      ]),
+    );
+
+    // The members are marked before the note is written, so also when it ends up not saved.
+    const other = fakeDaemon([{ trustLevel: "untrusted", sourceKind: "web" }]);
+    const order: string[] = [];
+    vi.mocked(other.carryUntrustedSources).mockImplementation(() => void order.push("mark"));
+    const append = vi.spyOn(service, "swarmAppend").mockImplementation(async () => {
+      order.push("append");
+      return { status: "skipped", reason: "busy" } as never;
+    });
+    expect(
+      await note(
+        ROOT_ID,
+        { kind: "finding", text: "The index is rebuilt on every start" },
+        PREFIX,
+        other,
+      ),
+    ).toMatchObject({ success: false, reason: "busy" });
+    append.mockRestore();
+    expect(order.at(-1)).toBe("append");
+    expect(order.filter((step) => step === "mark").length).toBeGreaterThan(0);
     expect(fs.readFileSync(path.join(service.root, PREFIX, "questions.md"), "utf8")).toContain(
       "author: lead",
     );

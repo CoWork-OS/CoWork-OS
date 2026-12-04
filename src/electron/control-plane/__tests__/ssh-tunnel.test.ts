@@ -14,11 +14,16 @@ vi.mock("child_process", () => ({
 }));
 
 // Mock fs
-vi.mock("fs", () => ({
-  default: {
-    existsSync: vi.fn(() => true),
-  },
+const fsMock = vi.hoisted(() => ({
   existsSync: vi.fn(() => true),
+  mkdtempSync: vi.fn(() => "/tmp/cowork-ssh-test"),
+  chmodSync: vi.fn(),
+  writeFileSync: vi.fn(),
+  rmSync: vi.fn(),
+}));
+vi.mock("fs", () => ({
+  default: fsMock,
+  ...fsMock,
 }));
 
 // Mock net
@@ -39,6 +44,7 @@ vi.mock("net", () => ({
 // Import after mocking
 import {
   SSHTunnelManager,
+  SSHHostKeyError,
   getSSHTunnelManager,
   initSSHTunnelManager,
   shutdownSSHTunnelManager,
@@ -605,7 +611,7 @@ describe("SSH argument building", () => {
         "-o",
         "BatchMode=yes",
         "-o",
-        "StrictHostKeyChecking=accept-new",
+        "StrictHostKeyChecking=yes",
         "-o",
         "ServerAliveInterval=30",
         "-o",
@@ -639,5 +645,191 @@ describe("SSH argument building", () => {
     );
 
     manager.disconnect();
+  });
+
+  it("never trusts a new host key on first use", () => {
+    const manager = new SSHTunnelManager({ host: "test.com", username: "user" });
+
+    manager.connect().catch(() => {});
+
+    const args = mockSpawn.mock.calls[0][1] as string[];
+    expect(args).toContain("StrictHostKeyChecking=yes");
+    expect(args.join(" ")).not.toMatch(/accept-new|StrictHostKeyChecking=no/);
+    // Without a pin, ssh uses the user's own known_hosts.
+    expect(args.join(" ")).not.toContain("UserKnownHostsFile");
+    expect(fsMock.writeFileSync).not.toHaveBeenCalled();
+
+    manager.disconnect();
+  });
+});
+
+describe("pinned host keys", () => {
+  const HOST_KEY =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDkpjLzKK0VfvrIi2QHdKb29zQikzo+OSVD55/QJUAgj";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSpawnSync.mockReturnValue({ status: 0, stderr: "", stdout: "" });
+  });
+
+  it("checks only against a private known_hosts file holding the pinned key", () => {
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc);
+    const manager = new SSHTunnelManager({
+      host: "Gateway.Example.com",
+      username: "user",
+      sshPort: 2222,
+      hostKey: HOST_KEY,
+    });
+
+    manager.connect().catch(() => {});
+
+    expect(fsMock.writeFileSync).toHaveBeenCalledWith(
+      expect.stringContaining("cowork-ssh-test"),
+      `[gateway.example.com]:2222 ${HOST_KEY}\n`,
+      { mode: 0o600, flag: "wx" },
+    );
+    const args = mockSpawn.mock.calls[0][1] as string[];
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "StrictHostKeyChecking=yes",
+        'UserKnownHostsFile="/tmp/cowork-ssh-test/known_hosts"',
+        'GlobalKnownHostsFile="/tmp/cowork-ssh-test/known_hosts"',
+        "HostKeyAlias=[gateway.example.com]:2222",
+        "UpdateHostKeys=no",
+      ]),
+    );
+
+    proc.emit("close", 255, null);
+    expect(fsMock.rmSync).toHaveBeenCalledWith("/tmp/cowork-ssh-test", {
+      recursive: true,
+      force: true,
+    });
+    manager.disconnect();
+  });
+
+  it("uses the bare host name on port 22", () => {
+    mockSpawn.mockReturnValue(createMockProcess());
+    const manager = new SSHTunnelManager({ host: "example.com", username: "u", hostKey: HOST_KEY });
+    manager.connect().catch(() => {});
+    expect(fsMock.writeFileSync).toHaveBeenCalledWith(
+      expect.any(String),
+      `example.com ${HOST_KEY}\n`,
+      expect.any(Object),
+    );
+    expect(mockSpawn.mock.calls[0][1]).toContain("HostKeyAlias=example.com");
+    manager.disconnect();
+  });
+
+  it("keeps the new process's known_hosts file when the previous process exits late", () => {
+    const first = createMockProcess();
+    const second = createMockProcess();
+    mockSpawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    fsMock.mkdtempSync
+      .mockReturnValueOnce("/tmp/cowork-ssh-first")
+      .mockReturnValueOnce("/tmp/cowork-ssh-second");
+    const manager = new SSHTunnelManager({ host: "example.com", username: "u", hostKey: HOST_KEY });
+
+    manager.connect().catch(() => {});
+    manager.disconnect();
+    manager.connect().catch(() => {});
+    fsMock.rmSync.mockClear();
+
+    // The first ssh only reports its exit after the second has been started.
+    first.emit("close", 0, "SIGTERM");
+    expect(fsMock.rmSync).not.toHaveBeenCalledWith("/tmp/cowork-ssh-second", expect.anything());
+
+    manager.disconnect();
+    expect(fsMock.rmSync).toHaveBeenCalledWith("/tmp/cowork-ssh-second", {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  it("rejects malformed pinned keys before writing or spawning anything", async () => {
+    for (const hostKey of [
+      `${HOST_KEY}\n* ${HOST_KEY}`,
+      `@cert-authority * ${HOST_KEY}`,
+      `* ${HOST_KEY}`,
+      `${HOST_KEY} extra`,
+      "-oProxyCommand=id",
+      "",
+    ]) {
+      const manager = new SSHTunnelManager({ host: "example.com", username: "u", hostKey });
+      await expect(manager.connect()).rejects.toThrow("Invalid SSH tunnel configuration");
+      const tested = await new SSHTunnelManager({
+        host: "example.com",
+        username: "u",
+        hostKey,
+      }).testConnection();
+      expect(tested).toEqual({
+        success: false,
+        error: expect.stringMatching(/not a valid public key/),
+      });
+    }
+    expect(fsMock.writeFileSync).not.toHaveBeenCalled();
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  it("rejects an out-of-range or non-integer SSH port", async () => {
+    for (const sshPort of [0, 65536, 22.5]) {
+      const result = await new SSHTunnelManager({
+        host: "example.com",
+        username: "u",
+        sshPort,
+      }).testConnection();
+      expect(result).toEqual({ success: false, error: expect.stringMatching(/SSH port/) });
+    }
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+});
+
+describe("host key outcomes", () => {
+  const UNKNOWN =
+    "No ED25519 host key is known for example.com and you have requested strict checking.\r\nHost key verification failed.\r\n";
+  const CHANGED =
+    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nHost key verification failed.\r\n";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSpawnSync.mockReturnValue({ status: 0, stderr: "", stdout: "" });
+  });
+
+  it("reports an unknown host from testConnection", async () => {
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc);
+    const promise = new SSHTunnelManager({ host: "example.com", username: "u" }).testConnection();
+    proc.stderr?.emit("data", Buffer.from(UNKNOWN));
+    proc.emit("close", 255, null);
+    const result = await promise;
+    expect(result.success).toBe(false);
+    expect(result.hostKeyIssue).toBe("unknown");
+    expect(result.error).toMatch(/not trusted yet/);
+  });
+
+  it("reports a changed key from testConnection", async () => {
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc);
+    const promise = new SSHTunnelManager({ host: "example.com", username: "u" }).testConnection();
+    proc.stderr?.emit("data", Buffer.from(CHANGED));
+    proc.emit("close", 255, null);
+    const result = await promise;
+    expect(result.hostKeyIssue).toBe("changed");
+    expect(result.error).toMatch(/does not match the trusted key/);
+  });
+
+  it("rejects connect with a structured host key error and exposes it in status", async () => {
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc);
+    const manager = new SSHTunnelManager({ host: "example.com", username: "u" });
+    const promise = manager.connect();
+    proc.stderr?.emit("data", Buffer.from(UNKNOWN));
+    proc.emit("close", 255, null);
+    const error = await promise.catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SSHHostKeyError);
+    expect((error as SSHHostKeyError).issue).toBe("unknown");
+    expect(manager.getStatus()).toMatchObject({ state: "error", hostKeyIssue: "unknown" });
+    manager.disconnect();
+    expect(manager.getStatus().hostKeyIssue).toBeUndefined();
   });
 });

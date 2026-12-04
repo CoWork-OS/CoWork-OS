@@ -152,6 +152,25 @@ export class MeetingArtifactsService {
     return summary && markdown !== null ? { summary, markdown } : null;
   }
 
+  /** A meeting recorded on this computer (the meeting recorder). */
+  saveLocalMeeting(
+    summary: Omit<MeetingArtifactSummary, "markdownPath">,
+    markdown: string,
+  ): MeetingArtifactSummary {
+    if (summary.provider !== "local") throw new Error("Only local meetings are saved here");
+    const saved = this.store.write(summary, markdown);
+    this.emitChange();
+    return saved;
+  }
+
+  /** Deletes a meeting recorded on this computer. Synced transcripts aren't deleted here. */
+  deleteLocalMeeting(id: string): boolean {
+    if (this.store.get(id)?.provider !== "local") return false;
+    const deleted = this.store.delete(id);
+    this.emitChange();
+    return deleted;
+  }
+
   async shutdown(): Promise<void> {
     await this.teams.stop();
   }

@@ -1,4 +1,16 @@
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
+import {
+  beforeToolBlockReason,
+  getLifecycleHooksService,
+  type HookRun,
+} from "../../lifecycle-hooks/LifecycleHooksService";
+import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
+import { describeToolApprovalRequest } from "../tool-approval-description";
+import {
+  DELEGATED_REQUEST_HEADER,
+  DELEGATION_BRIEF_COMPLETION_HEADER,
+  STRUCTURED_DELEGATION_BRIEF_HEADER,
+} from "../executor-prompt-heuristics-utils";
 import { isEnvironmentTool } from "../../../shared/execution-environment";
 import { describeSpaceExecution } from "../../../shared/space-sandbox";
 import { trailingBackgroundCommand } from "./trailing-background-command";
@@ -31,6 +43,7 @@ import {
   EXTERNAL_RUNTIME_AGENTS,
   normalizeExternalRuntimeAgent,
   type ExternalRuntimeAgent,
+  type ProtectedCredentialSummary,
 } from "../../../shared/types";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
@@ -70,7 +83,10 @@ import { FileTools } from "./file-tools";
 import { SkillTools } from "./skill-tools";
 import { SearchTools } from "./search-tools";
 import { WebFetchTools } from "./web-fetch-tools";
-import { ProtectedCredentialService } from "../../security/protected-credential-service";
+import {
+  ProtectedCredentialService,
+  normalizeCredentialHosts,
+} from "../../security/protected-credential-service";
 import { GlobTools } from "./glob-tools";
 import { GrepTools } from "./grep-tools";
 import { EditTools } from "./edit-tools";
@@ -118,6 +134,26 @@ import type { LLMTool, LLMToolPromptRenderContext } from "../llm/types";
 import { SearchProviderFactory } from "../search";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { MCPSettingsManager } from "../../mcp/settings";
+import {
+  canAskPersonToConnect,
+  connectorSignInKind,
+  isMcpSignInError,
+  listServersNeedingSignIn,
+} from "../../mcp/connect/connector-connect";
+import {
+  NATIVE_CONNECT_INTEGRATIONS,
+  isNativeConnectIntegrationId,
+  type ConnectorConnectTarget,
+  type NativeConnectIntegrationId,
+} from "../../../shared/connector-connect";
+import {
+  connectTargetKey,
+  isNativeSignInError,
+  listNativeIntegrationsNeedingSignIn,
+  nativeConnectKey,
+  nativeIntegrationForTool,
+  nativeIntegrationTools,
+} from "../../mcp/connect/native-integration-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
 import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
@@ -179,6 +215,7 @@ import {
   resolvePersonalityPreference,
 } from "../../../shared/agent-preferences";
 import { ModelCapabilityRegistry } from "../llm/ModelCapabilityRegistry";
+import { effectiveTaskModelConfigFor } from "../task-model-config";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   createConfiguredJevProvider,
@@ -201,6 +238,7 @@ import { AndroidPhoneTools, ANDROID_PHONE_TOOLS } from "./android-phone-tools";
 import { BatchImageTools } from "./batch-image-tools";
 import { ScratchpadTools } from "./scratchpad-tools";
 import { SpillTools } from "./spill-tools";
+import { readMentionedSession } from "./session-read";
 import { getTaskForRecall, withTaskGetHints } from "./task-get";
 import { TERMINAL_TAB_TOOL_NAMES, TerminalTabTools } from "./terminal-tab-tools";
 import { ComputerHandoffTools } from "./computer-handoff-tools";
@@ -219,6 +257,7 @@ import { isThirdPartyGatewayTask } from "../../gateway/gateway-sender-identity";
 import { rememberPreferredNameInFolder } from "../../memory/repo/memory-repo-producers";
 import { createLogger } from "../../utils/logger";
 import { CitationTracker } from "../citation/CitationTracker";
+import { extractConnectorSources } from "../citation/connector-sources";
 import {
   canonicalizeToolName as canonicalizeToolNameUtil,
   getToolSemantics as getToolSemanticsUtil,
@@ -739,6 +778,15 @@ function readToolAttempt(
     : undefined;
 }
 
+/** "Add a secret" cards one task may show; more is an agent that keeps asking. */
+const MAX_CREDENTIAL_CARDS_PER_TASK = 3;
+
+/** Connect cards one task may show for the same built-in integration. */
+const MAX_NATIVE_CONNECT_CARDS = 2;
+
+/** Tools that write a file, after which after_file_edit hooks run. */
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file", "copy_file", "rename_file"]);
+
 export class ToolRegistry {
   private static mermaidValidationInitialized = false;
   private fileTools: FileTools;
@@ -807,12 +855,15 @@ export class ToolRegistry {
   private _deepWorkMode = false;
   private _codeExecTools?: CodeExecTools;
   private toolRestrictionSet: ParsedToolRestrictions = parseToolRestrictions();
+  /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
+  private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
   private deferredMcpServers: Array<{ name: string; toolCount: number }> = [];
   private shadowedToolsLogged = false;
   private semanticsInvariantLogged = false;
   private cachedToolDefinitionsKey: string | null = null;
   private cachedToolDefinitions: LLMTool[] | null = null;
+  private nativeToolNames: Set<string> | undefined;
   private toolDescriptionsCache = new Map<string, string>();
   private jevSkillOrder: string[] = [];
   private resolvedSkillInvocations = new Map<string, SkillApplication>();
@@ -921,7 +972,42 @@ export class ToolRegistry {
     this.invalidateToolCaches();
   }
 
+  /**
+   * Turns connectors off (or back on) for this conversation. It only narrows: a tool of an
+   * off server is hidden and refused like a task restriction; every other check still runs.
+   */
+  setConnectorsOff(serverIds: readonly string[] | undefined): void {
+    const next = new Set((serverIds || []).filter((id) => typeof id === "string" && id));
+    if (
+      next.size === this.connectorsOff.size &&
+      [...next].every((id) => this.connectorsOff.has(id))
+    )
+      return;
+    this.connectorsOff = next;
+    this.invalidateToolCaches();
+  }
+
+  /** Whether the tool belongs to a connector turned off for this conversation. */
+  private isConnectorTurnedOff(toolName: string): boolean {
+    if (!this.connectorsOff?.size) return false;
+    let prefix = "mcp_";
+    try {
+      prefix = MCPSettingsManager.loadSettings().toolNamePrefix || prefix;
+    } catch {
+      // Settings unavailable: the default prefix still classifies connector tools.
+    }
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return false;
+    try {
+      const id = MCPClientManager.getInstance().getServerIdForTool(toolName.slice(prefix.length));
+      return typeof id === "string" && this.connectorsOff.has(id);
+    } catch {
+      // Unknown owner while connectors are turned off: refuse rather than guess.
+      return true;
+    }
+  }
+
   private invalidateToolCaches(): void {
+    this.nativeToolNames = undefined;
     this.cachedToolDefinitionsKey = null;
     this.cachedToolDefinitions = null;
     this.toolDescriptionsCache.clear();
@@ -965,6 +1051,8 @@ export class ToolRegistry {
       emailImap: Boolean(this.emailImapTools?.isAvailable?.()),
       channelHistory: Boolean(this.channelTools),
       swarm: this.swarmToolsAvailable,
+      // connect_integration is offered while one of these needs sign-in.
+      connectNeeded: this.connectNeededKeys(),
     };
     let mcpManagerVersion = 0;
     let mcpToolNames: string[] = [];
@@ -1009,6 +1097,9 @@ export class ToolRegistry {
               transport: server.transport,
               defaultToolsApprovalMode: server.defaultToolsApprovalMode,
               toolApprovals: server.toolApprovals,
+              reviewedReadOnlyTools: server.reviewedReadOnlyTools,
+              reviewedReadOnlyRoute: server.reviewedReadOnlyRoute,
+              rules: normalizeConnectorRules(server.rules),
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
           managerVersion: mcpManagerVersion,
@@ -1251,6 +1342,17 @@ export class ToolRegistry {
 
   getCitationTracker(): CitationTracker | undefined {
     return this.citationTracker;
+  }
+
+  /** Credits a connector read's records as sources, then passes its result on unchanged. */
+  private withConnectorSources<T>(toolName: string, input: unknown, result: T): T {
+    if (this.citationTracker) {
+      this.citationTracker.addFromConnector(
+        toolName,
+        extractConnectorSources(toolName, input, result),
+      );
+    }
+    return result;
   }
 
   /**
@@ -1503,10 +1605,22 @@ export class ToolRegistry {
   }
 
   private botWorksOnSource: (() => BotWorksOn | undefined) | null = null;
+  private executionModeSource?: () => string;
+
+  /** Sessions the user mentioned in their own words in this task; session_read reads only these. */
+  private mentionedSessionSource?: () => ReadonlySet<string>;
+
+  setMentionedSessionSource(source: () => ReadonlySet<string>): void {
+    this.mentionedSessionSource = source;
+  }
 
   setBotWorksOnSource(source: (() => BotWorksOn | undefined) | null): void {
     this.botWorksOnSource = source;
     this.invalidateToolCaches();
+  }
+
+  setExecutionModeSource(source: () => string): void {
+    this.executionModeSource = source;
   }
 
   private currentBotWorksOn(): BotWorksOn | undefined {
@@ -1598,6 +1712,7 @@ export class ToolRegistry {
   /** Denied by this task's own restrictions (agent config, skills or the task's wording). */
   private isDeniedByTaskRestrictions(toolName: string): boolean {
     if (isToolDeniedByRestrictions(toolName, this.toolRestrictionSet)) return true;
+    if (this.isConnectorTurnedOff(toolName)) return true;
     try {
       if (this.isBlockedByBotWorksOn(toolName)) return true;
       if (this.isBlockedByBotContainment(toolName)) return true;
@@ -1639,6 +1754,7 @@ export class ToolRegistry {
     if (isToolDeniedByRestrictions(toolName, this.toolRestrictionSet)) {
       return false;
     }
+    if (this.isConnectorTurnedOff(toolName)) return false;
     if (this.isBlockedByBotWorksOn(toolName)) {
       return false;
     }
@@ -1705,6 +1821,11 @@ export class ToolRegistry {
     // xAI OAuth or API-key credentials are configured.
     if (XSearchTools.hasCredentials()) {
       allTools.push(...this.getXSearchToolDefinitions());
+    }
+
+    // Only add the Notion tool if the integration is enabled.
+    if (NotionTools.isEnabled()) {
+      allTools.push(...this.getNotionToolDefinitions());
     }
 
     if (BoxTools.isEnabled()) {
@@ -1841,6 +1962,9 @@ export class ToolRegistry {
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
+    // Asking the person to sign in to an integration that needs it, only where they are present.
+    const connectTool = this.getConnectIntegrationToolDefinition(proposingTask);
+    if (connectTool) allTools.push(connectTool);
     // Read-only history of speculate_fix runs; only where that runtime is running.
     if (SpeculativeRunTools.isAvailable()) {
       allTools.push(...SpeculativeRunTools.getToolDefinitions());
@@ -1988,6 +2112,7 @@ export class ToolRegistry {
 
     // Collect built-in tool names before adding MCP tools
     const builtinToolNames = new Set(allTools.map((t) => t.name));
+    this.nativeToolNames = builtinToolNames;
 
     // Add MCP tools from connected servers, filtering out those that shadow built-in tools
     const settings = MCPSettingsManager.loadSettings();
@@ -1996,7 +2121,7 @@ export class ToolRegistry {
 
     for (const mcpTool of mcpTools) {
       const baseName = mcpTool.name.slice(prefix.length);
-      if (builtinToolNames.has(baseName)) {
+      if (builtinToolNames.has(baseName) || this.hasNativeTool(mcpTool.name)) {
         // Skip MCP tools that shadow built-in tools - prefer built-in versions
         shadowedTools.push(mcpTool.name);
       } else {
@@ -2028,7 +2153,7 @@ export class ToolRegistry {
     const disabledBySettings: string[] = [];
     filteredTools = filteredTools.filter((tool) => {
       // MCP tools are not affected by built-in settings
-      if (tool.name.startsWith(prefix)) {
+      if (tool.runtime?.capabilityTags?.includes("mcp")) {
         return true;
       }
       // Meta tools are always enabled
@@ -2041,6 +2166,7 @@ export class ToolRegistry {
           "task_list_list",
           "task_history",
           "task_get",
+          "session_read",
           "tool_result_read",
           "set_personality",
           "set_persona",
@@ -2104,8 +2230,8 @@ export class ToolRegistry {
     const priorityOrder = { high: 0, normal: 1, low: 2 };
     const sortedTools = filteredTools.sort((a, b) => {
       // MCP tools always come after built-in tools at the same priority
-      const aIsMcp = a.name.startsWith(prefix);
-      const bIsMcp = b.name.startsWith(prefix);
+      const aIsMcp = a.runtime?.capabilityTags?.includes("mcp") === true;
+      const bIsMcp = b.runtime?.capabilityTags?.includes("mcp") === true;
 
       const aPriority = aIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(a.name);
       const bPriority = bIsMcp ? "normal" : BuiltinToolsSettingsManager.getToolPriority(b.name);
@@ -2133,6 +2259,21 @@ export class ToolRegistry {
       this.getTools().find((tool) => tool.name === toolName)?.runtime ||
       getDefaultRuntimeToolMetadata(toolName)
     );
+  }
+
+  private hasNativeTool(toolName: string): boolean {
+    return (
+      this.handlerRegistry?.hasPrimaryHandler(toolName) === true ||
+      this.nativeToolNames?.has(toolName) === true
+    );
+  }
+
+  getMcpToolPolicy(toolName: string) {
+    if (this.hasNativeTool(toolName)) return undefined;
+    const policy = getConfiguredMcpToolPolicy(toolName);
+    if (!policy) return undefined;
+    if (!this.nativeToolNames) this.getTools();
+    return this.hasNativeTool(toolName) ? undefined : policy;
   }
 
   private async assertApplicationRecoveryBoundary(
@@ -2163,7 +2304,7 @@ export class ToolRegistry {
   getMcpServerName(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2204,7 +2345,7 @@ export class ToolRegistry {
   private getMcpEndpointForTool(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawToolName = toolName.slice(prefix.length);
     try {
       const manager = MCPClientManager.getInstance();
@@ -2456,9 +2597,10 @@ export class ToolRegistry {
       if (input?.action === "list_subscriptions") return null;
       return input?.action === "list_events" ? "network_access" : "external_service";
     }
-    if (getConfiguredMcpToolPolicy(canonicalToolName)) return "external_service";
+    if (this.getMcpToolPolicy(canonicalToolName)) return "external_service";
     if (canonicalToolName === "Skill") return null;
-    if (canonicalToolName === "request_protected_credential") return "protected_credential";
+    // Asking for a secret only shows the person a card (their consent); using one asks below.
+    if (canonicalToolName === "request_protected_credential") return null;
     if (
       (canonicalToolName === "web_fetch" || canonicalToolName === "http_request") &&
       typeof input?.credentialId === "string" &&
@@ -2569,7 +2711,7 @@ export class ToolRegistry {
   private getCodexConsentServer(toolName: string) {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
-    if (!toolName.startsWith(prefix)) return null;
+    if (!toolName.startsWith(prefix) || this.hasNativeTool(toolName)) return null;
     const rawName = toolName.slice(prefix.length);
     if (rawName !== "js" && rawName !== "js_reset") return null;
     const manager = MCPClientManager.getInstance();
@@ -2837,6 +2979,9 @@ export class ToolRegistry {
     const policyMiddleware: ToolExecutionMiddleware = async (context, next) => {
       const executionStartedAt = Date.now();
       const runtime = this.getRuntimeMetadata(context.request.name);
+      if (runtime.capabilityTags.includes("mcp")) {
+        await this.assertMcpReadModePolicy(context.request.name);
+      }
       const toolCallId =
         typeof context.request.runtime?.toolUseId === "string" &&
         context.request.runtime.toolUseId.trim()
@@ -2897,6 +3042,7 @@ export class ToolRegistry {
             serverName,
             context.request.input,
             mcpCostLines,
+            this.getMcpToolPolicy(context.request.name)?.rules,
           )
         : null;
       const skillWorkspaceTarget = this.getSkillManagementWorkspaceTarget(
@@ -3082,7 +3228,7 @@ export class ToolRegistry {
               ? "Allow CoWork OS to access your current location once?"
               : mcpApproval
                 ? mcpApproval.description
-                : `Allow ${context.request.name} to access the requested resource?`;
+                : describeToolApprovalRequest(context.request.name);
           // A local connector that can describe its write is asked what it would do, so the
           // approval shows the effect rather than raw arguments (WP13).
           const connectorPreview = mcpApproval
@@ -3463,23 +3609,7 @@ export class ToolRegistry {
     );
     register(
       "request_protected_credential",
-      async ({ request }) => {
-        if (!this.protectedCredentialService) {
-          throw new Error("Protected credential support is unavailable in this runtime.");
-        }
-        const input = request.input || {};
-        const destinationAllowlist = Array.isArray(input.destinationAllowlist)
-          ? input.destinationAllowlist.filter(
-              (value: unknown): value is string => typeof value === "string",
-            )
-          : [];
-        return this.protectedCredentialService.createRequest({
-          taskId: this.taskId,
-          name: typeof input.name === "string" ? input.name : "",
-          destinationAllowlist,
-          ...(typeof input.expiresAt === "number" ? { expiresAt: input.expiresAt } : {}),
-        });
-      },
+      async ({ request }) => this.requestProtectedCredential(request.input, request.runtime),
       exclusiveSchedulerSpec,
     );
     register(
@@ -3571,6 +3701,9 @@ export class ToolRegistry {
     );
     register("tool_search", async ({ request }) =>
       this.searchDeferredTools(request.input?.query || "", request.input?.limit),
+    );
+    register("connect_integration", async ({ request }) =>
+      this.connectIntegration(request.input, request.runtime),
     );
     registerPredicate(
       (name) => BrowserTools.isBrowserTool(name),
@@ -4026,7 +4159,7 @@ export class ToolRegistry {
     );
     register(
       "speculative_runs",
-      async ({ request }) => this.speculativeRunTools.listRuns(request.input),
+      async ({ request }) => this.listSpeculativeRuns(request.input),
       readParallelSchedulerSpec,
     );
     register(
@@ -4238,6 +4371,7 @@ export class ToolRegistry {
       this.watchdogTools.watchdogStatus(request.input),
     );
     register("task_get", async ({ request }) => this.taskGet(request.input));
+    register("session_read", async ({ request }) => this.sessionRead(request.input));
     register("request_user_input", async ({ request }) => this.requestUserInput(request.input));
     register(
       "application_operation",
@@ -4495,13 +4629,17 @@ export class ToolRegistry {
       (name) => KnowledgeGraphTools.isKnowledgeGraphTool(name),
       async ({ request }) => this.knowledgeGraphTools.executeTool(request.name, request.input),
     );
-    registerPredicate(
+    this.handlerRegistry.registerPredicate(
       (name) => {
         const settings = MCPSettingsManager.loadSettings();
         const prefix = settings.toolNamePrefix || "mcp_";
-        return name.startsWith(prefix);
+        if (!name.startsWith(prefix)) return false;
+        if (!this.nativeToolNames) this.getTools();
+        return !this.hasNativeTool(name);
       },
       async ({ request }) => this.tryExecuteMCPTool(request.name, request.input, request.runtime),
+      undefined,
+      true,
     );
   }
 
@@ -4531,7 +4669,12 @@ export class ToolRegistry {
       this.deferredMcpServers = [];
       for (const [id, count] of toolCountByServer) {
         const server = serversById.get(id);
-        if (count > MCP_DEFERRED_SERVER_TOOL_THRESHOLD && server?.enabled !== false)
+        // A connector turned off for this conversation is not advertised either.
+        if (
+          count > MCP_DEFERRED_SERVER_TOOL_THRESHOLD &&
+          server?.enabled !== false &&
+          !this.connectorsOff?.has(id)
+        )
           this.deferredMcpServers.push({ name: server?.name || id, toolCount: count });
       }
 
@@ -4557,9 +4700,12 @@ export class ToolRegistry {
 
         return {
           name: `${prefix}${tool.name}`,
-          description: serverName
-            ? `${baseDescription} Provided by MCP server "${serverName}".`
-            : baseDescription,
+          // The server's description is its own text; the person's rules follow it, apart.
+          description:
+            (serverName
+              ? `${baseDescription} Provided by MCP server "${serverName}".`
+              : baseDescription) +
+            (server ? connectorRulesForModel(server.name, server.rules) : ""),
           input_schema: { ...tool.inputSchema, properties: tool.inputSchema.properties || {} },
           runtime: {
             ...getDefaultRuntimeToolMetadata(`${prefix}${tool.name}`),
@@ -4768,25 +4914,54 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return withTaskGetHints(
-      this.daemon.queryTaskHistory({
-        period,
-        from: input.from,
-        to: input.to,
-        limit: input.limit,
-        workspaceId: input.workspace_id,
-        query: input.query,
-        includeMessages: input.include_messages,
-      }),
-    );
+    const history = this.daemon.queryTaskHistory({
+      period,
+      from: input.from,
+      to: input.to,
+      limit: input.limit,
+      workspaceId: input.workspace_id,
+      query: input.query,
+      includeMessages: input.include_messages,
+    });
+    // The listed tasks' prompts and last messages are returned to this run.
+    if (history.success) {
+      this.takeOnUntrustedSourcesOfAll(history.tasks.map((task: Any) => task?.id));
+    }
+    return withTaskGetHints(history);
   }
 
   /**
    * Recall one task by ID with its linked task IDs inlined (parent, children, branch,
    * origin, related). Privacy-sensitive like task_history; blocked in shared gateway contexts.
    */
+  /** An earlier session the user mentioned in this task; see session-read.ts. */
+  private async sessionRead(input: {
+    sessionId?: unknown;
+    offset?: unknown;
+  }): Promise<Record<string, unknown>> {
+    // A bot works in its own space: it never reads the owner's other sessions, even linked.
+    const current = await this.daemon.getTaskById(this.taskId);
+    if (
+      current?.assignedAgentRoleId ||
+      current?.agentConfig?.botConversation === true ||
+      current?.agentConfig?.botContained === true
+    ) {
+      throw new Error("Sessions can't be read from a bot's session.");
+    }
+    const read = await readMentionedSession(input, {
+      mentionedSessionIds: () => this.mentionedSessionSource?.() ?? new Set<string>(),
+      currentTaskId: this.taskId,
+      getTask: (id) => this.daemon.getTaskById(id),
+      getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
+      getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
+    });
+    // The other session's messages are returned to this run.
+    this.takeOnUntrustedSourcesOfAll([input?.sessionId]);
+    return read;
+  }
+
   private async taskGet(input: { taskId?: string; task_id?: string; id?: string }): Promise<Any> {
-    return getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
+    const recalled = await getTaskForRecall(input?.taskId ?? input?.task_id ?? input?.id, {
       getTask: (id) => this.daemon.getTaskById(id),
       getChildTasks: (id) => this.daemon.getChildTasks(id),
       getTaskEvents: (id, options) => this.daemon.getTaskEvents(id, options),
@@ -4801,6 +4976,9 @@ export class ToolRegistry {
       },
       getWorkspaceName: (workspaceId) => this.daemon.getWorkspaceById(workspaceId)?.name,
     });
+    // Only when the other task's summary or last reply was actually returned.
+    if (recalled?.success === true) this.takeOnUntrustedSourcesOfAll([recalled.id]);
+    return recalled;
   }
 
   /**
@@ -4828,7 +5006,7 @@ export class ToolRegistry {
       throw new Error(`Invalid period. Expected one of: ${allowed.join(", ")}`);
     }
 
-    return this.daemon.queryTaskEvents({
+    const result = await this.daemon.queryTaskEvents({
       period,
       from: input.from,
       to: input.to,
@@ -4837,6 +5015,11 @@ export class ToolRegistry {
       types: input.types,
       includePayload: input.include_payload,
     });
+    // Other tasks' messages and tool output are returned to this run.
+    if (result.success) {
+      this.takeOnUntrustedSourcesOfAll(result.events.map((event: Any) => event?.taskId));
+    }
+    return result;
   }
 
   private async requestUserInput(input: {
@@ -5497,11 +5680,84 @@ ${skillDescriptions}`;
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
     await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(this, name, input, runtime);
-    if (this.handlerRegistry.has(name)) {
-      return await this.executeWithRegisteredHandler(name, input, runtime);
+    // Agent tool calls come through here: the workspace's approved lifecycle hooks run around
+    // both kinds of handler (the inner executeTool doesn't run them again).
+    const execute = async (
+      callRuntime: Record<string, unknown> | undefined,
+    ): Promise<{ result: Any; policyTrace?: Any }> => {
+      if (this.handlerRegistry.has(name)) {
+        return await this.executeWithRegisteredHandler(name, input, callRuntime);
+      }
+      return { result: await this.executeTool(name, input, callRuntime) };
+    };
+    if (runtime?.__lifecycleHooksWrapped === true || !getLifecycleHooksService())
+      return execute(runtime);
+    return this.runWithLifecycleHooks(
+      name,
+      input,
+      () => execute({ ...runtime, __lifecycleHooksWrapped: true }),
+      (execution) => execution?.result,
+    );
+  }
+
+  /**
+   * Runs a tool call inside the workspace's approved lifecycle hooks: a before_tool hook can
+   * stop it; after_tool and after_file_edit hooks run once it succeeded.
+   */
+  private async runWithLifecycleHooks<T>(
+    name: string,
+    input: Any,
+    run: () => Promise<T>,
+    resultOf: (value: T) => Any,
+  ): Promise<T> {
+    const lifecycleHooks = getLifecycleHooksService();
+    if (!lifecycleHooks) return run();
+    if (lifecycleHooks.hooksFor(this.workspace, "before_tool", { toolName: name }).length > 0) {
+      const runs = await lifecycleHooks.run(this.workspace, "before_tool", {
+        toolName: name,
+        toolInput: input,
+      });
+      this.logLifecycleHookRuns("before_tool", name, runs);
+      const reason = beforeToolBlockReason(runs);
+      if (reason) {
+        throw new Error(
+          `Tool "${name}" blocked: ${reason}. Don't try another way around it; tell the user.`,
+        );
+      }
     }
-    const result = await this.executeTool(name, input, runtime);
-    return { result };
+    const hasAfter =
+      lifecycleHooks.hooksFor(this.workspace, "after_tool", { toolName: name }).length > 0;
+    const editedFile = FILE_EDIT_TOOLS.has(name) ? this.editedFilePath(input) : "";
+    const value = await run();
+    if (!hasAfter && !editedFile) return value;
+    const result = resultOf(value);
+    if (result && typeof result === "object" && result.success === false) return value;
+    if (hasAfter) {
+      this.logLifecycleHookRuns(
+        "after_tool",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_tool", {
+          toolName: name,
+          toolInput: input,
+        }),
+      );
+    }
+    if (
+      editedFile &&
+      lifecycleHooks.hooksFor(this.workspace, "after_file_edit", { filePath: editedFile }).length >
+        0
+    ) {
+      this.logLifecycleHookRuns(
+        "after_file_edit",
+        name,
+        await lifecycleHooks.run(this.workspace, "after_file_edit", {
+          toolName: name,
+          toolInput: input,
+          filePath: editedFile,
+        }),
+      );
+    }
+    return value;
   }
 
   private async assertResponsibilityPolicy(
@@ -5531,7 +5787,58 @@ ${skillDescriptions}`;
     }
   }
 
+  /** The absolute path a file-editing tool wrote, or "" when it can't be told. */
+  private editedFilePath(input: Any): string {
+    const raw =
+      typeof input?.path === "string"
+        ? input.path
+        : typeof input?.file_path === "string"
+          ? input.file_path
+          : typeof input?.destination === "string"
+            ? input.destination
+            : "";
+    if (!raw) return "";
+    return path.isAbsolute(raw) ? raw : path.join(this.workspace.path, raw);
+  }
+
+  /** Lifecycle hook runs show in the session's activity, without their full output. */
+  private logLifecycleHookRuns(event: string, toolName: string, runs: readonly HookRun[]): void {
+    for (const run of runs) {
+      try {
+        this.daemon.logEvent(this.taskId, "log", {
+          message: `Workspace hook (${event}${toolName ? `, ${toolName}` : ""}): ${
+            run.skipped
+              ? `didn't run (${run.skipped})`
+              : run.timedOut
+                ? "timed out"
+                : `exited with ${run.exitCode}`
+          }`,
+          lifecycleHook: {
+            event,
+            toolName,
+            command: run.hook.command.slice(0, 200),
+            exitCode: run.exitCode,
+            timedOut: run.timedOut,
+            ...(run.skipped ? { skipped: run.skipped } : {}),
+          },
+        });
+      } catch {
+        // Logging never fails the tool.
+      }
+    }
+  }
+
   async executeTool(name: string, input: Any, _runtime?: Record<string, unknown>): Promise<Any> {
+    // A built-in integration's call that fails on sign-in points the agent at
+    // connect_integration, as an MCP server's does. Checked once, around the whole call.
+    const nativeIntegration = nativeIntegrationForTool(name);
+    if (nativeIntegration && _runtime?.__nativeSignInChecked !== true) {
+      try {
+        return await this.executeTool(name, input, { ..._runtime, __nativeSignInChecked: true });
+      } catch (error) {
+        throw this.withNativeSignInHint(nativeIntegration, error);
+      }
+    }
     input = snapshotToolInput(input);
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
@@ -5542,6 +5849,15 @@ ${skillDescriptions}`;
       _runtime,
     );
     await this.assertResponsibilityPolicy(name, input);
+    // The workspace's approved lifecycle hooks (.cowork/policy/hooks.json) around the call.
+    if (_runtime?.__lifecycleHooksWrapped !== true && getLifecycleHooksService()) {
+      return this.runWithLifecycleHooks(
+        name,
+        input,
+        () => this.executeTool(name, input, { ..._runtime, __lifecycleHooksWrapped: true }),
+        (result) => result,
+      );
+    }
     if (this.handlerRegistry.has(name)) {
       const execution = await this.executeWithRegisteredHandler(name, input, _runtime);
       return execution?.result ?? execution;
@@ -5836,7 +6152,8 @@ ${skillDescriptions}`;
     }
 
     // Notion tools
-    if (name === "notion_action") return await this.notionTools.executeAction(input);
+    if (name === "notion_action")
+      return this.withConnectorSources(name, input, await this.notionTools.executeAction(input));
 
     // Box tools
     if (name === "box_action") return await this.boxTools.executeAction(input);
@@ -5845,7 +6162,12 @@ ${skillDescriptions}`;
     if (name === "onedrive_action") return await this.oneDriveTools.executeAction(input);
 
     // Google Drive tools
-    if (name === "google_drive_action") return await this.googleDriveTools.executeAction(input);
+    if (name === "google_drive_action")
+      return this.withConnectorSources(
+        name,
+        input,
+        await this.googleDriveTools.executeAction(input),
+      );
 
     // Gmail tools
     if (name === "gmail_action") return await this.gmailTools.executeAction(input);
@@ -5857,7 +6179,12 @@ ${skillDescriptions}`;
     }
 
     // Google Calendar tools
-    if (name === "calendar_action") return await this.googleCalendarTools.executeAction(input);
+    if (name === "calendar_action")
+      return this.withConnectorSources(
+        name,
+        input,
+        await this.googleCalendarTools.executeAction(input),
+      );
 
     // Apple Calendar tools (macOS)
     if (name === "apple_calendar_action") return await this.appleCalendarTools.executeAction(input);
@@ -5992,7 +6319,7 @@ ${skillDescriptions}`;
     if (name === "withdraw_task_proposal") {
       return await this.taskProposalTools.withdrawTaskProposal(input);
     }
-    if (name === "speculative_runs") return await this.speculativeRunTools.listRuns(input);
+    if (name === "speculative_runs") return await this.listSpeculativeRuns(input);
     if (name === "thread_subscribe") return await this.threadTools.subscribe(input);
     if (name === "thread_unsubscribe") return await this.threadTools.unsubscribe(input);
     if (name === "manage_connector_events") return await this.manageConnectorEvents(input);
@@ -6147,6 +6474,7 @@ ${skillDescriptions}`;
     if (name === "task_get") {
       return this.taskGet(input);
     }
+    if (name === "session_read") return this.sessionRead(input);
     if (name === "request_user_input") {
       return await this.requestUserInput(input);
     }
@@ -6417,6 +6745,16 @@ ${skillDescriptions}`;
   /**
    * Try to execute an MCP tool if the name matches
    */
+  private async assertMcpReadModePolicy(name: string): Promise<void> {
+    const mode = this.executionModeSource?.() ?? (await this.getTaskExecutionMode());
+    if (mode === "chat") throw new Error(`MCP calls are unavailable in chat mode: "${name}".`);
+    if (mode !== "plan" && mode !== "analyze") return;
+    const policy = getConfiguredMcpToolPolicy(name);
+    if (!policy?.reviewedReadOnly || !policy.enabled || policy.blockedReason) {
+      throw new Error(`MCP tool "${name}" needs a local read-only review for ${mode} mode.`);
+    }
+  }
+
   private async tryExecuteMCPTool(
     name: string,
     input: Any,
@@ -6426,7 +6764,7 @@ ${skillDescriptions}`;
     const prefix = settings.toolNamePrefix || "mcp_";
 
     // Not an MCP tool if it doesn't have the prefix
-    if (!name.startsWith(prefix)) {
+    if (!name.startsWith(prefix) || this.hasNativeTool(name)) {
       return null;
     }
 
@@ -6458,6 +6796,11 @@ ${skillDescriptions}`;
     if (configuredPolicy?.enabled === false) {
       throw new Error(`MCP server for "${name}" is disabled`);
     }
+    // Also refused by the policy pipeline; checked here too for any direct caller.
+    if (this.isConnectorTurnedOff(name)) {
+      throw new Error(`"${routedServer?.name || name}" is turned off for this conversation`);
+    }
+    await this.assertMcpReadModePolicy(name);
     const endpointDecision = this.evaluateMcpEndpointNetworkPolicy(name);
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
@@ -6510,6 +6853,8 @@ ${skillDescriptions}`;
         )
           throw new Error("MCP authority changed before send; request approval again");
       };
+      check();
+      await this.assertMcpReadModePolicy(name);
       check();
       await this.assertResponsibilityPolicy(name, input);
       check();
@@ -6719,9 +7064,373 @@ ${skillDescriptions}`;
           tool: mcpToolName,
         };
       }
+      // An integration that needs sign-in: point the agent at connect_integration, which asks
+      // the person in the session (when someone is there to ask) and waits for the sign-in.
+      if (routedServer && isMcpSignInError(error)) {
+        this.signInFailedServerIds.add(routedServer.id);
+        const task =
+          typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+        if (canAskPersonToConnect(task) && !this.declinedConnectServerIds.has(routedServer.id)) {
+          throw new Error(
+            `MCP tool '${mcpToolName}' failed: ${message}. ${routedServer.name} needs the user to sign in again: call connect_integration with integration "${routedServer.name}", then retry this call.`,
+          );
+        }
+      }
       // Tool was registered but execution failed - propagate the error with context
       throw new Error(`MCP tool '${mcpToolName}' failed: ${message}`);
     }
+  }
+
+  /**
+   * A built-in integration's call failed: when it was on sign-in, remember it and, where someone
+   * can sign in, say to call connect_integration. Any other error passes through unchanged.
+   */
+  private withNativeSignInHint(id: NativeConnectIntegrationId, error: unknown): unknown {
+    if (!isNativeSignInError(error)) return error;
+    this.signInFailedNativeIds.add(id);
+    const task =
+      typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    const key = nativeConnectKey(id);
+    if ((this.nativeCardsShown.get(key) ?? 0) >= MAX_NATIVE_CONNECT_CARDS) {
+      this.declinedConnectServerIds.add(key);
+    }
+    if (!canAskPersonToConnect(task) || this.declinedConnectServerIds.has(key)) {
+      return error;
+    }
+    const message = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/, "");
+    const name = this.connectNameFor({ kind: "native", serverId: id });
+    const hinted = new Error(
+      `${message}. ${name} needs the user to sign in again: call connect_integration with integration "${name}", then retry this call.`,
+    );
+    const status = (error as { status?: unknown } | null)?.status;
+    if (status !== undefined) Object.assign(hinted, { status });
+    return hinted;
+  }
+
+  /** Connect cards shown in this task, per built-in integration. */
+  private nativeCardsShownMap?: Map<string, number>;
+  private get nativeCardsShown(): Map<string, number> {
+    return (this.nativeCardsShownMap ??= new Map());
+  }
+
+  /** Built-in integrations whose calls failed on sign-in in this task. */
+  private signInFailedNativeIdSet?: Set<string>;
+  private get signInFailedNativeIds(): Set<string> {
+    return (this.signInFailedNativeIdSet ??= new Set());
+  }
+
+  /** Integrations the person declined to sign in to in this task; they are not asked again. */
+  private declinedConnectIds?: Set<string>;
+  /** Integrations whose calls failed on sign-in in this task, though still shown as connected. */
+  private signInFailedIds?: Set<string>;
+  private get declinedConnectServerIds(): Set<string> {
+    return (this.declinedConnectIds ??= new Set());
+  }
+  private get signInFailedServerIds(): Set<string> {
+    return (this.signInFailedIds ??= new Set());
+  }
+
+  /** Secrets the person declined in this task (by hosts), so the card isn't shown again. */
+  private declinedCredentialHosts?: Set<string>;
+  /** Hosts no card could be shown for in this task: they aren't asked again. */
+  private unaskableCredentialHosts?: Set<string>;
+  /** Cards shown in this task; a task can't keep asking. */
+  private credentialCardsShown?: number;
+
+  /**
+   * request_protected_credential: a saved secret for these hosts is returned at once (its id,
+   * never its value). Otherwise the "add a secret" card asks the person, and the tool waits.
+   */
+  private async requestProtectedCredential(
+    input: Record<string, unknown> | undefined,
+    runtime?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const service = this.protectedCredentialService;
+    if (!service) throw new Error("Protected credential support is unavailable in this runtime.");
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const destinations = Array.isArray(input?.destinationAllowlist)
+      ? input.destinationAllowlist.filter((value): value is string => typeof value === "string")
+      : [];
+    const describe = (list: ProtectedCredentialSummary[]) =>
+      list.map((credential) => ({
+        credentialId: credential.id,
+        name: credential.name,
+        destinations: credential.destinationAllowlist,
+      }));
+    const howToUse =
+      "Pass credentialId to http_request or web_fetch; it is sent only to its destinations, and its value is never shown to you.";
+
+    const saved = service.findCredentialsFor(destinations, name);
+    if (saved.length > 0) {
+      return { status: "available", credentials: describe(saved), note: howToUse };
+    }
+    // The same hosts however they were written, so the card can't be raised again by
+    // spelling them differently.
+    const hostsKey = normalizeCredentialHosts(destinations).join(",");
+    const declined = (this.declinedCredentialHosts ??= new Set());
+    const unaskable = (this.unaskableCredentialHosts ??= new Set());
+    if (declined.has(hostsKey)) {
+      return {
+        status: "declined",
+        note: "The user already chose not to add this secret in this task. Go on without it.",
+      };
+    }
+    const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    if (
+      typeof this.daemon.requestProtectedCredentialCard !== "function" ||
+      unaskable.has(hostsKey)
+    ) {
+      return this.credentialUnavailable(destinations);
+    }
+    if ((this.credentialCardsShown ?? 0) >= MAX_CREDENTIAL_CARDS_PER_TASK) {
+      return {
+        status: "unavailable",
+        note: "This task has already asked for several secrets. Tell the user what you need; they can add it in Settings > Secrets.",
+      };
+    }
+    // The card waits up to a day; the request it fulfils lasts as long.
+    const pending = service.createRequest({
+      taskId: this.taskId,
+      name,
+      destinationAllowlist: destinations,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    });
+    this.credentialCardsShown = (this.credentialCardsShown ?? 0) + 1;
+    const outcome = await this.daemon.requestProtectedCredentialCard(
+      this.taskId,
+      { requestId: pending.id, name: pending.name, destinations: pending.destinationAllowlist },
+      signal,
+    );
+    const after = service.getRequestSummary(pending.id);
+    if (outcome === "saved" && after?.status === "fulfilled" && after.credentialId) {
+      const credential = service
+        .listCredentials()
+        .filter((item) => item.id === after.credentialId && !item.revokedAt);
+      return { status: "saved", credentials: describe(credential), note: howToUse };
+    }
+    service.denyRequest(pending.id);
+    if (outcome === "unavailable") {
+      this.credentialCardsShown = Math.max(0, (this.credentialCardsShown ?? 1) - 1);
+      unaskable.add(hostsKey);
+      return this.credentialUnavailable(destinations);
+    }
+    // A call that ended (stopped, timed out) is not the person's answer.
+    if (!signal?.aborted) declined.add(hostsKey);
+    return {
+      status: "declined",
+      note: "The user chose not to add this secret. Go on without it, or ask how they'd like to proceed.",
+    };
+  }
+
+  private credentialUnavailable(destinations: string[]): Record<string, unknown> {
+    return {
+      status: "unavailable",
+      note: `No one can be asked for a secret here. The user can add one for ${destinations.join(", ")} in Settings > Secrets.`,
+    };
+  }
+
+  /** Shows the connect card for an integration and waits for the outcome. */
+  private async askToConnect(
+    target: ConnectorConnectTarget,
+    runtime?: Record<string, unknown>,
+  ): Promise<"connected" | "declined" | "unavailable"> {
+    const key = connectTargetKey(target);
+    if (this.declinedConnectServerIds.has(key)) return "declined";
+    if (typeof this.daemon.requestConnectorConnect !== "function") return "unavailable";
+    if (target.kind === "native") {
+      // A built-in integration that keeps failing after a sign-in isn't asked about forever.
+      const shown = this.nativeCardsShown.get(key) ?? 0;
+      if (shown >= MAX_NATIVE_CONNECT_CARDS) {
+        this.declinedConnectServerIds.add(key);
+        return "declined";
+      }
+      this.nativeCardsShown.set(key, shown + 1);
+    }
+    const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    const outcome = await this.daemon.requestConnectorConnect(this.taskId, target, signal);
+    if (outcome === "declined") this.declinedConnectServerIds.add(key);
+    return outcome;
+  }
+
+  /**
+   * The name connect_integration knows an integration by. A built-in one shares its name with an
+   * MCP server only by chance; then it is told apart as "(built-in)".
+   */
+  private connectNameFor(target: Pick<ConnectorConnectTarget, "kind" | "serverId">): string {
+    if (target.kind !== "native" || !isNativeConnectIntegrationId(target.serverId)) {
+      return target.serverId;
+    }
+    const name = NATIVE_CONNECT_INTEGRATIONS[target.serverId];
+    let servers: MCPServerConfig[] = [];
+    try {
+      servers = MCPSettingsManager.loadSettings().servers || [];
+    } catch {
+      servers = [];
+    }
+    return servers.some((server) => server.name.toLowerCase() === name.toLowerCase())
+      ? `${name} (built-in)`
+      : name;
+  }
+
+  /** The integrations connect_integration would offer now, for the tool catalog's version. */
+  private connectNeededKeys(): string[] {
+    try {
+      return this.serversNeedingSignIn()
+        .map((server) => connectTargetKey(server))
+        .filter((key) => !this.declinedConnectServerIds.has(key))
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  /** Integrations that need sign-in, offered to connect_integration: MCP servers, then built-in. */
+  private serversNeedingSignIn(): Array<
+    Pick<ConnectorConnectTarget, "kind" | "serverId" | "serverName" | "signIn">
+  > {
+    const native = listNativeIntegrationsNeedingSignIn(this.signInFailedNativeIds).map((entry) => ({
+      ...entry,
+      serverName: this.connectNameFor(entry),
+    }));
+    let manager: MCPClientManager;
+    try {
+      manager = MCPClientManager.getInstance();
+    } catch {
+      return native;
+    }
+    const settings = MCPSettingsManager.loadSettings();
+    const servers = settings.servers || [];
+    const isBlocked = (server: MCPServerConfig) => findBlockedConnectorId(server) !== null;
+    const needing = listServersNeedingSignIn(servers, manager.getStatus(), isBlocked);
+    for (const server of servers) {
+      if (
+        this.signInFailedServerIds.has(server.id) &&
+        server.enabled &&
+        !isBlocked(server) &&
+        !needing.some((entry) => entry.serverId === server.id)
+      ) {
+        needing.push({
+          serverId: server.id,
+          serverName: server.name,
+          signIn: connectorSignInKind(server),
+        });
+      }
+    }
+    return [...needing, ...native];
+  }
+
+  private getConnectIntegrationToolDefinition(task: Task | undefined): LLMTool | null {
+    if (!canAskPersonToConnect(task)) return null;
+    const servers = this.serversNeedingSignIn().filter(
+      (server) => !this.declinedConnectServerIds.has(connectTargetKey(server)),
+    );
+    if (servers.length === 0) return null;
+    return {
+      name: "connect_integration",
+      description:
+        "Use when the task needs an integration that is set up but signed out, so its tools are " +
+        "missing. Shows the user a card to sign in and waits; once they do, the integration's " +
+        "tools become available (use tool_search if you don't see them). Signed out now: " +
+        servers.map((server) => server.serverName).join(", ") +
+        ". Don't call it for an integration the task doesn't need.",
+      input_schema: {
+        type: "object",
+        properties: {
+          integration: {
+            type: "string",
+            enum: servers.map((server) => server.serverName),
+            description: "The integration to sign in to, by name.",
+          },
+          reason: {
+            type: "string",
+            description: "One short sentence on what the task needs it for.",
+          },
+        },
+        required: ["integration"],
+      },
+    };
+  }
+
+  private async connectIntegration(
+    input: Any,
+    runtime?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const wanted = typeof input?.integration === "string" ? input.integration.trim() : "";
+    const task =
+      typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    if (!canAskPersonToConnect(task)) {
+      return {
+        success: false,
+        error:
+          "No one can sign in from this session. Tell the user which integration to reconnect.",
+      };
+    }
+    const server = this.serversNeedingSignIn().find(
+      (candidate) => candidate.serverName.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (!server) {
+      return {
+        success: false,
+        error: `"${wanted}" is not an integration that needs sign-in right now.`,
+      };
+    }
+    const native = server.kind === "native" && isNativeConnectIntegrationId(server.serverId);
+    if (
+      native &&
+      (this.nativeCardsShown.get(connectTargetKey(server)) ?? 0) >= MAX_NATIVE_CONNECT_CARDS
+    ) {
+      return {
+        success: false,
+        error: `Signing in to ${server.serverName} again hasn't fixed it in this task. Tell the user what failed; they can check it in Settings > Integrations.`,
+      };
+    }
+    const failedSet = native ? this.signInFailedNativeIds : this.signInFailedServerIds;
+    const outcome = await this.askToConnect(
+      {
+        ...server,
+        // The card shows the integration's own name, never the "(built-in)" label.
+        serverName:
+          native && isNativeConnectIntegrationId(server.serverId)
+            ? NATIVE_CONNECT_INTEGRATIONS[server.serverId]
+            : server.serverName,
+        reason: failedSet.has(server.serverId) ? "call_failed" : "requested",
+      },
+      runtime,
+    );
+    if (outcome === "connected") failedSet.delete(server.serverId);
+    if (outcome === "connected" && native && isNativeConnectIntegrationId(server.serverId)) {
+      return {
+        success: true,
+        message: `${server.serverName} is connected. Its tools are available now; use tool_search if you don't see them.`,
+        tools: [...nativeIntegrationTools(server.serverId)],
+      };
+    }
+    if (outcome === "connected") {
+      const manager = MCPClientManager.getInstance();
+      const prefix = MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_";
+      const tools = manager
+        .getAllTools()
+        .filter((tool) => manager.getServerIdForTool(tool.name) === server.serverId)
+        .map((tool) => `${prefix}${tool.name}`);
+      return {
+        success: true,
+        message: `${server.serverName} is connected. Its tools are available now; use tool_search if you don't see them.`,
+        tools: tools.slice(0, 40),
+      };
+    }
+    if (outcome === "declined") {
+      // The card did its job; declining is the person's answer, not a tool failure.
+      return {
+        success: true,
+        connected: false,
+        message: `The user chose not to sign in to ${server.serverName} now. Continue without it, or tell them what it is needed for.`,
+      };
+    }
+    return {
+      success: false,
+      error:
+        "A sign-in card can't be shown right now (another question is open). Try again after it is answered.",
+    };
   }
 
   /**
@@ -12401,6 +13110,10 @@ ${skillDescriptions}`;
       { total: 0, pending: 0, spawned: 0, running: 0, completed: 0, failed: 0 },
     );
 
+    // Each node's output or error text is returned to this run.
+    for (const node of snapshot.nodes) {
+      if (node.output || node.summary || node.error) this.takeOnOutputOfNode(node);
+    }
     return {
       success: true,
       run: {
@@ -12629,7 +13342,7 @@ ${skillDescriptions}`;
       researcher:
         "A concise findings report with concrete file paths, commands, risks, and unresolved questions.",
       implementer:
-        "A completed implementation summary with exact changed files plus the verification commands or checks run.",
+        "The completed work, with any files changed and any tests, commands, or checks run.",
       verifier:
         "A verification report that starts with VERDICT: PASS, FAIL, or PARTIAL and then cites the supporting evidence.",
       synthesizer:
@@ -12640,7 +13353,7 @@ ${skillDescriptions}`;
       researcher:
         "Cite the files, commands, search results, or observations that support each material finding.",
       implementer:
-        "Report the concrete edits made and the tests, commands, or runtime checks that validate the change.",
+        "If you changed files, report the edits and the tests, commands, or runtime checks that validate them.",
       verifier:
         "Include the command/output/file evidence behind the verdict and at least one adversarial probe.",
       synthesizer:
@@ -12648,7 +13361,7 @@ ${skillDescriptions}`;
     };
 
     const lines = [
-      "STRUCTURED DELEGATION BRIEF",
+      STRUCTURED_DELEGATION_BRIEF_HEADER,
       "",
       "Objective:",
       params.originalPrompt.trim(),
@@ -12690,7 +13403,7 @@ ${skillDescriptions}`;
       "Evidence requirements:",
       `- ${evidenceRequirementsByRole[params.workerRole]}`,
       "",
-      "Completion contract:",
+      DELEGATION_BRIEF_COMPLETION_HEADER,
       `- ${spec.completionContract}`,
     ];
 
@@ -12737,8 +13450,10 @@ ${skillDescriptions}`;
       typeof model_preference === "string" ? model_preference.trim().toLowerCase() : "";
     const personalityPref = typeof personality === "string" ? personality.trim().toLowerCase() : "";
     const capabilityRouted =
-      !model_preference && capability_hint
-        ? ModelCapabilityRegistry.selectForTask(String(capability_hint))
+      !modelPref && capability_hint
+        ? ModelCapabilityRegistry.isCapability(capability_hint)
+          ? ModelCapabilityRegistry.selectForCapability(capability_hint)
+          : ModelCapabilityRegistry.selectForTask(capability_hint)
         : undefined;
     const personalityId: PersonalityId | undefined =
       personalityPref === "same"
@@ -12751,21 +13466,18 @@ ${skillDescriptions}`;
     const extractionMode = phaseCEnabled && isExtractionLikePrompt(prompt, workerRole);
     const parentTask = await this.getDelegationParentTask();
 
-    // A child inherits the parent's model route unless a cheaper or specific
-    // model is asked for. Leaving providerType/modelKey unset keeps the
-    // configured provider failover chain, which a pinned modelKey disables.
+    const parentModelConfig = parentTask
+      ? await effectiveTaskModelConfigFor(parentTask, (id) => this.daemon.getAgentRoleById(id))
+      : undefined;
     const requestedModelKey =
       modelPref === "same"
         ? undefined
-        : (resolveModelPreferenceToModelKey(model_preference ?? capabilityRouted) ??
+        : (resolveModelPreferenceToModelKey(modelPref || capabilityRouted) ??
           (extractionMode ? EXTRACTION_SUB_AGENT_MODEL_KEY : undefined));
-    const inheritedRoute = requestedModelKey
-      ? {}
-      : {
-          providerType: parentTask?.agentConfig?.providerType,
-          modelKey: parentTask?.agentConfig?.modelKey,
-        };
-    const modelKey = requestedModelKey ?? inheritedRoute.modelKey;
+    const childRoute = LLMProviderFactory.resolveDelegatedModelConfig(
+      parentModelConfig,
+      requestedModelKey,
+    );
 
     const normalizedMaxTurns =
       typeof max_turns === "number" && Number.isFinite(max_turns)
@@ -12777,6 +13489,7 @@ ${skillDescriptions}`;
     const agentConfig: AgentConfig = {
       maxTurns: normalizedMaxTurns,
       retainMemory: false,
+      ...childRoute,
     };
     const externalRuntime = resolveSpawnAgentExternalRuntime({
       runtime,
@@ -12799,8 +13512,6 @@ ${skillDescriptions}`;
       agentConfig.allowedTools = [...EXTRACTION_SUB_AGENT_ALLOWED_TOOLS];
     }
 
-    if (inheritedRoute.providerType) agentConfig.providerType = inheritedRoute.providerType;
-    if (modelKey) agentConfig.modelKey = modelKey;
     if (personalityId) agentConfig.personalityId = personalityId;
 
     const taskTitle =
@@ -12818,7 +13529,7 @@ ${skillDescriptions}`;
       knownFindings,
       extractionMode,
     });
-    const contractedPrompt = `${structuredBrief}\n\nDelegated request:\n${delegatedPromptBody}`;
+    const contractedPrompt = `${structuredBrief}\n\n${DELEGATED_REQUEST_HEADER}\n${delegatedPromptBody}`;
 
     let dispatchTarget: "native_child_task" | "local_role" | "remote_acp" | "external_runtime" =
       externalRuntime ? "external_runtime" : "native_child_task";
@@ -13165,6 +13876,66 @@ ${skillDescriptions}`;
   /**
    * Internal method to wait for an agent to complete
    */
+  /**
+   * Text written by another run (a sub-agent's result, status or events) is about to be
+   * returned to this run as a tool result: this run takes on that run's untrusted sources.
+   * A remote agent has no task here and is skipped.
+   */
+  private takeOnUntrustedSourcesOf(otherTaskId: string | null | undefined): void {
+    if (otherTaskId && typeof this.daemon.carryUntrustedSources === "function") {
+      this.daemon.carryUntrustedSources(otherTaskId, this.taskId);
+    }
+  }
+
+  /** `speculative_runs`: each run's report was written by its worker task. */
+  private async listSpeculativeRuns(input: Record<string, unknown> | undefined) {
+    const result = await this.speculativeRunTools.listRuns(input);
+    if (Array.isArray(result.runs)) {
+      this.takeOnUntrustedSourcesOfAll(
+        result.runs.map((run: Any) => (run?.summary || run?.testEvidence ? run.taskId : undefined)),
+      );
+    }
+    return result;
+  }
+
+  /**
+   * A delegated node's output is returned to this run: it takes on the sources of the local
+   * task that wrote it, or, for a remote agent (no task here), records that agent's reply as
+   * an untrusted source of its own.
+   */
+  private takeOnOutputOfNode(
+    node:
+      | Pick<OrchestrationGraphNode, "taskId" | "remoteTaskId" | "acpAgentId" | "dispatchTarget">
+      | null
+      | undefined,
+  ): void {
+    if (!node) return;
+    if (node.taskId) this.takeOnUntrustedSourcesOf(node.taskId);
+    else if (typeof this.daemon.markRemoteAgentReply === "function") {
+      this.daemon.markRemoteAgentReply(this.taskId, node);
+    }
+  }
+
+  /** Whether a wait on a delegated node came back with text the node wrote. */
+  private static returnedNodeText(result: {
+    status: string;
+    resultSummary?: string;
+    error?: string;
+  }): boolean {
+    if (result.resultSummary) return true;
+    return Boolean(result.error) && result.status !== "timeout" && result.status !== "running";
+  }
+
+  /** The same for every other task whose text one result quotes, each task once. */
+  private takeOnUntrustedSourcesOfAll(taskIds: Iterable<unknown>): void {
+    const seen = new Set<string>([this.taskId]);
+    for (const taskId of taskIds) {
+      if (typeof taskId !== "string" || !taskId || seen.has(taskId)) continue;
+      seen.add(taskId);
+      this.takeOnUntrustedSourcesOf(taskId);
+    }
+  }
+
   private async waitForAgentInternal(
     taskId: string,
     timeoutSeconds: number,
@@ -13181,6 +13952,9 @@ ${skillDescriptions}`;
         : undefined;
     if (delegatedNode) {
       const result = await this.daemon.waitForDelegatedNode(this.taskId, taskId, timeoutSeconds);
+      if (ToolRegistry.returnedNodeText(result)) {
+        this.takeOnOutputOfNode(result.node || delegatedNode);
+      }
       if (result.node) {
         this.daemon.logEvent(this.taskId, result.success ? "agent_completed" : "agent_failed", {
           childTaskId: result.node.taskId || result.node.remoteTaskId || taskId,
@@ -13230,6 +14004,7 @@ ${skillDescriptions}`;
       if (["completed", "failed", "cancelled"].includes(task.status)) {
         const isSuccess = task.status === "completed";
 
+        this.takeOnUntrustedSourcesOf(resolvedTaskId);
         // Log result event to parent
         this.daemon.logEvent(this.taskId, isSuccess ? "agent_completed" : "agent_failed", {
           childTaskId: resolvedTaskId,
@@ -13334,6 +14109,7 @@ ${skillDescriptions}`;
       };
     }
     // The same terminal result was pushed as an event, which also logged agent_completed/failed.
+    this.takeOnOutputOfNode(pushedNode);
     return {
       success: result.success,
       status: result.status,
@@ -13397,6 +14173,7 @@ ${skillDescriptions}`;
     const handle = handleOf(node);
     if (!handle) {
       const terminal = isTerminal(node.status);
+      if (node.summary || node.output) this.takeOnOutputOfNode(node);
       return {
         task_id: node.id,
         title: node.title,
@@ -13408,6 +14185,9 @@ ${skillDescriptions}`;
 
     const remainingSeconds = Math.max(1, Math.round((deadline - Date.now()) / 1000));
     const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, remainingSeconds);
+    if (ToolRegistry.returnedNodeText(result)) {
+      this.takeOnOutputOfNode(result.node || node);
+    }
     return {
       task_id: handle,
       title: node.title,
@@ -13450,8 +14230,10 @@ ${skillDescriptions}`;
   }> {
     const { tasks, timeout_seconds = 300 } = input;
 
-    if (!Array.isArray(tasks) || tasks.length < 2) {
-      throw new Error("orchestrate_agents requires at least 2 tasks");
+    // One task is allowed: a request to hand one piece of work to a helper is dispatched
+    // through this tool, and a two-task minimum made that step impossible to complete.
+    if (!Array.isArray(tasks) || tasks.length < 1) {
+      throw new Error("orchestrate_agents requires at least 1 task");
     }
     if (tasks.length > 8) {
       throw new Error("orchestrate_agents supports at most 8 tasks");
@@ -13619,6 +14401,9 @@ ${skillDescriptions}`;
       for (const id of task_ids) {
         const delegatedNode = await this.daemon.findDelegatedNode(this.taskId, id);
         if (delegatedNode && !delegatedNode.taskId) {
+          if (delegatedNode.summary || delegatedNode.output || delegatedNode.error) {
+            this.takeOnOutputOfNode(delegatedNode);
+          }
           delegatedNodes.push({
             task_id: delegatedNode.publicHandle || delegatedNode.remoteTaskId || delegatedNode.id,
             title: delegatedNode.title,
@@ -13651,6 +14436,7 @@ ${skillDescriptions}`;
       for (const run of graphRuns) {
         for (const node of run.nodes) {
           if (!node.publicHandle || node.taskId) continue;
+          if (node.summary || node.output || node.error) this.takeOnOutputOfNode(node);
           delegatedNodes.push({
             task_id: node.publicHandle,
             title: node.title,
@@ -13666,6 +14452,10 @@ ${skillDescriptions}`;
       }
     }
 
+    // Each listed agent's result or error text is returned to this run.
+    for (const task of tasks) {
+      if (task.resultSummary || task.error) this.takeOnUntrustedSourcesOf(task.id);
+    }
     const agents = [
       ...tasks.map((task) => ({
         task_id: task.id,
@@ -14303,6 +15093,7 @@ ${skillDescriptions}`;
     const types = requestedTypes && requestedTypes.length > 0 ? requestedTypes : defaultTypes;
     const events = this.daemon.getTaskEvents(resolved.taskId, { limit, types });
     const summarized = events.map((event) => this.summarizeAgentEvent(event));
+    if (summarized.length > 0) this.takeOnUntrustedSourcesOf(resolved.taskId);
 
     return {
       success: true,
@@ -14524,7 +15315,7 @@ ${skillDescriptions}`;
     return {
       name: "request_protected_credential",
       description:
-        "Ask the operator to enter a credential for one or more explicitly named destination hosts. Returns request metadata only; the secret is stored in the protected local vault and can be referenced by credentialId in web_fetch or http_request.",
+        "Use before calling an API that needs a key or token (an API key, a bearer token, a personal access token). Name the secret and the exact hosts it may be sent to. A secret the user already saved for those hosts comes back at once; otherwise the user is asked to add it, and this waits for their answer. You get a credentialId to pass to http_request or web_fetch, never the secret itself. Never ask the user to paste a secret into the chat.",
       input_schema: {
         type: "object",
         properties: {
@@ -15115,6 +15906,28 @@ ${skillDescriptions}`;
         },
       },
       {
+        name: "session_read",
+        description:
+          "Read the conversation of an earlier session the user mentioned in their message (an @-mention, shown as a link to cowork://tasks/<id>). " +
+          "Use it when the user points you to a past session to continue from, compare with, or build on. " +
+          "Returns its title, status and messages, oldest first; pass nextOffset to read further. " +
+          "Only sessions the user mentioned can be read.",
+        input_schema: {
+          type: "object",
+          properties: {
+            sessionId: {
+              type: "string",
+              description: "The id in the cowork://tasks/<id> link.",
+            },
+            offset: {
+              type: "number",
+              description: "Message offset for long sessions, from nextOffset. Default 0.",
+            },
+          },
+          required: ["sessionId"],
+        },
+      },
+      {
         name: "task_events",
         description:
           "Query task event logs (tool calls, tool results, assistant/user messages, feedback, file ops) from the local database. " +
@@ -15489,14 +16302,14 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["same", "cheaper", "smarter"],
               description:
-                'Model selection: "same" uses the parent\'s model, "cheaper" selects Haiku (fast/cheap) for bulk or mechanical work, "smarter" selects Opus (most capable). Default: the parent\'s model (extraction-only helpers default to Haiku).',
+                'Model selection: "same" uses the parent\'s model, "cheaper" and "smarter" select the provider’s cheap or strong model (Haiku or Opus on native Claude routes). Extraction helpers prefer the cheap model.',
             },
             capability_hint: {
               type: "string",
               enum: ["code", "math", "research", "vision", "fast", "long_context"],
               description:
                 "Route to a model suited for this capability type. Used when model_preference is absent. " +
-                '"code"/"fast" → Haiku, "research"/"math"/"vision"/"long_context" → Sonnet.',
+                '"code"/"fast" prefer the cheap model; other hints prefer the stronger model (Sonnet on native Claude routes).',
             },
             acp_agent_id: {
               type: "string",
@@ -15560,7 +16373,7 @@ ${skillDescriptions}`;
             tasks: {
               type: "array",
               description:
-                "Array of 2-8 independent sub-tasks. At most the active child-agent limit (3 by default) run at once; " +
+                "Array of 1-8 independent sub-tasks (one runs a single helper and waits for it). At most the active child-agent limit (3 by default) run at once; " +
                 "the rest are queued and start as earlier ones finish, so allow a longer timeout_seconds for large batches.",
               items: {
                 type: "object",
@@ -15606,7 +16419,7 @@ ${skillDescriptions}`;
                 },
                 required: ["prompt"],
               },
-              minItems: 2,
+              minItems: 1,
               maxItems: 8,
             },
             timeout_seconds: {

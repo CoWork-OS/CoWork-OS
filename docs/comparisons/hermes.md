@@ -1,23 +1,21 @@
 ---
 title: CoWork OS vs Hermes Agent
-description: A fit-based comparison of open agent runtimes for model flexibility, coding, and broader personal work.
+description: A comparison of Hermes Agent and CoWork OS for desktop, recurring work, and multi-agent workflows.
 ---
 
 # CoWork OS vs Hermes Agent
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) is an open agent project with CLI and runtime workflows plus documented [provider integrations](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/integrations/providers.md). It is a strong fit when you prefer its architecture, community, and developer-oriented operating model.
+Hermes Agent shares sessions, settings, skills, and memory across its native desktop app, terminal interfaces, and gateway. CoWork OS combines a desktop workspace for documents, coding, and browser work with a CLI, a Node daemon, and paired browser access. [Hermes Desktop](https://hermes-agent.nousresearch.com/docs/user-guide/desktop) · [CoWork remote access](../remote-access.md)
 
-CoWork OS shares the goal of an open and model-flexible agent runtime, then packages it as a broad desktop super app with visual task history, files, agents, automation, communication surfaces, and governance controls.
+| Workflow | Hermes Agent | CoWork OS |
+| --- | --- | --- |
+| Keep work running with Desktop closed | The gateway owns execution. Authorized clients can return to the same session. [Hermes sessions](https://hermes-agent.nousresearch.com/docs/user-guide/sessions) | A configured Node host owns its schedules. For the unread inbox brief, a paired browser can approve the Google Chat delivery and inspect its receipt. [Always-on inbox brief](../always-on-inbox-brief.md) |
+| Verify a persistent goal | `/goal` continues across turns. Explicit completion gates can run before the goal judge. [Hermes goals](https://hermes-agent.nousresearch.com/docs/user-guide/features/goals) | `/goal` records command results, workspace artifact checks, and application readbacks. It shows unmet criteria when the goal pauses. [Goal completion](../message-box-shortcuts.md#persistent-goal-completion) |
+| Reuse a successful procedure | `/learn` and the skill tools build reusable procedures. [Hermes skills](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills) | A completed desktop task can become an editable workspace skill. Approval publishes a slash shortcut, with version history and restoration. [Save as skill](../message-box-shortcuts.md#save-as-skill) |
+| Hand work between agents | Kanban coordinates dependencies, worker attempts, and reviews across named profiles. [Hermes Kanban](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban) | Mission Board starts an assigned work item after an optional same-workspace prerequisite and sends the evidence to a separate read-only reviewer. [Mission Board](../mission-control.md#start-work-from-the-board) |
 
-| Fit question   | Hermes Agent                     | CoWork OS                                                                    |
-| -------------- | -------------------------------- | ---------------------------------------------------------------------------- |
-| Product center | Open agent runtime and CLI       | Open AI super app and multi-surface runtime                                  |
-| Model strategy | Multiple documented integrations | Supported accounts, APIs, gateways, cloud routes, and local models           |
-| Main interface | Developer and terminal-oriented  | GUI-first with CLI and daemon options                                        |
-| Breadth        | Agent workflows and integrations | Coding plus knowledge, document, browser, communication, and automation work |
+Choose Hermes if you want named profiles, a long-lived gateway, and Kanban coordination across agents. Choose CoWork OS if you want to inspect tasks, approvals, and workspace files alongside the work itself. Both projects support multiple model providers. [Hermes providers](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/integrations/providers.md) · [CoWork providers](../providers.md)
 
-Choose Hermes when its focused runtime and CLI conventions suit you. Choose CoWork OS when you want a visual personal-work operating layer around a flexible harness.
+If you already use Hermes, CoWork can preview and import parts of your existing setup. [Migrating from Hermes](../migrating-from-hermes.md)
 
-Both projects evolve quickly; verify current support in their respective documentation. External model and service charges remain separate.
-
-_Last reviewed: 2026-10-20. CoWork OS is not affiliated with Hermes Agent._
+_Last reviewed on 2026-11-28. CoWork OS is not affiliated with Hermes Agent._

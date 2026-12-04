@@ -1,6 +1,6 @@
 {
   "name": "cowork-os",
-  "version": "0.5.62",
+  "version": "0.5.63",
   "private": false,
   "description": "Rent the model. Own everything else. Free, open-source AI app and multi-provider agent harness for coding, knowledge work, documents, and automation",
   "keywords": [
@@ -111,6 +111,7 @@
     "build:web": "vite build --config vite.web.config.mts && node scripts/qa/check-renderer-bundles.mjs web",
     "qa:web:smoke": "npm run build:web && npm run build:daemon && node scripts/qa/smoke-browser-preview.mjs",
     "qa:web:ui-smoke": "npm run build:web && npm run build:daemon && cross-env COWORK_WEB_UI_SMOKE=1 node scripts/qa/smoke-browser-preview.mjs",
+    "qa:always-on-inbox": "npm run build:web && npm run build:daemon && node scripts/qa/smoke-always-on-inbox.mjs",
     "qa:web:desktop-smoke": "node scripts/qa/smoke-packaged-desktop-browser.mjs",
     "build:electron": "node scripts/clean-build-output.mjs electron && tsc -p tsconfig.electron.json && node scripts/build-native-session-probe.mjs electron",
     "build:daemon": "node scripts/clean-build-output.mjs daemon && tsc -p tsconfig.daemon.json && node scripts/build-native-session-probe.mjs daemon",
@@ -134,7 +135,6 @@
     "fmt:check": "oxfmt --check src",
     "lint": "oxlint src -c .oxlintrc.json --tsconfig tsconfig.json --max-warnings 0 && npm run -s lint:async-sqlite",
     "lint:async-sqlite": "eslint --no-config-lookup -c eslint.async-sqlite.config.mjs --max-warnings 0 src/electron",
-    "lint:eslint": "eslint src --ext ts,tsx",
     "skills:validate-routing": "node scripts/qa/validate-skills-routing.mjs",
     "skills:validate-content": "node scripts/qa/build-react-best-practices-guide.mjs --check && node scripts/qa/validate-skills-content.mjs",
     "skills:audit": "node scripts/qa/skills-audit-report.mjs",
@@ -150,6 +150,7 @@
     "qa:routing-export-risk:smoke": "npm run build:electron && node scripts/qa/routing-export-risk-smoke.mjs",
     "qa:bundle-sizes": "node scripts/qa/check-renderer-bundles.mjs",
     "qa:docs-versions": "node scripts/qa/validate-doc-versions.mjs && npm run docs:surfaces:check",
+    "qa:docs-links": "node scripts/qa/validate-doc-links.mjs",
     "docs:surfaces:generate": "node scripts/generate-release-surface-reference.mjs",
     "docs:surfaces:check": "node scripts/generate-release-surface-reference.mjs --check",
     "test:release-surfaces": "node --test scripts/qa/release-surface-reference.test.mjs",
@@ -185,6 +186,7 @@
     "qa:memory:upgrade": "node scripts/qa/release-upgrade-memory-smoke.mjs",
     "qa:harness": "node scripts/qa/check_harness_dependencies.cjs && npm run qa:battery:test && vitest run src/electron/agent/__tests__/executor-lifecycle-mutex.test.ts src/electron/agent/__tests__/executor-context-overflow-recovery.test.ts src/electron/agent/__tests__/executor-image-attachments.test.ts src/electron/agent/llm/__tests__/response-tool-metadata.test.ts src/electron/agent/__tests__/daemon-shutdown.test.ts src/electron/utils/__tests__/graceful-shutdown.test.ts src/electron/agent/runtime/__tests__ src/electron/agent/timeline/__tests__ src/electron/agent/__tests__/timeline-emitter.test.ts src/electron/agent/__tests__/timeline-payload-sanitizer.test.ts src/electron/agent/__tests__/daemon-complete-task.test.ts src/electron/agent/__tests__/context-manager-compaction.test.ts src/electron/agent/__tests__/executor-provider-refresh.test.ts src/electron/agent/__tests__/executor-step-failures.test.ts src/electron/agent/__tests__/executor-entrypoints.test.ts src/electron/agent/__tests__/executor-chat-mode.test.ts src/electron/agent/__tests__/executor-followup-acceptance.test.ts src/electron/memory/__tests__/TranscriptStore.test.ts src/electron/memory/__tests__/SessionRecallService.test.ts src/electron/sessions/__tests__ src/electron/eval/__tests__ src/electron/security/__tests__/access-profile-resolver.test.ts src/electron/agent/__tests__/daemon-followup-permissions.test.ts src/electron/agent/__tests__/daemon-agent-messaging.test.ts src/electron/agent/__tests__/daemon-child-task.test.ts src/electron/agent/llm/__tests__/openai-compatible.test.ts src/electron/agent/llm/__tests__/openai-provider.test.ts src/electron/agent/llm/__tests__/azure-openai-provider.test.ts src/electron/agent/llm/__tests__/openrouter-provider.test.ts src/electron/agent/llm/__tests__/ollama-provider.test.ts src/electron/agent/llm/__tests__/provider-tool-arguments.test.ts tests/security/security-harness.test.ts tests/qa-eval-runner.test.ts tests/qa-replay-assertions.test.ts tests/qa-eval-deadline.test.ts tests/qa-workflow-gates.test.ts src/cli/__tests__/drill-interrupt.test.ts src/electron/control-plane/__tests__/work-session-contract-method.test.ts && node scripts/qa/run_eval_suite.cjs --fixtures-only && npm run -s qa:memory-evals",
     "qa:battery:test": "node --test tests/qa-run-battery.test.cjs",
+    "qa:memory-quality": "cross-env COWORK_MEMORY_EVALS_STRICT=1 vitest run src/electron/memory/__tests__/evals/memory-quality.eval.test.ts src/electron/memory/__tests__/evals/memory-quality-metrics.test.ts",
     "qa:memory-evals": "cross-env COWORK_MEMORY_EVALS_STRICT=1 vitest run src/electron/memory/__tests__/evals",
     "qa:memory-health": "node scripts/qa/memory-health.mjs",
     "qa:reliability": "npm run qa:battery:test && npm run qa:eval:run && node scripts/qa/run_battery.cjs",
@@ -214,7 +216,7 @@
     "@anthropic-ai/sdk": "^1.1.0",
     "@aws-sdk/client-bedrock": "^3.1009.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1009.0",
-    "@aws-sdk/credential-provider-ini": "3.973.24",
+    "@aws-sdk/credential-provider-ini": "3.973.32",
     "@chenglou/pretext": "^1.0.0",
     "@earendil-works/pi-ai": "^1.1.0",
     "@electron/rebuild": "4.2.1",
@@ -235,9 +237,9 @@
     "chokidar": "^6.0.0",
     "discord.js": "^14.25.1",
     "docx": "^9.5.2",
-    "electron": "45.1.0",
+    "electron": "45.5.0",
     "electron-updater": "^6.8.9",
-    "elkjs": "0.12.1",
+    "elkjs": "0.12.2",
     "eventsource": "^5.1.1",
     "exceljs": "npm:devextreme-exceljs-fork@4.4.13",
     "form-data": "4.0.6",
@@ -248,7 +250,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^1.47.0",
     "mammoth": "^1.11.0",
-    "mermaid": "^12.2.0",
+    "mermaid": "^12.3.0",
     "mime-types": "^3.0.2",
     "node-fetch": "npm:node-fetch-native@1.6.7",
     "node-pty": "^1.1.0",
@@ -256,7 +258,7 @@
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pdfjs-dist": "^6.3.289",
-    "pdfkit": "^0.20.2",
+    "pdfkit": "^0.21.0",
     "playwright": "npm:playwright-core@^1.58.2",
     "pptxgenjs": "^4.0.1",
     "qrcode": "^1.5.4",
@@ -267,15 +269,15 @@
     "recharts": "^3.10.1",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
-    "three": "^0.186.1",
-    "undici": "8.12.3",
+    "safe-regex2": "5.1.2",
+    "three": "^0.187.0",
+    "undici": "8.14.0",
     "uuid": "^14.0.2",
     "ws": "^8.21.3",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.1",
-    "@eslint/js": "10.0.1",
+    "@electron/asar": "4.3.4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/mime-types": "^3.0.1",
     "@types/node": "^26.6.2",
@@ -283,7 +285,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@types/three": "^0.186.0",
+    "@types/three": "^0.187.0",
     "@types/ws": "^8.5.13",
     "@typescript-eslint/eslint-plugin": "^8.70.1",
     "@typescript-eslint/parser": "^8.70.1",
@@ -294,9 +296,8 @@
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "eslint": "^10.11.0",
-    "globals": "^17.3.0",
-    "langium": "4.4.0",
-    "oxfmt": "^0.75.0",
+    "langium": "4.4.2",
+    "oxfmt": "^0.80.0",
     "oxlint": "^1.47.0",
     "twilio": "^6.1.1",
     "typescript": "^5.9.0",
@@ -304,7 +305,7 @@
     "vitest": "^5.0.1"
   },
   "optionalDependencies": {
-    "better-sqlite3": "13.0.3"
+    "better-sqlite3": "13.2.0"
   },
   "bundleDependencies": [
     "baileys"
@@ -456,7 +457,8 @@
       "extendInfo": {
         "NSLocationWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
         "NSLocationUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests."
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
+        "NSMicrophoneUsageDescription": "CoWork OS uses the microphone when you talk to it or dictate, to write down what you say."
       },
       "notarize": true
     },

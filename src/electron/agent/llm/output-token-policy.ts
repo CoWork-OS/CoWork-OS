@@ -1,4 +1,10 @@
+import {
+  GEMINI_NEON_MODEL,
+  isGeminiNeonModel,
+  isQwen4MaxModel,
+} from "../../../shared/llm-provider-catalog";
 import type { LLMProviderType } from "../../../shared/types";
+import { resolveModelMetadata } from "../../../shared/model-metadata";
 import { getAnthropicModelCapabilities } from "../../../shared/anthropic-model-capabilities";
 import { estimateTotalTokens } from "../context-manager";
 import type { ContextManager } from "../context-manager";
@@ -83,7 +89,7 @@ const ANTHROPIC_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
   { pattern: /claude-opus-4-6/i, limit: 128_000 },
   { pattern: /claude-opus-4-5/i, limit: 128_000 },
   { pattern: /claude-opus-4/i, limit: 128_000 },
-  { pattern: /claude-sonnet-4-6/i, limit: 64_000 },
+  { pattern: /claude-sonnet-4-6/i, limit: 128_000 },
   { pattern: /claude-sonnet-4-5/i, limit: 64_000 },
   { pattern: /claude-sonnet-4/i, limit: 64_000 },
   { pattern: /claude-haiku-4-5/i, limit: 64_000 },
@@ -133,6 +139,7 @@ function isOpenAIReasoningModel(modelId: string): boolean {
     .replace(/^(?:openai-codex|openai)\//, "")
     .split("@", 1)[0];
   return (
+    /^gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?$/.test(normalized) ||
     normalized === "gpt-6-astra" ||
     normalized === "gpt-6.1-sol" ||
     normalized === "gpt-6.1-terra" ||
@@ -146,6 +153,7 @@ function isOpenAIReasoningModel(modelId: string): boolean {
 }
 
 const OPENAI_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
+  { pattern: /(?:^|[/:])gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6-astra(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6(?:\.1)?-(?:sol|terra|luna)(?:@|$)/i, limit: 128_000 },
 ];
@@ -226,6 +234,12 @@ function getKnownHardCap(
   routedFamily: Exclude<OutputBudgetProviderFamily, "openrouter"> | null,
   modelId: string,
 ): number | null {
+  const catalogLimit = normalizePositiveInteger(resolveModelMetadata(modelId)?.maxOutput);
+  // Neon synchronous requests and older Bedrock deployments have route-specific limits.
+  if (isGeminiNeonModel(modelId)) {
+    return Math.min(catalogLimit ?? Infinity, GEMINI_NEON_MODEL.maxOutputTokens);
+  }
+  if (catalogLimit !== null && providerFamily !== "bedrock-claude") return catalogLimit;
   const normalized = String(modelId || "").toLowerCase();
   const patterns =
     providerFamily === "bedrock-claude"
@@ -238,11 +252,11 @@ function getKnownHardCap(
 
   for (const entry of patterns) {
     if (entry.pattern.test(normalized)) {
-      return entry.limit;
+      return Math.min(catalogLimit ?? Infinity, entry.limit);
     }
   }
 
-  return null;
+  return catalogLimit;
 }
 
 /** Models that think/reason before answering unless told not to. */
@@ -250,6 +264,8 @@ function isThinkingByDefaultModel(modelId: string, providerType = ""): boolean {
   const normalized = String(modelId || "").toLowerCase();
   return (
     isOpenAIReasoningModel(normalized) ||
+    isGeminiNeonModel(normalized) ||
+    isQwen4MaxModel(normalized) ||
     /claude-(?:(?:opus|sonnet|haiku)-[5-9]|fable|mythos)/.test(normalized) ||
     // The Anthropic providers send adaptive thinking to Opus/Sonnet 4.6+ too
     // (anthropic-thinking.ts), and max_tokens includes the thinking.
@@ -277,20 +293,21 @@ function getPolicyDefault(
   const initialOverride = readEnvLimit("COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS");
   const escalatedOverride = readEnvLimit("COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS");
   const effectiveFamily = routedFamily ?? providerFamily;
+  const thinkingByDefault = isThinkingByDefaultModel(modelId, providerType);
 
   // The request after a max_tokens truncation retries with the escalated budget
   // so the same output does not get cut off again.
   if (phase === "escalated" || requestKind === "continuation") {
     if (escalatedOverride !== null) return escalatedOverride;
     if (effectiveFamily === "anthropic") return DEFAULT_ANTHROPIC_ESCALATED_MAX_TOKENS;
-    if (effectiveFamily === "generic") return DEFAULT_GENERIC_ESCALATED_MAX_TOKENS;
+    if (effectiveFamily === "generic" && !thinkingByDefault) {
+      return DEFAULT_GENERIC_ESCALATED_MAX_TOKENS;
+    }
     return DEFAULT_AGENTIC_ESCALATED_MAX_TOKENS;
   }
 
   if (initialOverride !== null) return initialOverride;
-  const reasoningFloor = isThinkingByDefaultModel(modelId, providerType)
-    ? DEFAULT_REASONING_INITIAL_MAX_TOKENS
-    : 0;
+  const reasoningFloor = thinkingByDefault ? DEFAULT_REASONING_INITIAL_MAX_TOKENS : 0;
   if (requestKind === "tool_followup") {
     return Math.max(DEFAULT_TOOL_FOLLOW_UP_INITIAL_MAX_TOKENS, reasoningFloor);
   }

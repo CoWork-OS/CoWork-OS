@@ -14,6 +14,7 @@ import { TaskRepository } from "../electron/database/repository-facades";
 import { ChannelRepository, ChannelUserRepository } from "../electron/database/repository-facades";
 import { ChannelMessageRepository } from "../electron/database/repository-facades";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import { DatabaseManager } from "../electron/database/schema";
@@ -28,6 +29,7 @@ import { AppearanceManager } from "../electron/settings/appearance-manager";
 import { PersonalityManager } from "../electron/settings/personality-manager";
 import { MemoryFeaturesManager } from "../electron/settings/memory-features-manager";
 import { importProcessEnvToSettings, migrateEnvToSettings } from "../electron/utils/env-migration";
+import { importDaemonGoogleWorkspaceAccount } from "./google-workspace-env";
 import {
   getArgValue,
   getControlPlaneAllowedOriginsFromEnv,
@@ -89,6 +91,7 @@ import { startDatabaseWorker, stopDatabaseWorker } from "../electron/database/as
 import { FtsWorkerClient } from "../electron/database/FtsWorkerClient";
 import { createWebHostIdentity } from "../host/web/host-identity";
 import { createBrowserHostApplication } from "../host/services/browser-host-application";
+import { forgetStoredBrowserSessions } from "../host/services/browser-session-store";
 import { isBrowserWebEnabled, webDeploymentFromEnv } from "../host/services/browser-web-config";
 import {
   loopbackListenerOrigin,
@@ -340,6 +343,16 @@ async function main(): Promise<void> {
 
   // Optional: import process.env keys into Settings (explicit opt-in; useful for headless/server deployments).
   if (IMPORT_ENV_SETTINGS) {
+    try {
+      if (importDaemonGoogleWorkspaceAccount(process.env, IMPORT_ENV_SETTINGS_MODE)) {
+        console.log("[Daemon] Imported a Google Workspace account into encrypted settings.");
+      }
+    } catch (error) {
+      console.warn(
+        "[Daemon] Google Workspace setup:",
+        error instanceof Error ? error.message : "Import failed.",
+      );
+    }
     const importResult = await importProcessEnvToSettings({
       mode: IMPORT_ENV_SETTINGS_MODE,
     });
@@ -415,6 +428,7 @@ async function main(): Promise<void> {
       listWorkspacePaths: async () => (await memoryRepoWorkspaces.findAll()).map((w) => w.path),
       workspaceName: async (id) => (await memoryRepoWorkspaces.findById(id))?.name ?? null,
       findTasksCreatedBetween: (params) => memoryRepoTasks.findByCreatedAtRange(params),
+      findTaskById: async (taskId) => memoryRepoTasks.findById(taskId),
       findTaskEvents: (taskId, types, maxEvents) =>
         memoryRepoTaskEvents.findByTaskIdAndTypes(taskId, types, maxEvents),
     });
@@ -588,6 +602,11 @@ async function main(): Promise<void> {
         port: 9876,
         host: "127.0.0.1",
       },
+      executeWorkflow: async ({ routineId, jobId, runAtMs, agentConfig }) => {
+        await automationRuntime.assertOwnership();
+        if (!botAutomation) throw new Error("The host's automation runtime is unavailable.");
+        return botAutomation.routines.runScheduledWorkflow(routineId, jobId, runAtMs, agentConfig);
+      },
       createTask: async (params) => {
         const allowUserInput = params.allowUserInput ?? false;
         const mergedAgentConfig = {
@@ -610,6 +629,8 @@ async function main(): Promise<void> {
         });
         return { id: task.id };
       },
+      takeOnUntrustedSources: (taskId, sources) =>
+        agentDaemon.takeOnUntrustedSources(taskId, sources),
       sendTaskMessage: async (params) => {
         await automationRuntime.assertOwnership();
         const task = await taskRepo.findById(params.taskId);
@@ -885,10 +906,121 @@ async function main(): Promise<void> {
     }
   }
 
+  let shutdownPromise: Promise<void> | undefined;
   let browserApp: WebApplication | null = null;
   const controlPlaneServer = startedControlPlane?.server;
+  const browserDeployment = webDeploymentFromEnv();
+  const browserChoicePath = path.join(userDataDir, "daemon-browser-enabled.json");
+  const desktopCanManageBrowser =
+    process.env.COWORK_WEB_ENABLED === undefined && browserDeployment.mode === "https-proxy";
+
+  async function mountBrowserApp(): Promise<void> {
+    if (browserApp) return;
+    if (!controlPlaneServer?.isRunning)
+      throw new Error("The Control Plane listener is unavailable.");
+    const identity = await createWebHostIdentity({
+      userDataDir,
+      profileId: getActiveProfileId(),
+      runtime: "node",
+      appVersion,
+    });
+    const createdApp = createBrowserHostApplication({
+      db: dbManager.getDatabase(),
+      webDirectory: path.resolve(__dirname, "../../web"),
+      deployment: browserDeployment,
+      identity,
+      taskCommands: agentDaemon,
+      agentDaemon,
+      channelGateway,
+      notificationService: botInboxNotifications,
+      getRoutineService: () => botAutomation?.routines ?? null,
+      getEventTriggerService: () => botAutomation?.triggers ?? null,
+    });
+    try {
+      await controlPlaneServer.setWebApplication(createdApp);
+      browserApp = createdApp;
+    } catch (error) {
+      await controlPlaneServer.setWebApplication();
+      await createdApp.close();
+      throw error;
+    }
+  }
+
+  async function unmountBrowserApp(revoke: boolean): Promise<void> {
+    const previous = browserApp;
+    browserApp = null;
+    if (!previous) return;
+    try {
+      if (revoke) {
+        previous.revokeSessions();
+        if (previous.hasUnsavedSignOuts()) forgetStoredBrowserSessions("node");
+      }
+    } finally {
+      try {
+        await controlPlaneServer?.setWebApplication();
+      } finally {
+        await previous.close();
+      }
+    }
+  }
+
+  // Serialize operator changes. Save only a successful enable and remove access
+  // immediately on disable, even if storing the choice needs to be retried.
+  let browserChange = Promise.resolve();
+  function setBrowserEnabled(enabled: boolean): Promise<void> {
+    const operation = browserChange
+      .catch(() => undefined)
+      .then(async () => {
+        if (shutdownPromise) throw new Error("The daemon is shutting down.");
+        if (enabled && !browserApp) {
+          // A fresh enable must never revive a cookie left over from an incomplete sign-out.
+          forgetStoredBrowserSessions("node");
+          await mountBrowserApp();
+        }
+
+        const temporary = browserChoicePath + `.${randomUUID()}.tmp`;
+        try {
+          await fs.writeFile(temporary, JSON.stringify({ enabled }), { mode: 0o600, flag: "wx" });
+          await fs.rename(temporary, browserChoicePath);
+        } catch (error) {
+          await fs.rm(temporary, { force: true }).catch(() => undefined);
+          if (enabled) await unmountBrowserApp(true);
+          throw error;
+        } finally {
+          if (!enabled) await unmountBrowserApp(true);
+        }
+      });
+    browserChange = operation;
+    return operation;
+  }
+
+  async function loadBrowserChoice(): Promise<boolean> {
+    if (!desktopCanManageBrowser) return false;
+    try {
+      const saved = JSON.parse(await fs.readFile(browserChoicePath, "utf8")) as {
+        enabled?: unknown;
+      };
+      return saved?.enabled === true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn("[Daemon] Could not read the browser access preference:", error);
+      }
+      return false;
+    }
+  }
+
+  if (isBrowserWebEnabled() || (await loadBrowserChoice())) {
+    try {
+      await mountBrowserApp();
+      console.log("[Daemon] Browser app enabled. Use Desktop Devices or run cowork web to pair.");
+    } catch (error) {
+      console.error("[Daemon] Browser app failed to start:", error);
+    }
+  } else {
+    forgetStoredBrowserSessions("node");
+  }
+
   if (controlPlaneServer?.isRunning) {
-    // Registered even while the app is off, so `cowork web` can say how to turn it on.
     registerBrowserAppControlMethods(controlPlaneServer, {
       getApplication: () => browserApp,
       resolveListener: () => {
@@ -900,47 +1032,14 @@ async function main(): Promise<void> {
           audience: "control-plane",
         };
       },
-      offMessage:
-        "The browser app is off on this host. Restart the daemon with COWORK_WEB_ENABLED=1 to serve it.",
+      ...(desktopCanManageBrowser ? { setEnabled: setBrowserEnabled } : {}),
+      offMessage: desktopCanManageBrowser
+        ? "Turn on browser access from Desktop Devices."
+        : "The browser app is off on this host. Restart the daemon with COWORK_WEB_ENABLED=1 to serve it.",
       noListenerMessage: "The browser app is not mounted on this host's Control Plane listener.",
     });
   }
 
-  if (isBrowserWebEnabled()) {
-    if (!controlPlaneServer?.isRunning) {
-      console.warn(
-        "[Daemon] Browser app requested, but no local Control Plane listener is running.",
-      );
-    } else {
-      try {
-        const notificationService = botInboxNotifications;
-        const identity = await createWebHostIdentity({
-          userDataDir,
-          profileId: getActiveProfileId(),
-          runtime: "node",
-          appVersion,
-        });
-        const browserDb = dbManager.getDatabase();
-        const createdApp = createBrowserHostApplication({
-          db: browserDb,
-          webDirectory: path.resolve(__dirname, "../../web"),
-          deployment: webDeploymentFromEnv(),
-          identity,
-          taskCommands: agentDaemon,
-          agentDaemon,
-          channelGateway,
-          notificationService,
-        });
-        await controlPlaneServer.setWebApplication(createdApp);
-        browserApp = createdApp;
-        console.log("[Daemon] Browser app enabled. Run `cowork web` for a sign-in link.");
-      } catch (error) {
-        console.error("[Daemon] Browser app failed to start:", error);
-      }
-    }
-  }
-
-  let shutdownPromise: Promise<void> | undefined;
   let fatalShutdownRequested = false;
   const shutdown = (reason: string): Promise<void> => {
     if (reason === "uncaughtException") fatalShutdownRequested = true;
@@ -950,6 +1049,13 @@ async function main(): Promise<void> {
       console.log(`[Daemon] Shutting down (${reason})...`);
       const steps: readonly ShutdownStep[] = [
         // Stop automation ingress before fencing the agent; keep storage open for drains.
+        {
+          name: "browser app controls",
+          run: async () => {
+            await browserChange.catch(() => undefined);
+            await unmountBrowserApp(false);
+          },
+        },
         { name: "bot automation", run: () => botAutomation?.stop() },
         { name: "automation ownership", run: () => automationRuntime.shutdown() },
         { name: "watchdog", run: () => stopWatchdog?.() },

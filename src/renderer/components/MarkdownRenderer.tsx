@@ -1,4 +1,5 @@
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import { parseSessionHref } from "../utils/session-links";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
@@ -16,6 +17,9 @@ function transformMarkdownUrl(url: string, key: string): string {
   // absolute local anchor paths so the existing file preview handler sees them.
   // Keep the default protocol filter for images and all other URLs.
   const localUrl = key === "href" && /^sandbox:\/(?![/\\]|%2f|%5c)/i.test(url) ? url.slice(8) : url;
+  // A link to a session in this app (an @-mention) is kept: the link component opens it here
+  // and never navigates. Nothing else with this scheme passes.
+  if (key === "href" && parseSessionHref(localUrl)) return localUrl;
   return defaultUrlTransform(localUrl);
 }
 

@@ -81,7 +81,25 @@ interface PersistedSuggestionState {
   mergedSources?: Record<string, { sources: string[]; evidence: string[] }>;
   /** `${workspaceId}::${entityKey}` -> suppressed until (ms). */
   suppressedEntities?: Record<string, number>;
+  /** Thumbs on Today cards, per suggestion, so a second click replaces the first. */
+  ratedSuggestions?: Record<string, SuggestionRatingEntry>;
 }
+
+export type SuggestionRating = "up" | "down";
+
+interface SuggestionRatingEntry {
+  rating: SuggestionRating;
+  /** `${workspaceId}::${class}`: ratings rank every suggestion of the same kind. */
+  classKey: string;
+  at: number;
+}
+
+/** How many ratings are kept; the oldest go first. */
+const MAX_RATED_SUGGESTIONS = 300;
+/** Per rating, and the most ratings can move a kind of suggestion either way. */
+const RATING_UP_WEIGHT = 0.06;
+const RATING_DOWN_WEIGHT = 0.08;
+const RATING_ADJUSTMENT_CAP = 0.3;
 
 // ─── Follow-Up Templates ──────────────────────────────────────────
 
@@ -238,6 +256,7 @@ export class ProactiveSuggestionsService {
   private static feedbackByKey: Map<string, SuggestionFeedbackStats> = new Map();
   private static mergedSources: Map<string, { sources: string[]; evidence: string[] }> = new Map();
   private static suppressedEntities: Map<string, number> = new Map();
+  private static ratedSuggestions: Map<string, SuggestionRatingEntry> = new Map();
   private static loaded = false;
 
   // ─── Persistence Helpers ────────────────────────────────────────
@@ -259,6 +278,13 @@ export class ProactiveSuggestionsService {
         this.feedbackByKey = new Map(Object.entries(data.feedbackByKey || {}));
         this.mergedSources = new Map(Object.entries(data.mergedSources || {}));
         this.suppressedEntities = new Map(Object.entries(data.suppressedEntities || {}));
+        this.ratedSuggestions = new Map(
+          Object.entries(data.ratedSuggestions || {}).filter(
+            ([, entry]) =>
+              (entry?.rating === "up" || entry?.rating === "down") &&
+              typeof entry.classKey === "string",
+          ),
+        );
       }
     } catch {
       // best-effort
@@ -281,6 +307,9 @@ export class ProactiveSuggestionsService {
         ),
         suppressedEntities: Object.fromEntries(
           [...this.suppressedEntities].filter(([, until]) => until > Date.now()),
+        ),
+        ratedSuggestions: Object.fromEntries(
+          [...this.ratedSuggestions].slice(-MAX_RATED_SUGGESTIONS),
         ),
       });
     } catch {
@@ -346,7 +375,10 @@ export class ProactiveSuggestionsService {
         }
       }
 
-      return visible;
+      return visible.map((suggestion) => {
+        const rating = this.ratedSuggestions.get(suggestion.id)?.rating;
+        return rating ? { ...suggestion, userRating: rating } : suggestion;
+      });
     } catch {
       return [];
     }
@@ -402,6 +434,31 @@ export class ProactiveSuggestionsService {
     this.recordTelemetry(workspaceId, suggestionId, "edited");
     this.recordSuggestionFeedback(workspaceId, suggestion, "edited");
     this.captureSuggestionFeedbackMemory(workspaceId, suggestion, "edited", editedPrompt);
+    this.saveDismissed();
+    return true;
+  }
+
+  /**
+   * Thumbs up or down from a Today card, or null to take a rating back. A rating ranks every
+   * suggestion of the same kind in that workspace (more follow-ups, fewer insights), and
+   * neither hides nor starts this one. A second rating replaces the first.
+   */
+  static async rate(
+    workspaceId: string,
+    suggestionId: string,
+    rating: SuggestionRating | null,
+  ): Promise<boolean> {
+    this.loadDismissed();
+    const suggestion = await this.findSuggestionById(workspaceId, suggestionId);
+    if (!suggestion) return false;
+    this.ratedSuggestions.delete(suggestionId);
+    if (rating) {
+      this.ratedSuggestions.set(suggestionId, {
+        rating,
+        classKey: this.getSuggestionClassKey(workspaceId, suggestion),
+        at: Date.now(),
+      });
+    }
     this.saveDismissed();
     return true;
   }
@@ -1245,18 +1302,43 @@ export class ProactiveSuggestionsService {
     });
   }
 
+  private static getSuggestionClassKey(
+    workspaceId: string,
+    suggestion: ProactiveSuggestion,
+  ): string {
+    return `${workspaceId}::${suggestion.suggestionClass || suggestion.type || "general"}`;
+  }
+
+  /** Thumbs on suggestions of the same kind: up lifts the kind, down lowers it, both capped. */
+  private static getRatingAdjustment(workspaceId: string, suggestion: ProactiveSuggestion): number {
+    if (this.ratedSuggestions.size === 0) return 0;
+    const classKey = this.getSuggestionClassKey(workspaceId, suggestion);
+    let up = 0;
+    let down = 0;
+    for (const entry of this.ratedSuggestions.values()) {
+      if (entry.classKey !== classKey) continue;
+      if (entry.rating === "up") up += 1;
+      else down += 1;
+    }
+    return (
+      Math.min(RATING_ADJUSTMENT_CAP, up * RATING_UP_WEIGHT) -
+      Math.min(RATING_ADJUSTMENT_CAP, down * RATING_DOWN_WEIGHT)
+    );
+  }
+
   private static getFeedbackAdjustment(
     workspaceId: string,
     suggestion: ProactiveSuggestion,
   ): number {
+    const rated = this.getRatingAdjustment(workspaceId, suggestion);
     const stats = this.feedbackByKey.get(this.getSuggestionFeedbackKey(workspaceId, suggestion));
-    if (!stats) return 0;
+    if (!stats) return rated;
     const positive = Math.min(0.45, stats.actedOn * 0.15 + (stats.edited || 0) * 0.08);
     const negative = Math.min(
       0.45,
       stats.dismissed * 0.16 + stats.snoozed * 0.1 + (stats.ignored || 0) * 0.08,
     );
-    return positive - negative;
+    return positive - negative + rated;
   }
 
   private static maybeRecordIgnoredSuggestion(

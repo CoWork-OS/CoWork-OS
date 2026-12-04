@@ -21,6 +21,8 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
 import { getSystemVoiceCapabilities } from "./system-voice";
+import { normalizeMicrophoneLabel } from "../../shared/microphone-choice";
+import { normalizeVocabulary } from "../../shared/dictation-vocabulary";
 
 // Legacy file names for migration
 const LEGACY_SETTINGS_FILE = "voice-settings.json";
@@ -163,22 +165,6 @@ export class VoiceSettingsManager {
    */
   static clearCache(): void {
     this.cachedSettings = null;
-  }
-
-  /**
-   * Delete all voice settings (reset to defaults)
-   */
-  static resetSettings(): void {
-    try {
-      if (this.repository) {
-        this.repository.delete("voice");
-      }
-      this.cachedSettings = null;
-      logger.debug("Settings reset to defaults");
-    } catch (error) {
-      logger.error("Failed to reset settings:", error);
-      throw error;
-    }
   }
 
   /**
@@ -429,6 +415,16 @@ export class VoiceSettingsManager {
       1,
       Math.min(10, validated.silenceTimeout || DEFAULT_VOICE_SETTINGS.silenceTimeout),
     );
+
+    // The picked microphone's name: plain text, capped; anything else means the system default.
+    const microphoneLabel = normalizeMicrophoneLabel(validated.microphoneLabel);
+    if (microphoneLabel) validated.microphoneLabel = microphoneLabel;
+    else delete validated.microphoneLabel;
+
+    // Vocabulary: plain-text words, each once, capped; none means no transcription hint.
+    const vocabulary = normalizeVocabulary(validated.vocabulary);
+    if (vocabulary.length > 0) validated.vocabulary = vocabulary;
+    else delete validated.vocabulary;
 
     return validated;
   }

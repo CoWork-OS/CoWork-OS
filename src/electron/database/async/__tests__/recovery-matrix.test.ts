@@ -5,6 +5,8 @@ import os from "os";
 import path from "path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseClient } from "../DatabaseClient";
+import { returnsTrackerDefinition } from "../../../../shared/personal-app-examples";
+import type { InstalledPersonalApp, PersonalAppRow } from "../../../../shared/personal-apps";
 import { DATABASE_COMMANDS, requiredTablesFor } from "../commands";
 import { DatabaseRequestError } from "../protocol";
 import { DatabaseManager } from "../../schema";
@@ -213,6 +215,44 @@ describe("worker recovery matrix", () => {
     );
     const granted = ((await Promise.all(attempts)) as boolean[]).filter(Boolean);
     expect(granted).toHaveLength(1);
+  });
+
+  it("deduplicates a reviewed personal-app source saved concurrently from separate workers", async () => {
+    const host = manager!.getDatabase();
+    const workspaceId = "app-test-workspace";
+    host
+      .prepare(
+        "INSERT INTO workspaces(id, name, path, created_at, permissions) VALUES(?, 'Apps', ?, 0, '{}')",
+      )
+      .run(workspaceId, tmpDir);
+    const [desktop, second] = await Promise.all([start(), start()]);
+    const app = (await desktop.execute("statements.unit", {
+      domain: "services",
+      name: "personalApp_save",
+      args: [{ workspaceId, definition: returnsTrackerDefinition }],
+    })) as InstalledPersonalApp;
+    const input = { workspaceId, appId: app.id, sourceText: "Receipt 44", values: { item: "Mug" } };
+    const results = (await Promise.all(
+      [desktop, second].map((client) =>
+        client.execute("statements.unit", {
+          domain: "services",
+          name: "personalApp_saveRow",
+          args: [input],
+        }),
+      ),
+    )) as PersonalAppRow[];
+    const reader = await start({ readonly: true });
+    const page = await reader.execute("statements.readUnit", {
+      domain: "services",
+      name: "personalApp_queryRows",
+      args: [{ workspaceId, appId: app.id, viewId: "all", search: "mug", limit: 1 }],
+    });
+    expect(page).toMatchObject({ total: 1, totalUnfiltered: 1, rows: [{ id: results[0].id }] });
+    expect(results[0].id).toBe(results[1].id);
+    expect(results.filter((result) => result.alreadyImported)).toHaveLength(1);
+    expect(
+      host.prepare("SELECT COUNT(*) AS n FROM personal_app_rows WHERE app_id = ?").get(app.id),
+    ).toEqual({ n: 1 });
   });
 
   it("keeps the profile consistent after a worker dies right after a commit", async () => {

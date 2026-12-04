@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HooksConfig } from "../../hooks/types";
+import { buildKeepCurrentRoutineCreate } from "../../../shared/keep-file-current";
 
 const nativeSqliteAvailable = await import("better-sqlite3")
   .then((module) => {
@@ -345,6 +346,47 @@ describeWithSqlite("RoutineService", () => {
     expect(runs[0]?.status).toBe("queued");
   });
 
+  it("sends a file-keeping routine's own instructions, without the routing fields", async () => {
+    const sendTaskMessage = vi.fn().mockResolvedValue({ queued: true });
+    const createTask = vi.fn().mockResolvedValue({ id: "new-task" });
+    routineService = new RoutineServiceCtor({
+      db,
+      getCronService: () => cronService as Any,
+      getEventTriggerService: () => eventTriggerService,
+      loadHooksSettings: () => hooksSettings,
+      saveHooksSettings: (settings) => {
+        hooksSettings = settings;
+      },
+      createTask,
+      sendTaskMessage,
+      now: () => 1_779_000_000_000,
+    });
+    const input = buildKeepCurrentRoutineCreate({
+      relativePath: "reports/weekly.md",
+      workspaceId: "ws-1",
+      settings: { every: "daily", time: "09:00", runIn: "this_session", notes: "" },
+      sourceTask: { id: "task-existing", title: "Weekly report" },
+    });
+    const routine = await routineService.create(input as Any);
+
+    await routineService.runNow(routine.id);
+
+    const message: string = sendTaskMessage.mock.calls[0]?.[0]?.message;
+    expect(sendTaskMessage.mock.calls[0]?.[0]?.taskId).toBe("task-existing");
+    expect(message).toBe(`Keep weekly.md current (update requested now)\n\n${input.instructions}`);
+    expect(message).not.toContain("targetTaskId");
+
+    // Marked as keep-current but without a file: the usual routine prompt.
+    const marked = await routineService.create({
+      ...(input as Any),
+      contextBindings: { metadata: { source: "keep_file_current" } },
+    });
+    await routineService.runNow(marked.id);
+    expect(JSON.stringify(createTask.mock.calls[0]?.[0])).toContain(
+      "You are running a saved CoWork Routine.",
+    );
+  });
+
   it("propagates a source task agent role when creating a new routine task", async () => {
     const createTask = vi.fn().mockResolvedValue({ id: "new-task" });
     routineService = new RoutineServiceCtor({
@@ -538,6 +580,46 @@ describeWithSqlite("RoutineService", () => {
     expect(runs[0]?.status).toBe("completed");
     expect(runs[0]?.finishedAt).toBe(1_779_000_000_100);
     expect(runs[0]?.artifactsSummary).toBe("Build checks passed.");
+  });
+
+  it("retains one managed cron job when a scheduled workflow draft becomes active", async () => {
+    const routine = await routineService.create({
+      name: "Scheduled brief",
+      enabled: false,
+      workspaceId: "ws-1",
+      instructions: "Summarize supplied information.",
+      workflow: {
+        version: 1,
+        starterNodeId: "starter",
+        nodes: [
+          {
+            id: "starter",
+            kind: "starter",
+            operation: "starter.schedule",
+            name: "Each day",
+            config: { scheduleKind: "every", expression: "1440", timezone: "UTC" },
+          },
+          {
+            id: "summary",
+            kind: "ai",
+            operation: "ai.summarize",
+            name: "Brief",
+            config: { input: "Input for the recap" },
+          },
+        ],
+        edges: [{ id: "starter-summary", sourceNodeId: "starter", targetNodeId: "summary" }],
+      },
+    });
+    const [draft] = await routineService.listWorkflowVersions(routine.id);
+    const activated = await routineService.activateWorkflowVersion(routine.id, draft.id);
+    expect(activated?.triggers).toEqual([
+      expect.objectContaining({ type: "schedule", managedCronJobId: "cron-1" }),
+    ]);
+    expect(cronService.add).toHaveBeenCalledOnce();
+    expect(cronService.update).toHaveBeenCalledWith(
+      "cron-1",
+      expect.objectContaining({ enabled: true, runMode: "workflow" }),
+    );
   });
 
   it("keeps a cron polling timeout non-terminal while its backing task is still running", async () => {

@@ -1,3 +1,4 @@
+import { registerLiveVoiceMethods } from "../electron/control-plane/registerLiveVoiceMethods";
 import { registerBotWorkControlMethods } from "../electron/control-plane/registerBotWorkControlMethods";
 import { registerBotResponsibilityMethods } from "../electron/control-plane/registerBotResponsibilityMethods";
 import { registerAutomationRuntimeMethods } from "../electron/control-plane/registerAutomationRuntimeMethods";
@@ -805,6 +806,20 @@ export function registerControlPlaneMethods(
   const channelGateway = deps.channelGateway;
   const isAdminClient = (client: Any) => !!client?.hasScope?.("admin");
 
+  registerLiveVoiceMethods({
+    server,
+    listTasks: () =>
+      taskRepo.findByStatus([
+        "pending",
+        "queued",
+        "planning",
+        "executing",
+        "paused",
+        "blocked",
+        "interrupted",
+      ]),
+  });
+
   const redactWorkspaceForRead = (workspace: Any) => ({
     id: workspace.id,
     name: workspace.name,
@@ -1250,6 +1265,7 @@ export function registerControlPlaneMethods(
       expectedTurnId,
       interactionMode,
       deliveryMode,
+      waitForTurn,
       returnOnAccepted,
       messageId,
       permissionMode,
@@ -1262,6 +1278,7 @@ export function registerControlPlaneMethods(
       ...(expectedTurnId ? { expectedTurnId } : {}),
       ...(interactionMode ? { interactionMode } : {}),
       ...(deliveryMode ? { deliveryMode } : {}),
+      ...(waitForTurn ? { waitForTurn: true } : {}),
       ...(returnOnAccepted ? { returnOnAccepted: true } : {}),
       ...(messageId ? { messageId } : {}),
       ...(permissionMode ? { permissionMode } : {}),

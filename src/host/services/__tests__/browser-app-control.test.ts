@@ -18,31 +18,33 @@ function fakeApplication(overrides: Partial<Record<keyof WebApplication, unknown
     getPublicOrigin: vi.fn(() => null),
     countSessions: vi.fn(() => 2),
     revokeSessions: vi.fn(() => 2),
+    hasUnsavedSignOuts: vi.fn(() => false),
     createPairingCode: vi.fn(() => ({ code: "a".repeat(32), expiresAt: 1_000 })),
     ...overrides,
   } as unknown as WebApplication;
 }
 
-function setup(application: WebApplication | null) {
+function setup(application: WebApplication | null, setEnabled?: BrowserAppAccess["setEnabled"]) {
   const handlers = new Map<string, Handler>();
   const access: BrowserAppAccess = {
     getApplication: () => application,
     resolveListener: () => ({ origin: "http://127.0.0.1:3847", audience: "web-access" }),
     offMessage: "The browser app is off.",
     noListenerMessage: "Nothing serves it.",
+    setEnabled,
   };
   registerBrowserAppControlMethods(
     { registerMethod: (name, handler) => handlers.set(name, handler as Handler) },
     access,
   );
-  const call = (method: string, scopes: string[]) =>
-    handlers.get(method)!({ hasScope: (scope) => scopes.includes(scope) });
+  const call = (method: string, scopes: string[], params?: unknown) =>
+    handlers.get(method)!({ hasScope: (scope) => scopes.includes(scope) }, params);
   return { handlers, call, access };
 }
 
 describe("browser app Control Plane methods", () => {
   it("registers every web method", () => {
-    const { handlers } = setup(fakeApplication());
+    const { handlers } = setup(fakeApplication(), vi.fn());
     const expected = Object.entries(Methods)
       .filter(([key]) => key.startsWith("WEB_"))
       .map(([, method]) => method);
@@ -50,10 +52,29 @@ describe("browser app Control Plane methods", () => {
   });
 
   it("requires admin scope for each method", async () => {
-    const { handlers, call } = setup(fakeApplication());
+    const { handlers, call } = setup(fakeApplication(), vi.fn());
     for (const method of handlers.keys()) {
       await expect(call(method, ["read", "operator"])).rejects.toThrow("Admin scope is required.");
     }
+  });
+
+  it("delegates browser access only when the host explicitly allows it", async () => {
+    expect(setup(null).handlers.has(Methods.WEB_SET_ENABLED)).toBe(false);
+    const setEnabled = vi.fn(async () => {});
+    const { call } = setup(null, setEnabled);
+    await expect(
+      call(Methods.WEB_SET_ENABLED, ["admin"], {
+        enabled: true,
+        publicOrigin: "https://example.org",
+      }),
+    ).rejects.toThrow();
+    expect(setEnabled).not.toHaveBeenCalled();
+    await expect(
+      call(Methods.WEB_SET_ENABLED, ["admin"], { enabled: true }),
+    ).resolves.toMatchObject({
+      canChangeEnabled: true,
+    });
+    expect(setEnabled).toHaveBeenCalledWith(true);
   });
 
   it("returns a sign-in link whose code rides in the fragment", async () => {
@@ -92,6 +113,14 @@ describe("browser app Control Plane methods", () => {
     const { access } = setup(application);
     expect(getBrowserAppStatus(access)).toMatchObject({ remote: true, signedInBrowsers: 2 });
     expect(signOutBrowserApp(access)).toEqual({ signedOut: 2 });
+    expect(application.revokeSessions).toHaveBeenCalledWith();
+  });
+
+  it("says so when a sign-out could not be saved, instead of reporting success", () => {
+    const application = fakeApplication({ hasUnsavedSignOuts: vi.fn(() => true) });
+    const { access } = setup(application);
+    expect(() => signOutBrowserApp(access)).toThrow("could not save");
+    // The browsers are signed out in this process either way.
     expect(application.revokeSessions).toHaveBeenCalledWith();
   });
 });

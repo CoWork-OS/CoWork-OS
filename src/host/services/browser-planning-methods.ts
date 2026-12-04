@@ -104,9 +104,6 @@ export function createBrowserPlanningDefinitions(options: {
     ([companyId, issueId, limit]) => core.listRuns({ companyId, issueId, limit }),
   );
   add("listRunEvents", z.tuple([id]), ([runId]) => core.getRunEvents(runId));
-  add("getMissionControlBrief", optionalArgs([scope.optional()]), async ([request]) =>
-    intelligence.getBrief(await checkScope(request)),
-  );
   add(
     "listMissionControlItems",
     optionalArgs([
@@ -267,6 +264,15 @@ export function createBrowserPlanningDefinitions(options: {
           prompt,
         ),
       };
+    },
+    true,
+  );
+  add(
+    "rateSuggestion",
+    z.tuple([id, id, z.enum(["up", "down"]).nullable()]),
+    async ([workspaceId, suggestionId, rating]) => {
+      await requireWorkspace(workspaceId, true);
+      return { success: await ProactiveSuggestionsService.rate(workspaceId, suggestionId, rating) };
     },
     true,
   );

@@ -13,7 +13,7 @@ approvals. See [First-result onboarding and contextual connections](first-result
 
 ## Multi-Channel AI Gateway
 
-Messaging channels share unified operations, plus per-channel, per-chat, and per-topic specialization for workspace, agent role, guidance, tool policy, and shared-memory opt-in. See [Channel Integrations](channels.md) for the current supported list and setup details, [Channel User Guides](channel-user-guides.md) for per-channel features and best practices, [Dedicated Channel Guides](channel-guides/) for separate channel pages, [Using CoWork from WhatsApp and Other Channels](gateway-user-guide.md) for end-user workflows, and [Gateway Message Lifecycle](gateway-message-lifecycle.md) for remote command routing, active-task behavior, delivery, and scheduled outputs.
+Messaging channels share unified operations, plus per-channel, per-chat, and per-topic specialization for workspace, agent role, guidance, tool policy, and shared-memory opt-in. See [Channel Integrations](channels.md) for the current supported list and setup details, [Channel User Guides](channel-user-guides.md) for per-channel features and best practices, [Dedicated Channel Guides](channel-guides/index.md) for separate channel pages, [Using CoWork from WhatsApp and Other Channels](gateway-user-guide.md) for end-user workflows, and [Gateway Message Lifecycle](gateway-message-lifecycle.md) for remote command routing, active-task behavior, delivery, and scheduled outputs.
 
 <p align="center">
   <img src="../resources/branding/images/cowork-os-12.webp" alt="Messaging channel settings" width="700">
@@ -882,6 +882,7 @@ The workspace dropdown at the top lets you filter insights to a single workspace
 | Section                    | Description                                                                                                             |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | **Cost & Tokens**          | Total cost, input/output token counts, cached-token totals, cache-read rate when available, and cost breakdown by model |
+| **Usage by kind of work**  | Usage split by session kind and the five top-level sessions that used the most; see below                               |
 | **Agent Efficiency (AWU)** | Agentic Work Unit metrics — see below                                                                                   |
 | **Activity by Day**        | Tasks per day-of-week with peak day indicator                                                                           |
 | **Activity by Hour**       | Hourly task histogram with peak hour indicator                                                                          |
@@ -889,6 +890,20 @@ The workspace dropdown at the top lets you filter insights to a single workspace
 | **Skill Usage by Pack**    | Skills grouped by their parent plugin pack with aggregated usage counts and mini bar charts                             |
 | **Persona Performance**    | Per-persona totals, success/failure mix, retry behavior, and cost attribution                                           |
 | **Feedback & Quality**     | Feedback satisfaction rate, top rejection reasons, retried-task count, and average attempts                             |
+
+### Usage by kind of work
+
+**Where usage went** splits the period's model usage by the kind of work it paid for. The split is by cost, or by tokens when nothing in the period had a price (local models, for example):
+
+- **Your sessions**: sessions you started, including from a suggestion or a side chat.
+- **Sub-agents**: helper agents a session started.
+- **Scheduled and automated**: scheduled tasks, heartbeats and other work CoWork started on its own.
+- **Bots**: conversations with bots and work given to a bot.
+- **API and hooks**: sessions started through the API or a hook.
+- **Background work**: model calls outside any session, such as inbox replies and memory summaries.
+- **Deleted sessions**: usage from sessions deleted since.
+
+**Top sessions** lists the five top-level sessions that used the most, with the usage of their sub-agents added in. Click one to open it. Both read successful calls from the local `llm_call_events` table (`src/electron/reports/usage-session-breakdown.ts`).
 
 ### Agentic Work Units (AWU)
 
@@ -928,6 +943,24 @@ Computer takeovers are not yet counted as interventions.
 ### Period Selection
 
 Supports **7-day**, **14-day**, and **30-day** windows. Per-pack analytics cross-reference skill usage with plugin pack membership, showing which packs drive the most value.
+
+---
+
+## Storage
+
+**Settings > Storage** shows how much space CoWork's profile folder takes and what for, with the free space on that disk. Your workspaces' own files are not counted.
+
+| Kind | What it holds | What you can do |
+| --- | --- | --- |
+| Database | Sessions, messages, settings and history | Nothing here; it is in use |
+| Backups | Copies of the database and memory made before upgrades and cleanups, in the profile folder and its `backups` folder | List them and **Move to Trash**, one at a time or all; each copy goes with its `-wal` and `-shm` files. The live database is never offered. |
+| Browser data | Sign-ins, cookies and site data for the built-in browser | Clear site data in the browser's own settings |
+| Cache | Saved pages, scripts and graphics, including each browser workspace's cache | **Clear cache** empties the app's and the built-in browser's caches; sign-ins and site data stay |
+| Undo history | Earlier versions of files, kept so turns and edits can be undone | Nothing here |
+| Chronicle | Recent screen captures | Clear them in **Settings > Built-in Tools > Chronicle** |
+| Files CoWork made, Skills and tools, Memory, Other | What their names say | **Show folder** opens the profile folder |
+
+The count reads only file sizes and does not follow links. On a very large folder it stops after a while and says the sizes are a lower bound. Moved backups stay in the Trash until you empty it.
 
 ---
 
@@ -1223,7 +1256,7 @@ Multi-provider web search with automatic fallback. DuckDuckGo is built-in and re
 | **Exa**                  | Web, News         | Required     | Semantic search and research-heavy retrieval |
 | **Brave Search**         | Web, News, Images | Required     | Privacy-focused                              |
 | **SerpAPI**              | Web, News, Images | Required     | Google results                               |
-| **Google Custom Search** | Web, Images       | Required     | Direct Google integration                    |
+| **Keenable**             | Web               | Optional     | Opt-in; keyless up to 1,000 searches/hour    |
 
 Paid providers are tried first in configured order. DuckDuckGo is automatically appended as the last-resort fallback. Includes retry with exponential backoff, provider cooldowns, and explicit primary/fallback ordering in Settings.
 
@@ -1637,6 +1670,10 @@ Access CoWork OS from any web browser — no Electron desktop app required.
 | **Existing foundation** | Control plane already serves a web dashboard at `http://127.0.0.1:18789/`. Web mode extends this to the full React UI       |
 
 A preview of the browser application now exists, without full desktop parity. Turn it on in **Settings > Web Access > Full app in the browser** (or `COWORK_WEB_ENABLED=1` on a headless host), then use **Open in browser** or `cowork web`; see [Browser application preview](browser-preview.md).
+
+In the browser app, the tab title and icon show how many sessions wait on you, and opt-in **Browser notifications** (in the bell) alert you while you are in another tab and open the task when clicked. They need HTTPS or localhost and an open tab; see [When a task needs you](browser-preview.md#when-a-task-needs-you).
+
+A signed-in browser stays signed in across restarts: through the public HTTPS address for 30 days after its last use and 90 days at most, on this computer for 24 hours at most. **Sign out all browsers** in Settings > Web Access, or `cowork web sign-out`, ends every sign-in.
 
 ---
 

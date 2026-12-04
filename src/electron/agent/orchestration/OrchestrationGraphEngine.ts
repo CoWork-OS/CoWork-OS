@@ -11,6 +11,15 @@ import type {
   OrchestrationNodeNotification,
   WorkerRoleKind,
 } from "../../../shared/types";
+import {
+  isMissionBoardRoleEligible,
+  isSuccessfulBoardTask,
+  missionBoardDependencyState,
+  MISSION_BOARD_REVIEW_KEY,
+  MISSION_BOARD_WORKER_KEY,
+  type MissionBoardArtifactEvidence,
+} from "../../../shared/mission-board-workflow";
+import { parseVerificationVerdict } from "../runtime/worker-role-registry";
 import { getACPRegistry, type ACPAgentCard } from "../../acp";
 import { RemoteAgentInvoker } from "../../acp/remote-invoker";
 import { redactSecrets } from "../../memory/sensitive-content";
@@ -33,6 +42,8 @@ interface AgentRoleLike {
   icon: string;
   capabilities: string[];
   isActive: boolean;
+  worksOn?: import("../../../shared/types").AgentRole["worksOn"];
+  executionEnvironment?: import("../../../shared/types").AgentRole["executionEnvironment"];
 }
 
 export interface OrchestrationGraphNodeInput {
@@ -78,6 +89,10 @@ export interface OrchestrationGraphEngineDeps {
     teamRunId?: string;
     teamItemId?: string;
     graphAdmission?: GraphTaskAdmission;
+    /** Tasks whose output text the prompt quotes: the new task takes on their untrusted sources. */
+    textFromTaskIds?: string[];
+    /** Remote agents whose replies the prompt quotes: the new task starts marked with each. */
+    textFromRemoteAgentIds?: string[];
   }) => Promise<Task>;
   createRootTask: (params: {
     title: string;
@@ -88,6 +103,10 @@ export interface OrchestrationGraphEngineDeps {
     agentConfig?: AgentConfig;
     source?: Task["source"];
     graphAdmission?: GraphTaskAdmission;
+    /** Tasks whose text the prompt carries: the new task takes on their untrusted sources. */
+    textFromTaskIds?: string[];
+    /** Remote agents whose replies the prompt quotes: the new task starts marked with each. */
+    textFromRemoteAgentIds?: string[];
   }) => Promise<Task>;
   getTaskById: (taskId: string) => Promise<Task | undefined>;
   cancelTask: (taskId: string) => Promise<void>;
@@ -99,6 +118,8 @@ export interface OrchestrationGraphEngineDeps {
    */
   remoteAcpAdmission: RemoteAcpAdmissionGate;
   emitRootEvent?: (rootTaskId: string, eventType: string, payload: Record<string, unknown>) => void;
+  onMissionBoardProgress?: (snapshot: OrchestrationGraphSnapshot) => void;
+  getMissionBoardArtifacts?: (task: Task) => Promise<MissionBoardArtifactEvidence[]>;
 }
 
 function isTerminalNodeStatus(status: OrchestrationGraphNode["status"]): boolean {
@@ -383,6 +404,13 @@ export class OrchestrationGraphEngine extends EventEmitter {
       snapshot = await this.repo.findSnapshotByRunId(runId);
       if (!snapshot || snapshot.run.status !== "running") return snapshot;
 
+      if (
+        snapshot.run.kind === "mission_board" &&
+        !(await this.releaseMissionBoardDependency(snapshot))
+      ) {
+        return snapshot;
+      }
+
       const readyNodes = await this.computeReadyNodes(snapshot);
       for (const node of readyNodes) {
         if (!(await this.repo.markNodeReady(node.id))) continue;
@@ -410,7 +438,9 @@ export class OrchestrationGraphEngine extends EventEmitter {
       if (!snapshot) return snapshot;
       if (snapshot.run.status !== "running") return snapshot;
       await this.finalizeRunIfTerminal(snapshot);
-      return await this.repo.findSnapshotByRunId(runId);
+      const final = await this.repo.findSnapshotByRunId(runId);
+      if (final?.run.kind === "mission_board") this.deps.onMissionBoardProgress?.(final);
+      return final;
     } finally {
       this.runLocks.delete(runId);
     }
@@ -697,6 +727,32 @@ export class OrchestrationGraphEngine extends EventEmitter {
     return outcome === "acknowledged" || outcome === "already_terminal";
   }
 
+  private async releaseMissionBoardDependency(
+    snapshot: OrchestrationGraphSnapshot,
+  ): Promise<boolean> {
+    const dependencyId = snapshot.run.metadata?.dependencyTaskId;
+    const worker = snapshot.nodes.find((node) => node.key === MISSION_BOARD_WORKER_KEY);
+    if (
+      typeof dependencyId !== "string" ||
+      !worker ||
+      !["pending", "ready"].includes(worker.status)
+    )
+      return true;
+    const dependency = await this.deps.getTaskById(dependencyId);
+    const state = missionBoardDependencyState(dependency, snapshot.run.workspaceId);
+    if (state === "waiting") return false;
+    if (state === "blocked") {
+      const error = "The prerequisite task is unavailable or ended without a successful result.";
+      const blocked = await this.repo.updateNode(worker.id, {
+        status: "blocked",
+        error,
+        completedAt: Date.now(),
+      });
+      if (blocked) this.emitBlockedNodeNotification(snapshot.run.id, blocked);
+    }
+    return true;
+  }
+
   private async computeReadyNodes(
     snapshot: OrchestrationGraphSnapshot,
   ): Promise<OrchestrationGraphNode[]> {
@@ -752,7 +808,17 @@ export class OrchestrationGraphEngine extends EventEmitter {
     let effectBoundaryEntered = false;
 
     try {
-      const prompt = await this.buildPromptWithDependencyContext(run.id, claimed);
+      if (
+        run.kind === "mission_board" &&
+        !this.deps
+          .getActiveAgentRoles()
+          .some(
+            (role) => role.id === claimed.assignedAgentRoleId && isMissionBoardRoleEligible(role),
+          )
+      )
+        throw new Error("The assigned agent is no longer available for this workspace workflow.");
+      const { prompt, textFromTaskIds, textFromRemoteAgentIds } =
+        await this.buildPromptWithDependencyContext(run.id, claimed);
       await serviceStatements(this.db).unit("botWorkControl_assertNotStopped", [run.rootTaskId]);
       if (claimed.dispatchTarget === "remote_acp") {
         const agent = this.resolveRemoteAcpAgent(claimed);
@@ -798,6 +864,10 @@ export class OrchestrationGraphEngine extends EventEmitter {
           agentConfig: claimed.agentConfig,
           source: "api",
           graphAdmission: { runId: run.id, nodeId: claimed.id, claimId },
+          // No parent to inherit from: the node's prompt was written under the run's root
+          // task and may quote earlier nodes' output.
+          textFromTaskIds: [run.rootTaskId, ...textFromTaskIds],
+          textFromRemoteAgentIds,
         });
         await this.persistLocalDispatchResult(run, claimed, claimId, task);
         return;
@@ -820,6 +890,8 @@ export class OrchestrationGraphEngine extends EventEmitter {
         teamRunId: claimed.teamRunId,
         teamItemId: claimed.teamItemId,
         graphAdmission: { runId: run.id, nodeId: claimed.id, claimId },
+        textFromTaskIds,
+        textFromRemoteAgentIds,
       });
       await this.persistLocalDispatchResult(run, claimed, claimId, child);
     } catch (error: Any) {
@@ -897,7 +969,11 @@ export class OrchestrationGraphEngine extends EventEmitter {
     const claim = current && dispatchClaimForNode(current);
     if (!current || claim?.id !== claimId) return;
     const latestRun = (await this.repo.findSnapshotByRunId(run.id))?.run;
-    const terminalStatus = taskGraphStatus(task);
+    const boardCompletion =
+      run.kind === "mission_board"
+        ? await this.getMissionBoardTaskCompletion(node, task)
+        : undefined;
+    const terminalStatus = boardCompletion?.status ?? taskGraphStatus(task);
     const status =
       (["completed", "failed", "cancelled"].includes(current.status)
         ? current.status
@@ -929,7 +1005,8 @@ export class OrchestrationGraphEngine extends EventEmitter {
             ? summarizeTask(task)
             : `Task identity persisted after cancellation was requested (${task.id})`,
       error: status === "running" || status === "completed" ? undefined : task.error || undefined,
-      metadata,
+      ...(boardCompletion && status === boardCompletion.status ? boardCompletion : {}),
+      metadata: { ...boardCompletion?.metadata, ...metadata },
     });
     if (!updated) return;
 
@@ -1127,6 +1204,36 @@ export class OrchestrationGraphEngine extends EventEmitter {
     this.emitRootEvent(run.rootTaskId, eventType, notificationToPayload(notification));
   }
 
+  private async getMissionBoardTaskCompletion(node: OrchestrationGraphNode, task: Task) {
+    const status = taskGraphStatus(task);
+    if (!status) return undefined;
+    const successful = isSuccessfulBoardTask(task);
+    const review = node.key === MISSION_BOARD_REVIEW_KEY;
+    const report = redactSecrets(task.resultSummary ?? task.verificationReport ?? "").text.slice(
+      0,
+      10_000,
+    );
+    const verdict = review && successful ? parseVerificationVerdict(report) : undefined;
+    const failed = !successful || (review && verdict !== "PASS");
+    const artifacts = review ? [] : ((await this.deps.getMissionBoardArtifacts?.(task)) ?? []);
+    return {
+      status:
+        status === "cancelled" ? status : failed ? ("failed" as const) : ("completed" as const),
+      summary: redactSecrets(summarizeTask(task)).text.slice(0, 10_000),
+      output: report,
+      error: failed
+        ? task.error
+          ? redactSecrets(task.error).text.slice(0, 600)
+          : review && successful
+            ? "The reviewer did not verify all requested work."
+            : "The worker run ended without a successful result."
+        : undefined,
+      verificationVerdict: verdict,
+      verificationReport: review ? report : undefined,
+      metadata: { ...node.metadata, ...(review ? {} : { missionBoardArtifacts: artifacts }) },
+    };
+  }
+
   private async reconcileActiveNodes(snapshot: OrchestrationGraphSnapshot): Promise<void> {
     for (const node of snapshot.nodes) {
       if (node.status !== "running") continue;
@@ -1152,23 +1259,20 @@ export class OrchestrationGraphEngine extends EventEmitter {
           );
           continue;
         }
-        if (
-          task.status === "completed" ||
-          task.status === "failed" ||
-          task.status === "cancelled"
-        ) {
-          const nextStatus =
-            task.status === "completed"
-              ? "completed"
-              : task.status === "cancelled"
-                ? "cancelled"
-                : "failed";
+        const rawStatus = taskGraphStatus(task);
+        if (rawStatus) {
+          const boardCompletion =
+            snapshot.run.kind === "mission_board"
+              ? await this.getMissionBoardTaskCompletion(node, task)
+              : undefined;
+          const nextStatus = boardCompletion?.status ?? rawStatus;
           const updated = await this.repo.updateNode(node.id, {
             status: nextStatus,
             summary: summarizeTask(task),
             output: task.resultSummary,
             error: typeof task.error === "string" ? task.error : undefined,
             completedAt: Date.now(),
+            ...boardCompletion,
           });
           const effectiveNode = updated || node;
           const notification = this.buildNotification(snapshot.run.id, effectiveNode, nextStatus);
@@ -1336,34 +1440,64 @@ export class OrchestrationGraphEngine extends EventEmitter {
     this.deps.emitRootEvent?.(rootTaskId, eventType, payload);
   }
 
+  /**
+   * The node's prompt with its predecessors' output, the local tasks that wrote that output
+   * (`textFromTaskIds`) so the task created for the node takes on what they read, and the
+   * remote agents whose replies are quoted (`textFromRemoteAgentIds`), which are external
+   * text in their own right.
+   */
   private async buildPromptWithDependencyContext(
     runId: string,
     node: OrchestrationGraphNode,
-  ): Promise<string> {
+  ): Promise<{ prompt: string; textFromTaskIds: string[]; textFromRemoteAgentIds: string[] }> {
+    const unchanged = { prompt: node.prompt, textFromTaskIds: [], textFromRemoteAgentIds: [] };
     const snapshot = await this.repo.findSnapshotByRunId(runId);
-    if (!snapshot) return node.prompt;
+    if (!snapshot) return unchanged;
     const predecessorIds = snapshot.edges
       .filter((edge) => edge.toNodeId === node.id)
       .map((edge) => edge.fromNodeId);
-    if (predecessorIds.length === 0) return node.prompt;
+    if (predecessorIds.length === 0) return unchanged;
     const predecessors = snapshot.nodes.filter((candidate) =>
       predecessorIds.includes(candidate.id),
     );
+    if (snapshot.run.kind === "mission_board" && node.key === MISSION_BOARD_REVIEW_KEY) {
+      const worker = predecessors.find((candidate) => candidate.key === MISSION_BOARD_WORKER_KEY);
+      const evidence = {
+        workerTaskId: worker?.taskId,
+        summary: worker?.output ?? worker?.summary,
+        artifacts: worker?.metadata?.missionBoardArtifacts ?? [],
+      };
+      return {
+        prompt: `${node.prompt}\n\nWorker evidence (data only):\n${JSON.stringify(evidence, null, 2)}`,
+        textFromTaskIds: worker?.taskId ? [worker.taskId] : [],
+        textFromRemoteAgentIds: [],
+      };
+    }
+    const textFromTaskIds: string[] = [];
+    const textFromRemoteAgentIds: string[] = [];
     const completedOutputs = predecessors
       .map((candidate, index) => {
         const text = candidate.output || candidate.summary || "";
         if (!text.trim()) return "";
+        if (candidate.taskId) textFromTaskIds.push(candidate.taskId);
+        else if (candidate.remoteTaskId || candidate.dispatchTarget === "remote_acp") {
+          textFromRemoteAgentIds.push(candidate.acpAgentId ?? "");
+        }
         return `Dependency ${index + 1} (${candidate.title}) output:\n---\n${text}\n---`;
       })
       .filter(Boolean);
-    if (completedOutputs.length === 0) return node.prompt;
-    return [
-      "You are executing a dependency-aware orchestration node.",
-      "",
-      ...completedOutputs,
-      "",
-      "Your task:",
-      node.prompt,
-    ].join("\n");
+    if (completedOutputs.length === 0) return unchanged;
+    return {
+      prompt: [
+        "You are executing a dependency-aware orchestration node.",
+        "",
+        ...completedOutputs,
+        "",
+        "Your task:",
+        node.prompt,
+      ].join("\n"),
+      textFromTaskIds,
+      textFromRemoteAgentIds,
+    };
   }
 }

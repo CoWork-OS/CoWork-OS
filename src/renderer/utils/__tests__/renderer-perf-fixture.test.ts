@@ -22,6 +22,9 @@ import {
   noteRendererTaskEventsAppended,
 } from "../renderer-perf";
 
+// CI enables wall-clock assertions in a single-worker run after the regular shard.
+const checkTimingBudgets = process.env.COWORK_CHECK_RENDERER_PERF_BUDGETS === "1";
+
 function percentile(sorted: number[], ratio: number): number {
   if (sorted.length === 0) return 0;
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * ratio) - 1));
@@ -114,11 +117,11 @@ describe("renderer perf replay fixture", () => {
     expect(appendedVisibleSamples.length).toBeGreaterThan(0);
     expect(visibleRecordedCount).toBeGreaterThan(0);
     expect(visibleRecordedCount).toBeLessThanOrEqual(visibleSignalCount);
-    expect(percentile(appendSamples, 0.95)).toBeLessThanOrEqual(35);
-
+    const appendP95 = percentile(appendSamples, 0.95);
     console.info(
-      `[renderer-perf-fixture] append_p95=${percentile(appendSamples, 0.95).toFixed(1)}ms visible=${visibleSamples.length} visible_recorded=${visibleRecordedCount}/${visibleSignalCount}`,
+      `[renderer-perf-fixture] append_p95=${appendP95.toFixed(1)}ms visible=${visibleSamples.length} visible_recorded=${visibleRecordedCount}/${visibleSignalCount}`,
     );
+    if (checkTimingBudgets) expect(appendP95).toBeLessThanOrEqual(35);
   });
 
   it("projects a failure storm into a bounded live transcript within budget", () => {
@@ -132,21 +135,16 @@ describe("renderer perf replay fixture", () => {
         liveWindowSize: 160,
       });
 
-    // Warm up the projection before measuring it. A single wall-clock sample is
-    // too sensitive to V8 tier-up and shared-runner scheduling noise when this
-    // suite runs alongside the other 800+ test files.
-    projectFailureStorm();
+    // Warm up before sampling to reduce V8 tier-up noise.
     const projectionSamples: number[] = [];
     let shared = projectFailureStorm();
-    for (let sample = 0; sample < 5; sample += 1) {
-      const startedAt = performance.now();
-      shared = projectFailureStorm();
-      projectionSamples.push(performance.now() - startedAt);
+    if (checkTimingBudgets) {
+      for (let sample = 0; sample < 5; sample += 1) {
+        const startedAt = performance.now();
+        shared = projectFailureStorm();
+        projectionSamples.push(performance.now() - startedAt);
+      }
     }
-    const projectionMs = percentile(
-      [...projectionSamples].sort((a, b) => a - b),
-      0.5,
-    );
 
     const feedRows = shared.baseTimelineItems.map((item, index) => ({
       kind: "timeline" as const,
@@ -165,7 +163,6 @@ describe("renderer perf replay fixture", () => {
 
     expect(shared.rawEventCount).toBeGreaterThanOrEqual(600);
     expect(shared.normalizedEvents.length).toBeLessThanOrEqual(167);
-    expect(projectionMs).toBeLessThanOrEqual(12);
     expect(visible.visibleFeedRows.length).toBeLessThanOrEqual(12);
     expect(
       shared.filteredEvents.filter((event) => {
@@ -177,9 +174,16 @@ describe("renderer perf replay fixture", () => {
       }).length,
     ).toBeLessThanOrEqual(2);
 
-    console.info(
-      `[renderer-perf-fixture] failure_storm_projection_p50=${projectionMs.toFixed(1)}ms raw=${shared.rawEventCount} projected=${shared.normalizedEvents.length} visible=${visible.visibleFeedRows.length}`,
-    );
+    if (checkTimingBudgets) {
+      const projectionMs = percentile(
+        [...projectionSamples].sort((a, b) => a - b),
+        0.5,
+      );
+      console.info(
+        `[renderer-perf-fixture] failure_storm_projection_p50=${projectionMs.toFixed(1)}ms samples_ms=${projectionSamples.map((ms) => ms.toFixed(1)).join(",")} raw=${shared.rawEventCount} projected=${shared.normalizedEvents.length} visible=${visible.visibleFeedRows.length}`,
+      );
+      expect(projectionMs).toBeLessThanOrEqual(12);
+    }
   });
 
   it.each([1_000, 10_000])(
@@ -232,11 +236,10 @@ describe("renderer perf replay fixture", () => {
       expect(JSON.stringify(groups)).not.toContain("sensitive-large-output");
       expect(Object.keys(disclosure.groups).length).toBeLessThanOrEqual(10);
       expect(Object.keys(disclosure.activities).length).toBeLessThanOrEqual(10);
-      expect(projectionMs).toBeLessThan(eventCount === 1_000 ? 40 : 250);
-
       console.info(
         `[renderer-perf-fixture] activity_projection count=${eventCount} groups=${groups.length} projection=${projectionMs.toFixed(1)}ms`,
       );
+      if (checkTimingBudgets) expect(projectionMs).toBeLessThan(eventCount === 1_000 ? 40 : 250);
     },
   );
 });

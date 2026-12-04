@@ -163,6 +163,8 @@ scripts/release/*
 !scripts/release/install-windows.test.mjs
 !scripts/release/fetch-with-retry.mjs
 !scripts/release/fetch-with-retry.test.mjs
+!scripts/release/sign-release-artifacts.mjs
+!scripts/release/generate-release-signing-keys.mjs
 
 # Signing keys and certificates — never commit
 *.p12

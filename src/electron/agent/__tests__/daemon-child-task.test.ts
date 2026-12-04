@@ -75,6 +75,33 @@ describe("AgentDaemon.createChildTask", () => {
     ]);
   });
 
+  it("keeps connectors the user turned off for the parent off for the child", async () => {
+    const taskRepo = {
+      findById: vi.fn(() => ({
+        id: "parent",
+        status: "executing",
+        agentConfig: { connectorsOff: ["server-slack"] },
+      })),
+      update: vi.fn(),
+      create: vi.fn((task: Any) => ({ id: "child", ...task })),
+    };
+    const daemonLike = {
+      taskRepo,
+      startTask: vi.fn(),
+      ensureCollaborativeRunForParentTask: vi.fn(),
+    } as Any;
+    const child = await AgentDaemon.prototype.createChildTask.call(daemonLike, {
+      title: "Helper",
+      prompt: "Help",
+      workspaceId: "ws",
+      parentTaskId: "parent",
+      agentType: "sub",
+      // A caller can add to the list, never shorten it.
+      agentConfig: { connectorsOff: ["server-jira"] } as Any,
+    });
+    expect(child.agentConfig.connectorsOff).toEqual(["server-slack", "server-jira"]);
+  });
+
   it("keeps a child on no more computer than the bot that delegated it", async () => {
     const taskRepo = {
       findById: vi.fn(() => ({
@@ -801,8 +828,10 @@ describe("AgentDaemon.createChildTask", () => {
 
   it("enforces the read-only helper boundary while preserving the researcher role", async () => {
     const createChildTask = vi.fn().mockResolvedValue({ id: "child-task-1" });
+    const carryUntrustedSources = vi.fn();
     const daemonLike = {
       createChildTask,
+      carryUntrustedSources,
       taskRepo: {
         findById: vi.fn().mockReturnValue({
           id: "child-task-1",
@@ -841,6 +870,8 @@ describe("AgentDaemon.createChildTask", () => {
     );
 
     expect(result.status).toBe("completed");
+    // The helper's report goes back to the parent, which takes on what the helper read.
+    expect(carryUntrustedSources).toHaveBeenCalledWith("child-task-1", "parent-1");
     expect(createChildTask).toHaveBeenCalledWith(
       expect.objectContaining({
         workerRole: "researcher",
@@ -863,6 +894,7 @@ describe("AgentDaemon.createChildTask", () => {
     const createChildTask = vi.fn().mockResolvedValue({ id: "child-task-1" });
     const daemonLike = {
       createChildTask,
+      carryUntrustedSources: vi.fn(),
       taskRepo: {
         findById: vi.fn().mockReturnValue({
           id: "child-task-1",

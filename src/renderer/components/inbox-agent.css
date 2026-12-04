@@ -644,7 +644,8 @@ html.theme-light .ibx-avatar {
   min-width: 0;
   height: 30px;
   margin-left: -6px;
-  padding: 0 6px;
+  /* The chevron ends the title, so its side is trimmed (--optical-icon-trim). */
+  padding: 0 calc(6px - var(--optical-icon-trim)) 0 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -774,63 +775,174 @@ html.theme-light .ibx-avatar {
   box-shadow: inset 0 -2px 0 var(--ibx-ink);
 }
 
-.ibx-focus-row {
+/* Triage tabs (Primary / Later / Archived) with the Unread only switch on the same line. */
+.ibx-triage {
   display: flex;
-  gap: 4px;
-  padding: 10px 12px 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  align-items: stretch;
+  gap: 10px;
+  margin: 0 -12px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ibx-line);
 }
 
-.ibx-focus-row {
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  padding-right: 24px;
+.ibx-triage .ibx-tabs {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0 16px 0 0;
+  border-bottom: 0;
 }
 
-.ibx-focus-row::-webkit-scrollbar {
-  display: none;
+.ibx-triage-spacer {
+  flex: 1;
+  min-height: 34px;
 }
 
-.ibx-focus {
+.ibx-tab-count {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ibx-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ibx-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ibx-text-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ibx-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ibx-switch-track {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--ibx-line-strong);
+  transition: background 0.12s ease;
+}
+
+.ibx-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--ibx-surface);
+}
+
+.ibx-switch input:checked + .ibx-switch-track {
+  background: var(--ibx-ink);
+}
+
+.ibx-switch input:checked + .ibx-switch-track::after {
+  left: 13px;
+}
+
+.ibx-switch input:checked ~ .ibx-switch-label {
+  color: var(--ibx-text);
+}
+
+.ibx-switch input:focus-visible + .ibx-switch-track {
+  box-shadow: 0 0 0 3px var(--ibx-accent-soft);
+}
+
+/* The one Filter control: category, focus, topic, sort and layout. */
+.ibx-filter-btn {
   appearance: none;
   display: inline-flex;
-  align-items: center;
   flex-shrink: 0;
-  gap: 4px;
-  height: 26px;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--ibx-line);
+  border: 0;
+  border-radius: var(--ibx-radius-sm);
+  background: transparent;
+  color: var(--ibx-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.ibx-filter-btn:hover,
+.ibx-filter-btn.is-active {
+  background: var(--ibx-hover);
+  color: var(--ibx-text);
+}
+
+.ibx-filter-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 999px;
+  background: var(--ibx-ink);
+  color: var(--ibx-ink-contrast);
+  font-size: 10.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.ibx-pop--filter {
+  width: 300px;
+}
+
+.ibx-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ibx-pop-clear,
+.ibx-link-btn {
+  appearance: none;
+  padding: 0;
+  border: 0;
   background: transparent;
   color: var(--ibx-text-2);
   font: inherit;
   font-size: 12px;
   font-weight: 550;
-  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease;
 }
 
-.ibx-focus strong {
-  font-weight: 650;
+.ibx-pop-clear {
+  margin-right: 8px;
+}
+
+.ibx-pop-clear:hover,
+.ibx-link-btn:hover {
   color: var(--ibx-text);
-  font-variant-numeric: tabular-nums;
 }
 
-.ibx-focus:hover {
-  background: var(--ibx-hover);
-}
-
-.ibx-focus[aria-pressed="true"] {
-  border-color: var(--ibx-ink);
-  background: var(--ibx-ink);
-  color: var(--ibx-ink-contrast);
-}
-
-.ibx-focus[aria-pressed="true"] strong {
-  color: inherit;
+.ibx-pop-stack {
+  display: grid;
+  gap: 6px;
 }
 
 .ibx-notice {
@@ -1023,6 +1135,45 @@ html.theme-light .ibx-avatar {
   font-size: 12px;
   color: var(--ibx-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* Row menu: takes the time's place while the row is hovered, selected or its menu is open. */
+.ibx-row-menu {
+  display: none;
+  align-self: center;
+  margin: -4px -4px -4px 0;
+}
+
+.ibx-row:hover .ibx-row-menu,
+.ibx-row.is-selected .ibx-row-menu,
+.ibx-row:focus-within .ibx-row-menu {
+  display: inline-flex;
+}
+
+.ibx-row:hover .ibx-row-time,
+.ibx-row.is-selected .ibx-row-time,
+.ibx-row:focus-within .ibx-row-time {
+  display: none;
+}
+
+.ibx-row-menu-btn {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ibx-text-3);
+  cursor: pointer;
+}
+
+.ibx-row-menu-btn:hover,
+.ibx-row-menu-btn.is-open {
+  background: var(--ibx-hover);
+  color: var(--ibx-text);
 }
 
 .ibx-row-subject {
@@ -1974,6 +2125,16 @@ html.theme-light .ibx-avatar {
   color: var(--ibx-text-3);
 }
 
+/* What Create task did, beside the button: quiet text, not a banner. */
+.ibx-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ibx-text-3);
+  white-space: nowrap;
+}
+
 /* ---------- Ask ---------- */
 
 .ibx-ask {
@@ -2341,7 +2502,8 @@ html.theme-light .ibx-avatar {
     display: none;
   }
 
-  .ibx-toolbar .ibx-toolbar-draft {
+  .ibx-toolbar .ibx-toolbar-draft,
+  .ibx-toolbar .ibx-toolbar-task {
     width: 28px;
     padding: 0;
   }

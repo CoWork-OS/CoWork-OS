@@ -30,6 +30,10 @@ To use the whole desktop app from a browser instead, turn on **Settings > Web Ac
 
 In headless/managed deployments, CoWork fails closed on raw public binds. Binding the Control Plane to `0.0.0.0` or `::` is blocked unless Tailscale is enabled, the process is running inside a privately published container (`COWORK_CONTROL_PLANE_BIND_CONTEXT=container`), or you set the break-glass `COWORK_CONTROL_PLANE_ALLOW_INSECURE_PUBLIC_BIND=1`.
 
+## Live phone voice preview
+
+The authenticated dashboard at `/ui` includes opt-in **Talk to CoWork** for streaming task summaries and reviewable drafts, with host-only OpenAI credentials and a persistent USD allowance. See [Live phone voice](live-phone-voice.md) for HTTPS setup, permissions, interruption and hard-stop limitations.
+
 ## Remote task access profiles
 
 Remote access transports task requests; it does not transfer local authority. A remote task may
@@ -130,6 +134,37 @@ ssh -fN -L 18789:127.0.0.1:18789 user@remote-host
 | `-L`                        | Local port forwarding                       |
 | `-f`                        | Run in background                           |
 | `-o ServerAliveInterval=60` | Keep connection alive                       |
+
+### Host Keys in the Built-in Tunnel
+
+The SSH tunnel in **Settings > Access > Remote Access** runs ssh with `StrictHostKeyChecking=yes`, so it never trusts a server key it has not seen before. A host is accepted when either:
+
+- it is already in your own OpenSSH `known_hosts` file (for example because you connected with `ssh` before), or
+- you trusted its key in the app. When **Test SSH** or **Create Tunnel** reports an unknown host, the app shows the key type and SHA256 fingerprint the server presented. Compare it with the key on the server (for example `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there) before choosing **Trust this host**.
+
+A key trusted in the app is the only key accepted for that host and port; your `known_hosts` file is not consulted for it. Changing the host or port, or choosing **Remove**, drops it. If a server presents a different key from the trusted one, the connection is blocked with a warning and there is no one-click accept.
+
+#### Upgrading from 0.5.63 or Earlier
+
+Versions up to 0.5.63 accepted and saved a new server's key on the first connection without asking. Later versions never do. When you upgrade:
+
+- **A tunnel you have connected before keeps working, and you do nothing.** The earlier version saved that server's key to your `known_hosts` file, and the tunnel still reads it.
+- **A tunnel to a server you have never connected to** stops with "not trusted yet" until you check the fingerprint and choose **Trust this host**. You do this once per host and port.
+- **A server whose key no longer matches** is blocked, as it was before. The app now names the cause instead of showing a general connection error.
+
+Nothing changes on the server, in your `known_hosts` file, or in your CoWork data. The trusted key is public information. It is saved with the tunnel settings when **Create Tunnel** succeeds; a successful **Test SSH** on its own does not save it. If you go back to 0.5.63 or earlier, that version ignores the trusted key and accepts a new host on first connection again.
+
+#### Risks and Limits
+
+| Risk or limit | What to do |
+| --- | --- |
+| Trusting a key without checking it. The fingerprint the app shows comes from the network and proves nothing by itself | Compare it with the server's own key (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server, or the fingerprint your host provider shows) before choosing **Trust this host** |
+| The server is reinstalled or its key is replaced, and the tunnel is blocked | Confirm the new key with whoever runs the server, choose **Remove** next to the trusted key, then trust the new one |
+| The key was never saved to `known_hosts` (for example your ssh config points `UserKnownHostsFile` at a temporary file), so a tunnel that worked before now reports "not trusted yet" | Trust the host in the app. A key trusted in the app does not depend on `known_hosts` |
+| A machine nobody sits at needs a tunnel to a new host | Add the host to that machine's `known_hosts` first by connecting once with `ssh` in a terminal and checking the fingerprint there |
+| The host is an alias from `~/.ssh/config`. The fingerprint check does not read that file, so it can fail or show another server's key | Enter the real host name and port in the app, or connect once with `ssh <alias>` in a terminal so the key is in `known_hosts` |
+| The Devices panel has no trust step | Open **Settings > Access > Remote Access** on the host, run **Test SSH**, and trust the key there |
+| Windows | The trust step has been tested on macOS only. It needs the OpenSSH client tools (`ssh` and `ssh-keyscan`) on the `PATH` |
 
 ### Custom Port
 
@@ -322,6 +357,11 @@ When you open a remote task from that tab, CoWork shows a remote-session banner 
 # Check if CoWork is running and Control Plane is enabled
 curl http://127.0.0.1:18789/health
 ```
+
+**"Host key changed" or "not trusted yet" in the built-in tunnel:**
+
+- Not trusted yet: run **Test SSH** in Settings > Access > Remote Access, check the fingerprint against the server, trust it, then choose **Create Tunnel** so the key is saved. Devices that use the same tunnel settings pick up the trusted key. See [Upgrading from 0.5.63 or Earlier](#upgrading-from-0563-or-earlier) if this started after an update.
+- Changed: confirm the new key with whoever runs the server. Then remove the trusted key in the app, or remove the old entry with `ssh-keygen -R <host>` (`ssh-keygen -R "[<host>]:<port>"` for a non-22 port), and trust the new key.
 
 **Tunnel disconnects:**
 

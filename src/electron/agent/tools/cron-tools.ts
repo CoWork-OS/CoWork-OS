@@ -6,6 +6,10 @@
 
 import { Workspace } from "../../../shared/types";
 import { inheritableAccessCeilings } from "../../../shared/access-profiles";
+import {
+  initialUntrustedSourcesForTask,
+  mergeInitialUntrustedSources,
+} from "../security/untrusted-content-source";
 import { AgentDaemon } from "../daemon";
 import { LLMTool } from "../llm/types";
 import { getCronService } from "../../cron";
@@ -135,8 +139,14 @@ export class CronTools {
     if (!service) {
       return { success: false, error: "Scheduler service is not running" };
     }
-    if (params.target === "task" && !params.targetTaskId?.trim()) {
+    // The id is trimmed once here; the check and the saved job use the same value.
+    const namedTargetTaskId = params.target === "task" ? params.targetTaskId?.trim() : undefined;
+    if (params.target === "task" && !namedTargetTaskId) {
       return { success: false, error: 'targetTaskId is required when target is "task"' };
+    }
+    if (namedTargetTaskId) {
+      const refused = this.refusedTarget(namedTargetTaskId);
+      if (refused) return { success: false, error: refused };
     }
     const deliveryChannelError = unsupportedDeliveryChannelError(params.delivery?.channelType);
     if (deliveryChannelError) {
@@ -184,13 +194,17 @@ export class CronTools {
       typeof sourceTask?.assignedAgentRoleId === "string" && sourceTask.assignedAgentRoleId.trim()
         ? sourceTask.assignedAgentRoleId.trim()
         : undefined;
+    // The prompt is this run's text: the job stores what this run has read, for the task it
+    // later starts or is sent to.
+    const schedulerSources = this.daemon.untrustedSourcesHeldBy?.(this.taskId) ?? [];
     const taskAgentConfig =
-      inheritedLegacyAgentConfig || inheritedCeilings.length > 0
+      inheritedLegacyAgentConfig || inheritedCeilings.length > 0 || schedulerSources.length > 0
         ? {
             ...inheritedLegacyAgentConfig,
             ...(inheritedCeilings.length > 0
               ? { inheritedAccessCeilingProfileIds: inheritedCeilings }
               : {}),
+            ...(schedulerSources.length > 0 ? { initialUntrustedSources: schedulerSources } : {}),
           }
         : undefined;
 
@@ -211,16 +225,11 @@ export class CronTools {
         params.target === "current_thread" || params.target === "task"
           ? "thread_follow_up"
           : "new_task",
-      targetTaskId:
-        params.target === "current_thread"
-          ? this.taskId
-          : params.target === "task"
-            ? params.targetTaskId
-            : undefined,
+      targetTaskId: params.target === "current_thread" ? this.taskId : namedTargetTaskId,
       threadAutomation:
         params.target === "current_thread" || params.target === "task"
           ? {
-              sourceTaskId: params.target === "current_thread" ? this.taskId : params.targetTaskId,
+              sourceTaskId: params.target === "current_thread" ? this.taskId : namedTargetTaskId,
               wakeObjective: params.prompt,
               includeContextBrief: true,
             }
@@ -242,6 +251,8 @@ export class CronTools {
     const result = await service.add(jobCreate);
 
     if (result.ok) {
+      // Only once the job is saved: the task it will message takes on what this run has read.
+      this.carryJobSourcesToTarget(result.job);
       this.daemon.logEvent(this.taskId, "tool_result", {
         tool: "schedule_create",
         success: true,
@@ -331,11 +342,16 @@ export class CronTools {
         patch.targetTaskId = undefined;
         patch.threadAutomation = undefined;
       } else {
+        // Trimmed once; the check and the saved job use the same value.
         const targetTaskId =
-          params.updates.target === "current_thread" ? this.taskId : params.updates.targetTaskId;
-        if (!targetTaskId?.trim()) {
+          params.updates.target === "current_thread"
+            ? this.taskId
+            : params.updates.targetTaskId?.trim();
+        if (!targetTaskId) {
           return { success: false, error: 'targetTaskId is required when target is "task"' };
         }
+        const refused = this.refusedTarget(targetTaskId);
+        if (refused) return { success: false, error: refused };
         patch.runMode = "thread_follow_up";
         patch.targetTaskId = targetTaskId;
         patch.threadAutomation = {
@@ -364,9 +380,29 @@ export class CronTools {
       patch.delivery = params.updates.delivery;
     }
 
+    // A rewritten prompt is this run's text: the job adds what this run has read to what it
+    // already carried (the scheduler never drops a job's sources).
+    if (params.updates.prompt) {
+      const schedulerSources = this.daemon.untrustedSourcesHeldBy?.(this.taskId) ?? [];
+      const job = schedulerSources.length > 0 ? await service.get(jobId) : null;
+      if (job) {
+        patch.taskAgentConfig = {
+          ...job.taskAgentConfig,
+          initialUntrustedSources: mergeInitialUntrustedSources(job.taskAgentConfig, {
+            initialUntrustedSources: schedulerSources,
+          }),
+        };
+      }
+    }
+
     const result = await service.update(jobId, patch);
 
     if (result.ok) {
+      // Only once the change is saved, and whenever the text or where it goes changed: the
+      // task the job will message takes on everything the job carries.
+      if (params.updates.prompt || params.updates.target) {
+        this.carryJobSourcesToTarget(result.job);
+      }
       this.daemon.logEvent(this.taskId, "tool_result", {
         tool: "schedule_update",
         success: true,
@@ -380,6 +416,39 @@ export class CronTools {
       });
       return { success: false, error: result.error };
     }
+  }
+
+  /**
+   * Why a schedule may not be pointed at this task, or null when it may. The prompt is this
+   * run's text and marks the task it is sent to, so the target has to be a session this run
+   * could already reach: it exists, it is in this workspace, and it is not a contained bot's
+   * session (other than this one).
+   */
+  private refusedTarget(targetTaskId: string): string | null {
+    const id = targetTaskId;
+    if (id === this.taskId) return null;
+    const target = typeof this.daemon.getTask === "function" ? this.daemon.getTask(id) : undefined;
+    if (!target) return `No session with id ${id} to schedule a follow-up for.`;
+    if (target.workspaceId !== this.workspace.id) {
+      return "A schedule can only follow up in a session of this workspace.";
+    }
+    if (target.agentConfig?.botContained === true) {
+      return "A schedule can't follow up in a contained bot's session.";
+    }
+    return null;
+  }
+
+  /** The task a saved job will message takes on the untrusted sources the job carries. */
+  private carryJobSourcesToTarget(job: {
+    runMode?: string;
+    targetTaskId?: string;
+    taskAgentConfig?: { initialUntrustedSources?: unknown };
+  }): void {
+    if (job.runMode !== "thread_follow_up" || !job.targetTaskId) return;
+    this.daemon.takeOnUntrustedSources?.(
+      job.targetTaskId,
+      initialUntrustedSourcesForTask(job.taskAgentConfig),
+    );
   }
 
   /**

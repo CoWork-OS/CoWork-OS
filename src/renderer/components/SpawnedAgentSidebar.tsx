@@ -48,6 +48,7 @@ type SpawnedAgentSidebarProps = {
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
   onOpenWebArtifact?: (path: string) => void;
+  onOpenSecurityFindings?: (path: string) => void;
   showTranscript?: boolean;
 };
 
@@ -124,6 +125,7 @@ export function SpawnedAgentSidebar({
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
   onOpenWebArtifact,
+  onOpenSecurityFindings,
   showTranscript = true,
 }: SpawnedAgentSidebarProps) {
   const [sendError, setSendError] = useState<string | null>(null);
@@ -453,6 +455,7 @@ export function SpawnedAgentSidebar({
             onOpenDocumentArtifact={onOpenDocumentArtifact}
             onOpenPresentationArtifact={onOpenPresentationArtifact}
             onOpenWebArtifact={onOpenWebArtifact}
+            onOpenSecurityFindings={onOpenSecurityFindings}
           />
         </div>
       ) : null}

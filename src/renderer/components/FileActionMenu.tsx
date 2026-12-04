@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Copy, ExternalLink, FolderOpen, PanelRight } from "lucide-react";
+import { Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
 import { getSidePanelViewerKind } from "../utils/open-file-in-panel";
+import { useKeepFileCurrent } from "./KeepFileCurrent/keep-file-current-context";
 import "./file-action-menu.css";
 
 type FileActionMenuState = { path: string; x: number; y: number };
@@ -23,6 +24,8 @@ function FileActionMenu({
   const [position, setPosition] = useState({ top: state.y, left: state.x });
   const { path } = state;
   const opensInPanel = Boolean(getSidePanelViewerKind(path));
+  const keepCurrent = useKeepFileCurrent();
+  const kept = keepCurrent?.keptCurrent(path) ?? null;
 
   useLayoutEffect(() => {
     const rect = menuRef.current?.getBoundingClientRect();
@@ -99,6 +102,12 @@ function FileActionMenu({
         <FolderOpen size={14} aria-hidden="true" />
         Show in Finder
       </button>
+      {keepCurrent?.canKeepCurrent(path) && (
+        <button type="button" role="menuitem" onClick={() => run(() => keepCurrent.open(path))}>
+          <RefreshCw size={14} aria-hidden="true" />
+          {kept ? "Kept current…" : "Keep current…"}
+        </button>
+      )}
       <div className="file-action-menu-separator" role="separator" />
       <button
         type="button"

@@ -363,6 +363,34 @@ describe("evaluateToolAvailability computer_use", () => {
   });
 });
 
+describe("evaluateToolAvailability meeting transcripts", () => {
+  const ctx = (taskText: string) => ({
+    taskText,
+    taskDomain: "general" as const,
+    taskIntent: "execution" as const,
+    executionMode: "execute" as const,
+    requiredTools: undefined as Iterable<string> | undefined,
+    recentlyUsedTools: undefined as Iterable<string> | undefined,
+  });
+
+  it("offers the transcript tools for a task about meetings or naming them", () => {
+    for (const text of [
+      "Write notes for the meeting recorded on this computer",
+      "What was decided in yesterday's transcripts?",
+      "Read its transcript with meeting_artifact_get (id: local:abc)",
+    ]) {
+      expect(evaluateToolAvailability("meeting_artifact_get", ctx(text)).decision).toBe("allow");
+      expect(evaluateToolAvailability("meeting_artifacts_list", ctx(text)).decision).toBe("allow");
+    }
+  });
+
+  it("keeps them out of tasks that aren't about meetings", () => {
+    const r = evaluateToolAvailability("meeting_artifact_get", ctx("Fix the login bug"));
+    expect(r.decision).toBe("defer");
+    expect(r.reason).toBe("meeting_intent_missing");
+  });
+});
+
 describe("evaluateToolAvailability session checklist", () => {
   const baseCtx = {
     taskText: "summarize the latest release reactions",

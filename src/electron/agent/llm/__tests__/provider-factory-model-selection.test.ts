@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BedrockProvider } from "../bedrock-provider";
+import { OpenAICompatibleProvider } from "../openai-compatible-provider";
+import { OpenCodeProvider } from "../opencode-go-provider";
+import { PiProvider } from "../pi-provider";
 import { OPENROUTER_DEFAULT_MODEL } from "../openrouter-provider";
 import { LLMProviderFactory, type LLMSettings } from "../provider-factory";
-import { ANTHROPIC_HEALTHCHECK_MODEL_ID } from "../types";
+import {
+  ANTHROPIC_HEALTHCHECK_MODEL_ID,
+  DEFAULT_MODEL,
+  type LLMProvider,
+  type LLMRequest,
+} from "../types";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -12,8 +21,8 @@ describe("LLMProviderFactory model status", () => {
   it.each([
     {
       name: "anthropic",
-      settings: { providerType: "anthropic", modelKey: "sonnet-4-5" } as LLMSettings,
-      expectedCurrentModel: "sonnet-4-5",
+      settings: { providerType: "anthropic", modelKey: "sonnet-5-5" } as LLMSettings,
+      expectedCurrentModel: "sonnet-5-5",
     },
     {
       name: "anthropic cached",
@@ -34,7 +43,7 @@ describe("LLMProviderFactory model status", () => {
       name: "bedrock",
       settings: {
         providerType: "bedrock",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         bedrock: { model: "us.anthropic.claude-opus-4-6-20260115-v1:0" },
       } as LLMSettings,
       expectedCurrentModel: "us.anthropic.claude-opus-4-6-20260115-v1:0",
@@ -43,7 +52,7 @@ describe("LLMProviderFactory model status", () => {
       name: "openai",
       settings: {
         providerType: "openai",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         openai: { model: "gpt-4o" },
       } as LLMSettings,
       expectedCurrentModel: "gpt-4o",
@@ -52,7 +61,7 @@ describe("LLMProviderFactory model status", () => {
       name: "azure",
       settings: {
         providerType: "azure",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         azure: { deployment: "my-deployment", deployments: ["my-deployment"] },
       } as LLMSettings,
       expectedCurrentModel: "my-deployment",
@@ -61,7 +70,7 @@ describe("LLMProviderFactory model status", () => {
       name: "gemini",
       settings: {
         providerType: "gemini",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         gemini: { model: "gemini-2.5-pro-preview-05-06" },
       } as LLMSettings,
       expectedCurrentModel: "gemini-2.5-pro-preview-05-06",
@@ -70,7 +79,7 @@ describe("LLMProviderFactory model status", () => {
       name: "openrouter",
       settings: {
         providerType: "openrouter",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         openrouter: {},
       } as LLMSettings,
       expectedCurrentModel: OPENROUTER_DEFAULT_MODEL,
@@ -79,7 +88,7 @@ describe("LLMProviderFactory model status", () => {
       name: "ollama",
       settings: {
         providerType: "ollama",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         ollama: { model: "llama3.2" },
       } as LLMSettings,
       expectedCurrentModel: "llama3.2",
@@ -88,7 +97,7 @@ describe("LLMProviderFactory model status", () => {
       name: "groq",
       settings: {
         providerType: "groq",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         groq: { model: "llama-3.3-70b-versatile" },
       } as LLMSettings,
       expectedCurrentModel: "llama-3.3-70b-versatile",
@@ -97,7 +106,7 @@ describe("LLMProviderFactory model status", () => {
       name: "xai",
       settings: {
         providerType: "xai",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         xai: { model: "grok-4" },
       } as LLMSettings,
       expectedCurrentModel: "grok-4",
@@ -106,7 +115,7 @@ describe("LLMProviderFactory model status", () => {
       name: "kimi",
       settings: {
         providerType: "kimi",
-        modelKey: "sonnet-4-5",
+        modelKey: "sonnet-5-5",
         kimi: { model: "kimi-k3" },
       } as LLMSettings,
       expectedCurrentModel: "kimi-k3",
@@ -164,6 +173,69 @@ describe("LLMProviderFactory model status", () => {
 
     expect(LLMProviderFactory.getConfigStatus().currentModel).toBe("gpt-6-luna");
   });
+
+  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+    "keeps %s selected when reloading ChatGPT subscription settings",
+    (model) => {
+      const settings: LLMSettings = {
+        providerType: "openai",
+        modelKey: "gpt-6-astra",
+        openai: { authMethod: "oauth", model: "gpt-6-astra", chatgptPlanType: "plus" },
+        cachedOpenAIModels: [{ key: "gpt-6-astra", displayName: "GPT-6 Astra", description: "" }],
+      };
+      const initial = LLMProviderFactory.getProviderModelStatus(settings);
+      expect(initial.currentModel).toBe("gpt-6-astra");
+      expect(initial.models.find(({ key }) => key === model)?.reasoningEfforts).toEqual([
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]);
+
+      const saved = LLMProviderFactory.applyModelSelection(settings, model);
+      const reloaded = LLMProviderFactory.getProviderModelStatus(JSON.parse(JSON.stringify(saved)));
+      expect(saved.openai?.model).toBe(model);
+      expect(reloaded.currentModel).toBe(model);
+      expect(reloaded.models.filter(({ key }) => key === model)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["openai", "gpt-6-astra", "gpt-6.2-astra"],
+    ["openai", "gpt-6-astra", "gpt-6.2-sol"],
+    ["azure", "gpt-6-sol", "gpt-6.2-astra"],
+    ["azure", "gpt-6-sol", "gpt-6.2-sol"],
+    ["anthropic", "opus-4-6", "claude-fable-5-2"],
+    ["azure-anthropic", "claude-opus-4-6", "claude-fable-5-2"],
+    ["bedrock", "anthropic.claude-opus-4-6", "global.anthropic.claude-fable-5-2"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "anthropic/claude-fable-5.2"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-astra"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-sol"],
+    ["opencode", "gpt-5.5", "claude-fable-5-2"],
+    ["opencode", "gpt-5.5", "gpt-6.2-astra"],
+    ["opencode", "gpt-5.5", "gpt-6.2-sol"],
+  ] as const)(
+    "selects a new model on %s with %s as the existing choice",
+    (providerType, current, model) => {
+      const settings = LLMProviderFactory.applyModelSelection(
+        {
+          providerType,
+          modelKey: current,
+          ...(providerType === "azure" && { azure: { deployments: [current, model] } }),
+          ...(providerType === "azure-anthropic" && {
+            azureAnthropic: { deployments: [current, model] },
+          }),
+        },
+        current,
+      );
+      const initial = LLMProviderFactory.getProviderModelStatus(settings);
+      expect(initial.currentModel).toBe(current);
+      expect(initial.models.some(({ key }) => key === model)).toBe(true);
+      const changed = LLMProviderFactory.applyModelSelection(settings, model);
+      expect(LLMProviderFactory.getProviderModelStatus(changed).currentModel).toBe(model);
+    },
+  );
 
   it("adds new GPT-6 choices to a stored OpenAI model cache without duplicating entries", () => {
     const settings: LLMSettings = {
@@ -274,14 +346,14 @@ describe("LLMProviderFactory model status", () => {
             name: "Frontier Council",
             enabled: true,
             referenceModels: [{ providerType: "openai", modelKey: "gpt-4o" }],
-            aggregator: { providerType: "anthropic", modelKey: "sonnet-4-5" },
+            aggregator: { providerType: "anthropic", modelKey: "sonnet-5-5" },
           },
           disabled: {
             id: "disabled",
             name: "Disabled",
             enabled: false,
             referenceModels: [{ providerType: "openai", modelKey: "gpt-4o" }],
-            aggregator: { providerType: "anthropic", modelKey: "sonnet-4-5" },
+            aggregator: { providerType: "anthropic", modelKey: "sonnet-5-5" },
           },
         },
       },
@@ -299,7 +371,7 @@ describe("LLMProviderFactory model status", () => {
   it("filters retired Claude models from cached Anthropic model lists", async () => {
     vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
       providerType: "anthropic",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       cachedAnthropicModels: [
         {
           key: "haiku-3-5",
@@ -328,7 +400,7 @@ describe("LLMProviderFactory model status", () => {
 
     const status = LLMProviderFactory.getConfigStatus();
 
-    expect(status.currentModel).toBe("sonnet-4-5");
+    expect(status.currentModel).toBe("sonnet-5-5");
     expect(status.models.some((model) => model.key === "sonnet-3-5")).toBe(false);
   });
 
@@ -354,7 +426,7 @@ describe("LLMProviderFactory model status", () => {
     const status = LLMProviderFactory.getConfigStatus();
 
     expect(status.currentModel).toBe("haiku-4-5");
-    expect(status.models.map((model) => model.key)).toEqual(["haiku-4-5"]);
+    expect(status.models.map((model) => model.key)).toEqual(["haiku-4-5", "claude-fable-5-2"]);
   });
 
   it("normalizes stale OpenAI API model settings for ChatGPT OAuth", () => {
@@ -462,19 +534,19 @@ describe("LLMProviderFactory model status", () => {
 
 describe("LLMProviderFactory model selection persistence", () => {
   it("stores selected model in provider-specific fields", () => {
-    const openaiSettings: LLMSettings = { providerType: "openai", modelKey: "opus-4-5" };
-    const geminiSettings: LLMSettings = { providerType: "gemini", modelKey: "opus-4-5" };
-    const openrouterSettings: LLMSettings = { providerType: "openrouter", modelKey: "opus-4-5" };
-    const ollamaSettings: LLMSettings = { providerType: "ollama", modelKey: "opus-4-5" };
+    const openaiSettings: LLMSettings = { providerType: "openai", modelKey: "opus-5-5" };
+    const geminiSettings: LLMSettings = { providerType: "gemini", modelKey: "opus-5-5" };
+    const openrouterSettings: LLMSettings = { providerType: "openrouter", modelKey: "opus-5-5" };
+    const ollamaSettings: LLMSettings = { providerType: "ollama", modelKey: "opus-5-5" };
     const azureSettings: LLMSettings = {
       providerType: "azure",
-      modelKey: "opus-4-5",
+      modelKey: "opus-5-5",
       azure: { deployments: ["existing"] },
     };
-    const groqSettings: LLMSettings = { providerType: "groq", modelKey: "opus-4-5" };
-    const xaiSettings: LLMSettings = { providerType: "xai", modelKey: "opus-4-5" };
-    const kimiSettings: LLMSettings = { providerType: "kimi", modelKey: "opus-4-5" };
-    const bedrockSettings: LLMSettings = { providerType: "bedrock", modelKey: "sonnet-4-5" };
+    const groqSettings: LLMSettings = { providerType: "groq", modelKey: "opus-5-5" };
+    const xaiSettings: LLMSettings = { providerType: "xai", modelKey: "opus-5-5" };
+    const kimiSettings: LLMSettings = { providerType: "kimi", modelKey: "opus-5-5" };
+    const bedrockSettings: LLMSettings = { providerType: "bedrock", modelKey: "sonnet-5-5" };
 
     expect(LLMProviderFactory.applyModelSelection(openaiSettings, "gpt-4o").openai?.model).toBe(
       "gpt-4o",
@@ -510,7 +582,7 @@ describe("LLMProviderFactory model selection persistence", () => {
   it("can switch provider and model in one global selection", () => {
     const settings: LLMSettings = {
       providerType: "anthropic",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: { model: "gpt-4o-mini" },
     };
 
@@ -518,13 +590,13 @@ describe("LLMProviderFactory model selection persistence", () => {
 
     expect(updated.providerType).toBe("openai");
     expect(updated.openai?.model).toBe("gpt-4o");
-    expect(updated.modelKey).toBe("sonnet-4-5");
+    expect(updated.modelKey).toBe("sonnet-5-5");
   });
 
   it("stores Azure reasoning effort without changing unsupported provider request config", () => {
     const settings: LLMSettings = {
       providerType: "azure",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       azure: { deployment: "gpt-5-deployment" },
     };
 
@@ -544,7 +616,7 @@ describe("LLMProviderFactory model selection persistence", () => {
             id: "frontier-council",
             name: "Frontier Council",
             referenceModels: [{ providerType: "openai", modelKey: "gpt-4o" }],
-            aggregator: { providerType: "anthropic", modelKey: "sonnet-4-5" },
+            aggregator: { providerType: "anthropic", modelKey: "sonnet-5-5" },
           },
           "fast-council": {
             id: "fast-council",
@@ -578,7 +650,7 @@ describe("LLMProviderFactory MoA routing", () => {
             id: "frontier-council",
             name: "Frontier Council",
             referenceModels: [{ providerType: "openai", modelKey: "gpt-4o" }],
-            aggregator: { providerType: "anthropic", modelKey: "sonnet-4-5" },
+            aggregator: { providerType: "anthropic", modelKey: "sonnet-5-5" },
           },
         },
       },
@@ -590,8 +662,8 @@ describe("LLMProviderFactory MoA routing", () => {
     expect(resolved.providerType).toBe("moa");
     expect(resolved.modelKey).toBe("frontier-council");
     expect(resolved.modelId).toBe("frontier-council");
-    expect(resolved.contextModelKey).toBe("sonnet-4-5");
-    expect(resolved.contextModelId).toContain("claude-sonnet-4-5");
+    expect(resolved.contextModelKey).toBe("sonnet-5-5");
+    expect(resolved.contextModelId).toContain("claude-sonnet-5-5");
   });
 
   it("does not inherit global failover providers for MoA presets", () => {
@@ -777,7 +849,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("uses the configured provider model instead of task model overrides by default", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         model: "gpt-4o-mini",
         profileRoutingEnabled: true,
@@ -801,7 +873,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("uses profile model only when legacy profile routing is explicitly allowed", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         model: "gpt-4o-mini",
         profileRoutingEnabled: true,
@@ -827,7 +899,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("ignores invalid profile models by default", () => {
     const settings: LLMSettings = {
       providerType: "anthropic",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       anthropic: {
         profileRoutingEnabled: true,
         strongModelKey: "not-a-real-anthropic-key",
@@ -842,8 +914,8 @@ describe("LLMProviderFactory profile-based task model routing", () => {
     });
 
     expect(resolved.modelSource).toBe("provider_default");
-    expect(resolved.modelKey).toBe("sonnet-4-5");
-    expect(resolved.modelId).toBe("claude-sonnet-4-5");
+    expect(resolved.modelKey).toBe("sonnet-5-5");
+    expect(resolved.modelId).toBe("claude-sonnet-5-5");
     expect(resolved.warnings).toHaveLength(0);
   });
 
@@ -852,13 +924,26 @@ describe("LLMProviderFactory profile-based task model routing", () => {
       ANTHROPIC_HEALTHCHECK_MODEL_ID,
     );
     expect(LLMProviderFactory.getModelId("claude-sonnet-4-5-20250514", "anthropic")).toBe(
-      "claude-sonnet-4-5",
+      "claude-sonnet-5-5",
     );
     expect(LLMProviderFactory.getModelId("opus-4-6", "anthropic")).toBe("claude-opus-4-6");
   });
 
+  it("moves saved Claude 4.5 models to their 5.5 replacements (#938)", () => {
+    expect(DEFAULT_MODEL).toBe("opus-5-5");
+    expect(LLMProviderFactory.getModelId(DEFAULT_MODEL, "anthropic")).toBe("claude-opus-5-5");
+    expect(LLMProviderFactory.getModelId("opus-4-5", "anthropic")).toBe("claude-opus-5-5");
+    expect(LLMProviderFactory.getModelId("sonnet-4-5", "anthropic")).toBe("claude-sonnet-5-5");
+    expect(LLMProviderFactory.getModelId("claude-opus-4-5-20251101", "anthropic")).toBe(
+      "claude-opus-5-5",
+    );
+    expect(LLMProviderFactory.getModelId("claude-sonnet-4-5", "anthropic")).toBe(
+      "claude-sonnet-5-5",
+    );
+  });
+
   it("maps retired Claude 3.5 direct API IDs to active replacements", () => {
-    expect(LLMProviderFactory.getModelId("sonnet-3-5", "anthropic")).toBe("claude-sonnet-4-5");
+    expect(LLMProviderFactory.getModelId("sonnet-3-5", "anthropic")).toBe("claude-sonnet-5-5");
     expect(LLMProviderFactory.getModelId("haiku-3-5", "anthropic")).toBe(
       ANTHROPIC_HEALTHCHECK_MODEL_ID,
     );
@@ -870,7 +955,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("normalizes retired Anthropic profile routing keys", () => {
     const settings: LLMSettings = {
       providerType: "anthropic",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       anthropic: {
         profileRoutingEnabled: true,
         strongModelKey: "sonnet-3-5",
@@ -888,7 +973,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
       { allowProfileRouting: true },
     );
 
-    expect(routing.strongModelKey).toBe("sonnet-4-5");
+    expect(routing.strongModelKey).toBe("sonnet-5-5");
     expect(routing.cheapModelKey).toBe("haiku-4-5");
     expect(resolved.modelSource).toBe("profile_model");
     expect(resolved.modelKey).toBe("haiku-4-5");
@@ -898,7 +983,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("uses strong profile for verification routing", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         model: "gpt-4o-mini",
         profileRoutingEnabled: true,
@@ -924,7 +1009,7 @@ describe("LLMProviderFactory profile-based task model routing", () => {
   it("keeps forced profiles from changing the configured provider model by default", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         model: "gpt-4o-mini",
         profileRoutingEnabled: true,
@@ -950,7 +1035,7 @@ describe("LLMProviderFactory provider failover chain", () => {
   it("builds an ordered chain from configured fallback providers", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         apiKey: "openai-key",
         model: "gpt-4o-mini",
@@ -959,7 +1044,7 @@ describe("LLMProviderFactory provider failover chain", () => {
         apiKey: "anthropic-key",
       },
       fallbackProviders: [
-        { providerType: "anthropic", modelKey: "sonnet-4-5" },
+        { providerType: "anthropic", modelKey: "sonnet-5-5" },
         { providerType: "gemini", modelKey: "gemini-2.5-flash" },
         { providerType: "openai", modelKey: "gpt-4o-mini" },
       ],
@@ -970,7 +1055,7 @@ describe("LLMProviderFactory provider failover chain", () => {
     const chain = LLMProviderFactory.resolveProviderFailoverChain(primary);
 
     expect(chain.map((entry) => entry.providerType)).toEqual(["openai", "anthropic"]);
-    expect(chain.map((entry) => entry.modelKey)).toEqual(["gpt-4o-mini", "sonnet-4-5"]);
+    expect(chain.map((entry) => entry.modelKey)).toEqual(["gpt-4o-mini", "sonnet-5-5"]);
   });
 
   it("keeps provider-specific failover chains isolated by primary provider", () => {
@@ -980,7 +1065,7 @@ describe("LLMProviderFactory provider failover chain", () => {
       openai: {
         apiKey: "openai-key",
         model: "gpt-4o-mini",
-        fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-4-5" }],
+        fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-5-5" }],
         failoverPrimaryRetryCooldownSeconds: 15,
       },
       anthropic: {
@@ -1028,7 +1113,7 @@ describe("LLMProviderFactory provider failover chain", () => {
   it("disables automatic failover when a task explicitly overrides provider or model", () => {
     const settings: LLMSettings = {
       providerType: "openai",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openai: {
         apiKey: "openai-key",
         model: "gpt-4o-mini",
@@ -1036,7 +1121,7 @@ describe("LLMProviderFactory provider failover chain", () => {
       anthropic: {
         apiKey: "anthropic-key",
       },
-      fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-4-5" }],
+      fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-5-5" }],
     };
     vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
 
@@ -1053,10 +1138,10 @@ describe("LLMProviderFactory provider failover chain", () => {
     expect(chain[0]?.modelKey).toBe("gpt-4o-mini");
   });
 
-  it("filters known text-only OpenRouter fallbacks for image-bearing requests", () => {
+  it("retains a cold Qwen3-VL fallback and filters known text-only OpenRouter models", () => {
     const settings: LLMSettings = {
       providerType: "openrouter",
-      modelKey: "sonnet-4-5",
+      modelKey: "sonnet-5-5",
       openrouter: {
         apiKey: "openrouter-key",
         model: "openai/gpt-4o",
@@ -1066,7 +1151,10 @@ describe("LLMProviderFactory provider failover chain", () => {
       },
       fallbackProviders: [
         { providerType: "openrouter", modelKey: "minimax/minimax-m2.5:free" },
-        { providerType: "anthropic", modelKey: "sonnet-4-5" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-235b-a22b" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-coder:free" },
+        { providerType: "openrouter", modelKey: "qwen/qwen3-vl-235b-a22b-instruct" },
+        { providerType: "anthropic", modelKey: "sonnet-5-5" },
       ],
     };
     vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
@@ -1076,15 +1164,16 @@ describe("LLMProviderFactory provider failover chain", () => {
       requiresImageInput: true,
     });
 
-    expect(chain.map((entry) => entry.modelId)).toEqual(
-      expect.not.arrayContaining(["minimax/minimax-m2.5:free"]),
-    );
+    expect(chain.map((entry) => entry.modelId)).not.toContain("minimax/minimax-m2.5:free");
+    expect(chain.map((entry) => entry.modelId)).not.toContain("qwen/qwen3-235b-a22b");
+    expect(chain.map((entry) => entry.modelId)).not.toContain("qwen/qwen3-coder:free");
     expect(chain).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ providerType: "openrouter", modelId: "openai/gpt-4o" }),
+        expect.objectContaining({ modelId: "qwen/qwen3-vl-235b-a22b-instruct" }),
         expect.objectContaining({
           providerType: "anthropic",
-          modelId: "claude-sonnet-4-5",
+          modelId: "claude-sonnet-5-5",
         }),
       ]),
     );
@@ -1101,7 +1190,7 @@ describe("LLMProviderFactory provider failover chain", () => {
       anthropic: {
         apiKey: "anthropic-key",
       },
-      fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-4-5" }],
+      fallbackProviders: [{ providerType: "anthropic", modelKey: "sonnet-5-5" }],
     };
     vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
 
@@ -1113,12 +1202,78 @@ describe("LLMProviderFactory provider failover chain", () => {
     expect(chain[0]).toEqual(
       expect.objectContaining({
         providerType: "anthropic",
-        modelId: "claude-sonnet-4-5",
+        modelId: "claude-sonnet-5-5",
       }),
     );
     expect(chain).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ modelId: "minimax/minimax-m2.5:free" })]),
     );
+  });
+});
+
+describe("provider reasoning effort", () => {
+  it.each([
+    ["bedrock", BedrockProvider, undefined, "low"],
+    ["pi", PiProvider, undefined, "low"],
+    ["opencode", OpenCodeProvider, undefined, "low"],
+    ["opencode-go", OpenCodeProvider, undefined, "low"],
+    ["openai-compatible", OpenCodeProvider, "https://opencode.ai/zen/v1", "low"],
+    ["openai-compatible", OpenAICompatibleProvider, "https://example.test/v1", undefined],
+  ] as const)("routes the saved effort through %s", async (type, Adapter, baseUrl, expected) => {
+    const model = "fixture-model";
+    const settings = LLMProviderFactory.applyReasoningEffortSelection(
+      {
+        providerType: "anthropic",
+        modelKey: "sonnet-5-5",
+        anthropic: { reasoningEffort: "high" },
+        pi: { provider: "anthropic", apiKey: "fixture" },
+        openaiCompatible: { apiKey: "fixture", baseUrl },
+        customProviders: { opencode: { apiKey: "fixture" }, "opencode-go": { apiKey: "fixture" } },
+      },
+      type,
+      "low",
+    );
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
+    const send = vi
+      .spyOn(Adapter.prototype as LLMProvider, "createMessage")
+      .mockResolvedValue({ content: [], stopReason: "end_turn" });
+    const provider = LLMProviderFactory.createProvider({ type, model });
+    await provider.createMessage({ model, maxTokens: 32, messages: [] });
+    expect(send.mock.calls[0][0].reasoningEffort).toBe(expected);
+  });
+
+  it("sends the selected effort to OpenRouter and honors provider and request overrides", async () => {
+    const model = "openai/gpt-6.2-sol";
+    const settings = LLMProviderFactory.applyReasoningEffortSelection(
+      { providerType: "openrouter", modelKey: model, openrouter: { model, apiKey: "fixture" } },
+      "openrouter",
+      "low",
+    );
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
+    const efforts: Array<string | undefined> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        efforts.push(JSON.parse(String(init.body)).reasoning?.effort);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Ok" } }] });
+      }),
+    );
+    const request: LLMRequest = {
+      model,
+      maxTokens: 32,
+      messages: [{ role: "user", content: "Hi" }],
+    };
+    const saved = LLMProviderFactory.createProvider();
+    const overridden = LLMProviderFactory.createProvider({
+      type: "openrouter",
+      reasoningEffort: "medium",
+    });
+    await saved.createMessage(request);
+    await overridden.createMessage(request);
+    await overridden.createMessage({ ...request, reasoningEffort: "high" });
+    await overridden.createMessage(request);
+    expect(efforts).toEqual(["low", "medium", "high", "medium"]);
+    expect(request.reasoningEffort).toBeUndefined();
   });
 });
 
@@ -1150,12 +1305,12 @@ describe("LLMProviderFactory thread model pin", () => {
 
     const resolved = LLMProviderFactory.resolveTaskModelSelection({
       providerType: "anthropic",
-      modelKey: "opus-4-5",
+      modelKey: "opus-5-5",
       modelPinned: true,
     });
 
     expect(resolved.providerType).toBe("anthropic");
-    expect(resolved.modelKey).toBe("opus-4-5");
+    expect(resolved.modelKey).toBe("opus-5-5");
     expect(resolved.modelSource).toBe("explicit_override");
     expect(resolved.warnings).toEqual([]);
   });
@@ -1165,7 +1320,7 @@ describe("LLMProviderFactory thread model pin", () => {
 
     const resolved = LLMProviderFactory.resolveTaskModelSelection({
       providerType: "anthropic",
-      modelKey: "opus-4-5",
+      modelKey: "opus-5-5",
     });
 
     expect(resolved.providerType).toBe("openai");

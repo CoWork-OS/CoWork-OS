@@ -254,7 +254,9 @@ export class BrowserTabViewHost {
     this.deps.guard(contents);
     try {
       // Trackpad pinch zoom, as in Chrome.
-      void contents.setVisualZoomLevelLimits?.(1, 3);
+      // Electron can reject asynchronously when the tab's render frame is
+      // replaced during startup. Optional pinch zoom must not leak a rejection.
+      void Promise.resolve(contents.setVisualZoomLevelLimits?.(1, 3)).catch(() => undefined);
     } catch {
       // Not supported: keep the default.
     }
@@ -424,6 +426,19 @@ export class BrowserTabViewHost {
   /** Hide every view of a session (the browser closed or the task switched); pages stay live. */
   hideSession(taskId: string, sessionId: string): void {
     this.layout({ taskId, sessionId, tabId: null, bounds: null });
+  }
+
+  /** Release the window's native surfaces when the app document that positioned them goes away. */
+  detachAll(): void {
+    const contentView = this.deps.getWindow()?.contentView;
+    if (!contentView) return;
+    for (const record of this.records.values()) {
+      if (contentView.children.includes(record.view)) {
+        record.view.setVisible(false);
+        contentView.removeChildView(record.view);
+      }
+      record.visible = false;
+    }
   }
 
   /** A still image of the page, shown under renderer overlays while the view is hidden. */

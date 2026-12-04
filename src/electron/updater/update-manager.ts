@@ -198,13 +198,14 @@ export class UpdateManager {
   }
 
   /**
-   * Verify the detached Ed25519 signature of the artifact electron-updater just
-   * downloaded, using the public key embedded in this build.
+   * Verify the detached hybrid (Ed25519 + ML-DSA-87) signatures of the artifact
+   * electron-updater just downloaded, using the key sets embedded in this build.
    *
    * The `update-downloaded` event carries the local path of the downloaded file
-   * (`downloadedFile`); the signature is published as `<asset>.sig` on the same
-   * release. A missing key means enforcement is off and this returns verified
-   * with a reason the caller logs.
+   * (`downloadedFile`); the signature envelope is published as `<asset>.sig` on
+   * the same release, and the signed message binds the asset name. No embedded
+   * key set means enforcement is off and this returns `unverified` with a
+   * reason the caller logs.
    *
    * The asset name is derived from `downloadedFile` and NOT from `event.files`:
    * a release can publish several artifacts for one platform (macOS ships both
@@ -235,7 +236,7 @@ export class UpdateManager {
         assetName,
       )}`,
     );
-    return verifyReleaseArtifact(artifactPath, signature);
+    return verifyReleaseArtifact(artifactPath, assetName, signature);
   }
 
   /**

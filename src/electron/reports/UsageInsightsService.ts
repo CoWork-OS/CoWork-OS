@@ -11,8 +11,14 @@ import {
   type InterventionCounts,
 } from "./awu-outcomes";
 import { normalizeLlmProviderType } from "../../shared/llmProviderDisplay";
-import { usageLocalDateKey } from "../../shared/usageInsightsDates";
+import { usageLocalDateKey, type UsageInsightsDateRange } from "../../shared/usageInsightsDates";
+import type { UsageSessionBreakdown } from "../../shared/usageSessionBreakdown";
 import { UsageInsightsProjector } from "./UsageInsightsProjector";
+import {
+  buildSessionUsageBreakdown,
+  type SessionUsageCallGroup,
+  type SessionUsageTaskRow,
+} from "./usage-session-breakdown";
 import { providerLogPayloadAt, routingPayloadAt } from "./usage-sql";
 import { calculateCost, getCacheTokenAccounting, isModelPriced } from "../agent/llm/pricing";
 import type { DatabaseClient } from "../database/async/DatabaseClient";
@@ -170,6 +176,9 @@ export interface UsageInsights {
 
   /** Jev provider usage is reported separately and is never run through LLM pricing. */
   jevSummary: UsageInsightsJevSummary;
+
+  /** Usage by kind of work, and the sessions that used the most. */
+  sessionUsage: UsageSessionBreakdown;
 
   requestsByDay: UsageInsightsRequestDay[];
 
@@ -955,29 +964,49 @@ export class UsageInsightsService {
     return row?.earliest ?? null;
   }
 
-  generate(workspaceId: string | null, periodDays = 7): UsageInsights {
+  generate(
+    workspaceId: string | null,
+    periodDays = 7,
+    range?: UsageInsightsDateRange,
+  ): UsageInsights {
     const candidateProjector = UsageInsightsProjector.getIfInitialized();
     const projector = candidateProjector?.isForDatabase(this.db) ? candidateProjector : null;
     if (projector) {
       projector.warm();
-      const cacheKey = `${workspaceId || "__all__"}|${periodDays}|jev-ledger-v1`;
+      const cacheKey = `${workspaceId || "__all__"}|${periodDays}|${range ? `${range.startMs}|${range.endMs}|` : ""}jev-ledger-v1`;
       const cached = projector.getCachedReport<UsageInsights>(cacheKey);
       if (cached) {
         return cached;
       }
 
       if (projector.isBackfillComplete()) {
-        const result = this.generateFast(workspaceId, periodDays);
+        const result = this.generateFast(workspaceId, periodDays, range?.endMs, range?.startMs);
+        if (range) result.generatedAt = Date.now();
         projector.setCachedReport(cacheKey, result);
         return result;
       }
 
-      const result = this.generateDuringBackfill(workspaceId, periodDays, projector);
+      const result = this.generateDuringBackfill(
+        workspaceId,
+        periodDays,
+        projector,
+        range?.endMs,
+        range?.startMs,
+      );
+      if (range) result.generatedAt = Date.now();
       projector.setCachedReport(cacheKey, result);
       return result;
     }
 
-    return this.generateRawWindow(workspaceId, periodDays);
+    const result = this.generateRawWindow(
+      workspaceId,
+      periodDays,
+      undefined,
+      range?.endMs,
+      range?.startMs,
+    );
+    if (range) result.generatedAt = Date.now();
+    return result;
   }
 
   /**
@@ -989,20 +1018,21 @@ export class UsageInsightsService {
     reader: DatabaseClient,
     workspaceId: string | null,
     periodDays = 7,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; range?: UsageInsightsDateRange } = {},
   ): Promise<UsageInsights> {
     const candidateProjector = UsageInsightsProjector.getIfInitialized();
     const projector = candidateProjector?.isForDatabase(this.db) ? candidateProjector : null;
     if (!projector) {
       return reader.execute(
         "usage.generateReport",
-        { workspaceId, periodDays, plan: { kind: "raw", canonical: false } },
+        { workspaceId, periodDays, plan: { kind: "raw", canonical: false }, range: options.range },
         { signal: options.signal },
       );
     }
     projector.warm();
     await projector.flushPendingRefreshesAsync();
-    const cacheKey = `${workspaceId || "__all__"}|${periodDays}|jev-ledger-v1`;
+    const range = options.range;
+    const cacheKey = `${workspaceId || "__all__"}|${periodDays}|${range ? `${range.startMs}|${range.endMs}|` : ""}jev-ledger-v1`;
     const cached = projector.getCachedReport<UsageInsights>(cacheKey);
     if (cached) return cached;
     const version = projector.getCacheVersion();
@@ -1011,7 +1041,7 @@ export class UsageInsightsService {
       : { kind: "duringBackfill", watermarks: projector.getWatermarks() };
     const result = await reader.execute(
       "usage.generateReport",
-      { workspaceId, periodDays, plan },
+      { workspaceId, periodDays, plan, range },
       { signal: options.signal },
     );
     projector.setCachedReport(cacheKey, result, version);
@@ -1027,12 +1057,25 @@ export class UsageInsightsService {
     periodDays: number,
     plan: UsageReportPlan,
     nowMs = Date.now(),
+    range?: UsageInsightsDateRange,
   ): UsageInsights {
-    if (plan.kind === "fast") return this.generateFast(workspaceId, periodDays, nowMs);
-    if (plan.kind === "duringBackfill") {
-      return this.generateDuringBackfill(workspaceId, periodDays, plan.watermarks, nowMs);
+    const end = range?.endMs ?? nowMs;
+    let result: UsageInsights;
+    if (plan.kind === "fast")
+      result = this.generateFast(workspaceId, periodDays, end, range?.startMs);
+    else if (plan.kind === "duringBackfill") {
+      result = this.generateDuringBackfill(
+        workspaceId,
+        periodDays,
+        plan.watermarks,
+        end,
+        range?.startMs,
+      );
+    } else {
+      result = this.generateRawWindow(workspaceId, periodDays, plan.canonical, end, range?.startMs);
     }
-    return this.generateRawWindow(workspaceId, periodDays, plan.canonical, nowMs);
+    if (range) result.generatedAt = Date.now();
+    return result;
   }
 
   private generateDuringBackfill(
@@ -1042,8 +1085,8 @@ export class UsageInsightsService {
       | UsageInsightsProjector
       | Extract<UsageReportPlan, { kind: "duringBackfill" }>["watermarks"],
     now = Date.now(),
+    periodStart = now - periodDays * 24 * 60 * 60 * 1000,
   ): UsageInsights {
-    const periodStart = now - periodDays * 24 * 60 * 60 * 1000;
     const periodEnd = now;
     const { taskWatermarkMs, eventWatermarkMs, llmWatermarkMs } =
       source instanceof UsageInsightsProjector ? source.getWatermarks() : source;
@@ -1051,7 +1094,7 @@ export class UsageInsightsService {
       taskWatermarkMs > 0 && eventWatermarkMs > 0 ? Math.min(taskWatermarkMs, eventWatermarkMs) : 0;
 
     if (llmWatermarkMs <= 0 && nonLlmWatermarkMs <= 0) {
-      return this.generateRawWindow(workspaceId, periodDays, undefined, now);
+      return this.generateRawWindow(workspaceId, periodDays, undefined, now, periodStart);
     }
 
     const nonLlm =
@@ -1087,6 +1130,7 @@ export class UsageInsightsService {
     const costMetrics = this.costMetricsFromScan(llmScan);
     const llmSummary = this.llmSummaryFromScan(llmScan);
     const jevSummary = this.collectJevUsageSummary(workspaceId, periodStart, periodEnd);
+    const sessionUsage = this.collectSessionUsage(workspaceId, periodStart, periodEnd);
     const requestsByDay = this.requestsByDayFromScan(llmScan, periodStart, periodEnd);
     const providerBreakdown = this.providerBreakdownFromScan(llmScan);
     const denom = llmScan.totalLlmCalls + llmErrorCount;
@@ -1141,6 +1185,7 @@ export class UsageInsightsService {
       llmSuccessRate,
       llmSummary,
       jevSummary,
+      sessionUsage,
       requestsByDay,
       providerBreakdown,
       activityPattern,
@@ -1159,8 +1204,8 @@ export class UsageInsightsService {
     periodDays = 7,
     canonical?: boolean,
     now = Date.now(),
+    periodStart = now - periodDays * 24 * 60 * 60 * 1000,
   ): UsageInsights {
-    const periodStart = now - periodDays * 24 * 60 * 60 * 1000;
     const periodEnd = now;
     const candidateProjector =
       canonical === undefined ? UsageInsightsProjector.getIfInitialized() : null;
@@ -1178,6 +1223,7 @@ export class UsageInsightsService {
     const costMetrics = this.costMetricsFromScan(llmScan);
     const llmSummary = this.llmSummaryFromScan(llmScan);
     const jevSummary = this.collectJevUsageSummary(workspaceId, periodStart, periodEnd);
+    const sessionUsage = this.collectSessionUsage(workspaceId, periodStart, periodEnd);
     const requestsByDay = this.requestsByDayFromScan(llmScan, periodStart, periodEnd);
     const providerBreakdown = this.providerBreakdownFromScan(llmScan);
 
@@ -1230,6 +1276,7 @@ export class UsageInsightsService {
       llmSuccessRate,
       llmSummary,
       jevSummary,
+      sessionUsage,
       requestsByDay,
       providerBreakdown,
       activityPattern,
@@ -1247,8 +1294,8 @@ export class UsageInsightsService {
     workspaceId: string | null,
     periodDays = 7,
     now = Date.now(),
+    periodStart = now - periodDays * 24 * 60 * 60 * 1000,
   ): UsageInsights {
-    const periodStart = now - periodDays * 24 * 60 * 60 * 1000;
     const periodEnd = now;
 
     const nonLlm = this.readNonLlmAccumulatorFast(workspaceId, periodStart, periodEnd);
@@ -1259,6 +1306,7 @@ export class UsageInsightsService {
     const costMetrics = this.costMetricsFromScan(llmScan);
     const llmSummary = this.llmSummaryFromScan(llmScan);
     const jevSummary = this.collectJevUsageSummary(workspaceId, periodStart, periodEnd);
+    const sessionUsage = this.collectSessionUsage(workspaceId, periodStart, periodEnd);
     const requestsByDay = this.requestsByDayFromScan(llmScan, periodStart, periodEnd);
     const providerBreakdown = this.providerBreakdownFromScan(llmScan);
     const denom = llmScan.totalLlmCalls + llmErrorCount;
@@ -1313,6 +1361,7 @@ export class UsageInsightsService {
       llmSuccessRate,
       llmSummary,
       jevSummary,
+      sessionUsage,
       requestsByDay,
       providerBreakdown,
       activityPattern,
@@ -1979,6 +2028,102 @@ export class UsageInsightsService {
       // llm_call_events table may not exist yet.
     }
     return out;
+  }
+
+  /**
+   * Successful model calls grouped by task, with each task and its parents, split by kind of
+   * work. Reads `llm_call_events` in every report path, like the Jev summary.
+   */
+  private collectSessionUsage(
+    workspaceId: string | null,
+    periodStart: number,
+    periodEnd: number,
+  ): UsageSessionBreakdown {
+    const empty: UsageSessionBreakdown = { byCategory: [], topSessions: [] };
+    let groups: SessionUsageCallGroup[];
+    try {
+      const ws = wsFilter(workspaceId, "");
+      groups = (
+        this.db
+          .prepare(
+            `SELECT task_id, COUNT(*) AS calls, SUM(cost) AS cost,
+                    SUM(input_tokens + output_tokens) AS tokens
+             FROM llm_call_events
+             WHERE ${ws.clause} success = 1 AND timestamp >= ? AND timestamp <= ?
+             GROUP BY task_id`,
+          )
+          .all(...ws.params, periodStart, periodEnd) as Array<{
+          task_id: string | null;
+          calls: number;
+          cost: number | null;
+          tokens: number | null;
+        }>
+      ).map((row) => ({
+        taskId: row.task_id,
+        calls: Number(row.calls) || 0,
+        cost: Number.isFinite(row.cost) ? (row.cost as number) : 0,
+        tokens: Number.isFinite(row.tokens) ? (row.tokens as number) : 0,
+      }));
+    } catch {
+      // llm_call_events table may not exist yet.
+      return empty;
+    }
+
+    const tasks = new Map<string, SessionUsageTaskRow>();
+    let pending = [...new Set(groups.map((g) => g.taskId).filter((id): id is string => !!id))];
+    const tried = new Set<string>();
+    // Load the tasks, then any parents not loaded yet, a few levels up.
+    for (let level = 0; level < 8 && pending.length > 0; level += 1) {
+      for (let start = 0; start < pending.length; start += 500) {
+        const ids = pending.slice(start, start + 500);
+        for (const id of ids) tried.add(id);
+        const rows = this.db
+          .prepare(
+            `SELECT id, title, status, source, parent_task_id, agent_config, assigned_agent_role_id,
+                    company_id, goal_id, project_id, issue_id, heartbeat_run_id
+             FROM tasks WHERE id IN (${ids.map(() => "?").join(", ")})`,
+          )
+          .all(...ids) as Array<{
+          id: string;
+          title: string | null;
+          status: string | null;
+          source: string | null;
+          parent_task_id: string | null;
+          agent_config: string | null;
+          assigned_agent_role_id: string | null;
+          company_id: string | null;
+          goal_id: string | null;
+          project_id: string | null;
+          issue_id: string | null;
+          heartbeat_run_id: string | null;
+        }>;
+        for (const row of rows) {
+          tasks.set(row.id, {
+            id: row.id,
+            title: row.title,
+            status: row.status,
+            source: row.source,
+            parentTaskId: row.parent_task_id,
+            agentConfig: this.parseJsonObject(row.agent_config),
+            assignedAgentRoleId: row.assigned_agent_role_id,
+            companyId: row.company_id,
+            goalId: row.goal_id,
+            projectId: row.project_id,
+            issueId: row.issue_id,
+            heartbeatRunId: row.heartbeat_run_id,
+          });
+        }
+      }
+      pending = [
+        ...new Set(
+          [...tasks.values()]
+            .map((task) => task.parentTaskId)
+            .filter((id): id is string => !!id && !tried.has(id)),
+        ),
+      ];
+    }
+
+    return buildSessionUsageBreakdown(groups, tasks);
   }
 
   private collectJevUsageSummary(

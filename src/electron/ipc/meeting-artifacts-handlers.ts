@@ -38,7 +38,7 @@ const ConnectSchema = z
 
 const ListSchema = z
   .object({
-    provider: z.enum(["teams", "google-meet"]).optional(),
+    provider: z.enum(["teams", "google-meet", "local"]).optional(),
     limit: z.number().int().min(1).max(500).optional(),
   })
   .strict()
@@ -77,8 +77,12 @@ export function setupMeetingArtifactHandlers(service: MeetingArtifactsService): 
     return service.downloadRecording(artifactId, recordingId);
   });
   ipcMain.handle(IPC_CHANNELS.MEETINGS_REVEAL_ARTIFACT, (_, id: unknown) => {
-    const artifact = service.store.get(ArtifactIdSchema.parse(id));
-    if (!artifact) throw new Error("Unknown meeting artifact");
-    shell.showItemInFolder(artifact.markdownPath);
+    const markdownPath = service.store.markdownPathFor(ArtifactIdSchema.parse(id));
+    if (!markdownPath) throw new Error("Unknown meeting artifact");
+    shell.showItemInFolder(markdownPath);
   });
+  // Only meetings recorded on this computer can be deleted here.
+  ipcMain.handle(IPC_CHANNELS.MEETINGS_DELETE_ARTIFACT, (_, id: unknown) =>
+    service.deleteLocalMeeting(ArtifactIdSchema.parse(id)),
+  );
 }

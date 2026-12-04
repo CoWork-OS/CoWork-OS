@@ -219,6 +219,17 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
  * Plan step descriptions are model-authored and can carry markdown emphasis; headers render
  * plain text, so normalize them the same way activity labels are normalized.
  */
+/**
+ * A plan step as plain text: markdown emphasis and code marks go, while underscores inside
+ * names (run_command, my_file.py) stay.
+ */
+export function plainStepDescription(description: string): string {
+  return description
+    .replace(/[*`]/g, "")
+    .replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "")
+    .trim();
+}
+
 function planStepLabel(description: string | undefined): string {
   const trimmed = (description || "").trim();
   if (!trimmed) return "";
@@ -503,6 +514,15 @@ const IN_PROGRESS_STAGE_LABELS = new Set([
   "Preparing final response",
 ]);
 
+/**
+ * Activity labels are written for a running task: stage names and step starts turned into
+ * "-ing" verbs ("Writing a short summary"). Next to Completed or Paused they read as still
+ * running.
+ */
+function readsAsInProgress(label: string): boolean {
+  return IN_PROGRESS_STAGE_LABELS.has(label) || /^[A-Za-z]+ing\b/.test(label);
+}
+
 // Anything after a retry that shows the model answered or the run moved on.
 const MODEL_PROGRESS_EVENT_TYPES = new Set([
   "llm_usage",
@@ -532,9 +552,16 @@ export function deriveModelRetryLabel(events: TaskEvent[]): string | undefined {
     const payload = asObject(events[index].payload);
     const attempt = Number(payload.attempt);
     const max = Number(payload.maxRetries);
+    // A rate limit or an overloaded provider is answering, just not yet with a result.
+    const problem =
+      payload.providerReason === "rate_limited"
+        ? "Model provider is rate-limiting requests"
+        : payload.providerReason === "overloaded"
+          ? "Model provider is overloaded"
+          : "Model provider isn't responding";
     return attempt > 0 && max > 0
-      ? `Model provider isn't responding. Retrying (${attempt} of ${max})`
-      : "Model provider isn't responding. Retrying";
+      ? `${problem}. Retrying (${attempt} of ${max})`
+      : `${problem}. Retrying`;
   }
   return undefined;
 }
@@ -543,9 +570,30 @@ export function deriveModelRetryLabel(events: TaskEvent[]): string | undefined {
 const TASK_PROVIDER_RETRY_RE =
   /^Transient provider error\.\s*Retry\s+(\d+)\/(\d+)\s+in\s+(\d+)s\./i;
 
-function taskProviderRetryLabel(task: Task | null | undefined): string | undefined {
-  if (task?.status !== "queued" || typeof task.error !== "string") return undefined;
-  const match = TASK_PROVIDER_RETRY_RE.exec(task.error.trim());
+// The notice the daemon logs for the same wait. A live task only gets `task_queued`, not the
+// row's new `error`, and still holds the provider error that came just before it.
+const TASK_PROVIDER_RETRY_NOTICE_RE =
+  /Temporary provider error\.\s*Retrying\s+(\d+)\/(\d+)\s+in\s+(\d+)s\./i;
+
+function latestProviderRetryNotice(events: TaskEvent[]): RegExpExecArray | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const type = getEffectiveTaskEventType(events[index]);
+    if (type === "task_dequeued") return null;
+    if (type !== "task_queued") continue;
+    const message = asObject(events[index].payload).message;
+    return typeof message === "string" ? TASK_PROVIDER_RETRY_NOTICE_RE.exec(message) : null;
+  }
+  return null;
+}
+
+function taskProviderRetryLabel(
+  task: Task | null | undefined,
+  events: TaskEvent[],
+): string | undefined {
+  if (task?.status !== "queued") return undefined;
+  const match =
+    (typeof task.error === "string" ? TASK_PROVIDER_RETRY_RE.exec(task.error.trim()) : null) ??
+    latestProviderRetryNotice(events);
   if (!match) return undefined;
   return `Model provider error. Trying again in ${match[3]}s (retry ${match[1]} of ${match[2]})`;
 }
@@ -574,7 +622,7 @@ export function deriveTaskStatusStrip(args: {
   const blocking = deriveBlockingState(args.events);
   let state = stripState(args.task);
   // A task queued to rerun after a provider error is still the user's running work.
-  const taskRetryLabel = taskProviderRetryLabel(args.task);
+  const taskRetryLabel = taskProviderRetryLabel(args.task, args.retryEvents ?? args.events);
   if (taskRetryLabel) state = "working";
   if (blocking?.state === "approval") state = "waiting_for_approval";
   if (blocking?.state === "input") state = "waiting_for_input";
@@ -647,7 +695,7 @@ export function deriveTaskStatusStrip(args: {
         ? { phaseLabel: retryLabel }
         : currentGroup?.latestActivityLabel &&
             !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-            (state === "working" || !IN_PROGRESS_STAGE_LABELS.has(currentGroup.latestActivityLabel))
+            (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
           ? { phaseLabel: currentGroup.latestActivityLabel }
           : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
             ? {
@@ -655,7 +703,7 @@ export function deriveTaskStatusStrip(args: {
                   state === "working"
                     ? planStepLabel(activeStep.description)
                     : // "Running …" would read as still running next to "Paused".
-                      activeStep.description.replace(/[*_`]/g, "").trim(),
+                      plainStepDescription(activeStep.description),
               }
             : {}),
     compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, 2),

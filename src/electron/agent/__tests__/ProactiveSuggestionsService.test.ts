@@ -134,6 +134,53 @@ describe("ProactiveSuggestionsService", () => {
     ).toBe(true);
   });
 
+  it("keeps one thumbs rating per suggestion, returns it with the suggestion, and takes it back", async () => {
+    seedSuggestion("ws-1", "s-rate", "Write tests");
+    const { ProactiveSuggestionsService } = await import("../ProactiveSuggestionsService");
+
+    expect(await ProactiveSuggestionsService.rate("ws-1", "s-rate", "up")).toBe(true);
+    expect(await ProactiveSuggestionsService.rate("ws-1", "s-rate", "down")).toBe(true);
+    const saved = repoSave.mock.calls.at(-1)?.[1];
+    expect(Object.keys(saved.ratedSuggestions)).toEqual(["s-rate"]);
+    expect(saved.ratedSuggestions["s-rate"]).toMatchObject({
+      rating: "down",
+      classKey: "ws-1::follow_up",
+    });
+    const [rated] = await ProactiveSuggestionsService.listActive("ws-1");
+    expect(rated.userRating).toBe("down");
+    // Rating neither hides nor starts it.
+    expect(rated.id).toBe("s-rate");
+
+    expect(await ProactiveSuggestionsService.rate("ws-1", "s-rate", null)).toBe(true);
+    expect(repoSave.mock.calls.at(-1)?.[1].ratedSuggestions).toEqual({});
+    const [cleared] = await ProactiveSuggestionsService.listActive("ws-1");
+    expect(cleared.userRating).toBeUndefined();
+  });
+
+  it("refuses a rating for a suggestion it can't find", async () => {
+    const { ProactiveSuggestionsService } = await import("../ProactiveSuggestionsService");
+    expect(await ProactiveSuggestionsService.rate("ws-1", "missing", "up")).toBe(false);
+    expect(repoSave).not.toHaveBeenCalled();
+  });
+
+  it("ranks suggestions of a kind the user rated down below the rest", async () => {
+    const { ProactiveSuggestionsService } = await import("../ProactiveSuggestionsService");
+    const service = ProactiveSuggestionsService as unknown as {
+      getFeedbackAdjustment: (workspaceId: string, suggestion: object) => number;
+    };
+    seedSuggestion("ws-1", "s-a", "First");
+    seedSuggestion("ws-1", "s-b", "Second");
+    const followUp = { id: "s-new", type: "follow_up", title: "Another follow-up" };
+    expect(service.getFeedbackAdjustment("ws-1", followUp)).toBe(0);
+
+    await ProactiveSuggestionsService.rate("ws-1", "s-a", "down");
+    await ProactiveSuggestionsService.rate("ws-1", "s-b", "down");
+    expect(service.getFeedbackAdjustment("ws-1", followUp)).toBeCloseTo(-0.16);
+    // Another kind, and the same kind in another workspace, are untouched.
+    expect(service.getFeedbackAdjustment("ws-1", { ...followUp, type: "insight" })).toBe(0);
+    expect(service.getFeedbackAdjustment("ws-2", followUp)).toBe(0);
+  });
+
   it("defers low-signal suggestions from interactive surfaces but keeps them for briefings", async () => {
     seedSuggestion("ws-1", "s2", "Review backlog");
     // The service buckets telemetry by local hour (Date#getHours), so derive the fixture hours

@@ -126,6 +126,20 @@ export interface MCPServerConfig {
   // User-configured approval policy, separate from server-provided annotations.
   defaultToolsApprovalMode?: MCPToolApprovalMode;
   toolApprovals?: Record<string, MCPToolApprovalMode>;
+  /** Exact server tool names reviewed locally for use in Plan and Analyze. */
+  reviewedReadOnlyTools?: string[];
+  /** Host-generated binding to the reviewed launch configuration. */
+  reviewedReadOnlyRoute?: string;
+  /**
+   * Tools the person turned off, by the server's own tool name: never offered to the agent
+   * and refused if called. The server still lists them in Settings so they can be turned on.
+   */
+  disabledTools?: string[];
+  /**
+   * The person's own rules for this connector ("Never delete tickets"). Shown to the model with
+   * each of its tools; a call that can change something asks for approval with them shown.
+   */
+  rules?: string;
 
   // Metadata
   version?: string;
@@ -146,7 +160,7 @@ export interface MCPServerConfig {
 // MCP Tool Definition (follows MCP spec)
 export interface MCPTool {
   name: string;
-  /** The server's own name for the tool, when the catalog namespaced a colliding name. */
+  /** Host-derived raw catalog name used for routing and per-tool approval policy. */
   serverToolName?: string;
   description?: string;
   annotations?: {

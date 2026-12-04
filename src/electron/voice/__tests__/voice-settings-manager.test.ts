@@ -399,31 +399,6 @@ describe("VoiceSettingsManager", () => {
     });
   });
 
-  describe("resetSettings", () => {
-    beforeEach(() => {
-      VoiceSettingsManager.initialize(mockDb);
-    });
-
-    it("should delete settings from repository", () => {
-      VoiceSettingsManager.resetSettings();
-
-      expect(mockRepositoryDelete).toHaveBeenCalledWith("voice");
-    });
-
-    it("should clear cache", () => {
-      mockRepositoryLoad.mockReturnValue({ enabled: true });
-
-      VoiceSettingsManager.loadSettings();
-      VoiceSettingsManager.resetSettings();
-
-      // After reset, loading should hit repository again
-      mockRepositoryLoad.mockReturnValue(undefined);
-      VoiceSettingsManager.loadSettings();
-
-      expect(mockRepositoryLoad).toHaveBeenCalledTimes(2);
-    });
-  });
-
   describe("hasElevenLabsKey", () => {
     beforeEach(() => {
       VoiceSettingsManager.initialize(mockDb);
@@ -559,6 +534,39 @@ describe("VoiceSettingsManager", () => {
           volume: 100,
         }),
       );
+    });
+
+    it("keeps a picked microphone's name as plain text and drops an empty one", () => {
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        microphoneLabel: "  Studio Mic" + String.fromCharCode(0, 0x202e) + "  ",
+      });
+      expect(mockRepositorySave).toHaveBeenLastCalledWith(
+        "voice",
+        expect.objectContaining({ microphoneLabel: "Studio Mic" }),
+      );
+
+      VoiceSettingsManager.saveSettings({ ...DEFAULT_VOICE_SETTINGS, microphoneLabel: " " });
+      expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("microphoneLabel");
+
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        microphoneLabel: 42 as unknown as string,
+      });
+      expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("microphoneLabel");
+    });
+
+    it("keeps the vocabulary as plain words, each once, and drops an empty one", () => {
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        vocabulary: [" Priya  Raman ", "priya raman", "", 7 as unknown as string, "Kubernetes"],
+      });
+      expect(mockRepositorySave).toHaveBeenLastCalledWith(
+        "voice",
+        expect.objectContaining({ vocabulary: ["Priya Raman", "Kubernetes"] }),
+      );
+      VoiceSettingsManager.saveSettings({ ...DEFAULT_VOICE_SETTINGS, vocabulary: [] });
+      expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("vocabulary");
     });
 
     it("should clamp speechRate to 0.5-2.0", () => {

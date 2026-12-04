@@ -19,6 +19,22 @@ export const USER_TYPED_TASK_PROMPT = { promptProvenance: "user_typed" } as cons
 >;
 
 /**
+ * A prompt the person said to the voice task shortcut. It is theirs (completion alerts, startup
+ * recovery), but it was sent as speech-to-text heard it, without being read first: audio playing
+ * nearby could put words in it. So it never counts as typed, and never exposes the admin-lane
+ * tools (isTaskPromptFromUser).
+ */
+export const USER_SPOKEN_TASK_PROMPT = { promptProvenance: "user_spoken" } as const satisfies Pick<
+  Task,
+  "promptProvenance"
+>;
+
+/** Whether the person started this task in CoWork, by typing or by voice. */
+export function isTaskPromptTypedOrSpoken(task: Pick<Task, "promptProvenance">): boolean {
+  return task.promptProvenance === "user_typed" || task.promptProvenance === "user_spoken";
+}
+
+/**
  * Provenance for a fork or side chat of `source`. It keeps the source task's value only when
  * it reuses the source task's own prompt; a prompt taken from a message in the history may
  * have been injected, and one a caller passed in was not typed into this task.
@@ -27,9 +43,10 @@ export function forkedTaskPromptProvenance(
   source: Pick<Task, "promptProvenance">,
   reusesSourcePrompt: boolean,
 ): Pick<Task, "promptProvenance"> {
-  return reusesSourcePrompt && source.promptProvenance === "user_typed"
-    ? USER_TYPED_TASK_PROMPT
-    : {};
+  if (!reusesSourcePrompt) return {};
+  if (source.promptProvenance === "user_typed") return USER_TYPED_TASK_PROMPT;
+  if (source.promptProvenance === "user_spoken") return USER_SPOKEN_TASK_PROMPT;
+  return {};
 }
 
 /**

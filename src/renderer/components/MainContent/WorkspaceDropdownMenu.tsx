@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "../../../shared/types";
+import { TruncatedText } from "../TruncatedText";
 
 const FolderIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -54,7 +55,7 @@ export function filterWorkspaces(workspaces: Workspace[], query: string): Worksp
 /**
  * The composer's folder picker: recent folders, then "work in another folder" and "work
  * without a folder". Each folder except the current one can be removed from CoWork after
- * an inline confirmation; removing deletes its sessions and memory, never its files.
+ * an inline confirmation; removing deletes its sessions, memory and personal apps.
  *
  * It renders in a portal so no scrolling or clipped container can cut it off, opens above
  * its button (or below when that has more room), and caps its height to the space it has so
@@ -90,6 +91,8 @@ export function WorkspaceDropdownMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const returnToFolderId = useRef<string | null>(null);
   const isPlaced = fit !== null;
   const showFilter = workspaces.length > FILTER_THRESHOLD;
   const shown = showFilter ? filterWorkspaces(workspaces, query) : workspaces;
@@ -176,18 +179,40 @@ export function WorkspaceDropdownMenu({
     updateFade();
   }, [updateFade]);
 
-  // The menu is hidden until its first measurement, and a hidden field can't take focus,
-  // so focus the filter once it is placed.
-  useEffect(() => {
-    if (isPlaced) filterRef.current?.focus();
-  }, [isPlaced]);
+  const focusPicker = useCallback(() => {
+    const target =
+      filterRef.current ??
+      listRef.current?.querySelector<HTMLButtonElement>(".workspace-dropdown-item.active") ??
+      menuRef.current?.querySelector<HTMLButtonElement>(".workspace-dropdown-item");
+    target?.focus();
+  }, []);
 
-  // Keep the inline remove confirmation in view.
-  useEffect(() => {
-    if (!confirmingId) return;
-    listRef.current
-      ?.querySelector<HTMLElement>(".workspace-dropdown-confirm")
-      ?.scrollIntoView({ block: "nearest" });
+  // The portal stays hidden until its first measurement.
+  useLayoutEffect(() => {
+    if (isPlaced) focusPicker();
+  }, [isPlaced, focusPicker]);
+
+  useLayoutEffect(() => {
+    if (confirmingId) {
+      cancelRef.current
+        ?.closest(".workspace-dropdown-confirm")
+        ?.scrollIntoView({ block: "nearest" });
+      cancelRef.current?.focus({ preventScroll: true });
+    } else if (returnToFolderId.current !== null) {
+      const folderId = returnToFolderId.current;
+      returnToFolderId.current = null;
+      const trigger = listRef.current?.querySelector<HTMLButtonElement>(
+        `.workspace-dropdown-remove[data-workspace-id="${CSS.escape(folderId)}"]`,
+      );
+      if (trigger) trigger.focus();
+      else focusPicker();
+    }
+  }, [confirmingId, focusPicker]);
+
+  const cancelRemoval = useCallback(() => {
+    returnToFolderId.current = confirmingId;
+    setConfirmingId(null);
+    setError(null);
   }, [confirmingId]);
 
   useEffect(() => {
@@ -196,16 +221,15 @@ export function WorkspaceDropdownMenu({
       event.preventDefault();
       event.stopPropagation();
       if (confirmingId) {
-        if (removingId) return;
-        setConfirmingId(null);
-        setError(null);
+        if (!removingId) cancelRemoval();
         return;
       }
       onClose?.();
+      anchorRef.current?.parentElement?.querySelector("button")?.focus({ preventScroll: true });
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmingId, removingId, onClose]);
+  }, [cancelRemoval, confirmingId, removingId, onClose]);
 
   // Until the first measurement (before paint) the menu sits hidden at the window origin.
   const menuStyle: CSSProperties = fit
@@ -218,11 +242,12 @@ export function WorkspaceDropdownMenu({
     : { left: 0, top: 0, visibility: "hidden" };
 
   const remove = async (workspace: Workspace) => {
-    if (!onRemove) return;
+    if (!onRemove || removingId) return;
     setRemovingId(workspace.id);
     setError(null);
     try {
       await onRemove(workspace);
+      returnToFolderId.current = workspace.id;
       setConfirmingId(null);
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : "Could not remove the folder.");
@@ -239,6 +264,8 @@ export function WorkspaceDropdownMenu({
           ref={menuRef}
           className={`workspace-dropdown workspace-dropdown-floating workspace-dropdown-${fit?.placement ?? "up"}`}
           style={menuStyle}
+          role="dialog"
+          aria-label="Choose a folder"
         >
           {workspaces.length > 0 && (
             <>
@@ -278,7 +305,8 @@ export function WorkspaceDropdownMenu({
                         <div className="workspace-dropdown-confirm-text">
                           <strong>Remove “{w.name}” from CoWork?</strong>
                           <span>
-                            Its sessions and memory are deleted. Files in the folder stay.
+                            Removing this workspace deletes its sessions, memory, personal apps and
+                            app records. Files in the folder stay.
                           </span>
                           {error && (
                             <span className="workspace-dropdown-confirm-error">{error}</span>
@@ -286,12 +314,10 @@ export function WorkspaceDropdownMenu({
                         </div>
                         <div className="workspace-dropdown-confirm-actions">
                           <button
+                            ref={cancelRef}
                             type="button"
                             className="workspace-dropdown-confirm-cancel"
-                            onClick={() => {
-                              setConfirmingId(null);
-                              setError(null);
-                            }}
+                            onClick={cancelRemoval}
                             disabled={removingId === w.id}
                           >
                             Cancel
@@ -318,7 +344,11 @@ export function WorkspaceDropdownMenu({
                         <FolderIcon />
                         <div className="workspace-item-info">
                           <span className="workspace-item-name">{w.name}</span>
-                          <span className="workspace-item-path">{w.path}</span>
+                          <TruncatedText
+                            className="workspace-item-path"
+                            mode="start"
+                            text={w.path}
+                          />
                         </div>
                         {active && (
                           <svg
@@ -338,6 +368,8 @@ export function WorkspaceDropdownMenu({
                         <button
                           type="button"
                           className="workspace-dropdown-remove"
+                          data-workspace-id={w.id}
+                          disabled={removingId !== null}
                           aria-label={`Remove ${w.name} from CoWork`}
                           title="Remove from CoWork"
                           onClick={() => {

@@ -101,3 +101,35 @@ describe("composer prediction discovery", () => {
     expect(() => markComposerPredictionAvailable()).not.toThrow();
   });
 });
+
+describe("Google search ended notice (#914)", () => {
+  const endedNotice = SIDEBAR_NOTICES.find((notice) => notice.id === "google-search-ended-v1")!;
+  const visibility = {
+    composerPredictionAvailable: false,
+    searchMovedOffRetiredProvider: false,
+  };
+
+  it("shows only after search was moved off Google", () => {
+    expect(endedNotice.isVisible?.(visibility)).toBe(false);
+    expect(endedNotice.isVisible?.({ ...visibility, searchMovedOffRetiredProvider: true })).toBe(
+      true,
+    );
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("comes first, and explains the switch and points to Web Search settings", () => {
+    expect(SIDEBAR_NOTICES[0]).toBe(endedNotice);
+    expect(endedNotice.tip?.description).toMatch(/1 January 2027/);
+    expect(endedNotice.tip?.description).toMatch(/Settings → AI Models → Web Search/);
+  });
+
+  it("opens Web Search settings", () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const opened = vi.fn();
+    events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
+    endedNotice.onActivate({ openUseCasesFallback: vi.fn() });
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "search" });
+  });
+});

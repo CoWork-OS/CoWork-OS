@@ -37,6 +37,37 @@ async function getProviderSettingsRevision(): Promise<string> {
 afterEach(() => vi.restoreAllMocks());
 
 describe("browser Settings definitions", () => {
+  it("keeps explicitly reset Pi and Azure credentials clear after another save", async () => {
+    let stored = LLMProviderFactory.loadSettings();
+    stored = {
+      ...stored,
+      pi: { provider: "google", model: "test-model", apiKey: "pi-test-key" },
+      cachedPiModels: [{ key: "test-model", displayName: "Test", description: "Pi" }],
+      azure: { endpoint: "https://azure.example", apiKey: "azure-test-key" },
+      azureAnthropic: { endpoint: "https://claude.example", apiKey: "claude-test-key" },
+    };
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockImplementation(() => stored);
+    vi.spyOn(LLMProviderFactory, "saveSettings").mockImplementation((next) => {
+      stored = structuredClone(next);
+    });
+    for (const provider of ["pi", "azure", "azure-anthropic"]) {
+      await call("resetLLMProviderCredentials", [provider, await getProviderSettingsRevision()]);
+    }
+    await call("saveLLMSettings", [
+      {
+        set: [{ path: ["modelMetadataAutoRefresh"], value: true }],
+        remove: [],
+        replaceSecrets: [],
+      },
+      await getProviderSettingsRevision(),
+    ]);
+    expect(stored.modelMetadataAutoRefresh).toBe(true);
+    expect(stored.pi).toBeUndefined();
+    expect(stored.cachedPiModels).toBeUndefined();
+    expect(stored.azure).toBeUndefined();
+    expect(stored.azureAnthropic).toBeUndefined();
+  });
+
   it("validates portable built-in tool preferences and preserves storage failures", async () => {
     const settings = BuiltinToolsSettingsManager.getDefaultSettings();
     const save = vi.spyOn(BuiltinToolsSettingsManager, "saveSettings").mockImplementation(() => {});

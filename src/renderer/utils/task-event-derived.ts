@@ -26,6 +26,7 @@ import {
 } from "../components/timeline/parallel-group-projection";
 import {
   deriveTaskOutputSummaryFromEvents,
+  getUndoneFilePaths,
   hasTaskOutputs,
   resolvePreferredTaskOutputSummary,
 } from "./task-outputs";
@@ -77,11 +78,22 @@ export interface ToolUsage {
   lastUsed: number;
 }
 
+/** One message in a run of agent messages that the transcript folds into a single row. */
+export interface FoldedAgentMessage {
+  event: TaskEvent;
+  eventIndex?: number;
+}
+
 export interface EventTimelineItem {
   kind: "event";
   event: TaskEvent;
   eventIndex: number;
   timestamp: number;
+  /**
+   * Set by the transcript when this row stands for a run of agent messages: every message in
+   * the run, this row's own first. See `foldAdjacentAgentMessageRows`.
+   */
+  foldedAgentMessages?: FoldedAgentMessage[];
 }
 
 export interface ActionBlockTimelineItem {
@@ -681,9 +693,21 @@ function deriveFiles(
   const fileMap = new Map<string, FileInfo>();
   const directoryPaths = new Set<string>();
 
+  // Files an undo put back drop out of the list, and the completion summary must not re-add them.
+  const undoneKeys = new Set<string>();
+
   for (const event of events) {
     const effectiveType = getEffectiveTaskEventType(event);
     const payload = asObject(event.payload);
+    const undone = getUndoneFilePaths(event);
+    if (undone) {
+      for (const undonePath of undone.paths) {
+        const key = normalizeWorkspacePathKey(workspace?.path, undonePath);
+        fileMap.delete(key);
+        undoneKeys.add(key);
+      }
+      continue;
+    }
     if (effectiveType === "file_created" && typeof payload.path === "string") {
       const key = normalizeWorkspacePathKey(workspace?.path, payload.path);
       if (payload.type === "directory") {
@@ -691,6 +715,7 @@ function deriveFiles(
         continue;
       }
       fileMap.set(key, { path: key, action: "created", timestamp: event.timestamp });
+      undoneKeys.delete(key);
       continue;
     }
 
@@ -709,6 +734,7 @@ function deriveFiles(
       }
       const key = normalizeWorkspacePathKey(workspace?.path, rawPath);
       fileMap.set(key, { path: key, action: "modified", timestamp: event.timestamp });
+      undoneKeys.delete(key);
       continue;
     }
 
@@ -733,7 +759,7 @@ function deriveFiles(
         : outputSummary.modifiedFallback || [];
     completionOutputPaths.forEach((outputPath, index) => {
       const key = normalizeWorkspacePathKey(workspace?.path, outputPath);
-      if (fileMap.has(key)) return;
+      if (fileMap.has(key) || undoneKeys.has(key)) return;
       // Guest output names are not host files. Only published artifact/file events
       // can populate the host Files panel; a completion summary is not a transfer receipt.
       if (guestComputer) return;
@@ -755,6 +781,9 @@ export function deriveToolUsage(events: TaskEvent[]): ToolUsage[] {
   const toolMap = new Map<string, ToolUsage>();
   const seenCalls = new Set<string>();
   const pendingCommands = new Map<string, { taskId: string; command: string; cwd?: string }>();
+  // Other tools that log their own copy of a call (canvas tools, for one) do it without the
+  // executor's call id while that call is still open; pair the copy with it, as for commands.
+  const pendingToolCalls = new Map<string, { taskId: string; tool: string }>();
 
   for (const event of events) {
     const payload = asObject(event.payload);
@@ -764,12 +793,18 @@ export function deriveToolUsage(events: TaskEvent[]): ToolUsage[] {
     );
     const callKey = callId ? `${event.taskId}:${callId}` : undefined;
     if (type === "tool_result" || type === "tool_error") {
-      if (callKey) pendingCommands.delete(callKey);
+      if (callKey) {
+        pendingCommands.delete(callKey);
+        pendingToolCalls.delete(callKey);
+      }
       continue;
     }
     if (type === "task_completed" || type === "task_cancelled" || type === "error") {
       for (const [key, command] of pendingCommands) {
         if (command.taskId === event.taskId) pendingCommands.delete(key);
+      }
+      for (const [key, call] of pendingToolCalls) {
+        if (call.taskId === event.taskId) pendingToolCalls.delete(key);
       }
     }
     if (type !== "tool_call" || typeof payload.tool !== "string") {
@@ -780,6 +815,19 @@ export function deriveToolUsage(events: TaskEvent[]): ToolUsage[] {
       seenCalls.add(callKey);
     }
     const input = asObject(payload.input);
+    if (payload.tool !== "run_command") {
+      if (callKey) {
+        pendingToolCalls.set(callKey, { taskId: event.taskId, tool: payload.tool });
+      } else {
+        const pairedCall = [...pendingToolCalls].find(
+          ([, call]) => call.taskId === event.taskId && call.tool === payload.tool,
+        );
+        if (pairedCall) {
+          pendingToolCalls.delete(pairedCall[0]);
+          continue;
+        }
+      }
+    }
     if (payload.tool === "run_command") {
       if (callKey && typeof input.command === "string") {
         pendingCommands.set(callKey, {
@@ -965,6 +1013,27 @@ function deriveToolCallPairing(
   return { completions, claimedResultIds };
 }
 
+const RUN_BOOKKEEPING_TYPES = new Set(["step_started", "step_completed", "task_completed"]);
+
+/**
+ * The steps and stages that close after a finished task's final answer. On their own they
+ * rendered as an empty "Worked" block under the answer, holding a lone "Done" row.
+ */
+function isFinishedRunBookkeeping(events: TaskEvent[]): boolean {
+  let sawCompletion = false;
+  for (const event of events) {
+    const effectiveType = getEffectiveTaskEventType(event);
+    if (!RUN_BOOKKEEPING_TYPES.has(effectiveType)) return false;
+    const payload = asObject(event.payload);
+    const stepId = String(payload.stepId ?? asObject(payload.step).id ?? "");
+    if (stepId.startsWith("tool_lane:") || payload.error || asObject(payload.step).error) {
+      return false;
+    }
+    if (effectiveType === "task_completed") sawCompletion = true;
+  }
+  return sawCompletion;
+}
+
 function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[] {
   const eventItems: BaseTimelineItem[] = [];
   const duplicateCompletionEventIndexes = getDuplicateCompletionEventIndexes(filteredEvents);
@@ -1077,6 +1146,10 @@ function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[
     currentBlockIndices.push(index);
   }
 
+  if (eventItems.length > 0 && isFinishedRunBookkeeping(currentBlock)) {
+    currentBlock = [];
+    currentBlockIndices = [];
+  }
   flushBlock();
   return eventItems;
 }

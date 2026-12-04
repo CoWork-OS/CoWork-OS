@@ -459,17 +459,30 @@ html.visual-calm .title-bar-divider {
   gap: 8px;
   min-width: 0;
   max-width: 30%;
-  overflow: hidden;
   color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: 14px;
-  text-overflow: ellipsis;
   white-space: nowrap;
   -webkit-app-region: no-drag;
 }
 
+/* The name gives way with an ellipsis; the separator always shows. An ellipsis on the
+   flex container itself never drew, so the name was clipped mid-letter ("Launcl"). */
+.title-bar .main-header-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .title-bar .main-header-crumb-sep {
+  flex-shrink: 0;
   opacity: 0.55;
+}
+
+/* With tabs open the header keeps less than half its width, and the tabs already name the
+   session: give the title the room. */
+.title-bar:has(> .session-tab-strip) .main-header-crumb {
+  display: none;
 }
 
 /* The bell moves here when the panel is hidden; open reads as pressed. */

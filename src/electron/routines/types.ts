@@ -1,6 +1,6 @@
 import type { AgentConfig } from "../../shared/types";
 import type { ChannelType } from "../gateway/channels/types";
-import type { CronDeliveryConfig, CronSchedule } from "../cron/types";
+import type { CronSchedule } from "../cron/types";
 import type { CronService } from "../cron";
 import type { EventTriggerRegistry, TriggerCondition } from "../triggers/types";
 import type { HooksConfig } from "../hooks/types";
@@ -304,6 +304,7 @@ export interface RoutineServiceDeps {
   getManagedSessionSnapshot?: (
     sessionId: string,
   ) => Promise<RoutineManagedSessionSnapshot | null> | RoutineManagedSessionSnapshot | null;
+  assertWorkflowOwner?: () => Promise<void>;
   executeWorkflowAction?: (params: {
     routine: Routine;
     workflow: RoutineWorkflowDefinition;
@@ -311,19 +312,9 @@ export interface RoutineServiceDeps {
     input: Record<string, unknown>;
     runId: string;
     stepId: string;
+    deliveryRequestId?: string;
     dryRun: boolean;
     signal: AbortSignal;
     accessProfileId?: AccessProfileId;
   }) => Promise<Record<string, unknown>>;
-}
-
-export interface CompiledRoutineTarget {
-  workspaceId: string;
-  agentConfig?: AgentConfig;
-  chatContext?: RoutineContextBindings["chatContext"];
-}
-
-export interface CompiledRoutineOutputs {
-  cronDelivery?: CronDeliveryConfig;
-  webhookResponse?: RoutineWebhookResponseOutput;
 }

@@ -12,6 +12,7 @@ import {
 } from "../../shared/task-proposals";
 import type { AgentConfig, Task } from "../../shared/types";
 import { TaskProposalStore } from "./TaskProposalStore";
+import { mergeInitialUntrustedSources } from "../agent/security/untrusted-content-source";
 
 /** What the service needs from the agent daemon. */
 export type TaskProposalHost = Pick<
@@ -313,6 +314,10 @@ export class TaskProposalService {
     if (originConfig?.inheritedBotWorksOn) {
       config.inheritedBotWorksOn = originConfig.inheritedBotWorksOn;
     }
+    // The brief was written by a run that may carry untrusted content (an Inbox email); the
+    // started task starts tainted with it too.
+    const untrustedSources = mergeInitialUntrustedSources(originConfig, undefined);
+    if (untrustedSources.length > 0) config.initialUntrustedSources = untrustedSources;
     if (options.providerType && options.modelKey) {
       config.providerType = options.providerType;
       config.modelKey = options.modelKey;

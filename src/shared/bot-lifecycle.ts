@@ -251,7 +251,8 @@ function stateFromTask(
 const WAITING_FOR_REPLY_RE =
   /^waiting for .+? to reply(?: before finishing this conversation)?\.?$/i;
 
-function hasWaitingForReplyError(error: unknown): boolean {
+/** A bot conversation stopped to wait for a teammate's reply, as its error records it. */
+export function hasWaitingForReplyError(error: unknown): boolean {
   return typeof error === "string" && WAITING_FOR_REPLY_RE.test(error.replace(/\s+/g, " ").trim());
 }
 

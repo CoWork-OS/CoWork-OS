@@ -1,14 +1,30 @@
 /* Sidebar panel: the list beside the rail, drawn as a card that starts below
    the title bar. Type uses three sizes: 14px for the New and Search actions,
    13px for every row (projects, sessions, sub-agents), 12px for secondary text
-   (section and day headers, activity lines, the sub-agent count). Every block
-   shares one grid so edges line up:
-   - 8px panel inset: the segmented switch, search field, chips and row fills
-   - 16px text column: the title, section and day labels, chip text and icons
-   - 40px label column (16px icon + 8px gap): "New session", the search
-     placeholder, project names and session titles
-   - 22px from the right edge: the centre of every trailing icon button
-   Rows are 32px; section and day headers are 40px with the label 24px down. */
+   (section and day headers, activity lines, the sub-agent count).
+
+   Every block is placed from the --sb-* tokens below, so changing one value
+   moves every row, label and trailing button together:
+   - --sb-inset (8px): panel edge to a row's fill
+   - --sb-text-x (16px): the title, section and day labels, and icon slots
+   - --sb-label-x (40px): "New", the search placeholder, project names and
+     session titles (icon slot + gap)
+   - --sb-axis (24px): the centre of every leading icon, measured from the left
+     edge, and of every trailing button, measured from the right edge
+   Rows are 32px; section and day headers are 40px with the label 24px down.
+   A trailing button of width W sits on the axis with a right padding of
+   calc(var(--sb-axis) - var(--sb-inset) - W / 2) inside its row. */
+.sidebar.sidebar-panel {
+  --sb-inset: 8px;
+  --sb-pad: 8px;
+  --sb-icon: 16px;
+  --sb-gap: 8px;
+  --sb-row: 32px;
+  --sb-radius: 8px;
+  --sb-text-x: calc(var(--sb-inset) + var(--sb-pad));
+  --sb-label-x: calc(var(--sb-text-x) + var(--sb-icon) + var(--sb-gap));
+  --sb-axis: calc(var(--sb-text-x) + var(--sb-icon) / 2);
+}
 
 /* Panel surfaces are shared by the left panel and the right panel. */
 .app-layout {
@@ -142,7 +158,9 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   column-gap: 10px;
   height: 48px;
   flex-shrink: 0;
-  padding: 0 8px 0 16px;
+  /* The header has no row fill, so its edges are the text column on the left
+     and the axis less half a 28px button on the right. */
+  padding: 0 calc(var(--sb-axis) - 14px) 0 var(--sb-text-x);
 }
 
 .sidebar-panel-identity,
@@ -190,7 +208,7 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   flex-shrink: 0;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -228,19 +246,19 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
 
 .sidebar-panel-primary {
   flex-shrink: 0;
-  padding: 0 8px 4px;
+  padding: 0 var(--sb-inset) 4px;
 }
 
 .sidebar-panel-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--sb-gap);
   width: 100%;
-  min-height: 32px;
-  padding: 0 8px;
+  min-height: var(--sb-row);
+  padding: 0 var(--sb-pad);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-primary);
   font-family: var(--font-ui);
@@ -276,7 +294,7 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin: 0 -3px;
+  margin: 0 calc((var(--sb-icon) - 22px) / 2);
   border-radius: 50%;
   background: var(--color-text-primary);
   color: var(--color-bg-primary, #fff);
@@ -305,7 +323,7 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
 html.visual-calm .sidebar-panel .sidebar-panel-segments {
   display: flex;
   flex-shrink: 0;
-  margin: 0 8px 12px;
+  margin: 0 var(--sb-inset) 12px;
 }
 
 html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
@@ -319,7 +337,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 /* ---------- Search ---------- */
 
 .sidebar.sidebar-panel.cli-sidebar .sidebar-header-sessions {
-  padding: 0 8px;
+  padding: 0 var(--sb-inset);
 }
 
 .sidebar-panel-search {
@@ -336,14 +354,14 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar.sidebar-panel.cli-sidebar .sidebar-panel-search .sidebar-sessions-search {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: var(--sb-row);
   margin-top: 0;
-  gap: 8px;
-  /* 2px right puts the filter toggle's centre on the trailing-icon line
-     (14px from the panel edge), with the bell and the menu buttons. */
-  padding: 0 2px 0 8px;
+  gap: var(--sb-gap);
+  /* The right padding puts the 24px filter toggle's centre on the axis, with
+     the bell and the menu buttons. */
+  padding: 0 calc(var(--sb-axis) - var(--sb-inset) - 12px) 0 var(--sb-pad);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-primary);
   cursor: text;
@@ -360,7 +378,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
+  width: var(--sb-icon);
   height: 22px;
   color: var(--color-text-primary);
 }
@@ -414,8 +432,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   background-color: var(--color-text-primary);
 }
 
-/* 24px inside the 32px field leaves an even 3px around it; the icon centres
-   about 23px from the panel edge, on the trailing-action line. */
+/* 24px inside the 32px field leaves an even 4px above and below; the field's
+   right padding centres it on the axis. */
 .sidebar.sidebar-panel .sidebar-panel-search .sidebar-search-filter-btn {
   width: 24px;
   height: 24px;
@@ -544,7 +562,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar-automated-section {
   flex-shrink: 0;
   min-height: 0;
-  margin: 0 8px;
+  margin: 0 var(--sb-inset);
   padding: 5px 0;
   border-top: 1px solid var(--sidebar-panel-border);
 }
@@ -600,12 +618,12 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar-panel .task-list {
-  padding: 0 8px 8px;
+  padding: 0 var(--sb-inset) 8px;
 }
 
 .sidebar-panel .sidebar-navigation-section-empty {
   gap: 2px;
-  padding: 3px 8px 8px;
+  padding: 3px var(--sb-pad) 8px;
   line-height: 16px;
 }
 
@@ -633,17 +651,18 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar.sidebar-panel.cli-sidebar .sidebar-date-group {
-  padding: 17px 8px 9px;
+  padding: 17px var(--sb-pad) 9px;
 }
 
-/* The chevron centres on the trailing-action line, 22px from the panel edge. */
+/* The 12px chevron centres on the axis. The day header's own right padding
+   does not reach the toggle, so the toggle carries the whole inset. */
 .sidebar.sidebar-panel.cli-sidebar .sidebar-date-group-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sb-gap);
   width: 100%;
-  padding-right: 8px;
+  padding-right: calc(var(--sb-axis) - var(--sb-inset) - 6px);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -671,17 +690,28 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 /* 12px above, a 24px line (label + action button), 4px below. */
 .sidebar.sidebar-panel.cli-sidebar .sidebar-navigation-section-header {
-  padding: 12px 0 4px 8px;
+  padding: 12px 0 4px var(--sb-pad);
 }
 
+/* A 24px button, centred on the axis. */
 .sidebar.sidebar-panel .sidebar-navigation-section-action {
-  margin-right: 2px;
+  margin-right: calc(var(--sb-axis) - var(--sb-inset) - 12px);
 }
 
+/* The "Needs you" group's count sits after its label, in the colour the Needs you filter
+   uses for the same count. */
+.sidebar-navigation-section-count {
+  margin-left: 6px;
+  color: var(--color-warning);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The project menu is a 24px button, centred on the axis. */
 .sidebar-panel .sidebar-workspace-row {
-  min-height: 32px;
-  padding: 0 4px 0 8px !important;
-  border-radius: 8px;
+  min-height: var(--sb-row);
+  padding: 0 calc(var(--sb-axis) - var(--sb-inset) - 12px) 0 var(--sb-pad);
+  border-radius: var(--sb-radius);
 }
 
 /* The current project is marked by its dot; a fill would stack a second
@@ -700,13 +730,13 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar-panel .sidebar-workspace-toggle {
-  height: 32px;
-  gap: 8px;
+  height: var(--sb-row);
+  gap: var(--sb-gap);
   color: var(--color-text-primary);
 }
 
 .sidebar-panel .sidebar-workspace-icon {
-  flex: 0 0 16px;
+  flex: 0 0 var(--sb-icon);
   color: var(--color-text-secondary);
 }
 
@@ -720,17 +750,17 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar-panel .sidebar-workspace-session-action {
-  padding: 0 8px 0 40px;
+  padding: 0 var(--sb-pad) 0 calc(var(--sb-label-x) - var(--sb-inset));
   font-size: 12.5px;
 }
 
 /* Automated sessions group like a project folder: icon, name, then the count,
    so its sessions line up under the name as a project's do. */
 .sidebar.sidebar-panel .automated-folder-header {
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 8px !important;
-  border-radius: 8px;
+  gap: var(--sb-gap);
+  min-height: var(--sb-row);
+  padding: 0 var(--sb-pad);
+  border-radius: var(--sb-radius);
   color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 400;
@@ -768,18 +798,21 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
    column, under the project name. The extra class outranks the focused
    density's 6px gap, which index.css declares later. */
 .sidebar.sidebar-panel .cli-task-item {
-  gap: 8px;
+  gap: var(--sb-gap);
 }
 
 /* The extra classes outrank index.css's density-focused and visual-oblivion
    row rules, which load later and would otherwise make rows 28px tall in
    Focused density and shift titles 2px right in Full density. */
 .sidebar.sidebar-panel.cli-sidebar .cli-task-item {
-  min-height: 32px;
+  min-height: var(--sb-row);
   /* The modern theme spaces rows with side margins; the panel grid owns that. */
   margin: 0 !important;
-  padding: 0 3px 0 var(--cli-task-padding-left, 8px) !important;
-  border-radius: 8px !important;
+  /* Each tree level steps in one icon slot and gap, so a sub-agent's icon sits
+     on its parent's title column. The 22px menu slot is centred on the axis. */
+  padding: 0 calc(var(--sb-axis) - var(--sb-inset) - 11px) 0
+    calc(var(--sb-pad) + var(--cli-task-depth, 0) * (var(--sb-icon) + var(--sb-gap))) !important;
+  border-radius: var(--sb-radius) !important;
 }
 
 .sidebar.sidebar-panel .cli-task-item-with-activity {
@@ -793,9 +826,24 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 .sidebar.sidebar-panel .cli-task-status {
   display: inline-flex;
-  flex: 0 0 16px;
-  width: 16px;
+  flex: 0 0 var(--sb-icon);
+  width: var(--sb-icon);
   margin: 0;
+}
+
+/* A sub-agent leads with its role icon in the status slot, so its title stays
+   one column right of the icon like every other row. The status slot comes
+   back when it has something to show (a waiting or unread dot). */
+.sidebar.sidebar-panel
+  .task-item-subagent:has(.cli-subagent-icon)
+  .cli-task-status:not(:has(.cli-session-indicator:not(.cli-session-indicator-invisible))) {
+  display: none;
+}
+
+.sidebar.sidebar-panel .task-item-subagent > span:has(> .cli-subagent-icon) {
+  display: inline-flex;
+  flex: 0 0 var(--sb-icon);
+  justify-content: center;
 }
 
 .sidebar-panel .cli-task-status.awaiting {
@@ -1020,11 +1068,11 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 /* ---------- Devices ---------- */
 
-/* Fleet sections are panel rows in one column on the 6px inset (two columns
+/* Fleet sections are panel rows in one column on the panel inset (two columns
    wrapped their labels), with the current section as the raised chip. */
 .sidebar.sidebar-panel .devices-sidebar-panel {
   gap: 10px;
-  padding: 0 6px 12px;
+  padding: 0 var(--sb-inset) 12px;
 }
 
 .sidebar.sidebar-panel .devices-sidebar-header {
@@ -1040,11 +1088,11 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar.sidebar-panel .devices-sidebar-home-btn,
 .sidebar.sidebar-panel .devices-sidebar-link {
   justify-content: flex-start;
-  gap: 8px;
-  min-height: 30px;
-  padding: 0 8px;
+  gap: var(--sb-gap);
+  min-height: var(--sb-row);
+  padding: 0 var(--sb-pad);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-primary);
   font-size: 13.5px;
@@ -1066,8 +1114,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar.sidebar-panel .devices-sidebar-home-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--sb-icon);
+  height: var(--sb-icon);
   background: transparent;
   color: var(--color-text-secondary);
 }
@@ -1076,8 +1124,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar.sidebar-panel .devices-sidebar-link > svg,
 .sidebar.sidebar-panel .devices-sidebar-home-icon > svg {
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+  width: var(--sb-icon);
+  height: var(--sb-icon);
   color: var(--color-text-secondary);
 }
 
@@ -1101,7 +1149,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 }
 
 .sidebar.sidebar-panel .devices-sidebar-subhead {
-  padding: 4px 8px 0;
+  padding: 4px var(--sb-pad) 0;
   font-size: 10.5px;
   letter-spacing: 0.08em;
 }
@@ -1117,11 +1165,11 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--sb-gap);
   min-height: 46px;
-  padding: 6px 8px;
+  padding: 6px var(--sb-pad);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-primary);
   text-align: left;
@@ -1133,6 +1181,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   transform: none;
 }
 
+/* The 30px tile centres on the axis by overhanging the icon slot on the left;
+   the label follows one gap after the tile. */
 .sidebar-panel .devices-sidebar-item-icon {
   display: inline-flex;
   flex-shrink: 0;
@@ -1140,6 +1190,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   justify-content: center;
   width: 30px;
   height: 30px;
+  margin-left: calc((var(--sb-icon) - 30px) / 2);
   border-radius: 9px;
   background: var(--sidebar-panel-chip-bg);
   box-shadow: 0 0 0 1px var(--sidebar-panel-border);
@@ -1194,11 +1245,11 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 /* The roster uses the session list's inset, section label and search pill. */
 .sidebar.sidebar-panel .sidebar-bots-pane {
-  padding: 2px 6px 10px;
+  padding: 2px var(--sb-inset) 10px;
 }
 
 .sidebar.sidebar-panel .sidebar-bots-header {
-  padding: 0 0 0 8px;
+  padding: 0 0 0 var(--sb-pad);
 }
 
 .sidebar.sidebar-panel .sidebar-bots-title-group {
@@ -1224,14 +1275,17 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   font-variant-numeric: tabular-nums;
 }
 
+/* A bordered row: the border eats 1px of the row padding, so the 14px glyph,
+   padded to the icon slot, centres on the axis and the text starts on the
+   label column. */
 .sidebar.sidebar-panel .sidebar-bots-search {
-  height: 30px;
-  flex-basis: 30px;
+  height: var(--sb-row);
+  flex-basis: var(--sb-row);
   margin: 4px 0 8px;
-  gap: 7px;
-  padding: 0 4px 0 8px;
+  gap: var(--sb-gap);
+  padding: 0 4px 0 calc(var(--sb-pad) - 1px);
   border: 1px solid var(--sidebar-panel-border);
-  border-radius: 9px;
+  border-radius: var(--sb-radius);
   background: var(--sidebar-panel-chip-bg);
 }
 
@@ -1244,6 +1298,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
+  margin: 0 calc((var(--sb-icon) - 14px) / 2);
 }
 
 .sidebar.sidebar-panel .sidebar-bots-search input {
@@ -1256,6 +1311,41 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   display: none;
   -webkit-appearance: none;
   appearance: none;
+}
+
+/* Bot rows are two-line cards: the avatar starts on the text column, the age
+   ends on its mirror, and the corners match the other rows. */
+.sidebar.sidebar-panel .sidebar-bot-row {
+  gap: var(--sb-gap);
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: var(--sb-pad);
+  border-radius: var(--sb-radius);
+}
+
+/* The 24px edit button centres on the axis; work and reopen step left of it
+   with a 4px gap. They are placed against the row's wrapper, which sits on
+   the panel inset. */
+.sidebar.sidebar-panel .sidebar-bot-edit-button,
+.sidebar.sidebar-panel .sidebar-bot-work-button,
+.sidebar.sidebar-panel .sidebar-bot-row-wrap .sidebar-bot-reopen-button {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.sidebar.sidebar-panel .sidebar-bot-edit-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px);
+}
+
+.sidebar.sidebar-panel .sidebar-bot-work-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px + 28px);
+}
+
+.sidebar.sidebar-panel .sidebar-bot-row-wrap .sidebar-bot-reopen-button {
+  right: calc(var(--sb-axis) - var(--sb-inset) - 12px + 56px);
 }
 
 /* Bots select like sessions: the raised chip, without an accent tint or bar. */
@@ -1272,7 +1362,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 /* Bot names keep their space until the edit control is needed. */
 .sidebar-panel .sidebar-bot-row-wrap:not(:has(.sidebar-bot-reopen-button)) .sidebar-bot-row {
-  padding-right: 9px;
+  padding-right: var(--sb-pad);
 }
 
 .sidebar-panel .sidebar-bot-edit-button,
@@ -1308,13 +1398,14 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar-panel .sidebar-work-link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sb-gap);
   width: 100%;
   min-height: 40px;
   margin: 4px 0 0;
-  padding: 4px 8px;
+  /* The 13px chevron centres on the axis. */
+  padding: 4px calc(var(--sb-axis) - var(--sb-inset) - 6.5px) 4px var(--sb-pad);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sb-radius);
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
@@ -1342,6 +1433,9 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 .sidebar-panel .sidebar-work-link > svg:first-child {
   flex-shrink: 0;
+  /* Drawn at 15px; filling the 16px slot puts the label on the 40px column. */
+  width: var(--sb-icon);
+  height: var(--sb-icon);
   color: var(--color-text-secondary);
 }
 
@@ -1369,4 +1463,19 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 .sidebar-panel .sidebar-work-link > svg:last-child {
   flex-shrink: 0;
   color: var(--color-text-muted);
+}
+
+.sidebar-app-pins {
+  padding: 0 8px;
+  max-height: 20vh;
+  overflow-y: auto;
+}
+.sidebar-app-pins button {
+  width: 100%;
+  gap: 8px;
+}
+.sidebar-app-pins span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

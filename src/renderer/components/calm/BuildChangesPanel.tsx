@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileDiff, X } from "lucide-react";
+import { ModalDialog } from "../ModalDialog";
 import type { BuildFileChange } from "./build-changes";
+import { TruncatedText } from "../TruncatedText";
 
 const STATUS_MARK: Record<BuildFileChange["status"], string> = {
   created: "A",
@@ -39,20 +41,12 @@ export function BuildChangesPanel({
     [changes],
   );
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
   return createPortal(
     <div className="build-changes-overlay" onMouseDown={onClose}>
-      <section
+      <ModalDialog
         className="build-changes-panel"
-        role="dialog"
         aria-label="Build changes"
+        onClose={onClose}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="build-changes-head">
@@ -81,12 +75,17 @@ export function BuildChangesPanel({
                 type="button"
                 className={`build-changes-file${change === selected ? " selected" : ""}`}
                 onClick={() => setSelectedPath(change.path)}
+                aria-pressed={change === selected}
                 title={change.path}
               >
                 <span className={`build-changes-status status-${change.status}`}>
                   {STATUS_MARK[change.status]}
                 </span>
-                <span className="build-changes-file-name">{change.path}</span>
+                <TruncatedText
+                  className="build-changes-file-name"
+                  mode="start"
+                  text={change.path}
+                />
                 <span className="build-changes-file-counts">
                   {change.added > 0 && <span className="diff-count-added">+{change.added}</span>}
                   {change.removed > 0 && (
@@ -147,7 +146,7 @@ export function BuildChangesPanel({
             )}
           </div>
         </div>
-      </section>
+      </ModalDialog>
     </div>,
     document.body,
   );

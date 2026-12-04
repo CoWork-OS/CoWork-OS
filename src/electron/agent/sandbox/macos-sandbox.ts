@@ -36,6 +36,7 @@ import {
 import { applyNonInteractiveEnvDefaults } from "./non-interactive-env";
 import {
   macOSToolchainProfileRules,
+  resolveActiveDeveloperDir,
   resolveMacOSToolchainAccess,
   writeSanitizedNpmrc,
   type MacOSToolchainAccess,
@@ -132,6 +133,7 @@ export class MacOSSandbox implements ISandbox {
   private workspace: Workspace;
   private sandboxProfile?: string;
   private runtimeTempDir?: string;
+  private runtimeNpmrcPath?: string;
 
   constructor(workspace: Workspace) {
     this.workspace = workspace;
@@ -329,6 +331,7 @@ export class MacOSSandbox implements ISandbox {
    */
   cleanup(): void {
     this.sandboxProfile = undefined;
+    this.runtimeNpmrcPath = undefined;
     if (this.runtimeTempDir) {
       if (holdsProtectedEntry(this.runtimeTempDir)) {
         // A command may move a workspace directory into scratch; if that
@@ -509,6 +512,7 @@ export class MacOSSandbox implements ISandbox {
       env: process.env,
       workspacePath: this.workspace.path,
       allowWrites: permissions.write === true && permissions.accessSandboxMode !== "read-only",
+      developerDir: resolveActiveDeveloperDir(process.env),
     });
     if (!privateDocumentWorkspace) return access;
     return {
@@ -552,12 +556,17 @@ export class MacOSSandbox implements ISandbox {
     safeEnv.TERM = "xterm-256color";
     safeEnv.LANG = process.env.LANG || "en_US.UTF-8";
     safeEnv.TMPDIR = this.getRuntimeTempDirIfScoped();
+    // The /usr/bin xcrun shims (clang, git, make) cache tool lookups in the
+    // per-user Darwin temp directory, not TMPDIR, and fail when the sandbox
+    // denies writing there. Point the cache at the sandbox's own temp
+    // directory, which the profile already allows writing.
+    safeEnv.xcrun_db = path.join(safeEnv.TMPDIR, "xcrun_db");
     safeEnv.PATH = toolchain.path;
 
     // The user's npmrc keeps registry, proxy and script settings, but its
     // auth tokens stay outside the sandbox (the original file is denied).
-    const npmrc = writeSanitizedNpmrc(this.getHomeDir(), process.env, this.getRuntimeTempDir());
-    if (npmrc) safeEnv.NPM_CONFIG_USERCONFIG = npmrc;
+    this.getRuntimeTempDir();
+    if (this.runtimeNpmrcPath) safeEnv.NPM_CONFIG_USERCONFIG = this.runtimeNpmrcPath;
 
     return applyNonInteractiveEnvDefaults(safeEnv);
   }
@@ -619,6 +628,8 @@ export class MacOSSandbox implements ISandbox {
   (subpath "/System")
   (subpath "/Library/Frameworks")
   (subpath "/Applications/Xcode.app")
+  (subpath "/Library/Developer/CommandLineTools")
+  (literal "/Library/Preferences/com.apple.dt.Xcode.plist")
   (subpath "/private/var/db")
   (subpath "/private/var/select")
 ${workspaceAncestorRules}
@@ -754,18 +765,10 @@ ${ownSockets}
   (remote udp "localhost:*")
 )
 `;
-      if (options.allowLoopbackListen === true) {
-        profile += `
-; Local TCP servers (dev servers, test servers). Egress stays limited to
-; loopback above, but seatbelt matches a (local ... "localhost:*") filter for
-; 0.0.0.0 and LAN addresses too, so this alone does not keep a server off the
-; network: the caller pairs it with LoopbackListenerGuard, which stops a
-; process group that listens on a non-loopback address. TCP only; UDP binds
-; stay denied.
-(allow network-bind (local tcp "localhost:*"))
-(allow network-inbound (local tcp "localhost:*"))
-`;
-      }
+      // Do not grant bind/inbound operations here, even for loopback. Seatbelt
+      // also matches wildcard binds against its local localhost filter, and
+      // a process-group monitor cannot contain descendants that detach.
+      // The inherited kernel denial must remain the authority for all children.
     }
 
     // Allow additional read paths (with validation and escaping)
@@ -920,7 +923,16 @@ ${ownSockets}
 
   private getRuntimeTempDir(): string {
     if (!this.runtimeTempDir) {
-      this.runtimeTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-sandbox-"));
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-sandbox-"));
+      try {
+        // Initialize once, before any child can mutate this directory. Cached
+        // sandboxes must never perform another host write to the exposed npmrc.
+        this.runtimeNpmrcPath = writeSanitizedNpmrc(this.getHomeDir(), process.env, scratch);
+        this.runtimeTempDir = scratch;
+      } catch (error) {
+        fs.rmSync(scratch, { recursive: true, force: true });
+        throw error;
+      }
     }
     return this.runtimeTempDir;
   }

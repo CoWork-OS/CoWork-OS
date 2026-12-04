@@ -1,3 +1,4 @@
+import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
 import type { RefObject, MutableRefObject } from "react";
 import type { TaskEvent, Task, CustomSkill, CanvasSession } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
@@ -73,6 +74,8 @@ export type TaskFeedRow =
       key: string;
       estimatedHeight: number;
       files: TurnOutputFile[];
+      /** The turn's key in the change record, for Undo. */
+      changeKey: string;
       revision: string;
       visiblePerfEventId: null;
     }
@@ -114,6 +117,108 @@ export interface TaskTurnSummary {
   expanded: boolean;
   /** Only a finished turn with both work and a final answer can fold its work away. */
   collapsible: boolean;
+  /** What the turn did, for the header's receipt; absent when its start is not loaded. */
+  stats?: TurnWorkStats;
+}
+
+/** One turn's work in counts: what ran, what failed, and what the person decided. */
+export interface TurnWorkStats {
+  actions: number;
+  failed: number;
+  approved: number;
+  declined: number;
+}
+
+/** Approvals granted without a person deciding: rules, the safety reviewer, restart grants. */
+const AUTOMATIC_APPROVAL_REASONS = new Set([
+  "auto_review",
+  "session_auto_approve",
+  "durable_restart_allow_once",
+]);
+
+const USER_DECLINE_REASONS = new Set([
+  "assistant_input_denied",
+  "assistant_input_dismissed",
+  "review_denied_after_restart",
+]);
+
+/**
+ * Counts each turn's work by turn id ("turn:initial", "turn:<user message id>"), the same ids
+ * `applyTurnDisclosures` gives its headers. Only approvals a person answered count as approved
+ * or declined; automatic grants and lapsed cards do not. When older history is not loaded the
+ * first turn's start is missing, so it gets no counts rather than partial ones.
+ */
+export function collectTurnWorkStats(
+  events: readonly TaskEvent[],
+  options: {
+    historyComplete: boolean;
+    /**
+     * User messages the feed shows. Only these open a turn there: the task prompt is hidden
+     * and belongs to "turn:initial", so it must not open one here either.
+     */
+    turnStartIds?: ReadonlySet<string>;
+  },
+): Map<string, TurnWorkStats> {
+  const statsByTurn = new Map<string, TurnWorkStats>();
+  let turnId: string | null = options.historyComplete ? INITIAL_TURN_ID : null;
+  let current: TurnWorkStats | null = null;
+  const ensure = (): TurnWorkStats | null => {
+    if (!turnId) return null;
+    if (!current) {
+      current = { actions: 0, failed: 0, approved: 0, declined: 0 };
+      statsByTurn.set(turnId, current);
+    }
+    return current;
+  };
+  for (const event of events) {
+    const effectiveType = getEffectiveTaskEventType(event);
+    // Errors keep the timeline type even when projected, so a failed tool reads as its legacy type.
+    const type =
+      effectiveType === "timeline_error"
+        ? String(event.legacyType ?? (event.payload as { legacyType?: unknown })?.legacyType ?? "")
+        : effectiveType;
+    if (type === "user_message") {
+      if (options.turnStartIds && !(event.id && options.turnStartIds.has(event.id))) continue;
+      turnId = event.id ? `turn:${event.id}` : null;
+      current = null;
+      continue;
+    }
+    const payload =
+      event.payload && typeof event.payload === "object"
+        ? (event.payload as Record<string, unknown>)
+        : {};
+    if (type === "tool_call") {
+      const stats = ensure();
+      if (stats) stats.actions += 1;
+    } else if (type === "tool_error") {
+      const stats = ensure();
+      if (stats) stats.failed += 1;
+    } else if (type === "approval_granted") {
+      if (payload.autoResolved === true) continue;
+      if (AUTOMATIC_APPROVAL_REASONS.has(String(payload.reason))) continue;
+      const stats = ensure();
+      if (stats) stats.approved += 1;
+    } else if (type === "approval_denied") {
+      // A refused Allow may use the same reason or action as a user's denial.
+      const userDeclined = payload.userDeclined ?? USER_DECLINE_REASONS.has(String(payload.reason));
+      if (userDeclined !== true) continue;
+      const stats = ensure();
+      if (stats) stats.declined += 1;
+    }
+  }
+  return statsByTurn;
+}
+
+/** "8 actions", "1 failed", "1 approved", "1 declined": only the counts that are not zero. */
+export function formatTurnWorkStats(stats: TurnWorkStats | undefined): string[] {
+  if (!stats) return [];
+  const parts: string[] = [];
+  if (stats.actions > 0)
+    parts.push(`${stats.actions} ${stats.actions === 1 ? "action" : "actions"}`);
+  if (stats.failed > 0) parts.push(`${stats.failed} failed`);
+  if (stats.approved > 0) parts.push(`${stats.approved} approved`);
+  if (stats.declined > 0) parts.push(`${stats.declined} declined`);
+  return parts;
 }
 
 export const INITIAL_TURN_ID = "turn:initial";
@@ -235,13 +340,10 @@ export interface AgentReasoningPanelState {
 }
 
 export function cleanAgentReasoningText(text: string): string {
-  const sanitized = sanitizeToolCallTextFromAssistant(
-    String(text || "")
-      .replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1")
-      .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
-      .replace(/<tool_result>[\s\S]*?<\/tool_result>/gi, ""),
-  ).text;
-  return sanitized.replace(/\n{3,}/g, "\n\n").trim();
+  const sanitized = sanitizeToolCallTextFromAssistant(String(text || "")).text;
+  return transformOutsideFencedCode(sanitized, (prose) =>
+    prose.replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1").replace(/\n{3,}/g, "\n\n"),
+  ).trim();
 }
 
 export function isAgentReasoningStreamingEvent(event: TaskEvent): boolean {
@@ -849,6 +951,39 @@ function getTaskFeedRowTimestamp(row: TaskFeedRow): number | null {
   return null;
 }
 
+const TURN_RUN_END_EVENT_TYPES = new Set([
+  "task_cancelled",
+  "task_failed",
+  "task_interrupted",
+  "follow_up_failed",
+]);
+
+function isRunEndEvent(event: TaskEvent): boolean {
+  const type = getEffectiveTaskEventType(event);
+  if (TURN_RUN_END_EVENT_TYPES.has(type)) return true;
+  const legacyType = event.payload?.legacyType;
+  return type === "timeline_error" && typeof legacyType === "string"
+    ? TURN_RUN_END_EVENT_TYPES.has(legacyType)
+    : false;
+}
+
+/** When a stopped, failed or interrupted run ended, from a row or a grouped activity block. */
+function getTurnRunEndTimestamp(row: TaskFeedRow): number | null {
+  if (row.kind !== "timeline") return null;
+  const events =
+    row.item.kind === "event"
+      ? [row.item.event as TaskEvent]
+      : row.item.kind === "action_block"
+        ? (row.item.events as TaskEvent[])
+        : [];
+  let latest: number | null = null;
+  for (const event of events) {
+    if (!isRunEndEvent(event) || typeof event.timestamp !== "number") continue;
+    latest = Math.max(latest ?? event.timestamp, event.timestamp);
+  }
+  return latest;
+}
+
 function isTurnAnswerRow(row: TaskFeedRow): boolean {
   const type = getTaskFeedRowEventType(row);
   const event = getTaskFeedRowEvent(row);
@@ -859,6 +994,9 @@ function isTurnAnswerRow(row: TaskFeedRow): boolean {
     return getCompletionSummaryText(event).length > 0;
   }
   if (type !== "assistant_message") return false;
+  // "You chose: ..." echoes the person's answer to a question or approval card; it is not the
+  // agent's answer. Taken as one, a stopped run led with it and timed the turn to it ("0s").
+  if (event.payload?.source === "structured_input_selection") return false;
   return event.payload?.internal !== true;
 }
 
@@ -876,6 +1014,8 @@ export function applyTurnDisclosures(
     isTurnExpanded: (turnId: string) => boolean;
     /** The task prompt's turn renders its header outside the feed, above the first row. */
     omitInitialHeaderRow?: boolean;
+    /** Per-turn counts for the header receipt (`collectTurnWorkStats`). */
+    statsByTurnId?: ReadonlyMap<string, TurnWorkStats>;
   },
 ): { rows: TaskFeedRow[]; turns: TaskTurnSummary[] } {
   const segments: Array<{ id: string; userRow: TaskFeedRow | null; body: TaskFeedRow[] }> = [];
@@ -906,8 +1046,13 @@ export function applyTurnDisclosures(
     let answerIndex = -1;
     if (!isRunning) {
       let commentaryIndex = -1;
+      let cardAnswered = false;
       for (let index = segment.body.length - 1; index >= 0; index -= 1) {
         const row = segment.body[index];
+        const source = getTaskFeedRowEvent(row)?.payload?.source;
+        if (source === "structured_input_selection") cardAnswered = true;
+        // "Choose Deny or Allow once below" stays the answer only while the card is open.
+        if (cardAnswered && source === "assistant_approval_request") continue;
         if (!isTurnAnswerRow(row)) continue;
         if (getTaskFeedRowEvent(row)?.payload?.phase !== "commentary") {
           answerIndex = index;
@@ -924,10 +1069,20 @@ export function applyTurnDisclosures(
       .map(getTaskFeedRowTimestamp)
       .filter((timestamp): timestamp is number => timestamp !== null);
     const startedAt = userTimestamp ?? options.taskStartedAt;
+    // A turn stopped or failed after its last message ran until that end, not the message.
+    const answerTimestamp =
+      answerIndex >= 0 ? getTaskFeedRowTimestamp(segment.body[answerIndex]) : null;
+    let runEndTimestamp: number | null = null;
+    for (const row of delivered) {
+      const timestamp = getTurnRunEndTimestamp(row);
+      if (timestamp !== null) runEndTimestamp = Math.max(runEndTimestamp ?? timestamp, timestamp);
+    }
     const endedAt = isRunning
       ? null
       : answerIndex >= 0
-        ? (getTaskFeedRowTimestamp(segment.body[answerIndex]) ?? null)
+        ? answerTimestamp === null
+          ? null
+          : Math.max(answerTimestamp, runEndTimestamp ?? answerTimestamp)
         : (bodyTimestamps[bodyTimestamps.length - 1] ?? null);
     const collapsible = !isRunning && answerIndex >= 0 && work.length > 0;
     const turn: TaskTurnSummary = {
@@ -938,6 +1093,8 @@ export function applyTurnDisclosures(
       expanded: !collapsible || options.isTurnExpanded(segment.id),
       collapsible,
     };
+    const stats = options.statsByTurnId?.get(segment.id);
+    if (stats) turn.stats = stats;
 
     if (segment.userRow) rows.push(segment.userRow);
     if (isRunning || work.length > 0) {
@@ -950,7 +1107,7 @@ export function applyTurnDisclosures(
           estimatedHeight: 41,
           revision: `${turn.status}:${turn.expanded ? 1 : 0}:${turn.collapsible ? 1 : 0}:${
             turn.endedAt ?? "live"
-          }`,
+          }:${formatTurnWorkStats(turn.stats).join(",")}`,
           visiblePerfEventId: null,
         });
       }
@@ -959,7 +1116,15 @@ export function applyTurnDisclosures(
       rows.push(...work);
     } else {
       // Folded work still surfaces what needs attention: failures and requests for action.
+      // The turn's live canvas is what it made, so its latest card stays in view too.
+      const lastCanvasRow = [...work]
+        .reverse()
+        .find((row) => row.kind === "timeline" && row.item.kind === "canvas");
       for (const row of work) {
+        if (row === lastCanvasRow) {
+          rows.push(row);
+          continue;
+        }
         const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
         for (const { event, eventIndex, eventOrder } of getTaskFeedRowEvents(row)) {
           if (!isDeliveryCriticalEvent(event)) continue;

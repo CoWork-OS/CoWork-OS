@@ -16,6 +16,7 @@ import {
   BROWSER_DOWNLOADS_DIR,
   BrowserService,
   paginatePageText,
+  validateBrowserScrollInput,
   type PageContentOptions,
 } from "../browser/browser-service";
 import {
@@ -28,6 +29,11 @@ import {
   normalizeBrowserUseTimeoutMinutes,
   redactBrowserUseUrl,
 } from "../browser/browser-use-cloud-client";
+import { CamofoxClient } from "../browser/camofox-client";
+import { getCamofoxPolicyProxy } from "../browser/camofox-policy-proxy";
+import { CAMOFOX_PROVIDER, CamofoxBrowserSession } from "../browser/camofox-session";
+import { CamofoxSettingsManager } from "../browser/camofox-settings";
+import { getBrowserVault } from "../../browser/credentials/vault";
 import {
   BrowserWorkbenchService,
   getBrowserWorkbenchService,
@@ -36,7 +42,11 @@ import { normalizeBrowserUrl } from "../../browser/browser-session-manager";
 import { isLocalHtmlFileUrl } from "../../browser/webview-url-policy";
 import { BrowserHistoryRepository } from "../../database/repository-facades";
 import { browserProfileKey } from "../../../shared/browser-profile";
-import { DEVELOPER_MODE_BROWSER_TOOLS } from "../../../shared/browser-settings";
+import {
+  agentSitePermission,
+  browserToolCapability,
+  DEVELOPER_MODE_BROWSER_TOOLS,
+} from "../../../shared/browser-settings";
 import { BrowserSettingsManager } from "../../settings/browser-settings-manager";
 import {
   evaluateNetworkPolicy,
@@ -215,6 +225,10 @@ export class BrowserTools {
   };
   private browserUseCloudClient: BrowserUseCloudClient | null = null;
   private browserUseCloudSession: BrowserUseCloudSessionState | null = null;
+  /** Set while the agent browses with `browser_provider: "camofox"`, until browser_close. */
+  private camofoxSession: CamofoxBrowserSession | null = null;
+  /** Sites and capabilities the user allowed when asked, for the rest of this task. */
+  private readonly siteApprovals = new Set<string>();
   private visibleWorkbenchApprovals = new Set<string>();
   private historySearchApproved = false;
   private developerAccessApprovals = new Set<string>();
@@ -240,6 +254,8 @@ export class BrowserTools {
    */
   setWorkspace(workspace: Workspace): void {
     this.workspace = workspace;
+    // A Camofox identity and policy lease belong to the workspace they started in.
+    void this.closeCamofox();
     // Recreate browser service with new workspace (and reset to defaults)
     this.browserService = new BrowserService(workspace, {
       headless: true,
@@ -555,12 +571,16 @@ export class BrowserTools {
    * sees the URL without the #fragment while navigation checks see it with
    * one, so both spellings are registered.
    */
-  private allowLocalPageInWorkbench(url: string): void {
-    this.browserWorkbenchService.allowLocalPreviewUrl(url);
+  private allowLocalPageInWorkbench(url: string, sessionId?: string): void {
+    this.browserWorkbenchService.allowLocalPreviewUrl(url, this.taskId, sessionId);
     const withoutFragment = new URL(url);
     withoutFragment.hash = "";
     if (withoutFragment.href !== url) {
-      this.browserWorkbenchService.allowLocalPreviewUrl(withoutFragment.href);
+      this.browserWorkbenchService.allowLocalPreviewUrl(
+        withoutFragment.href,
+        this.taskId,
+        sessionId,
+      );
     }
   }
 
@@ -712,6 +732,140 @@ export class BrowserTools {
       input && typeof input === "object" ? (input as Record<string, unknown>).url : undefined;
     const url = typeof rawUrl === "string" ? rawUrl : "";
     return await this.requestVisibleWorkbenchApproval(input, url);
+  }
+
+  private isCamofoxProviderRequested(input: unknown): boolean {
+    const toolInput = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+    return (
+      typeof toolInput.browser_provider === "string" &&
+      toolInput.browser_provider.trim() === CAMOFOX_PROVIDER
+    );
+  }
+
+  /** Camofox handles this call: it is open for the task, or browser_navigate asks for it. */
+  private isCamofoxRouted(toolName: string, input: unknown): boolean {
+    if (!toolName.startsWith("browser_")) return false;
+    if (this.camofoxSession?.active) return true;
+    return toolName === "browser_navigate" && this.isCamofoxProviderRequested(input);
+  }
+
+  private async executeCamofoxTool(
+    toolName: string,
+    input: Any,
+    beforeEffect: () => Promise<void>,
+  ): Promise<Any> {
+    const settings = CamofoxSettingsManager.loadEnabled();
+    if (!settings) {
+      await this.closeCamofox();
+      return {
+        success: false,
+        browserProvider: CAMOFOX_PROVIDER,
+        error:
+          "The Camofox browser is not set up. The user can turn it on in Settings > Browser > Camofox.",
+      };
+    }
+    if (!this.camofoxSession?.active) {
+      const botId = this.getOwningBotId();
+      this.camofoxSession = new CamofoxBrowserSession(
+        settings,
+        new CamofoxClient({
+          origin: settings.origin,
+          accessKey: settings.accessKey,
+          apiKey: settings.apiKey,
+        }),
+        getCamofoxPolicyProxy(),
+        {
+          taskId: this.taskId,
+          identityScope:
+            botId === null ? `${this.workspace.id}` : `bot-${botId}-${this.workspace.id}`,
+          // A bot, or a task a bot started, never signs in as the user.
+          mayUseSavedCookies: botId === null,
+          assertRequestAllowed: (url) => this.assertCamofoxRequestAllowed(url),
+          preflightNavigation: (url) => this.ensureVisibleNavigationAllowed(url),
+          savedCookiesForHost: (host) =>
+            getBrowserVault().cookiesForHost(browserProfileKey(this.workspace.id), host),
+          approveSavedCookies: (host, count) => this.approveCamofoxSavedCookies(host, count),
+          resolveScreenshotPath: async (filename) => {
+            const output = await this.resolveBrowserOutputPath(
+              filename,
+              `screenshot-${Date.now()}.png`,
+              "browser screenshot path",
+            );
+            const absolutePath = assertWorkspaceFilesystemAccess(
+              this.workspace,
+              output.path,
+              "write",
+              "browser screenshot path",
+              { externalApprovalGranted: output.externalApprovalGranted },
+            );
+            return {
+              absolutePath,
+              relativePath:
+                path.relative(this.workspace.path, absolutePath) || path.basename(absolutePath),
+            };
+          },
+          registerScreenshot: async (absolutePath, relativePath) => {
+            this.daemon.logEvent(this.taskId, "file_created", {
+              path: relativePath,
+              type: "screenshot",
+            });
+            await this.daemon.registerArtifact(this.taskId, absolutePath, "image/png");
+          },
+          logEvent: (payload) => this.daemon.logEvent(this.taskId, "browser_action", payload),
+        },
+      );
+    }
+    return await this.camofoxSession.execute(toolName, input, beforeEffect);
+  }
+
+  /** The workspace's network policy for one request Camofox makes through the policy proxy. */
+  private assertCamofoxRequestAllowed(rawUrl: string): void {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(
+        `Camofox may only reach http:// and https:// targets, not ${parsed.protocol}`,
+      );
+    }
+    const decision = evaluateNetworkPolicy({
+      url: parsed.toString(),
+      toolName: "browser_request",
+      networkEnabled: this.workspace.permissions?.network,
+      accessNetworkMode: this.workspace.permissions?.accessNetworkMode,
+      profileDomainRules: this.workspace.permissions?.accessDomainRules,
+    });
+    if (decision.action !== "allow") {
+      throw new Error(`Network access denied for "${parsed.toString()}": ${decision.reason}`);
+    }
+  }
+
+  private async approveCamofoxSavedCookies(host: string, count: number): Promise<boolean> {
+    const requester = (this.daemon as Any)?.requestApproval;
+    if (typeof requester !== "function") return false;
+    return await requester.call(
+      this.daemon,
+      this.taskId,
+      "protected_credential",
+      `Load ${count} saved cookie${count === 1 ? "" : "s"} for ${host} into the Camofox browser? ` +
+        `They can sign CoWork in to ${host} there for this task only; later tasks ask again. ` +
+        "Camofox may also keep them unencrypted in ~/.camofox/profiles on this Mac until the " +
+        "task ends.",
+      { kind: "camofox_saved_cookies", host, count },
+      { allowAutoApprove: false, noStandingApproval: true },
+    );
+  }
+
+  private async closeCamofox(): Promise<void> {
+    const session = this.camofoxSession;
+    this.camofoxSession = null;
+    if (!session) return;
+    try {
+      await session.close();
+    } catch (error) {
+      this.daemon.logEvent(this.taskId, "browser_action", {
+        action: "camofox_close_failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private isBrowserUseCloudProviderRequested(input: unknown): boolean {
@@ -968,18 +1122,22 @@ export class BrowserTools {
       };
     }
     const sessionId = this.getSessionId(input);
+    const camofox = this.camofoxSession?.active ? this.camofoxSession : null;
     const pageUrl =
-      (this.hasVisibleWorkbenchSession(input)
-        ? this.browserWorkbenchService.getSession(this.taskId, sessionId)?.url
-        : undefined) || "";
+      (camofox
+        ? camofox.currentUrl
+        : this.hasVisibleWorkbenchSession(input)
+          ? this.browserWorkbenchService.getSession(this.taskId, sessionId)?.url
+          : undefined) || "";
     let origin = "";
     try {
       origin = new URL(pageUrl).origin;
     } catch {
       origin = "";
     }
-    const key = origin || "page";
-    if (this.developerAccessApprovals.has(key)) return null;
+    // A Camofox page with no known origin is asked about every time.
+    const key = camofox ? (origin ? `camofox:${origin}` : "") : origin || "page";
+    if (key && this.developerAccessApprovals.has(key)) return null;
     const requester = (this.daemon as Any)?.requestApproval;
     const approved =
       typeof requester === "function" &&
@@ -994,13 +1152,123 @@ export class BrowserTools {
     if (!approved) {
       return { success: false, error: "The user did not allow full DevTools access on this site." };
     }
-    this.developerAccessApprovals.add(key);
+    if (key) this.developerAccessApprovals.add(key);
+    return null;
+  }
+
+  /** The page CoWork is on in this tab (Camofox, the visible workbench, or headless). */
+  private currentPageUrl(input: Any, toolName: string): string {
+    try {
+      if (this.isCamofoxRouted(toolName, input) && this.camofoxSession?.active) {
+        return String((this.camofoxSession as Any).currentUrl || "");
+      }
+      const sessionId = this.getSessionId(input);
+      return (
+        (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)
+          ? this.browserWorkbenchService.getSession(this.taskId, sessionId)?.url
+          : typeof this.browserService.getUrl === "function"
+            ? this.browserService.getUrl()
+            : undefined) || ""
+      );
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Settings > Browser site rules: what CoWork may do on each website (browse, act). Checked on
+   * the page a tool would open (normalized like navigation, so `bank.com/x` is bank.com) or the
+   * page it works on; again before each step that acts on a page, and on the page a tool ends up
+   * on. Block refuses without asking; Ask asks once per site and capability for this task.
+   * Uploads and downloads are checked where they happen.
+   */
+  private async checkSitePermission(
+    toolName: string,
+    input: Any,
+  ): Promise<Record<string, unknown> | null> {
+    const capability = browserToolCapability(toolName);
+    if (capability !== "browse" && capability !== "act") return null;
+    const opensUrl =
+      (toolName === "browser_navigate" || toolName === "browser_new_tab") &&
+      typeof input?.url === "string" &&
+      input.url.trim() !== "";
+    const target = opensUrl ? normalizeBrowserUrl(input.url) : this.currentPageUrl(input, toolName);
+    return this.siteGate(capability, target, toolName, { opening: opensUrl });
+  }
+
+  /** The site rule for a page and capability: null when allowed, else the refusal to return. */
+  private async siteGate(
+    capability: "browse" | "act",
+    pageUrl: string,
+    toolName: string,
+    options: { opening?: boolean } = {},
+  ): Promise<Record<string, unknown> | null> {
+    const settings = BrowserSettingsManager.loadSettings();
+    if (!settings.agentSites?.length) return null;
+    let host = "";
+    let origin = "";
+    try {
+      const parsed = new URL(pageUrl);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        host = parsed.hostname;
+        origin = parsed.origin;
+      }
+    } catch {
+      host = "";
+    }
+    // An address that can't be read as a web page isn't let through on the default when the
+    // tool is opening it; a blank or local page CoWork is already on uses the default.
+    let mode = agentSitePermission(pageUrl, capability, settings);
+    if (!host && options.opening) mode = mode === "block" ? "block" : "ask";
+    if (mode === "allow") return null;
+    const where = host || "this page";
+    const verb = capability === "browse" ? "opening or reading pages" : "acting on pages";
+    if (mode === "block") {
+      return {
+        success: false,
+        error: "site_blocked",
+        message: `Your site settings block CoWork from ${verb} on ${where} (Settings > Browser > What CoWork may do on each site). Don't try another way around it; tell the user.`,
+      };
+    }
+    // A page whose address isn't known is never remembered as allowed.
+    const key = host ? `${host}|${capability}` : "";
+    if (key && this.siteApprovals.has(key)) return null;
+    const requester = (this.daemon as Any)?.requestApproval;
+    const approved =
+      typeof requester === "function" &&
+      (await requester.call(
+        this.daemon,
+        this.taskId,
+        "browser",
+        `Allow CoWork to ${capability === "browse" ? "open and read pages on" : "click, type and submit on"} ${where}?`,
+        {
+          kind: "browser_site_access",
+          tool: toolName,
+          capability,
+          host: host || undefined,
+          url: origin || undefined,
+        },
+        { allowAutoApprove: false },
+      ));
+    if (!approved) {
+      return {
+        success: false,
+        error: "site_not_allowed",
+        message: `The user did not allow CoWork ${verb} on ${where}.`,
+      };
+    }
+    if (key) this.siteApprovals.add(key);
     return null;
   }
 
   /** Uploads follow Settings > Browser "File uploads by CoWork" (ask each time by default). */
   private async checkUploadPermission(input: Any): Promise<Record<string, unknown> | null> {
-    const mode = BrowserSettingsManager.loadSettings().agentUploads;
+    // The page's site rule (Settings > Browser), else "File uploads by CoWork".
+    const mode = agentSitePermission(
+      this.currentPageUrl(input, "browser_upload_file"),
+      "upload",
+      BrowserSettingsManager.loadSettings(),
+    );
     if (mode === "allow") return null;
     const filePath =
       typeof input?.file_path === "string"
@@ -1011,7 +1279,7 @@ export class BrowserTools {
     if (mode === "block") {
       return {
         success: false,
-        error: "File uploads by CoWork are blocked in Settings > Browser.",
+        error: "File uploads by CoWork are blocked here in Settings > Browser.",
       };
     }
     const sessionId = this.getSessionId(input);
@@ -1158,6 +1426,25 @@ export class BrowserTools {
   }
 
   /** `bot-<id>-` when a bot does this task, else empty. */
+  /**
+   * The bot that runs this task, directly or through a task it delegated; null for the user.
+   * "unknown" when the task chain cannot be read, so a credential decision fails closed.
+   */
+  private getOwningBotId(): string | null {
+    try {
+      let task = this.daemon.getTask?.(this.taskId);
+      // A task that cannot be found is not known to be the user's.
+      if (!task) return "unknown";
+      for (let depth = 0; task && depth < 16; depth += 1) {
+        if (task.assignedAgentRoleId) return String(task.assignedAgentRoleId);
+        task = task.parentTaskId ? this.daemon.getTask?.(task.parentTaskId) : undefined;
+      }
+      return null;
+    } catch {
+      return "unknown";
+    }
+  }
+
   private getBotProfilePrefix(): string {
     let botId: string | undefined;
     try {
@@ -1339,6 +1626,27 @@ export class BrowserTools {
         allow_resizing: {
           type: "boolean",
           description: "Allow Browser Use Cloud viewport resizing for this session.",
+        },
+      });
+    }
+    if (CamofoxSettingsManager.loadEnabled()) {
+      const providers: string[] = browserNavigateProperties.browser_provider?.enum ?? [];
+      Object.assign(browserNavigateProperties, {
+        browser_provider: {
+          type: "string",
+          enum: [...providers, CAMOFOX_PROVIDER],
+          description:
+            "Omit for the normal in-app browser. 'camofox' opens the page in the user's own Camofox " +
+            "browser (a Firefox build running on their Mac): use it only when the user asks for " +
+            "Camofox. Camofox stays active for later browser tools until browser_close." +
+            (providers.length ? " 'browser-use-cloud' uses Browser Use Cloud." : ""),
+        },
+        use_saved_cookies: {
+          type: "boolean",
+          description:
+            "Camofox only: load the user's saved cookies for this site (imported from a " +
+            "cookies.txt file) before opening it, so the page opens signed in. The user is asked " +
+            "first each time. The cookies stay in a Camofox identity for this task only.",
         },
       });
     }
@@ -2174,6 +2482,10 @@ export class BrowserTools {
       const gate = await this.checkDeveloperModeAccess(toolName, input);
       if (gate) return gate;
     }
+    {
+      const gate = await this.checkSitePermission(toolName, input);
+      if (gate) return gate;
+    }
     if (
       PASSWORD_SENSITIVE_TOOLS.has(toolName) &&
       getBrowserCredentialService()?.hasPrivateSurface()
@@ -2189,7 +2501,8 @@ export class BrowserTools {
       : undefined;
     // Tool calls on the visible workbench show "CoWork is using this tab" and stop
     // while the user has taken over the tab.
-    const drives = this.drivesVisibleWorkbench(toolName, input);
+    const drives =
+      !this.isCamofoxRouted(toolName, input) && this.drivesVisibleWorkbench(toolName, input);
     const sessionId = this.getSessionId(input);
     // Right after the user fills a saved login, anything that could capture the password
     // as pixels or by script is held back on that tab.
@@ -2250,6 +2563,12 @@ export class BrowserTools {
       if (drives) this.browserWorkbenchService.endDriving?.(this.taskId, sessionId);
     }
     if (toolName.startsWith("browser_")) this.updateComputerView(drives, sessionId);
+    // The page a tool ended up on (a redirect, back or forward, a tab switch, a link a click
+    // followed) is checked too; a page CoWork may not browse is withheld.
+    if (browserToolCapability(toolName) && result && result.success !== false) {
+      const landed = await this.siteGate("browse", this.currentPageUrl(input, toolName), toolName);
+      if (landed) return landed;
+    }
     // A password the user filled from their saved logins never reaches the model.
     result = maskFilledPasswords(this.taskId, sessionId || "default", result);
     if (BROWSER_PAGE_READ_TOOLS.has(toolName) && result && result.success !== false) {
@@ -2275,6 +2594,12 @@ export class BrowserTools {
     const admittedScope = scopeFingerprint(this.workspace);
     const beforeEffect = async () => {
       assertPrivateCapture?.();
+      // Each step that acts on a page checks that page's site rule (a batch step after a
+      // navigation is on a different site than the one admitted).
+      if (browserToolCapability(toolName) === "act") {
+        const refusal = await this.siteGate("act", this.currentPageUrl(input, toolName), toolName);
+        if (refusal) throw new Error(String(refusal.message));
+      }
       const checkScope = () => {
         const effective =
           typeof this.daemon.getEffectiveWorkspaceForTask === "function"
@@ -2310,6 +2635,12 @@ export class BrowserTools {
     };
     await beforeEffect();
     this.syncVisibleAccessPolicy(input);
+    if (toolName === "browser_close") {
+      // Closes Camofox too, then the local browser below.
+      await this.closeCamofox();
+    } else if (this.isCamofoxRouted(toolName, input)) {
+      return await this.executeCamofoxTool(toolName, input, beforeEffect);
+    }
     switch (toolName) {
       case "browser_vault": {
         if (
@@ -2421,7 +2752,7 @@ export class BrowserTools {
         const localPage = navigationUrl.startsWith("file:");
         if (await this.shouldUseVisibleWorkbenchForNavigation(input)) {
           await beforeEffect();
-          if (localPage) this.allowLocalPageInWorkbench(navigationUrl);
+          if (localPage) this.allowLocalPageInWorkbench(navigationUrl, this.getSessionId(input));
           const visibleResult = await this.browserWorkbenchService.navigate({
             taskId: this.taskId,
             sessionId: this.getSessionId(input),
@@ -2777,6 +3108,7 @@ export class BrowserTools {
           tabId: "active",
           url: content.url,
           title: content.title,
+          publicationLabel: content.publicationLabel,
           nodes:
             interactive.length > 0
               ? interactive
@@ -2904,8 +3236,9 @@ export class BrowserTools {
         await beforeEffect();
         // Same agent allowance as browser_navigate: a local dev server for the TTL,
         // or the approved local page.
-        if (url.startsWith("file:")) this.allowLocalPageInWorkbench(url);
-        else if (url) this.browserWorkbenchService.allowLocalPreviewUrl(url);
+        if (url.startsWith("file:")) this.allowLocalPageInWorkbench(url, sessionId);
+        else if (url)
+          this.browserWorkbenchService.allowLocalPreviewUrl(url, this.taskId, sessionId);
         const background = input?.background === true;
         const tabId = await this.browserWorkbenchService.openTab({
           taskId: this.taskId,
@@ -3316,12 +3649,13 @@ export class BrowserTools {
       }
 
       case "browser_scroll": {
+        const scroll = validateBrowserScrollInput(input.direction, input.amount);
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
           const result = await this.browserWorkbenchService.scroll(
             this.taskId,
-            input.direction,
-            input.amount,
+            scroll.direction,
+            scroll.amount,
             this.getSessionId(input),
           );
           if (result) {
@@ -3334,7 +3668,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.scroll(input.direction, input.amount);
+        const result = await this.browserService.scroll(scroll.direction, scroll.amount);
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "scroll",
           direction: input.direction,
@@ -4031,8 +4365,13 @@ export class BrowserTools {
    * Close the browser when done
    */
   async cleanup(): Promise<void> {
-    getBrowserCredentialService()?.cancelTask(this.taskId);
-    await this.browserService.close();
-    await this.stopBrowserUseCloudSession().catch(() => {});
+    try {
+      getBrowserCredentialService()?.cancelTask(this.taskId);
+      await this.browserService.close();
+      await this.stopBrowserUseCloudSession().catch(() => {});
+    } finally {
+      // Always ends the proxy lease, so Camofox never keeps a finished task's policy.
+      await this.closeCamofox();
+    }
   }
 }

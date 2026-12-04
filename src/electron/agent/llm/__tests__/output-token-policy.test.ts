@@ -77,6 +77,31 @@ describe("output-token-policy", () => {
     expect(budget.transport.value).toBe(64_000);
   });
 
+  it.each([
+    ["google-vertex", "google/gemini-4-neon"],
+    ["qwencloud", "qwen4-max"],
+  ])("raises the %s output budget on continuation", (providerType, modelId) => {
+    const request = {
+      providerType,
+      modelId,
+      messages: [],
+      system: "",
+    };
+    const initial = resolveOutputTokenBudget({
+      ...request,
+      requestKind: "agentic_main",
+      phase: "initial",
+    });
+    const continuation = resolveOutputTokenBudget({
+      ...request,
+      requestKind: "continuation",
+      phase: "escalated",
+    });
+
+    expect(initial.chosenBudget).toBe(32_000);
+    expect(continuation.chosenBudget).toBe(48_000);
+  });
+
   it("routes OpenRouter Anthropic models through Anthropic-style defaults", () => {
     const budget = resolveOutputTokenBudget({
       providerType: "openrouter",
@@ -111,6 +136,25 @@ describe("output-token-policy", () => {
 
     expect(budget.capSource).toBe("task");
     expect(budget.transport.value).toBe(12_345);
+  });
+
+  it("uses Sonnet 4.6's catalogued output limit and respects a smaller runtime window", () => {
+    const request = {
+      providerType: "anthropic",
+      modelId: "claude-sonnet-4-6",
+      system: "",
+      messages: [],
+      requestKind: "agentic_main" as const,
+      phase: "initial" as const,
+      taskMaxTokens: 200_000,
+    };
+    expect(resolveOutputTokenBudget(request).transport.value).toBe(128_000);
+    expect(
+      resolveOutputTokenBudget({
+        ...request,
+        contextManager: { estimateMaxOutputTokens: () => 20_000 } as Any,
+      }).transport.value,
+    ).toBe(20_000);
   });
 
   it("caps env overrides at a sane upper bound", () => {

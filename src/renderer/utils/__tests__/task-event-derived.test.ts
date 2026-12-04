@@ -29,6 +29,37 @@ function makeEvent(
 }
 
 describe("deriveToolUsage", () => {
+  it("drops files Review put back from the Files list, even when the completion summary names them", () => {
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "completed" } as Any,
+      workspace: { path: "/workspace" } as Any,
+      verboseSteps: false,
+      rawEvents: [
+        makeEvent("prompt", 1, "user_message", { message: "Write the notes and the page" }),
+        makeEvent("notes", 2, "file_created", { path: "/workspace/release-notes.md" }),
+        makeEvent("page", 3, "file_created", { path: "/workspace/index.html" }),
+        makeEvent("done", 4, "task_completed", {
+          bestKnownOutcome: {
+            outputSummary: { created: ["release-notes.md", "index.html"], outputCount: 2 },
+          },
+        }),
+        makeEvent("remove", 5, "turn_changes_undone", {
+          turnKey: "prompt",
+          files: ["release-notes.md"],
+          complete: true,
+          part: "file",
+        }),
+        makeEvent("hunk", 6, "turn_changes_undone", {
+          turnKey: "prompt",
+          files: ["index.html"],
+          complete: true,
+          part: "change",
+        }),
+      ],
+    });
+    expect(shared.files.map((file) => file.path)).toEqual(["index.html"]);
+  });
+
   it("lists published guest artifacts without turning guest summary paths into host files", () => {
     const shared = deriveSharedTaskEventUiState({
       task: {
@@ -101,6 +132,26 @@ describe("deriveToolUsage", () => {
       }),
     ];
     expect(deriveToolUsage(events)).toEqual([{ name: "run_command", count: 2, lastUsed: 4 }]);
+  });
+
+  // Live 2026-11-09: one canvas_create and one canvas_push showed as "2x" each under Tools used.
+  it("counts a tool's own copy of an open call once", () => {
+    expect(
+      deriveToolUsage([
+        makeEvent("create", 1, "tool_call", { tool: "canvas_create", toolUseId: "a" }),
+        makeEvent("create-copy", 2, "tool_call", { tool: "canvas_create" }),
+        makeEvent("create-copy-done", 3, "tool_result", { tool: "canvas_create" }),
+        makeEvent("create-done", 4, "tool_result", { tool: "canvas_create", toolUseId: "a" }),
+        makeEvent("push", 5, "tool_call", { tool: "canvas_push", toolUseId: "b" }),
+        makeEvent("push-copy", 6, "tool_call", { tool: "canvas_push" }),
+        makeEvent("push-done", 7, "tool_result", { tool: "canvas_push", toolUseId: "b" }),
+        // A call without an id after the open one closed is its own call.
+        makeEvent("legacy-push", 8, "tool_call", { tool: "canvas_push" }),
+      ]),
+    ).toEqual([
+      { name: "canvas_push", count: 2, lastUsed: 8 },
+      { name: "canvas_create", count: 1, lastUsed: 1 },
+    ]);
   });
 
   it.each(["tool_result", "task_completed", "task_cancelled"])(
@@ -211,8 +262,8 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
           step: { id: "collect", description: "Collect the details" },
         }),
         makeEvent("spoken", 110, "assistant_message", { message: "Here is what I found." }),
-        makeEvent("done", 120, "step_completed", {
-          step: { id: "collect", description: "Collect the details" },
+        makeEvent("next", 120, "step_started", {
+          step: { id: "write", description: "Write the summary" },
         }),
       ],
       task: { id: "task-1", status: "executing" } as Any,
@@ -225,6 +276,42 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
       "event",
       "action_block",
     ]);
+  });
+
+  it("does not open an empty block for a step that finishes after its answer", () => {
+    const shared = deriveSharedTaskEventUiState({
+      rawEvents: [
+        makeEvent("start", 100, "step_started", {
+          step: { id: "collect", description: "Collect the details" },
+        }),
+        makeEvent("spoken", 110, "assistant_message", { message: "Here is what I found." }),
+        makeEvent("done", 120, "step_completed", {
+          step: { id: "collect", description: "Collect the details" },
+        }),
+        makeEvent("stage", 125, "step_completed", { stage: "BUILD", groupId: "stage:build" }),
+        makeEvent("finished", 130, "task_completed", { message: "Task completed successfully" }),
+      ],
+      task: { id: "task-1", status: "completed" } as Any,
+      workspace: null,
+      verboseSteps: false,
+    });
+
+    expect(shared.baseTimelineItems.map((item) => item.kind)).toEqual(["action_block", "event"]);
+  });
+
+  it("keeps a trailing block that still has work in it", () => {
+    const shared = deriveSharedTaskEventUiState({
+      rawEvents: [
+        makeEvent("spoken", 110, "assistant_message", { message: "Here is what I found." }),
+        makeEvent("check", 120, "tool_call", { tool: "read_file", input: { path: "a.md" } }),
+        makeEvent("finished", 130, "task_completed", { message: "Task completed successfully" }),
+      ],
+      task: { id: "task-1", status: "completed" } as Any,
+      workspace: null,
+      verboseSteps: false,
+    });
+
+    expect(shared.baseTimelineItems.map((item) => item.kind)).toEqual(["event", "action_block"]);
   });
 
   // Guards the assumption behind the block-merge above: a directive-only turn still renders,

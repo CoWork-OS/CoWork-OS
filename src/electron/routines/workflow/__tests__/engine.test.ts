@@ -69,6 +69,76 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
     expect(executeAction.mock.calls[1][0].input.text).toBe("Summary: Quarterly details");
   });
 
+  it("tells an action where the text substituted into its input came from", async () => {
+    const executeAction = vi.fn(async ({ node, input }) =>
+      node.operation === "ai.summarize"
+        ? { text: `Summary: ${input.input}`, taskId: "summary-task" }
+        : node.operation === "sheets.get_contents"
+          ? { values: [["A row from a shared sheet."]] }
+          : { received: input.text },
+    );
+    const engine = new Engine(new Repository(db), { executeAction });
+    const workflow = sequenceWorkflow();
+    // A connector step whose output a later agent step quotes, and one nobody quotes.
+    workflow.nodes.push(
+      {
+        id: "sheet",
+        kind: "action",
+        operation: "sheets.get_contents",
+        name: "Sheet",
+        config: { spreadsheetId: "sheet-1", range: "Sheet1!A:B" },
+      },
+      {
+        id: "unused",
+        kind: "action",
+        operation: "sheets.get_contents",
+        name: "Unused",
+        config: { spreadsheetId: "sheet-2", range: "Sheet1!A:B" },
+      },
+      {
+        id: "digest",
+        kind: "agent",
+        operation: "agent.run",
+        name: "Digest",
+        config: {
+          prompt: { $template: "Digest {{sheet.values}} with {{summary.text}}" },
+          fixed: "Text the routine's author wrote.",
+        },
+      },
+    );
+    workflow.edges.push(
+      { id: "third", sourceNodeId: "agent", targetNodeId: "sheet" },
+      { id: "fourth", sourceNodeId: "sheet", targetNodeId: "unused" },
+      { id: "fifth", sourceNodeId: "unused", targetNodeId: "digest" },
+    );
+
+    const run = await engine.start({
+      routine,
+      workflow,
+      workflowVersionId: "version-1",
+      trigger: { body: "Quarterly details" },
+      idempotencyKey: "sequence-sources",
+    });
+    expect(run.status).toBe("completed");
+    const textFrom = (nodeId: string) =>
+      executeAction.mock.calls.find(([call]) => call.node.id === nodeId)![0].textFrom;
+
+    // The first agent step quotes the trigger's payload, and nothing else.
+    expect(textFrom("summary")).toEqual({
+      taskIds: [],
+      stepKinds: [],
+      triggerKind: "starter.manual",
+    });
+    // The second quotes the first step's task.
+    expect(textFrom("agent")).toEqual({ taskIds: ["summary-task"], stepKinds: [] });
+    // The last quotes an agent step and a connector step, by kind; not the step it never
+    // refers to, and not the trigger.
+    expect(textFrom("digest")).toEqual({
+      taskIds: ["summary-task"],
+      stepKinds: ["sheets.get_contents"],
+    });
+  });
+
   it("routes condition branches and skips the inactive branch", async () => {
     const executeAction = vi.fn(async ({ node }) => ({ chosen: node.id }));
     const repository = new Repository(db);
@@ -159,6 +229,80 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
     expect(waiting.status).toBe("waiting_for_approval");
     expect(completed.status).toBe("completed");
     expect(executeAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("records one late decision and replays its result after the response is lost", async () => {
+    let clock = 10_000;
+    const now = () => clock;
+    const executeAction = vi.fn(async () => ({ message: { name: "spaces/ops/messages/one" } }));
+    const repository = new Repository(db, now);
+    const engine = new Engine(repository, { executeAction, now });
+    const peer = new Engine(repository, { executeAction, now });
+    const definition = chatDeliveryWorkflow();
+
+    const waiting = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "v1",
+      trigger: {},
+    });
+    const step = repository.findStep(waiting.id, "notify")!;
+    const decision = {
+      routine,
+      workflow: definition,
+      runId: waiting.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      approved: true,
+    };
+    clock += 8 * 60 * 60 * 1_000;
+    const results = await Promise.allSettled([
+      engine.respondToApproval(decision),
+      peer.respondToApproval({ ...decision, approved: false }),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await peer.respondToApproval(decision)).status).toBe("completed");
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(repository.findStep(waiting.id, "notify")?.output?.message).toEqual({
+      name: "spaces/ops/messages/one",
+    });
+  });
+
+  it("requires a fresh decision to recover a Chat delivery with no receipt", async () => {
+    const { WorkflowChatDeliveryUnconfirmedError } = await import("../engine");
+    const executeAction = vi
+      .fn()
+      .mockRejectedValueOnce(new WorkflowChatDeliveryUnconfirmedError("lost connection"))
+      .mockResolvedValueOnce({ message: { name: "spaces/ops/messages/one" } });
+    const repository = new Repository(db);
+    const engine = new Engine(repository, { executeAction });
+    const definition = chatDeliveryWorkflow();
+    const waiting = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "v1",
+      trigger: {},
+    });
+    const step = repository.findStep(waiting.id, "notify")!;
+    const decision = {
+      routine,
+      workflow: definition,
+      runId: waiting.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      approved: true,
+    };
+
+    expect((await engine.respondToApproval(decision)).status).toBe("waiting_for_approval");
+    const refreshed = repository.getStep(step.id)!;
+    expect(refreshed.approvalId).not.toBe(step.approvalId);
+    await expect(engine.respondToApproval(decision)).rejects.toThrow("review changed");
+    expect(
+      (await engine.respondToApproval({ ...decision, approvalId: refreshed.approvalId })).status,
+    ).toBe("completed");
+    expect(executeAction.mock.calls.map(([params]) => params.stepId)).toEqual([step.id, step.id]);
   });
 
   it("shows the resolved action input and refreshes approval when that input changes", async () => {
@@ -399,6 +543,90 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
     expect(repository.getStep(step.id)?.status).toBe("waiting_for_approval");
   });
 
+  it("filters out an item a slow matches pattern cannot finish and keeps the rest", async () => {
+    const repository = new Repository(db);
+    const engine = new Engine(repository, { executeAction: vi.fn(async () => ({ ok: true })) });
+    const crafted = `${"a".repeat(40)}!`;
+    const definition: RoutineWorkflowDefinition = {
+      version: 1,
+      starterNodeId: "starter",
+      nodes: [
+        { id: "starter", kind: "starter", operation: "starter.manual", name: "Manual", config: {} },
+        {
+          id: "keep",
+          kind: "filter",
+          operation: "control.filter",
+          name: "Keep",
+          // Saved before patterns were checked; runs still accept it.
+          config: { items: { $ref: "trigger.lines" }, operator: "matches", value: "(a+)+$" },
+        },
+      ],
+      edges: [{ id: "edge", sourceNodeId: "starter", targetNodeId: "keep" }],
+    };
+
+    const started = performance.now();
+    const run = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "version-1",
+      trigger: { lines: ["aaa", crafted, "aaaa"] },
+    });
+
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(run.status).toBe("completed");
+    const step = repository.listSteps(run.id).find((candidate) => candidate.nodeId === "keep");
+    expect(step?.output).toMatchObject({ items: ["aaa", "aaaa"], count: 2 });
+  });
+
+  it("stops a run whose matches checks use up the run's time budget", async () => {
+    const repository = new Repository(db);
+    const engine = new Engine(repository, { executeAction: vi.fn(async () => ({ ok: true })) });
+    const crafted = `${"a".repeat(40)}!`;
+    const definition: RoutineWorkflowDefinition = {
+      version: 1,
+      starterNodeId: "starter",
+      nodes: [
+        { id: "starter", kind: "starter", operation: "starter.manual", name: "Manual", config: {} },
+        {
+          id: "loop",
+          kind: "foreach",
+          operation: "control.foreach",
+          name: "Loop",
+          config: { items: { $ref: "trigger.lines" } },
+          children: [
+            {
+              id: "check",
+              kind: "condition",
+              operation: "control.condition",
+              name: "Check",
+              // The pattern comes from run data, so no save-time check can see it.
+              config: {
+                left: { $ref: "item" },
+                operator: "matches",
+                right: { $ref: "trigger.pattern" },
+              },
+            },
+          ],
+        },
+      ],
+      edges: [{ id: "edge", sourceNodeId: "starter", targetNodeId: "loop" }],
+    };
+
+    const started = performance.now();
+    const run = await engine.start({
+      routine,
+      workflow: definition,
+      workflowVersionId: "version-1",
+      trigger: { lines: Array.from({ length: 60 }, () => crafted), pattern: "(a+)+$" },
+    });
+
+    // 60 slow checks at 50 ms each would hold the main process for 3 s.
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(run.status).toBe("failed");
+    const step = repository.listSteps(run.id).find((candidate) => candidate.nodeId === "loop");
+    expect(step?.error).toMatch(/"matches" checks took more than 500 ms in total/);
+  });
+
   it("counts nested loop actions against the total operation budget", async () => {
     const executeAction = vi.fn(async () => ({ ok: true }));
     const repository = new Repository(db);
@@ -518,5 +746,23 @@ function externalWriteWorkflow(): RoutineWorkflowDefinition {
       },
     ],
     edges: [{ id: "edge", sourceNodeId: "starter", targetNodeId: "email" }],
+  };
+}
+
+function chatDeliveryWorkflow(): RoutineWorkflowDefinition {
+  return {
+    version: 1,
+    starterNodeId: "starter",
+    nodes: [
+      { id: "starter", kind: "starter", operation: "starter.manual", name: "Manual", config: {} },
+      {
+        id: "notify",
+        kind: "action",
+        operation: "chat.notify",
+        name: "Send brief",
+        config: { spaceName: "spaces/ops", text: "Unread inbox brief" },
+      },
+    ],
+    edges: [{ id: "one", sourceNodeId: "starter", targetNodeId: "notify" }],
   };
 }

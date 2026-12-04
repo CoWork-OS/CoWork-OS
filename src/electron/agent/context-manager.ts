@@ -6,6 +6,7 @@ import {
 } from "./llm";
 import { estimateImageTokens } from "./llm/image-utils";
 import { getModelContextWindow } from "../../shared/model-metadata";
+import { isGpt62Model } from "../../shared/llm-provider-catalog";
 import { PINNED_CONTEXT_OPEN_TAGS } from "./pinned-context-blocks";
 import {
   OMITTED_ITEMS_NOTICE_RE,
@@ -38,8 +39,6 @@ const MODEL_LIMITS: Record<string, number> = {
   // Common OpenAI model ids (conservative; underestimating is safer than overrunning).
   "gpt-4o": 128000,
   "gpt-4o-mini": 128000,
-  "gpt-4.1": 128000,
-  "gpt-4.1-mini": 128000,
   "gpt-4-turbo": 128000,
   "gpt-6-astra": 1_050_000,
   "gpt-6.1-sol": 1_050_000,
@@ -68,7 +67,7 @@ function inferClaudeLimit(key: string): number | null {
     const major = Number(current[2]);
     const minor = current[3] ? Number(current[3]) : 0;
     if (family === "fable" || family === "mythos") return 1_000_000;
-    if (family === "haiku") return 200000;
+    if (family === "haiku" && major < 5) return 200000;
     if (major >= 5 || (major === 4 && minor >= 6)) return 1_000_000;
     return 200000;
   }
@@ -108,15 +107,17 @@ function inferModelLimit(modelKey: string): number | null {
   const key = modelKey.toLowerCase().trim();
   if (!key) return null;
 
-  if (/gpt-6(?:\.1)?-(?:astra|sol|terra|luna)/.test(key)) return 1_050_000;
-
-  // Claude first: the catalogue lists Sonnet 4.5's beta 1M window, which CoWork does not enable.
-  const claudeLimit = inferClaudeLimit(key);
-  if (claudeLimit) return claudeLimit;
-
-  // Generated models.dev snapshot (npm run models:sync), then family heuristics.
   const catalogueLimit = getModelContextWindow(key);
-  if (catalogueLimit) return catalogueLimit;
+  // Some Sonnet 4 / 4.5 routes advertise a beta window that CoWork does not enable.
+  const claudeLimit = inferClaudeLimit(key);
+  if (/sonnet[-_.]4(?!\d)/.test(key) && claudeLimit === 200_000) {
+    return Math.min(catalogueLimit ?? 200_000, 200_000);
+  }
+  if (catalogueLimit && catalogueLimit > 0) return catalogueLimit;
+
+  if (MODEL_LIMITS[key]) return MODEL_LIMITS[key];
+  if (/gpt-6(?:\.[12])?-(?:astra|sol|terra|luna)/.test(key)) return 1_050_000;
+  if (claudeLimit) return claudeLimit;
 
   // Try to parse "8k", "16k", "32k", "128k" patterns.
   const match = key.match(/(^|[^0-9])(\d{1,3})k([^0-9]|$)/);
@@ -164,47 +165,44 @@ function isPinnedMessage(message: LLMMessage): boolean {
   return PINNED_MESSAGE_TAG_PREFIXES.some((prefix) => text.startsWith(prefix));
 }
 
-function messageHasToolUse(message: LLMMessage): boolean {
-  if (!Array.isArray(message.content)) return false;
-  return message.content.some((block: Any) => block?.type === "tool_use");
+interface RetentionGroup {
+  start: number;
+  messages: LLMMessage[];
+  tokens: number;
+  completedToolExchange: boolean;
 }
 
-function messageHasToolResult(message: LLMMessage): boolean {
-  if (!Array.isArray(message.content)) return false;
-  return message.content.some((block: Any) => block?.type === "tool_result");
-}
-
-/**
- * Indexes compaction keeps regardless of budget: the latest user request and the
- * latest complete tool call with its results. Without them the model loses what
- * it was asked and where it stopped.
- */
-function findLatestWorkIndexes(messages: LLMMessage[]): number[] {
-  const indexes: number[] = [];
-  for (let i = messages.length - 1; i > 0; i--) {
-    const message = messages[i];
-    if (message?.role !== "user" || messageHasToolResult(message) || isPinnedMessage(message)) {
-      continue;
+/** Keep an assistant call batch atomic, including results split over consecutive user messages. */
+function buildRetentionGroups(history: LLMMessage[]): RetentionGroup[] {
+  const groups: RetentionGroup[] = [];
+  for (let start = 0; start < history.length;) {
+    const first = history[start];
+    const pending = new Set(
+      first.role === "assistant" && Array.isArray(first.content)
+        ? first.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
+        : [],
+    );
+    let end = start + 1;
+    while (pending.size && end < history.length) {
+      const next = history[end];
+      if (next.role !== "user" || !Array.isArray(next.content)) break;
+      const resultIds = next.content.flatMap((block) =>
+        block.type === "tool_result" ? [block.tool_use_id] : [],
+      );
+      if (!resultIds.length || !resultIds.every((id) => pending.has(id))) break;
+      for (const id of resultIds) pending.delete(id);
+      end++;
     }
-    const text =
-      typeof message.content === "string" ? message.content : messageTextForPinnedCheck(message);
-    if (text.trim()) {
-      indexes.push(i);
-      break;
-    }
+    const messages = history.slice(start, end);
+    groups.push({
+      start,
+      messages,
+      tokens: messages.reduce((sum, msg) => sum + estimateMessageTokens(msg), 0),
+      completedToolExchange: end > start + 1 && pending.size === 0,
+    });
+    start = end;
   }
-  for (let i = messages.length - 1; i > 1; i--) {
-    if (
-      messages[i]?.role === "user" &&
-      messageHasToolResult(messages[i]) &&
-      messages[i - 1]?.role === "assistant" &&
-      messageHasToolUse(messages[i - 1])
-    ) {
-      indexes.push(i - 1, i);
-      break;
-    }
-  }
-  return indexes;
+  return groups;
 }
 
 /**
@@ -1084,6 +1082,7 @@ export function getTokenizerInflation(modelKey: string): number {
 export class ContextManager {
   private modelKey: string;
   private maxTokens: number;
+  private maxInputTokens: number;
   private tokenizerInflation: number;
   private contextWindowLimit?: () => number | undefined;
 
@@ -1096,7 +1095,9 @@ export class ContextManager {
     opts?: { contextWindowLimit?: () => number | undefined },
   ) {
     this.modelKey = modelKey;
-    this.maxTokens = MODEL_LIMITS[modelKey] || inferModelLimit(modelKey) || MODEL_LIMITS.default;
+    this.maxTokens = inferModelLimit(modelKey) || MODEL_LIMITS.default;
+    // GPT-6.2 publishes distinct context and input limits.
+    this.maxInputTokens = isGpt62Model(modelKey) ? 922_000 : Infinity;
     this.tokenizerInflation = getTokenizerInflation(modelKey);
     this.contextWindowLimit = opts?.contextWindowLimit;
   }
@@ -1114,9 +1115,10 @@ export class ContextManager {
    */
   getAvailableTokens(systemPromptTokens: number = 0): number {
     return (
-      Math.floor(this.getContextWindowTokens() / this.tokenizerInflation) -
-      RESERVED_TOKENS -
-      systemPromptTokens
+      Math.min(
+        Math.floor(this.getContextWindowTokens() / this.tokenizerInflation) - RESERVED_TOKENS,
+        Math.floor(this.maxInputTokens / this.tokenizerInflation),
+      ) - systemPromptTokens
     );
   }
 
@@ -1325,94 +1327,60 @@ export class ContextManager {
   ): { messages: LLMMessage[]; removedMessages: LLMMessage[] } {
     if (messages.length <= 2) return { messages, removedMessages: [] };
 
-    // Keep first message (task context) and work backwards from end
-    let currentTokens = 0;
-    const keep = new Set<number>();
-
-    // Always keep the first message (original task)
-    const firstMsg = messages[0];
-    const firstMsgTokens = estimateMessageTokens(firstMsg);
-    keep.add(0);
-    currentTokens += firstMsgTokens;
-
-    // Always keep pinned messages (system-generated context blocks).
-    for (let i = 1; i < messages.length; i++) {
-      if (!isPinnedMessage(messages[i])) continue;
-      keep.add(i);
-      currentTokens += estimateMessageTokens(messages[i]);
+    const groups = buildRetentionGroups(messages);
+    const keep = new Set<RetentionGroup>([groups[0]]);
+    let latestRequest: RetentionGroup | undefined;
+    let latestExchange: RetentionGroup | undefined;
+    for (const group of groups) {
+      const first = group.messages[0];
+      if (group.messages.some(isPinnedMessage)) keep.add(group);
+      if (group.completedToolExchange) latestExchange = group;
+      if (
+        first.role === "user" &&
+        !isPinnedMessage(first) &&
+        !(
+          Array.isArray(first.content) &&
+          first.content.some((block) => block.type === "tool_result")
+        ) &&
+        messageTextForPinnedCheck(first).trim()
+      ) {
+        latestRequest = group;
+      }
     }
 
-    // Always keep the latest request and tool exchange, even past the target: a
-    // large first message would otherwise leave no room for any recent message.
-    for (const i of findLatestWorkIndexes(messages)) {
-      if (keep.has(i)) continue;
-      keep.add(i);
-      currentTokens += estimateMessageTokens(messages[i]);
-    }
+    // The latest request and completed batch remain available even past the target.
+    if (latestRequest) keep.add(latestRequest);
+    if (latestExchange) keep.add(latestExchange);
+    let currentTokens = Array.from(keep).reduce((sum, group) => sum + group.tokens, 0);
 
-    // Extract file paths from recent messages to identify actively-worked files.
-    // Older messages referencing these files should be preserved if budget allows.
     const recentSliceStart = Math.max(1, messages.length - ACTIVE_PATH_CONTEXT_WINDOW);
-    const activeFilePaths = this.extractFilePathsFromMessages(messages.slice(recentSliceStart));
-
-    // Prioritize keeping messages that reference active files (from older section).
-    // Reserve up to 70% of budget for recency, use remaining for active-file context.
-    const activeFileBudget = targetTokens * 0.15; // Up to 15% of budget for active-file messages
+    const activePaths = this.extractFilePathsFromMessages(messages.slice(recentSliceStart));
+    const activeFileBudget = targetTokens * 0.15;
     let activeFileTokensUsed = 0;
-    for (let i = 1; i < recentSliceStart; i++) {
-      if (keep.has(i)) continue;
-      if (!this.messageReferencesActivePaths(messages[i], activeFilePaths)) continue;
-      const msgTokens = estimateMessageTokens(messages[i]);
-      if (activeFileTokensUsed + msgTokens > activeFileBudget) continue;
-      keep.add(i);
-      currentTokens += msgTokens;
-      activeFileTokensUsed += msgTokens;
-    }
-
-    // Add messages from the end until we hit the limit (preserve recency).
-    for (let i = messages.length - 1; i > 0; i--) {
-      if (keep.has(i)) continue;
-      const msg = messages[i];
-      const msgTokens = estimateMessageTokens(msg);
-
-      const prevIdx = i - 1;
-      const preserveAdjacentToolPair =
-        msg.role === "user" &&
-        messageHasToolResult(msg) &&
-        prevIdx >= 0 &&
-        !keep.has(prevIdx) &&
-        messages[prevIdx]?.role === "assistant" &&
-        messageHasToolUse(messages[prevIdx]);
-
-      if (preserveAdjacentToolPair) {
-        const prevTokens = estimateMessageTokens(messages[prevIdx]);
-        if (currentTokens + msgTokens + prevTokens > targetTokens) {
-          break;
-        }
-        keep.add(prevIdx);
-        keep.add(i);
-        currentTokens += msgTokens + prevTokens;
-        i = prevIdx;
+    for (const group of groups) {
+      if (group.start >= recentSliceStart) break;
+      if (keep.has(group) || activeFileTokensUsed + group.tokens > activeFileBudget) continue;
+      if (!group.messages.some((msg) => this.messageReferencesActivePaths(msg, activePaths)))
         continue;
-      }
-
-      if (currentTokens + msgTokens > targetTokens) {
-        break;
-      }
-
-      keep.add(i);
-      currentTokens += msgTokens;
+      keep.add(group);
+      activeFileTokensUsed += group.tokens;
+      currentTokens += group.tokens;
     }
 
-    const keptIndices = Array.from(keep).sort((a, b) => a - b);
-    const compacted = keptIndices.map((i) => messages[i]);
-
-    const removedMessages: LLMMessage[] = [];
-    for (let i = 1; i < messages.length; i++) {
-      if (!keep.has(i)) removedMessages.push(messages[i]);
+    for (let i = groups.length - 1; i > 0; i--) {
+      const group = groups[i];
+      if (keep.has(group)) continue;
+      if (currentTokens + group.tokens > targetTokens) break;
+      keep.add(group);
+      currentTokens += group.tokens;
     }
 
-    return { messages: compacted, removedMessages };
+    return {
+      messages: groups.filter((group) => keep.has(group)).flatMap((group) => group.messages),
+      removedMessages: groups
+        .filter((group) => !keep.has(group))
+        .flatMap((group) => group.messages),
+    };
   }
 
   /**

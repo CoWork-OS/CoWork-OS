@@ -12,6 +12,34 @@ import {
   shouldUseAssistantApprovalInput,
 } from "../assistant-approval";
 import { RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID } from "../../../shared/approval-draft-presentation";
+import { describeToolApprovalRequest } from "../tool-approval-description";
+
+// Live 2026-11-09: a canvas asked "Allow canvas_create to access the requested resource?" with
+// "Continue this external_service only once." under Allow once.
+describe("approval wording", () => {
+  it("names the action and the kind of operation in words", () => {
+    expect(describeToolApprovalRequest("canvas_create")).toBe(
+      "Allow CoWork OS to open a live canvas?",
+    );
+    expect(describeToolApprovalRequest("send_fax")).toBe(
+      "Allow CoWork OS to use the send fax tool?",
+    );
+    expect(describeToolApprovalRequest("lookup_tool")).toBe(
+      "Allow CoWork OS to use the lookup tool?",
+    );
+    const request = buildAssistantApprovalRequest(
+      "external_service",
+      describeToolApprovalRequest("canvas_create"),
+    );
+    const options = request.questions[0].options.map((option) => option.description);
+    expect(options).toContain("Continue this action only once.");
+    expect(options.join(" ")).not.toMatch(/external_service/);
+    expect(
+      buildAssistantApprovalRequest("run_command", "Run it?").questions[0].options.at(-1)
+        ?.description,
+    ).toBe("Continue this command only once.");
+  });
+});
 
 describe("assistant mediated approvals", () => {
   it("routes every permission ask through the assistant while keeping allow decisions silent", () => {
@@ -371,5 +399,54 @@ describe("Always allow on the inline approval card", () => {
     expect(findAssistantApprovalOptionLabel(withAlways, "deny_workspace")).toBe("Deny");
     expect(findAssistantApprovalOptionLabel(withoutAlways, "allow_workspace")).toBe("Allow once");
     expect(findAssistantApprovalOptionLabel(undefined, "allow_once")).toBeUndefined();
+  });
+});
+
+describe("calendar action cards", () => {
+  const reviewedEffect = {
+    version: 1,
+    provider: "google_calendar",
+    operation: "create_event",
+    calendarId: "primary",
+    event: {
+      summary: "Proposal review with Sophie",
+      start: { dateTime: "2026-11-17T09:30:00-08:00" },
+      end: { dateTime: "2026-11-17T09:50:00-08:00" },
+      attendees: [{ email: "sophie@example.com" }],
+    },
+  };
+
+  it("attaches the event card built from the reviewed request, keeping the options", () => {
+    const request = buildAssistantApprovalRequest(
+      "external_service",
+      "Create a Google Calendar event",
+      { tool: "calendar_action", reviewedEffect },
+    );
+    const question = request.questions[0];
+    expect(question.actionCard).toMatchObject({
+      operation: "create",
+      title: "Proposal review with Sophie",
+      attendees: ["sophie@example.com"],
+    });
+    // The card renames buttons on screen only; the answer protocol is unchanged.
+    expect(question.options.map((option) => option.label)).toEqual(["Deny", "Allow once"]);
+  });
+
+  it("names the card's buttons in the transcript line", () => {
+    expect(
+      buildAssistantApprovalMessage("external_service", "Create a Google Calendar event", {
+        tool: "calendar_action",
+        reviewedEffect,
+      }),
+    ).toBe(
+      "I need your decision before I can continue. Choose **Don't send** or **Send invite** below.",
+    );
+  });
+
+  it("adds no card to approvals that are not calendar changes", () => {
+    const request = buildAssistantApprovalRequest("run_command", "Run a command", {
+      command: "ls",
+    });
+    expect(request.questions[0].actionCard).toBeUndefined();
   });
 });

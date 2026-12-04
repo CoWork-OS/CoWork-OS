@@ -25,6 +25,7 @@ import { TOOL_GROUPS } from "../../../shared/types";
 import { isComputerUseToolName } from "../../../shared/computer-use-contract";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import {
+  commandMatchesPrefix,
   getPermissionScopeSpecificity,
   normalizeCommandPrefix,
   normalizePermissionPath,
@@ -44,7 +45,11 @@ import {
   extractUrlFromToolInput,
 } from "../security/export-permission-context";
 import { isExplicitExportConsentRequest } from "../visual-consent-policy";
-import { isLikelyNetworkShellCommand } from "../../../shared/shell-network";
+import {
+  isLikelyNetworkShellCommand,
+  maskShellDataArguments,
+  SENSITIVE_SHELL_COMMAND_WORD,
+} from "../../../shared/shell-network";
 import { domainMatches } from "../../security/network-policy";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
@@ -101,6 +106,7 @@ type PermissionFacts = {
   toolName: string;
   normalizedPath: string;
   normalizedCommand: string;
+  executableCommand: string;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -352,7 +358,10 @@ export class PermissionEngine {
     }
 
     const matchedRule = this.findBestRule(request.rules, facts);
-    if (matchedRule) {
+    // A connector with the person's own rules: a saved "allow" (say, an earlier Always allow)
+    // doesn't skip checking a call that can change something against those rules.
+    const connectorRulesCheck = this.connectorRulesNeedCheck(request, profile);
+    if (matchedRule && !(matchedRule.effect === "allow" && connectorRulesCheck)) {
       return this.withAccessProfileApprovalPolicy(request, facts, {
         decision: matchedRule.effect,
         reason: {
@@ -370,18 +379,29 @@ export class PermissionEngine {
     if (request.mcpToolPolicy) {
       const mcp = request.mcpToolPolicy;
       const fullAccess = profile?.sandbox === "danger-full-access" && profile.approval === "never";
+      // A connector with the person's own rules asks before any call that can change something,
+      // so the person checks the call against those rules; read-only calls are unaffected. Full
+      // access never asks, so there the agent alone keeps to the rules it is shown.
+      const rulesNeedCheck = connectorRulesCheck;
       const allowed =
-        mcp.approvalMode === "approve" ||
-        (mcp.approvalMode === "writes" && mcp.readOnly) ||
-        (mcp.approvalMode === "auto" && (mcp.readOnly || fullAccess));
+        !rulesNeedCheck &&
+        (mcp.approvalMode === "approve" ||
+          (mcp.approvalMode === "writes" && mcp.readOnly) ||
+          (mcp.approvalMode === "auto" && (mcp.readOnly || fullAccess)));
       return this.withAccessProfileApprovalPolicy(request, facts, {
         decision: allowed ? "allow" : "ask",
         reason: {
           type: "other",
           summary: allowed
             ? "The configured MCP tool is authorized by its tool policy and active access profile."
-            : "The configured MCP tool requires approval under its tool policy.",
-          metadata: { mcpApprovalMode: mcp.approvalMode, readOnly: mcp.readOnly },
+            : rulesNeedCheck
+              ? `Check this against your rules for "${mcp.serverName}": ${mcp.rules!.split("\n").join("; ")}`
+              : "The configured MCP tool requires approval under its tool policy.",
+          metadata: {
+            mcpApprovalMode: mcp.approvalMode,
+            readOnly: mcp.readOnly,
+            ...(rulesNeedCheck ? { connectorRules: true } : {}),
+          },
         },
       });
     }
@@ -615,7 +635,10 @@ export class PermissionEngine {
     }
 
     if (facts.isShell) {
-      const blocked = GuardrailManager.isCommandBlocked(facts.normalizedCommand);
+      const blocked = GuardrailManager.isCommandBlocked(
+        facts.normalizedCommand,
+        request.command || this.extractCommand(request.toolInput),
+      );
       if (blocked.blocked) {
         return {
           decision: "deny",
@@ -1390,6 +1413,7 @@ export class PermissionEngine {
     const isHttpRequestReadOnly = this.isReadOnlyHttpRequest(request.toolInput, toolName);
     const isShell =
       approvalType === "run_command" || toolName === "run_command" || toolName === "execute_code";
+    const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||
@@ -1407,18 +1431,20 @@ export class PermissionEngine {
       request.toolInput && typeof request.toolInput === "object"
         ? (request.toolInput as Record<string, unknown>).credentialId
         : undefined;
+    // Asking for a secret (request_protected_credential) needs no consent of its own: it only
+    // shows the person the "add a secret" card, which is that consent. Sending a saved secret
+    // anywhere (web_fetch or http_request with credentialId) still asks every time.
     const isProtectedCredential =
       approvalType === "protected_credential" ||
-      toolName === "request_protected_credential" ||
       ((toolName === "web_fetch" || toolName === "http_request") &&
         typeof credentialId === "string" &&
         credentialId.trim().length > 0);
     const consentKinds: Record<ExplicitConsentKind, boolean> = {
       dangerous_shell:
         isShell &&
-        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(normalizedCommand)) ||
-          DISK_FORMAT_COMMAND_PATTERN.test(rawCommand) ||
-          /(^|\s)(sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i.test(normalizedCommand)),
+        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
+          DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
+          SENSITIVE_SHELL_COMMAND_WORD.test(executableCommand)),
       risk_gate: approvalType === "risk_gate",
       delete:
         approvalType === "delete_file" ||
@@ -1511,6 +1537,7 @@ export class PermissionEngine {
       toolName,
       normalizedPath,
       normalizedCommand,
+      executableCommand,
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1647,7 +1674,7 @@ export class PermissionEngine {
       return true;
     }
     if (facts.isShell) {
-      return !this.isDangerousOnlySafeCommand(facts.normalizedCommand);
+      return !this.isDangerousOnlySafeCommand(facts.executableCommand);
     }
     if (facts.toolName === "run_applescript") {
       return true;
@@ -1685,6 +1712,21 @@ export class PermissionEngine {
     return normalizePermissionPath(
       path.isAbsolute(trimmed) ? trimmed : path.join(workspacePath, trimmed),
     );
+  }
+
+  /**
+   * True when the call goes to a connector with the person's own rules and can change something.
+   * Only a locally reviewed read-only tool counts as read-only here: a server's own read-only
+   * hint is not enough to skip the person's rules. Full access never asks.
+   */
+  private static connectorRulesNeedCheck(
+    request: PermissionEngineRequest,
+    profile: { sandbox?: string; approval?: string } | undefined | null,
+  ): boolean {
+    const mcp = request.mcpToolPolicy;
+    if (!mcp?.rules) return false;
+    const fullAccess = profile?.sandbox === "danger-full-access" && profile.approval === "never";
+    return mcp.reviewedReadOnly !== true && !fullAccess;
   }
 
   private static findBestRule(
@@ -1757,7 +1799,7 @@ export class PermissionEngine {
           facts.normalizedPath.startsWith(`${scope.path}/`)
         );
       case "command_prefix":
-        return !!facts.normalizedCommand && facts.normalizedCommand.startsWith(scope.prefix);
+        return commandMatchesPrefix(facts.normalizedCommand, scope.prefix);
       case "mcp_server":
         return !!facts.normalizedServerName && facts.normalizedServerName === scope.serverName;
       default:

@@ -1,9 +1,33 @@
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
+import {
+  addSidebarSection,
+  assignSessionToSection,
+  moveSidebarSection,
+  normalizeSidebarSections,
+  removeSidebarSection,
+  renameSidebarSection,
+  sectionOfSession,
+  splitBySections,
+  toggleSidebarSectionCollapsed,
+  type SidebarSectionsState,
+} from "../utils/sidebar-sections";
 import {
   chooseBrowserHostFolderWorkspace,
   hasBrowserHostFolderPicker,
 } from "../host/browser-host-folders";
 import { SidebarNotices } from "./sidebar/SidebarNotices";
+import { SidebarArchivedSessions } from "./sidebar/SidebarArchivedSessions";
+import { groupSessionsByActivity, sidebarResultSnippet } from "./sidebar/sidebar-activity";
+import {
+  NEEDS_YOU_GROUP_LABEL,
+  splitNeedsYouSessions,
+  trackWaitingSince,
+} from "./sidebar/sidebar-needs-you";
+import {
+  SESSION_ARCHIVED_EVENT,
+  type SessionArchivedDetail,
+} from "../utils/session-archive-events";
 import {
   useState,
   useRef,
@@ -46,6 +70,11 @@ import {
 import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
+import { isActiveTaskStatus, isIdleFork } from "../../shared/task-status";
+import { formatCount } from "../utils/plural";
+import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
+import { promptForText } from "./TextPromptDialog";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
 import { VirtualList } from "./VirtualList";
 import { capitalizeSidebarSessionTitle } from "../utils/sidebar-title";
@@ -53,6 +82,7 @@ import {
   countSidebarSessionStates,
   filterSidebarSessionsByState,
   getSidebarSessionRowHeight,
+  sidebarSessionNeedsYou,
   withAttentionOverlay,
   type SidebarSessionFilter,
 } from "../utils/sidebar-session-state";
@@ -60,6 +90,7 @@ import { deriveSlashCommandTaskTitle } from "../utils/slash-command-title";
 import { BotsPane, type BotRole } from "./BotsPane";
 import { useIsCalmTheme } from "../hooks/useIsCalmTheme";
 import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
+import { bindMenuKeyboard, useMenuKeyboard } from "./calm/useMenuKeyboard";
 import type { SidebarDestinationId, SidebarPanelTab } from "./sidebar/sidebar-destinations";
 import "./sidebar/sidebar-panel.css";
 import { BOT_PROFILE_DELETED_EVENT, BOT_PROFILE_UPDATED_EVENT } from "./BotProfileDialog";
@@ -75,6 +106,8 @@ const SESSION_STATE_FILTER_LABELS: Record<SidebarSessionFilter, string> = Object
   SESSION_STATE_FILTERS,
 ) as Record<SidebarSessionFilter, string>;
 const SIDEBAR_DATE_HEADER_HEIGHT = 40;
+// How long "Session archived · Undo" stays after archiving from the sidebar.
+const ARCHIVE_UNDO_MS = 8000;
 const SIDEBAR_FOCUSED_ITEM_HEIGHT = 32;
 const SIDEBAR_FOCUSED_DATE_HEADER_HEIGHT = 40;
 // Must match the .sidebar-navigation-section-header height in CSS: rows are absolutely
@@ -123,6 +156,8 @@ interface SidebarProps {
   headerAccessory?: React.ReactNode;
   /** The rail destination in view; drives Calm's Home / Build / Agents switch. */
   activeDestinationId?: SidebarDestinationId | null;
+  pinnedPersonalApps?: readonly { id: string; name: string }[];
+  onOpenPersonalApp?: (id: string) => void;
   onNavigate?: (id: SidebarDestinationId) => void;
   isLoadingSessions?: boolean;
   isLoadingMoreTasks?: boolean;
@@ -133,6 +168,8 @@ interface SidebarProps {
    */
   attentionWaiting?: ReadonlyMap<string, string>;
   onSelectTask: (id: string | null) => void;
+  /** Opens a session in a tab of its own: the row menu, Cmd/Ctrl-click and middle-click. */
+  onOpenTaskInNewTab?: (id: string, options?: { activate?: boolean }) => void;
   onOpenAgents?: () => void;
   onOpenBot?: (bot: BotRole) => void | Promise<void>;
   onReopenBot?: (task: Task) => void | Promise<void>;
@@ -144,6 +181,8 @@ interface SidebarProps {
 
   onTasksChanged: () => void;
   onLoadMoreTasks?: () => void;
+  /** Reports the sessions in the list, top to bottom, for keyboard navigation. */
+  onSessionOrderChange?: (taskIds: readonly string[]) => void;
   /** Reports the folders shown as project groups so their sessions get loaded. */
   onProjectWorkspaceIdsChange?: (workspaceIds: string[]) => void;
   hasMoreTasks?: boolean;
@@ -197,6 +236,7 @@ const ACTIVE_SESSION_STATUSES: ReadonlySet<Task["status"]> = new Set([
   "interrupted",
 ]);
 const AWAITING_SESSION_STATUSES: ReadonlySet<Task["status"]> = new Set(["paused", "blocked"]);
+const ARCHIVE_RUNNING_HINT = "Stop this session or let it finish before archiving it.";
 
 export function isActiveSessionStatus(status: Task["status"]): boolean {
   return ACTIVE_SESSION_STATUSES.has(status);
@@ -579,6 +619,11 @@ export type SidebarVirtualRow =
       id: string;
       label: string;
       action?: "add-workspace";
+      /** A section the person made: its id and whether it's open. */
+      userSectionId?: string;
+      /** Sessions in the section, shown beside the label (their sections, and "Needs you"). */
+      count?: number;
+      expanded?: boolean;
     }
   | {
       kind: "workspace-empty";
@@ -740,7 +785,13 @@ export interface SidebarWorkspaceSettings {
   expandedWorkspaceIds: string[];
   collapsedWorkspaceIds: string[];
   collapsedRecentGroups?: string[];
+  /** List sessions by what needs you and by day, across projects, with result lines. */
+  groupByActivity?: boolean;
   labels: Record<string, string>;
+  /** The person's own sections, the session each holds, and which are folded. */
+  sections?: SidebarSectionsState["sections"];
+  taskSections?: SidebarSectionsState["taskSections"];
+  collapsedSectionIds?: string[];
 }
 
 const SIDEBAR_WORKSPACE_SETTINGS_KEY = "cowork.sidebar.workspace-settings.v1";
@@ -784,6 +835,8 @@ function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
       collapsedRecentGroups: Array.isArray(parsed.collapsedRecentGroups)
         ? parsed.collapsedRecentGroups.filter((value): value is string => typeof value === "string")
         : [],
+      groupByActivity: parsed.groupByActivity === true,
+      ...normalizeSidebarSections(parsed),
       labels:
         parsed.labels && typeof parsed.labels === "object"
           ? Object.fromEntries(
@@ -877,6 +930,8 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.headerAccessory === next.headerAccessory &&
     prev.activeDestinationId === next.activeDestinationId &&
     prev.onNavigate === next.onNavigate &&
+    prev.pinnedPersonalApps === next.pinnedPersonalApps &&
+    prev.onOpenPersonalApp === next.onOpenPersonalApp &&
     prev.isDevicesActive === next.isDevicesActive &&
     prev.isLoadingSessions === next.isLoadingSessions &&
     prev.isLoadingMoreTasks === next.isLoadingMoreTasks &&
@@ -891,12 +946,14 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
       (prev.completionAttentionTaskIds || []).join(",") ===
         (next.completionAttentionTaskIds || []).join(",")) &&
     prev.onSelectTask === next.onSelectTask &&
+    prev.onOpenTaskInNewTab === next.onOpenTaskInNewTab &&
     prev.onOpenBot === next.onOpenBot &&
     prev.onReopenBot === next.onReopenBot &&
     prev.onBotUpdated === next.onBotUpdated &&
     prev.onBotDeleted === next.onBotDeleted &&
     prev.onTasksChanged === next.onTasksChanged &&
     prev.onProjectWorkspaceIdsChange === next.onProjectWorkspaceIdsChange &&
+    prev.onSessionOrderChange === next.onSessionOrderChange &&
     prev.onOpenBotMemory === next.onOpenBotMemory &&
     prev.attentionWaiting === next.attentionWaiting
   );
@@ -919,12 +976,15 @@ function SidebarComponent({
   botConversationProjections,
   activeTab = "sessions",
   headerAccessory,
+  pinnedPersonalApps,
+  onOpenPersonalApp,
   activeDestinationId = null,
   onNavigate,
   isLoadingSessions = false,
   completionAttentionTaskIds = [],
   attentionWaiting,
   onSelectTask,
+  onOpenTaskInNewTab,
   onOpenAgents,
   onOpenBot,
   onReopenBot,
@@ -936,6 +996,7 @@ function SidebarComponent({
   onTasksChanged,
   onLoadMoreTasks,
   onProjectWorkspaceIdsChange,
+  onSessionOrderChange,
   hasMoreTasks = false,
   uiDensity = "focused",
   onBotUpdated,
@@ -967,6 +1028,18 @@ function SidebarComponent({
   const [sessionStateFilter, setSessionStateFilter] = useState<SidebarSessionFilter>("all");
   const [pinActionError, setPinActionError] = useState<string | null>(null);
   const [archiveActionError, setArchiveActionError] = useState<string | null>(null);
+  // Archived sessions leave every list; this view is how they come back.
+  const canShowArchivedSessions =
+    typeof window !== "undefined" &&
+    hasHostMethod("unarchiveTask") &&
+    typeof window.electronAPI?.unarchiveTask === "function";
+  const sessionFilterPanelAvailable = uiDensity === "focused" || isCalm || canShowArchivedSessions;
+  const [showArchivedSessions, setShowArchivedSessions] = useState(false);
+  const [archiveUndo, setArchiveUndo] = useState<{ taskId: string; wasSelected: boolean } | null>(
+    null,
+  );
+  const [undoingArchive, setUndoingArchive] = useState(false);
+  const archiveUndoTimeoutRef = useRef<number | null>(null);
   const [sessionSearch, setSessionSearch] = useState("");
   const [sidebarWorkspaces, setSidebarWorkspaces] = useState<Workspace[]>([]);
   const [workspaceNavSettings, setWorkspaceNavSettings] = useState<SidebarWorkspaceSettings>(() =>
@@ -984,6 +1057,12 @@ function SidebarComponent({
   const menuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const workspaceSectionMenuRef = useRef<HTMLDivElement>(null);
+  const closeWorkspaceMenu = useCallback(() => {
+    setWorkspaceMenuOpenId((current) => (current === workspaceMenuOpenId ? null : current));
+  }, [workspaceMenuOpenId]);
+  const closeWorkspaceSectionMenu = useCallback(() => setWorkspaceSectionMenuOpen(false), []);
+  useMenuKeyboard(workspaceMenuRef, workspaceMenuOpenId !== null, closeWorkspaceMenu);
+  useMenuKeyboard(workspaceSectionMenuRef, workspaceSectionMenuOpen, closeWorkspaceSectionMenu);
   const menuButtonRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement>(null);
   const sessionSearchInputRef = useRef<HTMLInputElement>(null);
@@ -993,6 +1072,19 @@ function SidebarComponent({
     () => new Set(completionAttentionTaskIds),
     [completionAttentionTaskIds],
   );
+  // A finished session not opened since: an unread dot, and "Needs you" in the activity view.
+  const isCompletionUnread = useCallback(
+    (task: Task) =>
+      task.status === "completed" &&
+      !(
+        task.agentConfig?.executionMode === "chat" &&
+        task.agentConfig?.executionModeSource === "user"
+      ) &&
+      !isSpeculativeTask(task) &&
+      selectedTaskId !== task.id &&
+      completionAttentionSet.has(task.id),
+    [completionAttentionSet, selectedTaskId],
+  );
   const deferredSessionSearch = useDeferredValue(sessionSearch);
   const normalizedSessionSearch = useMemo(
     () => normalizeSidebarSessionSearch(deferredSessionSearch),
@@ -1000,8 +1092,6 @@ function SidebarComponent({
   );
   const hasSessionSearch = normalizedSessionSearch.length > 0;
   const hasSessionStateFilter = sessionStateFilter !== "all";
-  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-  const sessionSearchShortcut = isMac ? "⌘K" : "Ctrl K";
 
   const loadSidebarWorkspaces = useCallback(async () => {
     if (!window.electronAPI?.listWorkspaces) return;
@@ -1237,6 +1327,14 @@ function SidebarComponent({
     });
   }, []);
 
+  const groupByActivity = workspaceNavSettings.groupByActivity === true;
+  const handleToggleGroupByActivity = useCallback(() => {
+    updateWorkspaceNavSettings((current) => ({
+      ...current,
+      groupByActivity: current.groupByActivity !== true,
+    }));
+  }, [updateWorkspaceNavSettings]);
+
   const handleToggleRecentGroup = useCallback(
     (label: string) => {
       updateWorkspaceNavSettings((current) => {
@@ -1250,18 +1348,21 @@ function SidebarComponent({
   );
 
   const handleEditWorkspace = useCallback(
-    (candidate: Workspace) => {
+    async (candidate: Workspace) => {
+      setWorkspaceMenuOpenId(null);
       const currentLabel = getWorkspaceLabel(candidate);
-      const nextLabel = window.prompt("Rename project", currentLabel)?.trim();
-      if (!nextLabel || nextLabel === currentLabel) {
-        setWorkspaceMenuOpenId(null);
-        return;
-      }
+      const nextLabel = (
+        await promptForText({
+          title: "Rename project",
+          defaultValue: currentLabel,
+          confirmLabel: "Rename",
+        })
+      )?.trim();
+      if (!nextLabel || nextLabel === currentLabel) return;
       updateWorkspaceNavSettings((current) => ({
         ...current,
         labels: { ...current.labels, [candidate.id]: nextLabel },
       }));
-      setWorkspaceMenuOpenId(null);
     },
     [getWorkspaceLabel, updateWorkspaceNavSettings],
   );
@@ -1286,7 +1387,13 @@ function SidebarComponent({
       // whole project in the main process when it can.
       if (window.electronAPI?.archiveWorkspaceSessions) {
         try {
-          await window.electronAPI.archiveWorkspaceSessions(workspaceId);
+          const result = await window.electronAPI.archiveWorkspaceSessions(workspaceId);
+          const skipped = result?.skippedRunning ?? 0;
+          if (skipped > 0) {
+            setWorkspaceActionError(
+              `${formatCount(skipped, "running session")} stayed in the list. Archive ${skipped === 1 ? "it" : "them"} when finished.`,
+            );
+          }
         } catch (error) {
           console.error("Failed to archive project sessions:", error);
           setWorkspaceActionError("Project sessions could not be archived.");
@@ -1567,6 +1674,49 @@ function SidebarComponent({
     [searchedAutomatedTaskTree, sessionStateFilter, activityOf],
   );
 
+  // What lifts a session into the "Needs you" group: the rule behind the Needs you count.
+  const needsYouForGroup = useCallback(
+    (node: TaskTreeNode) => sidebarSessionNeedsYou(node, activityOf),
+    [activityOf],
+  );
+  // When each session started waiting, tracked over every session (not just the ones a search
+  // shows), so the group keeps its order while the person reads it.
+  const waitingSinceRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const waitingSince = useMemo(() => {
+    const next = trackWaitingSince(
+      waitingSinceRef.current,
+      taskTree.filter(needsYouForGroup).map((node) => node.task.id),
+      Date.now(),
+    );
+    waitingSinceRef.current = next;
+    return next;
+  }, [taskTree, needsYouForGroup]);
+  // Sessions that need you rise into one group above Pinned, out of pinned items, projects,
+  // recents and the automated drawer, so each is listed once. Only for the full list: the Needs
+  // you filter already lists just them, and the Running filter is about something else. The
+  // "Group by activity" view keeps its own Needs you group, which it can collapse.
+  const needsYouSplit = useMemo(
+    () =>
+      sessionStateFilter === "all" && !groupByActivity
+        ? splitNeedsYouSessions([...filteredTaskTree, ...filteredAutomatedTaskTree], {
+            needsYou: needsYouForGroup,
+            waitingSince: (taskId) => waitingSince.get(taskId),
+          })
+        : null,
+    [
+      filteredAutomatedTaskTree,
+      filteredTaskTree,
+      groupByActivity,
+      needsYouForGroup,
+      sessionStateFilter,
+      waitingSince,
+    ],
+  );
+  const needsYouGroupIds = useMemo(
+    () => new Set(needsYouSplit?.group.map((node) => node.task.id) ?? []),
+    [needsYouSplit],
+  );
+
   const effectiveCollapsedTasks = useMemo(
     () => (hasSessionSearch || hasSessionStateFilter ? new Set<string>() : collapsedTasks),
     [collapsedTasks, hasSessionSearch, hasSessionStateFilter],
@@ -1601,17 +1751,39 @@ function SidebarComponent({
   const pinnedTaskTree = useMemo(
     () =>
       [...filteredTaskTree, ...filteredAutomatedTaskTree]
-        .filter((node) => node.task.pinned)
+        .filter((node) => node.task.pinned && !needsYouGroupIds.has(node.task.id))
         .sort(compareTaskTreeNodes),
-    [filteredAutomatedTaskTree, filteredTaskTree],
+    [filteredAutomatedTaskTree, filteredTaskTree, needsYouGroupIds],
   );
-  const unpinnedTaskTree = useMemo(
-    () => filteredTaskTree.filter((node) => !node.task.pinned),
-    [filteredTaskTree],
+  // The person's own sections take their sessions out of the day and project lists. A session
+  // that needs you has already left for the group on top, and comes back to its section after.
+  const sidebarSections = useMemo(
+    () => normalizeSidebarSections(workspaceNavSettings),
+    [workspaceNavSettings],
+  );
+  const sectionSplit = useMemo(
+    () =>
+      splitBySections(
+        filteredTaskTree.filter((node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id)),
+        sidebarSections,
+      ),
+    [filteredTaskTree, needsYouGroupIds, sidebarSections],
+  );
+  const unpinnedTaskTree = sectionSplit.rest;
+  const updateSidebarSections = useCallback(
+    (update: (current: SidebarSectionsState) => SidebarSectionsState) =>
+      updateWorkspaceNavSettings((current) => ({
+        ...current,
+        ...update(normalizeSidebarSections(current)),
+      })),
+    [updateWorkspaceNavSettings],
   );
   const unpinnedAutomatedTaskTree = useMemo(
-    () => filteredAutomatedTaskTree.filter((node) => !node.task.pinned),
-    [filteredAutomatedTaskTree],
+    () =>
+      filteredAutomatedTaskTree.filter(
+        (node) => !node.task.pinned && !needsYouGroupIds.has(node.task.id),
+      ),
+    [filteredAutomatedTaskTree, needsYouGroupIds],
   );
   const automatedStateCounts = useMemo(
     () => countSidebarSessionStates(unpinnedAutomatedTaskTree, activityOf),
@@ -1817,10 +1989,64 @@ function SidebarComponent({
       }
     };
 
+    // What needs you sits above everything else, with its count. No header when it's empty.
+    if (needsYouSplit && needsYouSplit.group.length > 0) {
+      rows.push({
+        kind: "section-header",
+        id: "section:needs-you",
+        label: NEEDS_YOU_GROUP_LABEL,
+        count: needsYouSplit.group.length,
+      });
+      appendTaskRows(needsYouSplit.group, "user");
+    }
+
     if (pinnedTaskTree.length > 0 || pinnedWorkspaceGroups.length > 0) {
       rows.push({ kind: "section-header", id: "section:pinned", label: "Pinned" });
       appendTaskRows(pinnedTaskTree, "user");
       for (const group of pinnedWorkspaceGroups) appendWorkspaceGroup(group);
+    }
+
+    // The person's own sections, in their order; an empty one still shows, to move sessions in.
+    for (const section of sidebarSections.sections) {
+      const nodes = [...(sectionSplit.bySection.get(section.id) ?? [])].sort(compareTaskTreeNodes);
+      const expanded = !sidebarSections.collapsedSectionIds.includes(section.id);
+      rows.push({
+        kind: "section-header",
+        id: `user-section:${section.id}`,
+        label: section.name,
+        userSectionId: section.id,
+        count: nodes.length,
+        expanded,
+      });
+      if (expanded) appendTaskRows(nodes, "user");
+    }
+
+    // Group by activity: what needs you first, then every other session by day, across
+    // projects. Projects and the Calm short list step aside; automated sessions keep their drawer.
+    if (groupByActivity) {
+      const now = new Date();
+      const groups = groupSessionsByActivity([...unpinnedTaskTree].sort(compareTaskTreeNodes), {
+        needsYou: (node) =>
+          activityOf(node.task)?.category === "needs-you" || isCompletionUnread(node.task),
+        dayBucket: (task) => getSidebarRecencyBucket(task, now),
+      });
+      for (const group of groups) {
+        const expanded =
+          hasSessionSearch ||
+          hasSessionStateFilter ||
+          !workspaceNavSettings.collapsedRecentGroups?.includes(group.label);
+        rows.push({
+          kind: "date-header",
+          id: `activity:${group.label}`,
+          label: group.label,
+          expanded,
+        });
+        if (expanded) appendTaskRows(group.nodes, "user");
+      }
+      if (hasMoreTasks) {
+        rows.push({ kind: "load-more", id: "load-more", loading: isLoadingMoreTasks });
+      }
+      return rows;
     }
 
     const shouldShowProjectsSection =
@@ -1879,6 +2105,7 @@ function SidebarComponent({
     hasSessionStateFilter,
     isLoadingMoreTasks,
     isWorkspaceExpanded,
+    needsYouSplit,
     pinnedTaskTree,
     pinnedWorkspaceGroups,
     regularWorkspaceGroups,
@@ -1888,9 +2115,21 @@ function SidebarComponent({
     workTakesOverSessions,
     unpinnedAutomatedTaskTree,
     activityOf,
+    groupByActivity,
+    isCompletionUnread,
+    unpinnedTaskTree,
+    sidebarSections,
+    sectionSplit,
   ]);
 
   const useVirtualizedTaskRows = sidebarVirtualRows.length > SIDEBAR_VIRTUALIZATION_MIN_ROWS;
+  const sessionOrderSignature = useMemo(
+    () => sessionOrderFromSidebarRows(sidebarVirtualRows).join("\n"),
+    [sidebarVirtualRows],
+  );
+  useEffect(() => {
+    onSessionOrderChange?.(sessionOrderSignature ? sessionOrderSignature.split("\n") : []);
+  }, [onSessionOrderChange, sessionOrderSignature]);
   const hasSessionResults = filteredTaskTree.length > 0 || filteredAutomatedTaskTree.length > 0;
 
   // Multi-agent sessions start collapsed: a parent is collapsed the first time it is
@@ -2025,9 +2264,11 @@ function SidebarComponent({
       ),
     });
     const closeOnMove = () => setMenuOpenTaskId(null);
+    const unbindKeyboard = bindMenuKeyboard(menu, button, closeOnMove, true);
     window.addEventListener("scroll", closeOnMove, true);
     window.addEventListener("resize", closeOnMove);
     return () => {
+      unbindKeyboard();
       window.removeEventListener("scroll", closeOnMove, true);
       window.removeEventListener("resize", closeOnMove);
     };
@@ -2045,73 +2286,6 @@ function SidebarComponent({
     e.stopPropagation();
     setWorkspaceMenuOpenId(null);
     setMenuOpenTaskId(menuOpenTaskId === taskId ? null : taskId);
-  };
-
-  const focusMenuButton = (taskId: string) => {
-    const button = menuButtonRef.current.get(taskId);
-    if (button) {
-      button.focus();
-    }
-  };
-
-  const focusFirstMenuItem = () => {
-    const menu = menuRef.current;
-    const first = menu?.querySelector<HTMLButtonElement>("button[data-menu-option]");
-    first?.focus();
-  };
-
-  const focusMenuItem = (offset: 1 | -1) => {
-    const menu = menuRef.current;
-    if (!menu) return;
-
-    const options = Array.from(
-      menu.querySelectorAll<HTMLButtonElement>("button[data-menu-option]"),
-    );
-    if (options.length === 0) return;
-
-    const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
-    const nextIndex = (currentIndex + offset + options.length) % options.length;
-    const next = options[nextIndex];
-    next?.focus();
-  };
-
-  const closeMenu = (taskId: string) => {
-    setMenuOpenTaskId(null);
-    focusMenuButton(taskId);
-  };
-
-  const handleMenuButtonKeyDown = (e: React.KeyboardEvent, taskId: string) => {
-    if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
-      e.preventDefault();
-      const nextOpen = menuOpenTaskId === taskId ? null : taskId;
-      setMenuOpenTaskId(nextOpen);
-      if (nextOpen) {
-        requestAnimationFrame(() => focusFirstMenuItem());
-      }
-      return;
-    }
-
-    if (e.key === "Escape") {
-      closeMenu(taskId);
-    }
-  };
-
-  const handleMenuItemKeyDown = (e: React.KeyboardEvent, taskId: string) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      focusMenuItem(1);
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      focusMenuItem(-1);
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeMenu(taskId);
-      return;
-    }
   };
 
   const handleRenameClick = (e: React.MouseEvent, task: Task) => {
@@ -2162,6 +2336,31 @@ function SidebarComponent({
     }
   };
 
+  const showArchiveUndo = useCallback(
+    (taskId: string, wasSelected: boolean) => {
+      if (!canShowArchivedSessions) return;
+      setArchiveUndo({ taskId, wasSelected });
+      if (archiveUndoTimeoutRef.current !== null) {
+        window.clearTimeout(archiveUndoTimeoutRef.current);
+      }
+      archiveUndoTimeoutRef.current = window.setTimeout(() => {
+        archiveUndoTimeoutRef.current = null;
+        setArchiveUndo(null);
+      }, ARCHIVE_UNDO_MS);
+    },
+    [canShowArchivedSessions],
+  );
+
+  // Archiving from the task header's actions menu gets the same notice and Undo.
+  useEffect(() => {
+    const onArchived = (event: Event) => {
+      const detail = (event as CustomEvent<SessionArchivedDetail>).detail;
+      if (detail?.taskId) showArchiveUndo(detail.taskId, detail.wasSelected === true);
+    };
+    window.addEventListener(SESSION_ARCHIVED_EVENT, onArchived);
+    return () => window.removeEventListener(SESSION_ARCHIVED_EVENT, onArchived);
+  }, [showArchiveUndo]);
+
   const handleArchiveClick = async (e: React.MouseEvent, taskId: string) => {
     e.stopPropagation();
     e.preventDefault();
@@ -2169,13 +2368,17 @@ function SidebarComponent({
     setArchiveActionError(null);
     try {
       await window.electronAPI.archiveTask(taskId);
-      if (selectedTaskId === taskId) {
+      const wasSelected = selectedTaskId === taskId;
+      if (wasSelected) {
         onSelectTask(null);
       }
       onTasksChanged();
+      showArchiveUndo(taskId, wasSelected);
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Unable to archive session. Please try again.";
+        error instanceof Error
+          ? ipcErrorMessage(error)
+          : "Unable to archive session. Please try again.";
       console.error("Failed to archive task:", error);
       setArchiveActionError(message);
       if (pinActionErrorTimeoutRef.current !== null) {
@@ -2186,6 +2389,53 @@ function SidebarComponent({
       }, 2500);
     }
   };
+
+  const handleUndoArchive = async () => {
+    const undo = archiveUndo;
+    const unarchiveTask = window.electronAPI?.unarchiveTask;
+    if (!undo || !unarchiveTask || undoingArchive) return;
+    setUndoingArchive(true);
+    try {
+      await unarchiveTask(undo.taskId);
+      if (archiveUndoTimeoutRef.current !== null) {
+        window.clearTimeout(archiveUndoTimeoutRef.current);
+        archiveUndoTimeoutRef.current = null;
+      }
+      setArchiveUndo(null);
+      onTasksChanged();
+      if (undo.wasSelected) onSelectTask(undo.taskId);
+    } catch (error) {
+      console.error("Failed to undo archive:", error);
+      setArchiveUndo(null);
+      setArchiveActionError("Could not undo. Find the session under Archived sessions.");
+      if (pinActionErrorTimeoutRef.current !== null) {
+        window.clearTimeout(pinActionErrorTimeoutRef.current);
+      }
+      pinActionErrorTimeoutRef.current = window.setTimeout(() => {
+        setArchiveActionError(null);
+      }, 4000);
+    } finally {
+      setUndoingArchive(false);
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (archiveUndoTimeoutRef.current !== null) {
+        window.clearTimeout(archiveUndoTimeoutRef.current);
+      }
+    },
+    [],
+  );
+
+  const archivedSessionTitle = useCallback((task: Task) => getSidebarSessionTitle({ task }), []);
+  const handleOpenRestoredSession = useCallback(
+    (taskId: string) => {
+      setShowArchivedSessions(false);
+      onSelectTask(taskId);
+    },
+    [onSelectTask],
+  );
 
   const toggleCollapse = (e: React.MouseEvent, taskId: string) => {
     e.stopPropagation();
@@ -2317,27 +2567,6 @@ function SidebarComponent({
     return null;
   };
 
-  useEffect(() => {
-    if (isDevicesActive || visibleSidebarTab !== "sessions") return;
-    const focusSessionSearch = (event: KeyboardEvent) => {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "k"
-      )
-        return;
-      if (document.querySelector('[role="dialog"], dialog[open], .modal-overlay')) return;
-      const input = sessionSearchInputRef.current;
-      if (!input) return;
-      event.preventDefault();
-      input.focus();
-      input.select();
-    };
-    window.addEventListener("keydown", focusSessionSearch);
-    return () => window.removeEventListener("keydown", focusSessionSearch);
-  }, [isDevicesActive, visibleSidebarTab]);
-
   const handleNewTask = () => {
     if (onNewSession) {
       onNewSession();
@@ -2410,24 +2639,22 @@ function SidebarComponent({
     const treePrefix = depth > 0 ? (isLast ? "└─" : "├─") : "";
     const taskMode = depth === 0 ? getSessionMode(task) : null;
     const modeClass = taskMode && taskMode !== "standard" ? `session-mode-${taskMode}` : "";
-    const isChatSession =
-      task.agentConfig?.executionMode === "chat" &&
-      task.agentConfig?.executionModeSource === "user";
-    // A speculative worker reports through its delivery gate only, never an unread dot.
+    // Chat sessions and speculative workers (which report through their delivery gate) never
+    // get an unread dot.
     const isSpeculative = isSpeculativeTask(task);
-    const showCompletionAttention =
-      task.status === "completed" &&
-      !isChatSession &&
-      !isSpeculative &&
-      selectedTaskId !== task.id &&
-      completionAttentionSet.has(task.id);
+    const showCompletionAttention = isCompletionUnread(task);
     const activity = activityOf(task);
+    const resultSnippet =
+      groupByActivity && !activity && !isSubAgent ? sidebarResultSnippet(task) : null;
     const rowStatus =
       activity?.category === "needs-you"
         ? "paused"
         : activity?.category === "running"
           ? "executing"
           : task.status;
+    // The main process refuses to archive a session with running work (it would keep going unseen).
+    const archiveBlockedByRunningWork =
+      (isActiveTaskStatus(task.status) && !isIdleFork(task)) || activity?.category === "running";
     const isAutomatedTask = isAutomatedSession(task);
     const sessionTitle = getSidebarSessionTitle(node);
     const sessionActions = !node.synthetic ? (
@@ -2440,7 +2667,13 @@ function SidebarComponent({
           aria-controls={`task-menu-${task.id}`}
           aria-label={`Session actions for ${sessionTitle}`}
           onClick={(e) => handleMenuToggle(e, task.id)}
-          onKeyDown={(e) => handleMenuButtonKeyDown(e, task.id)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" && menuOpenTaskId !== task.id) {
+              event.preventDefault();
+              setWorkspaceMenuOpenId(null);
+              setMenuOpenTaskId(task.id);
+            }
+          }}
           ref={(el) => {
             if (el) {
               menuButtonRef.current.set(task.id, el);
@@ -2463,25 +2696,29 @@ function SidebarComponent({
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >
+              {onOpenTaskInNewTab && (
+                <button
+                  type="button"
+                  className="sidebar-workspace-menu-option"
+                  role="menuitem"
+                  data-menu-option="open-in-new-tab"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenuOpenTaskId(null);
+                    onOpenTaskInNewTab(task.id);
+                  }}
+                >
+                  <AppWindow size={16} />
+                  <span>Open in new tab</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="sidebar-workspace-menu-option"
                 role="menuitem"
                 data-menu-option="rename"
                 disabled={!hasHostMethod("renameTask")}
-                onMouseDown={(e) => {
-                  if (e.button === 0) {
-                    e.preventDefault();
-                    handleRenameClick(e as unknown as React.MouseEvent, task);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleRenameClick(e as unknown as React.MouseEvent, task);
-                  }
-                  handleMenuItemKeyDown(e, task.id);
-                }}
+                onClick={(event) => handleRenameClick(event, task)}
               >
                 <Pencil size={16} />
                 <span>Rename</span>
@@ -2492,43 +2729,41 @@ function SidebarComponent({
                 role="menuitem"
                 data-menu-option="pin"
                 disabled={!hasHostMethod("toggleTaskPin")}
-                onMouseDown={(e) => {
-                  if (e.button === 0) {
-                    e.preventDefault();
-                    handlePinClick(e as unknown as React.MouseEvent, task);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handlePinClick(e as unknown as React.MouseEvent, task);
-                  }
-                  handleMenuItemKeyDown(e, task.id);
-                }}
+                onClick={(event) => void handlePinClick(event, task)}
               >
                 {task.pinned ? <PinOff size={16} /> : <Pin size={16} />}
                 <span>{task.pinned ? "Unpin" : "Pin"}</span>
               </button>
+              {!task.pinned && !task.parentTaskId && (
+                <SessionSectionMenuItems
+                  sections={sidebarSections.sections}
+                  currentSectionId={sectionOfSession(sidebarSections, task.id)}
+                  onMove={(sectionId) => {
+                    setMenuOpenTaskId(null);
+                    updateSidebarSections((current) =>
+                      assignSessionToSection(current, task.id, sectionId),
+                    );
+                  }}
+                  onCreate={(name) => {
+                    setMenuOpenTaskId(null);
+                    updateSidebarSections((current) => {
+                      const added = addSidebarSection(current, name);
+                      return added.id
+                        ? assignSessionToSection(added.state, task.id, added.id)
+                        : added.state;
+                    });
+                  }}
+                />
+              )}
               <div className="sidebar-workspace-menu-separator" role="separator" />
               <button
                 type="button"
                 className="sidebar-workspace-menu-option sidebar-workspace-menu-option-danger"
                 role="menuitem"
                 data-menu-option="archive"
-                disabled={!hasHostMethod("archiveTask")}
-                onMouseDown={(e) => {
-                  if (e.button === 0) {
-                    e.preventDefault();
-                    handleArchiveClick(e as unknown as React.MouseEvent, task.id);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleArchiveClick(e as unknown as React.MouseEvent, task.id);
-                  }
-                  handleMenuItemKeyDown(e, task.id);
-                }}
+                disabled={!hasHostMethod("archiveTask") || archiveBlockedByRunningWork}
+                title={archiveBlockedByRunningWork ? ARCHIVE_RUNNING_HINT : undefined}
+                onClick={(event) => void handleArchiveClick(event, task.id)}
               >
                 <Archive size={16} />
                 <span>Archive</span>
@@ -2541,16 +2776,28 @@ function SidebarComponent({
 
     return (
       <div
-        className={`task-item cli-task-item ${activity ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
+        className={`task-item cli-task-item ${activity || resultSnippet ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
         data-task-id={node.synthetic ? undefined : task.id}
-        onClick={() => {
+        onClick={(event) => {
           if (node.synthetic) return;
           if (renameTaskId === task.id) return;
+          // Cmd/Ctrl-click opens the session in a tab behind this one; add Shift to switch to it.
+          if (onOpenTaskInNewTab && (event.metaKey || event.ctrlKey)) {
+            onOpenTaskInNewTab(task.id, { activate: event.shiftKey });
+            return;
+          }
           onSelectTask(task.id);
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1 || node.synthetic || !onOpenTaskInNewTab) return;
+          event.preventDefault();
+          onOpenTaskInNewTab(task.id);
         }}
         style={
           {
             "--cli-task-padding-left": `${8 + depth * 16}px`,
+            // The sidebar panel indents by its own grid step (sidebar-panel.css).
+            "--cli-task-depth": depth,
           } as React.CSSProperties
         }
         title={taskMode && taskMode !== "standard" ? SESSION_MODE_META[taskMode].label : undefined}
@@ -2720,6 +2967,11 @@ function SidebarComponent({
               {activity.label}
             </div>
           )}
+          {resultSnippet && renameTaskId !== task.id && (
+            <div className="cli-task-activity result" title={resultSnippet}>
+              {resultSnippet}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -2732,7 +2984,6 @@ function SidebarComponent({
 
     return (
       <div
-        ref={workspaceMenuRef}
         className="task-item-menu sidebar-workspace-menu"
         role="menu"
         aria-label={`${getWorkspaceLabel(candidate)} project actions`}
@@ -2755,7 +3006,7 @@ function SidebarComponent({
           className="sidebar-workspace-menu-option"
           role="menuitem"
           data-menu-option="edit"
-          onClick={() => handleEditWorkspace(candidate)}
+          onClick={() => void handleEditWorkspace(candidate)}
         >
           <Pencil size={16} />
           <span>Edit</span>
@@ -2823,6 +3074,16 @@ function SidebarComponent({
     );
   };
 
+  // A result line under a finished session takes the same second line as an activity label.
+  const sessionRowHeight = (row: SidebarVisibleRow): number =>
+    getSidebarSessionRowHeight(
+      row.node.task,
+      activityOf,
+      groupByActivity &&
+        !row.node.task.parentTaskId &&
+        sidebarResultSnippet(row.node.task) !== null,
+    );
+
   const renderSidebarVirtualRow = (row: SidebarVirtualRow): React.ReactNode => {
     if (row.kind === "date-header") {
       if (row.expanded === undefined) {
@@ -2852,6 +3113,31 @@ function SidebarComponent({
         </button>
       );
     }
+    if (row.kind === "section-header" && row.userSectionId) {
+      const sectionId = row.userSectionId;
+      const index = sidebarSections.sections.findIndex((section) => section.id === sectionId);
+      return (
+        <SidebarSectionHeader
+          name={row.label}
+          count={row.count ?? 0}
+          expanded={row.expanded !== false}
+          first={index <= 0}
+          last={index === sidebarSections.sections.length - 1}
+          onToggle={() =>
+            updateSidebarSections((current) => toggleSidebarSectionCollapsed(current, sectionId))
+          }
+          onRename={(name) =>
+            updateSidebarSections((current) => renameSidebarSection(current, sectionId, name))
+          }
+          onMove={(delta) =>
+            updateSidebarSections((current) => moveSidebarSection(current, sectionId, delta))
+          }
+          onRemove={() =>
+            updateSidebarSections((current) => removeSidebarSection(current, sectionId))
+          }
+        />
+      );
+    }
     if (row.kind === "section-header") {
       return (
         <div
@@ -2859,6 +3145,9 @@ function SidebarComponent({
           className="sidebar-navigation-section-header"
         >
           <span>{row.label}</span>
+          {row.count !== undefined && (
+            <span className="sidebar-navigation-section-count">{row.count}</span>
+          )}
           {row.action === "add-workspace" && (
             <>
               <button
@@ -2980,7 +3269,10 @@ function SidebarComponent({
                 <span className="sidebar-workspace-current-dot" aria-label="Current project" />
               )}
             </button>
-            <div className="sidebar-workspace-actions">
+            <div
+              className="sidebar-workspace-actions"
+              ref={workspaceMenuOpen ? workspaceMenuRef : undefined}
+            >
               <button
                 type="button"
                 className="sidebar-workspace-more"
@@ -3186,6 +3478,21 @@ function SidebarComponent({
             </button>
           ))}
         </div>
+      )}
+      {Boolean(pinnedPersonalApps?.length) && (
+        <nav className="sidebar-app-pins" aria-label="Pinned personal apps">
+          {pinnedPersonalApps?.map((app) => (
+            <button
+              type="button"
+              className="sidebar-panel-row"
+              key={app.id}
+              onClick={() => onOpenPersonalApp?.(app.id)}
+            >
+              <AppWindow size={15} aria-hidden="true" />
+              <span>{app.name}</span>
+            </button>
+          ))}
+        </nav>
       )}
       <div className="sidebar-panel-primary">
         <button
@@ -3393,6 +3700,18 @@ function SidebarComponent({
                     {pinActionError || archiveActionError || workspaceActionError}
                   </div>
                 )}
+                {archiveUndo && (
+                  <div className="sidebar-archive-undo" role="status">
+                    <span>Session archived</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleUndoArchive()}
+                      disabled={undoingArchive}
+                    >
+                      Undo
+                    </button>
+                  </div>
+                )}
 
                 <div className="sidebar-panel-search">
                   <label className="sidebar-sessions-search">
@@ -3403,12 +3722,11 @@ function SidebarComponent({
                       ref={sessionSearchInputRef}
                       type="search"
                       aria-label="Search sessions"
-                      aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
-                      placeholder="Search"
+                      placeholder={showArchivedSessions ? "Search archived" : "Search"}
                       title={
                         hasMoreTasks
-                          ? `Search loaded sessions by title, prompt, or ID (${sessionSearchShortcut}). Load older sessions to search more history.`
-                          : `Search sessions by title, prompt, or ID (${sessionSearchShortcut})`
+                          ? "Search loaded sessions by title, prompt, or ID. Load older sessions to search more history."
+                          : "Search sessions by title, prompt, or ID"
                       }
                       value={sessionSearch}
                       onChange={(event) => setSessionSearch(event.target.value)}
@@ -3431,10 +3749,10 @@ function SidebarComponent({
                         <X size={11} strokeWidth={2.4} aria-hidden="true" />
                       </button>
                     )}
-                    {(uiDensity === "focused" || isCalm) && (
+                    {sessionFilterPanelAvailable && (
                       <button
                         type="button"
-                        className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters ? " active" : ""}`}
+                        className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters || showArchivedSessions ? " active" : ""}`}
                         onClick={() => setShowSessionFilters((value) => !value)}
                         aria-pressed={showSessionFilters}
                         aria-label={
@@ -3463,7 +3781,7 @@ function SidebarComponent({
                   className="sidebar-session-state-filters"
                   role="group"
                   aria-label="Session status"
-                  hidden={isCalm}
+                  hidden={isCalm || showArchivedSessions}
                 >
                   {SESSION_STATE_FILTERS.map(([filter, label]) => (
                     <button
@@ -3496,15 +3814,22 @@ function SidebarComponent({
                 {hasSessionSearch && (
                   <div className="sidebar-session-search-scope" role="status">
                     <span>Showing matches for “{sessionSearch.trim()}”</span>
-                    <button type="button" onClick={() => setSessionSearch("")}>
+                    <button
+                      type="button"
+                      aria-label="Clear session search"
+                      onClick={() => {
+                        setSessionSearch("");
+                        sessionSearchInputRef.current?.focus();
+                      }}
+                    >
                       Clear
                     </button>
                   </div>
                 )}
 
-                {/* Stopped sessions are only hidden in focused density, so the
-                    filter panel has nothing to offer elsewhere. */}
-                {(uiDensity === "focused" || isCalm) && showSessionFilters && (
+                {/* Stopped sessions are only hidden in focused density; every
+                    density can open the archived sessions. */}
+                {sessionFilterPanelAvailable && showSessionFilters && (
                   <div className="sidebar-session-filter-panel">
                     {isCalm && (
                       <div
@@ -3545,14 +3870,55 @@ function SidebarComponent({
                         {failedSessionCount > 0 && <span>{failedSessionCount}</span>}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={`sidebar-session-filter-option ${groupByActivity ? "active" : ""}`}
+                      onClick={() => {
+                        handleToggleGroupByActivity();
+                        setShowSessionFilters(false);
+                      }}
+                      aria-pressed={groupByActivity}
+                      title="Sessions that need you first, then by day across projects, with each result"
+                    >
+                      <span>Group by activity</span>
+                    </button>
+                    {canShowArchivedSessions && (
+                      <button
+                        type="button"
+                        className={`sidebar-session-filter-option sidebar-session-filter-archived ${showArchivedSessions ? "active" : ""}`}
+                        onClick={() => {
+                          setShowArchivedSessions((value) => !value);
+                          setShowSessionFilters(false);
+                        }}
+                        aria-pressed={showArchivedSessions}
+                      >
+                        <span>Archived</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
+
+              {/* The session list stays mounted underneath, so closing the
+                  archived view returns to the same scroll position. */}
+              {showArchivedSessions && (
+                <div className="task-list cli-task-list">
+                  <SidebarArchivedSessions
+                    normalizedSearch={normalizedSessionSearch}
+                    workspaces={sidebarWorkspaces}
+                    titleFor={archivedSessionTitle}
+                    onClose={() => setShowArchivedSessions(false)}
+                    onUnarchived={onTasksChanged}
+                    onOpenRestored={handleOpenRestoredSession}
+                  />
+                </div>
+              )}
 
               {/* Sessions Scrollable List */}
               <div
                 className={`task-list cli-task-list ${useVirtualizedTaskRows ? "task-list-virtualized" : ""}`}
                 ref={taskListRef}
+                hidden={showArchivedSessions}
               >
                 <>
                   {!hasSessionResults && (hasSessionSearch || hasSessionStateFilter) && (
@@ -3625,7 +3991,7 @@ function SidebarComponent({
                                     ? SIDEBAR_LOAD_MORE_HEIGHT
                                     : row.kind === "work-link"
                                       ? SIDEBAR_WORK_LINK_HEIGHT
-                                      : getSidebarSessionRowHeight(row.row.node.task, activityOf)
+                                      : sessionRowHeight(row.row)
                       }
                       renderItem={(row) => renderSidebarVirtualRow(row)}
                       estimatedItemHeight={
@@ -3658,7 +4024,7 @@ function SidebarComponent({
               </div>
 
               {/* Sidebar notification area: add new notices in sidebar/SidebarNotices.tsx. */}
-              <SidebarNotices />
+              <SidebarNotices onStartNewSession={handleNewTask} />
 
               {showAutomatedDrawer && (
                 <section className="sidebar-automated-section" aria-label="Automated sessions">

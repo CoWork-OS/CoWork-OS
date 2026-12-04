@@ -6,6 +6,7 @@ import {
   deriveModelRetryLabel,
   deriveRevisionAwarePlanSteps,
   deriveTaskStatusStrip,
+  plainStepDescription,
 } from "../task-status-projection";
 
 function event(
@@ -383,6 +384,23 @@ describe("model provider retries", () => {
     expect(model.phaseLabel).toBe("Model provider isn't responding. Retrying (2 of 5)");
   });
 
+  it("names a rate limit or overload instead of saying the provider isn't responding", () => {
+    expect(
+      deriveModelRetryLabel([
+        event("retry", 1, "llm_retry", {
+          attempt: 1,
+          maxRetries: 5,
+          providerReason: "rate_limited",
+        }),
+      ]),
+    ).toBe("Model provider is rate-limiting requests. Retrying (1 of 5)");
+    expect(
+      deriveModelRetryLabel([
+        event("retry", 1, "llm_retry", { attempt: 3, maxRetries: 5, providerReason: "overloaded" }),
+      ]),
+    ).toBe("Model provider is overloaded. Retrying (3 of 5)");
+  });
+
   it("drops the retry note once the model answers", () => {
     const events = [
       event("retry", 1, "llm_retry", { attempt: 1, maxRetries: 5 }),
@@ -399,6 +417,24 @@ describe("model provider retries", () => {
     expect(model.visible).toBe(true);
     expect(model.state).toBe("working");
     expect(model.phaseLabel).toBe("Model provider error. Trying again in 30s (retry 2 of 2)");
+  });
+
+  it("reads the queued notice when the live task still holds the provider error", () => {
+    const queued = event("queued", 2, "task_queued", {
+      reason: "transient_retry",
+      message: "⏳ Temporary provider error. Retrying 1/2 in 60s.",
+    });
+    const task = {
+      status: "queued",
+      error: "LLM API error: OpenAI-Compatible API error: 429 Too Many Requests",
+    };
+
+    const model = strip(task, [event("error", 1, "llm_error"), queued]);
+    expect(model.visible).toBe(true);
+    expect(model.state).toBe("working");
+    expect(model.phaseLabel).toBe("Model provider error. Trying again in 60s (retry 1 of 2)");
+
+    expect(strip(task, [queued, event("dequeued", 3, "task_dequeued")]).visible).toBe(false);
   });
 });
 
@@ -421,5 +457,49 @@ describe("status strip detail for stopped tasks", () => {
     });
     expect(model.primaryLabel).toBe("Paused");
     expect(model.phaseLabel).toBe("Run ls in the workspace");
+  });
+
+  it("does not pair Completed with the last step's in-progress label", () => {
+    const strip = (latestActivityLabel: string) =>
+      deriveTaskStatusStrip({
+        task: { id: "task-1", status: "completed", updatedAt: 1_000 } as Any,
+        events: [],
+        planSteps: [
+          { id: "one", description: "Gather the numbers.", status: "completed" },
+          { id: "two", description: "Write a short summary of the trend.", status: "completed" },
+        ],
+        activityGroups: [
+          { id: "g", status: "completed", summary: "Done", latestActivityLabel } as Any,
+        ],
+        outcomeMetrics: [],
+        outputSummary: null,
+      });
+    expect(strip("Writing a short summary of the trend.").phaseLabel).toBeUndefined();
+    expect(strip("Response ready").phaseLabel).toBe("Response ready");
+  });
+
+  it("keeps underscores inside names while dropping markdown marks", () => {
+    const model = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "paused", updatedAt: 1_000 } as Any,
+      events: [],
+      planSteps: [
+        {
+          id: "one",
+          description: "Run `du -sh .` with run_command for **my_notes.md** and _quickly_",
+          status: "in_progress",
+        },
+      ],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    });
+    expect(model.phaseLabel).toBe("Run du -sh . with run_command for my_notes.md and quickly");
+  });
+});
+
+describe("plainStepDescription", () => {
+  it("strips emphasis underscores at word edges only", () => {
+    expect(plainStepDescription("__Bold__ step_one")).toBe("Bold step_one");
+    expect(plainStepDescription("snake_case_name")).toBe("snake_case_name");
   });
 });

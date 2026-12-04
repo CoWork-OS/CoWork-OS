@@ -99,6 +99,8 @@ In the Calm visual style (**Settings > Appearance > Visual style**), **More > Bu
 
 While a build runs, its live preview opens next to the session automatically. The preview is served from the isolated `cowork-preview://` origin with a strict content security policy and no network access (see [Web Page Artifacts](web-page-artifacts.md#preview-model)), and the agent can check its own work with the `preview_web_page` tool. The **Changes** button on the build's status strip opens a panel with every file the build changed and the line diff of each write and edit.
 
+For a persistent tracker or record-based tool, select **Build a personal app**. Install it in a workspace, reopen saved records, and change its definition through conversation. [Personal apps](personal-apps.md)
+
 ## Build Mode
 
 Build Mode is a built-in skill for an "idea → working prototype" workflow layered on top of Live Canvas. Its prompt guides the agent through four phases and asks it to save named checkpoints with the Canvas tools.
@@ -135,7 +137,7 @@ Checkpoint history is held in memory for the running app session. Phase advancem
 - `src/electron/canvas/canvas-manager.ts` — Checkpoint storage and file restoration
 - `resources/skills/build-mode.json` — Skill definition with phase prompts and parameters
 
-`src/electron/canvas/build-mode-orchestrator.ts` is a retained phase-coordination prototype with no production caller. The skill uses the Canvas tools directly.
+The skill uses the Canvas tools directly; there is no separate phase orchestrator.
 
 ---
 

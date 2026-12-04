@@ -107,4 +107,85 @@ describe("ProtectedCredentialService", () => {
     );
     db.close();
   });
+
+  it("adds a secret the person typed, for the hosts they named, and never returns its value", () => {
+    const service = new ProtectedCredentialService(createDb(), createStore());
+    const added = service.addCredential(
+      {
+        name: "GitHub token",
+        value: "ghp_secret",
+        destinationAllowlist: ["https://API.github.com/x"],
+      },
+      1_000,
+    );
+    expect(added).not.toHaveProperty("value");
+    expect(added.destinationAllowlist).toEqual(["api.github.com"]);
+    expect(service.resolveForDestination(added.id, "https://api.github.com/user")).toBe(
+      "ghp_secret",
+    );
+    expect(() => service.resolveForDestination(added.id, "https://evil.example")).toThrow(
+      "not authorized",
+    );
+    expect(() =>
+      service.addCredential({ name: "x", value: "v", destinationAllowlist: ["*"] }),
+    ).toThrow();
+    expect(() =>
+      service.addCredential({ name: "x", value: "", destinationAllowlist: ["a.com"] }),
+    ).toThrow();
+  });
+
+  it("changes a secret's hosts, and deletes it with its value", () => {
+    const store = createStore();
+    const service = new ProtectedCredentialService(createDb(), store);
+    const added = service.addCredential({
+      name: "Stripe",
+      value: "sk_test",
+      destinationAllowlist: ["api.stripe.com"],
+    });
+    const moved = service.updateCredentialDestinations(added.id, ["files.stripe.com"]);
+    expect(moved.destinationAllowlist).toEqual(["files.stripe.com"]);
+    expect(() => service.resolveForDestination(added.id, "https://api.stripe.com")).toThrow();
+
+    expect(service.deleteCredential(added.id)).toBe(true);
+    expect(service.listCredentials()).toEqual([]);
+    expect(JSON.stringify(store.load("protected-credentials" as Any))).not.toContain("sk_test");
+    expect(service.deleteCredential(added.id)).toBe(false);
+    expect(() => service.updateCredentialDestinations(added.id, ["a.com"])).toThrow();
+  });
+
+  it("finds one saved secret that covers every requested host, the same name first", () => {
+    const service = new ProtectedCredentialService(createDb(), createStore());
+    const other = service.addCredential(
+      {
+        name: "Old token",
+        value: "a",
+        destinationAllowlist: ["api.github.com", "uploads.github.com"],
+      },
+      1_000,
+    );
+    const named = service.addCredential(
+      { name: "GitHub token", value: "b", destinationAllowlist: ["api.github.com"] },
+      2_000,
+    );
+    service.addCredential({ name: "Other", value: "c", destinationAllowlist: ["example.com"] });
+    expect(service.findCredentialsFor(["api.github.com"], "github token").map((c) => c.id)).toEqual(
+      [named.id],
+    );
+    // No name match: only the most recently used one, never every secret for the site.
+    expect(service.findCredentialsFor(["api.github.com"], "something else")).toHaveLength(1);
+    expect(
+      service.findCredentialsFor(["api.github.com", "uploads.github.com"]).map((c) => c.id),
+    ).toEqual([other.id]);
+    service.revokeCredential(other.id);
+    expect(service.findCredentialsFor(["uploads.github.com"])).toEqual([]);
+  });
+
+  it("refuses wildcard hosts anywhere in the name", () => {
+    const service = new ProtectedCredentialService(createDb(), createStore());
+    for (const host of ["*", "*.github.com", "api.*.com"]) {
+      expect(() =>
+        service.addCredential({ name: "x", value: "v", destinationAllowlist: [host] }),
+      ).toThrow("specific host");
+    }
+  });
 });

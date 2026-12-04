@@ -1,3 +1,9 @@
+import {
+  createMissionBoardGraph,
+  describeMissionBoardWorkflow,
+} from "../../../mission-control/mission-board-workflow";
+import { OrchestrationGraphStore } from "../OrchestrationGraphRepository";
+import { assertGraphTaskAdmission } from "../graph-task-admission";
 import Database from "better-sqlite3";
 import { createServer, type Server } from "http";
 import { mkdtempSync, rmSync } from "fs";
@@ -939,5 +945,158 @@ describeWithSqlite("OrchestrationGraphEngine remote ACP admission", () => {
         prompt: expect.not.stringContaining(secret),
       }),
     );
+  });
+});
+
+describeWithSqlite("Mission Board execution", () => {
+  let db: Database.Database;
+  const spec = {
+    requestId: "card",
+    workspaceId: "workspace-1",
+    title: "Create report",
+    brief: "Write the reviewed report.",
+    assigneeRoleId: "worker",
+    reviewerRoleId: "reviewer",
+    dependencyTaskId: "prerequisite",
+  };
+  const agents = ["worker", "reviewer"].map((id) => ({
+    id,
+    name: id,
+    displayName: id,
+    isActive: true,
+    icon: "a",
+    capabilities: [],
+  }));
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    createGraphSchema(db);
+  });
+  afterEach(() => db.close());
+
+  it("holds the worker across a restart, then gives its evidence to the read-only reviewer", async () => {
+    const { deps, tasks } = makeDeps({
+      getActiveAgentRoles: () => agents,
+      getMissionBoardArtifacts: async () => [{ path: "report.json", sha256: "test-digest" }],
+    });
+    tasks.set("prerequisite", makeTask("prerequisite", "executing"));
+    new OrchestrationGraphStore(db).createRun(createMissionBoardGraph(spec));
+    const before = new OrchestrationGraphEngine(db, deps);
+    await before.resumeRunningRuns();
+    expect(deps.createChildTask).not.toHaveBeenCalled();
+
+    const recovered = new OrchestrationGraphEngine(db, deps);
+    tasks.set("prerequisite", makeTask("prerequisite", "completed"));
+    await Promise.all([recovered.resumeRunningRuns(), recovered.tickRun(spec.requestId)]);
+    expect(deps.createChildTask).toHaveBeenCalledTimes(1);
+    expect(deps.createChildTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        assignedAgentRoleId: spec.assigneeRoleId,
+        workerRole: "implementer",
+      }),
+    );
+    tasks.set("child-1", {
+      ...makeTask("child-1", "completed"),
+      resultSummary: "Report checked against inputs.",
+    });
+    await recovered.resumeRunningRuns();
+    expect(deps.createChildTask).toHaveBeenCalledTimes(2);
+    expect(deps.createChildTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        assignedAgentRoleId: spec.reviewerRoleId,
+        workerRole: "verifier",
+        agentConfig: expect.objectContaining({ readOnlyExecution: true }),
+        prompt: expect.stringContaining('"path": "report.json"'),
+      }),
+    );
+    expect(vi.mocked(deps.createChildTask).mock.lastCall?.[0].prompt).toContain(
+      "Report checked against inputs.",
+    );
+
+    tasks.set("child-2", {
+      ...makeTask("child-2", "completed"),
+      resultSummary: "VERDICT: PASS\nVerified the report.",
+    });
+    const snapshot = (await recovered.tickRun(spec.requestId))!;
+    expect(
+      describeMissionBoardWorkflow(snapshot, "prerequisite", tasks.get("prerequisite")),
+    ).toMatchObject({
+      phase: "completed",
+      worker: { taskId: "child-1", artifacts: [{ path: "report.json" }] },
+      review: { taskId: "child-2", verdict: "PASS" },
+    });
+  });
+
+  it("blocks the graph without dispatch if a prerequisite ends in partial success", async () => {
+    const { deps, tasks } = makeDeps({ getActiveAgentRoles: () => agents });
+    tasks.set("prerequisite", {
+      ...makeTask("prerequisite", "completed"),
+      terminalStatus: "partial_success",
+    });
+    new OrchestrationGraphStore(db).createRun(createMissionBoardGraph(spec));
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.resumeRunningRuns();
+    const snapshot = (await engine.tickRun(spec.requestId))!;
+    expect(
+      describeMissionBoardWorkflow(snapshot, "prerequisite", tasks.get("prerequisite")).phase,
+    ).toBe("needs_review");
+    expect(deps.createChildTask).not.toHaveBeenCalled();
+  });
+
+  it("keeps a missing or partial reviewer verdict out of Done", async () => {
+    const { deps, tasks } = makeDeps({ getActiveAgentRoles: () => agents });
+    new OrchestrationGraphStore(db).createRun(
+      createMissionBoardGraph({ ...spec, dependencyTaskId: undefined }),
+    );
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.resumeRunningRuns();
+    tasks.set("child-1", makeTask("child-1", "completed"));
+    await engine.resumeRunningRuns();
+    tasks.set("child-2", {
+      ...makeTask("child-2", "completed"),
+      resultSummary: "VERDICT: PARTIAL\nCould not read the output.",
+    });
+    const snapshot = (await engine.tickRun(spec.requestId))!;
+    expect(describeMissionBoardWorkflow(snapshot, undefined, undefined)).toMatchObject({
+      phase: "needs_review",
+      review: { status: "failed", verdict: "PARTIAL" },
+    });
+  });
+
+  it("rechecks prerequisite ownership and success inside the task-admission transaction", () => {
+    db.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT, status TEXT, terminal_status TEXT);
+      INSERT INTO tasks VALUES ('card','workspace-1','pending',NULL), ('prerequisite','workspace-1','executing',NULL);`);
+    const graphStore = new OrchestrationGraphStore(db);
+    graphStore.createRun(createMissionBoardGraph(spec));
+    graphStore.markNodeReady("card:work");
+    graphStore.claimReadyNode("card:work", {
+      id: "claim",
+      claimedAt: 1,
+      ownerPid: process.pid,
+      phase: "claimed",
+    });
+    const input = { runId: "card", nodeId: "card:work", claimId: "claim" };
+    const validate = db.transaction(() => assertGraphTaskAdmission(db, input, spec.workspaceId));
+    expect(() => validate.immediate()).toThrow("prerequisite changed");
+    db.prepare(
+      "UPDATE tasks SET status = 'completed', terminal_status = 'ok' WHERE id = 'prerequisite'",
+    ).run();
+    expect(() => validate.immediate()).not.toThrow();
+    db.prepare("UPDATE tasks SET workspace_id = 'other' WHERE id = 'prerequisite'").run();
+    expect(() => validate.immediate()).toThrow("prerequisite changed");
+  });
+
+  it("stops a waiting card durably before either agent can run", async () => {
+    const { deps, tasks } = makeDeps({ getActiveAgentRoles: () => agents });
+    tasks.set("prerequisite", makeTask("prerequisite", "executing"));
+    new OrchestrationGraphStore(db).createRun(createMissionBoardGraph(spec));
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.resumeRunningRuns();
+    await engine.cancelRunForRootTask(spec.requestId);
+    tasks.set("prerequisite", makeTask("prerequisite", "completed"));
+    await engine.resumeRunningRuns();
+    expect(deps.createChildTask).not.toHaveBeenCalled();
+    const snapshot = (await engine.tickRun(spec.requestId))!;
+    expect(describeMissionBoardWorkflow(snapshot, undefined, undefined).phase).toBe("cancelled");
   });
 });

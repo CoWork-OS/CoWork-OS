@@ -138,6 +138,20 @@ describeWithSqlite("SessionProgressService", () => {
     expect(service.rebuild(task.id)?.headline).toBe("Working on Build the page");
   });
 
+  it("heads a failed follow-up with the reply the person saw, not the raw error", () => {
+    const task = createTask("Long chat");
+    addEvent(task.id, "event-1", "timeline_error", {
+      legacyType: "follow_up_failed",
+      message: "Context capacity recovery exhausted after 1 recovery attempt.",
+      error: "Context capacity recovery exhausted after 1 recovery attempt.",
+      userMessage: "This conversation no longer fits in the model's context window.",
+    });
+
+    expect(service.rebuild(task.id)?.headline).toBe(
+      "This conversation no longer fits in the model's context window.",
+    );
+  });
+
   it("restores pending structured input and searches only the requested workspace", () => {
     const task = createTask("Quarterly planning");
     new InputRequestStore(db).create({
@@ -167,6 +181,52 @@ describeWithSqlite("SessionProgressService", () => {
     expect(results).toHaveLength(1);
     expect(results[0].task.id).toBe(task.id);
     expect(results[0].progress.pendingInputRequests[0]?.id).toBe(state.pendingInputRequests[0]?.id);
+  });
+
+  it("shows a fork waiting for its first message as ready, not queued", () => {
+    const source = createTask("Plan the launch");
+    taskRepo.update(source.id, { status: "completed" });
+    const fork = createTask("Plan the launch (fork)");
+    taskRepo.update(fork.id, { status: "pending" });
+    // Copied history ends mid-run in the source session.
+    addEvent(fork.id, "event-4", "step_started", {
+      step: { id: "deliver", description: "DELIVER" },
+    });
+
+    // Stored before the task became a fork: a plain pending task is queued.
+    expect(service.get(fork.id)?.phase).toBe("queued");
+
+    taskRepo.update(fork.id, { branchFromTaskId: source.id });
+    const state = service.get(fork.id)!;
+    expect(state.phase).toBe("ready");
+    expect(state.headline).toBe("Ready for your next message");
+
+    taskRepo.update(fork.id, { status: "executing" });
+    expect(service.get(fork.id)?.phase).toBe("executing");
+  });
+
+  it("shows a pause that asked the user something as waiting for an answer, not resumable", () => {
+    const task = createTask("Summarize the attached files");
+    taskRepo.update(task.id, { status: "paused" });
+    // Stored before the pause recorded its reason: a plain pause is resumable.
+    expect(service.get(task.id)?.waiting).toMatchObject({ kind: "paused" });
+
+    taskRepo.update(task.id, {
+      terminalStatus: "needs_user_action",
+      awaitingUserInputReasonCode: "skill_parameters",
+    });
+    const state = service.get(task.id)!;
+    expect(state.phase).toBe("waiting");
+    expect(state.waiting).toEqual({
+      kind: "input",
+      reason: "It needs a few details from you before it can go on.",
+    });
+    expect(state.headline).toBe("It needs a few details from you before it can go on.");
+
+    taskRepo.update(task.id, { awaitingUserInputReasonCode: "workspace_required" });
+    expect(service.rebuild(task.id)?.waiting?.reason).toBe(
+      "It's waiting for your input before it can go on.",
+    );
   });
 
   it("marks interrupted sessions stale and exposes a safe resume checkpoint", () => {

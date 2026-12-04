@@ -40,6 +40,7 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-4o": 128000,
   "gpt-4o-mini": 128000,
   "gpt-4-turbo": 128000,
+  "gpt-4": 8_192,
   "gpt-6-astra": 1_050_000,
   "gpt-6.1-sol": 1_050_000,
   "gpt-6.1-terra": 1_050_000,
@@ -48,6 +49,9 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-3.5-turbo": 16000,
   o1: 200000,
   "o1-mini": 128000,
+  "o1-pro": 200_000,
+  "o3-mini": 200_000,
+  "o4-mini": 200_000,
   default: 100000,
 };
 

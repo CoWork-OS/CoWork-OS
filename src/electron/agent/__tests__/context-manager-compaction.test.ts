@@ -8,6 +8,15 @@ import {
 import type { LLMMessage } from "../llm";
 
 describe("ContextManager.compactMessagesWithMeta", () => {
+  it.each([
+    ["gpt-4", 8_192],
+    ["o1-pro", 200_000],
+    ["o3-mini", 200_000],
+    ["o4-mini", 200_000],
+  ] as const)("keeps the published context window for saved %s selections", (model, limit) => {
+    expect(new ContextManager(model).getModelTokenLimit()).toBe(limit);
+  });
+
   it.each(["gpt-6.2-astra", "openai-codex/gpt-6.2-sol@high", "openai/gpt-6.2-sol"])(
     "keeps %s prompts within the model's published input cap",
     (model) => {

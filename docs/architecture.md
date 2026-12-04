@@ -301,6 +301,16 @@ This prevents skills from hijacking the task while preserving proactive skill se
 
 See [Skills Runtime Model](skills-runtime-model.md) for the detailed contract.
 
+## Taste profile
+
+The user's design taste: what they make, the looks they like, and at least three saved references (images or links), each with an optional note. It is edited in an optional onboarding step (`ask_taste` in `src/renderer/hooks/useOnboardingFlow.ts`) and in Settings > Personality > Taste. Both use `src/renderer/components/taste/TasteEditor.tsx` with the `useTasteProfile` hook.
+
+- **Storage:** `src/electron/settings/taste-manager.ts` keeps the profile in the encrypted `taste` settings category. It copies image references into `<user data>/taste-refs/` under generated UUID names and drops any stored name that doesn't match that pattern when loading. Turning the profile off keeps it but leaves it out of prompts.
+- **IPC:** `taste:get`, `taste:save`, `taste:addImages` and `taste:describe`, plus a `taste:changed` event (`src/electron/ipc/taste-handlers.ts`). The renderer never sends a file path: images come from a picker dialog the main process opens, and a save can only keep or drop image references that already exist. Saves are validated with a strict zod schema. `taste:describe` is rate limited, and all channels accept calls only from the main app window.
+- **Summary:** `src/electron/settings/taste-describe.ts` makes one call to the configured task model. It sends the picks and notes, plus up to 8 downscaled images when the model accepts images, and stores the reply as a short summary with a signature of what it was written from. Settings shows when the references have changed since. Onboarding runs it in the background once a model is connected, and the user can edit the summary or write it again.
+- **Prompts:** `src/electron/settings/taste-prompt.ts` builds two blocks with user text flattened to single lines. The compact block is appended by `PersonalityManager.getPersonalityPrompt` and `getPersonalityPromptById`, so every task and sub-agent sees it. The full block is added to `use_skill` content for design skills (`isTasteAwareSkill`: bundled frontend, image, motion and video skills, or the Design/Creative/Media categories) and says to match the references without copying them.
+- **No new file access:** images are read only when the summary is written. Tasks get the summary, notes and links, never the `taste-refs` folder.
+
 ## Gateway Message Lifecycle
 
 Remote channel messages are routed through a shared lifecycle for command dispatch, task-session ownership, specialization lookup, follow-ups, cancellations, progress delivery, skill slash invocation, and scheduled-task output delivery. The gateway treats recognized slash commands as owned commands, not task text, resolves channel/chat/thread specialization before creating fresh tasks, and uses generation guards so stale task updates are not delivered after a chat starts fresh or cancels.

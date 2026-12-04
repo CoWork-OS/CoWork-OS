@@ -13,10 +13,7 @@ import {
 } from "../../shared/generated-plan-steps";
 import { BotDesktopTools } from "./tools/bot-desktop-tools";
 import { isUserActionRequiredFailure } from "./user-action-failure";
-import {
-  classifyStepFailure,
-  isUserActionReason,
-} from "./failure-reason";
+import { classifyStepFailure, isUserActionReason, type StepFailureReason } from "./failure-reason";
 import { readOnlyReviewSystemRestrictions } from "../phone/phone-tool-visibility";
 import { needsTaskWebEvidence, type WebEvidenceEntry } from "./task-web-evidence-policy";
 import {
@@ -11497,9 +11494,21 @@ ${transcript}
     ) {
       return "dependency_unavailable";
     }
-    if (/provider_quota|rate limit|too many requests|429/i.test(message)) return "provider_quota";
-    if (/user action required|approval|user denied|execution was not approved/i.test(message))
+    const stepFailureReason = classifyStepFailure(message, { error });
+    const providerReason = classifyProviderError(error, { structuredOnly: true }).reason;
+    if (
+      /provider_quota/i.test(message) ||
+      stepFailureReason === "rate_limited" ||
+      stepFailureReason === "quota_exhausted" ||
+      providerReason === "rate_limited" ||
+      providerReason === "quota_exhausted"
+    ) {
+      return "provider_quota";
+    }
+    if (isUserActionReason(stepFailureReason)) {
       return "user_blocker";
+    }
+    if (stepFailureReason === "local_io") return "tool_error";
     if (/tool|web_search|web_fetch|run_command|tool call/i.test(message)) return "tool_error";
     if (/final response|directly address|completion contract|verification/i.test(message))
       return "contract_error";
@@ -23497,46 +23506,31 @@ You are continuing a previous conversation. The context from the previous conver
 
   private classifyRecoveryFailure(
     reason: string,
+    code = classifyStepFailure(reason),
   ): "user_blocker" | "local_runtime" | "provider_quota" | "external_unknown" {
-    if (this.getAccessBoundaryPauseReason(reason)) {
+    if (this.getAccessBoundaryPauseReason(reason) || isUserActionReason(code)) {
       return "user_blocker";
     }
-
-    // Machine-readable codes decide first: they are locale-independent, so
-    // localized error text that no keyword fallback could match still lands in
-    // the right category, and a quota mention can no longer be mistaken for a
-    // user blocker by check ordering (#613).
-    const coded = classifyStepFailure(reason);
-    if (coded !== "untyped") {
-      if (isUserActionReason(coded)) {
-        // Access-profile denials are deterministic policy decisions, not
-        // local runtime failures; every other user-action reason needs the
-        // user too.
-        return "user_blocker";
-      }
-      if (coded === "rate_limited" || coded === "quota_exhausted") {
-        return "provider_quota";
-      }
+    if (code === "rate_limited" || code === "quota_exhausted") {
+      return "provider_quota";
+    }
+    if (
+      code === "local_io" ||
+      /workspace|stat\b|run_command failed|read_file failed/i.test(reason)
+    ) {
       return "local_runtime";
     }
-
-    // Untyped reasons fall back to the legacy text heuristics.
-    if (isUserActionRequiredFailure(reason)) {
-      return "user_blocker";
-    }
-
-    const lower = String(reason || "").toLowerCase();
-    if (/workspace|stat\b|run_command failed|read_file failed/.test(lower)) {
-      return "local_runtime";
-    }
-
     return "external_unknown";
   }
 
-  private shouldAutoPlanRecovery(step: PlanStep, reason: string): boolean {
+  private shouldAutoPlanRecovery(
+    step: PlanStep,
+    reason: string,
+    failureClass = this.classifyRecoveryFailure(reason),
+  ): boolean {
     if (this.isRecoveryPlanStep(step)) return false;
     if (isVerificationStepDescription(step.description)) return false;
-    if (this.classifyRecoveryFailure(reason) === "user_blocker") return false;
+    if (failureClass === "user_blocker") return false;
     if (this.planRevisionCount >= this.maxPlanRevisions) return false;
 
     const lower = String(reason || "").toLowerCase();
@@ -36084,6 +36078,11 @@ Return ONLY a JSON object:
       const successfulToolNames = new Set<string>();
       const toolFailureReasons = new Map<string, string[]>();
       let lastToolErrorReason = "";
+      let lastToolFailureCode: StepFailureReason | undefined;
+      const recordToolFailureReason = (reason: string, error?: unknown): void => {
+        lastToolErrorReason = reason;
+        lastToolFailureCode = classifyStepFailure(reason, { error });
+      };
       let awaitingUserInput = false;
       let awaitingUserInputReason: string | null = null;
       let pauseAfterNextAssistantMessage = false;
@@ -36227,15 +36226,11 @@ Return ONLY a JSON object:
           }
         }
 
-        const runCommandRateLimited =
-          toolName === "run_command" &&
-          (lower.includes("429") ||
-            lower.includes("too many requests") ||
-            lower.includes("rate limit") ||
-            lower.includes("airdrop limit") ||
-            lower.includes("airdrop faucet has run dry") ||
-            lower.includes("faucet has run dry"));
-        if (runCommandRateLimited) {
+        // A depleted faucet may need user action. A generic shell rate limit
+        // belongs to the provider recovery path.
+        const faucetNeedsUserAction =
+          toolName === "run_command" && /\b(airdrop limit|faucet has run dry)\b/.test(lower);
+        if (faucetNeedsUserAction) {
           return "Action required: External faucet/RPC rate limit is blocking progress. Wait for the reset window or provide a wallet/API endpoint with available funds, then continue.";
         }
 
@@ -37552,7 +37547,9 @@ Return ONLY a JSON object:
                         content.name,
                         (persistentToolFailures.get(content.name) || 0) + 1,
                       );
-                      lastToolErrorReason = `Tool ${content.name} has failed ${crossStepCount} times across previous steps`;
+                      recordToolFailureReason(
+                        `Tool ${content.name} has failed ${crossStepCount} times across previous steps`,
+                      );
                       this.emitEvent("tool_error", {
                         tool: content.name,
                         error: `Tool blocked: failed ${crossStepCount} times across previous steps`,
@@ -37594,7 +37591,7 @@ Return ONLY a JSON object:
                       content.name,
                       (persistentToolFailures.get(content.name) || 0) + 1,
                     );
-                    lastToolErrorReason = `Tool ${content.name} failed: ${lastError}`;
+                    recordToolFailureReason(`Tool ${content.name} failed: ${lastError}`);
                     this.emitEvent("tool_error", {
                       tool: content.name,
                       error: scopeOnly
@@ -37667,7 +37664,7 @@ Return ONLY a JSON object:
                     hadToolError = true;
                     allToolErrorsInputDependent = false;
                     toolErrors.add(content.name);
-                    lastToolErrorReason = `Tool ${content.name} failed: Tool not available`;
+                    recordToolFailureReason(`Tool ${content.name} failed: Tool not available`);
                     this.emitEvent("tool_error", {
                       tool: content.name,
                       error: "Tool not available in current context or permissions",
@@ -37767,7 +37764,9 @@ Return ONLY a JSON object:
                     });
                     hadToolError = true;
                     toolErrors.add(content.name);
-                    lastToolErrorReason = `Tool ${content.name} failed: ${preflight.blockedMessage}`;
+                    recordToolFailureReason(
+                      `Tool ${content.name} failed: ${preflight.blockedMessage}`,
+                    );
                     allToolErrorsInputDependent = false;
                     return {
                       status: "immediate" as const,
@@ -38009,7 +38008,7 @@ Return ONLY a JSON object:
                       hadToolError = true;
                       allToolErrorsInputDependent = false;
                       toolErrors.add(content.name);
-                      lastToolErrorReason = `Tool ${content.name} failed: ${reason}`;
+                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
                       this.emitEvent("tool_error", {
                         tool: content.name,
                         error: reason,
@@ -38053,7 +38052,7 @@ Return ONLY a JSON object:
                       hadToolError = true;
                       allToolErrorsInputDependent = false;
                       toolErrors.add(content.name);
-                      lastToolErrorReason = `Tool ${content.name} failed: ${reason}`;
+                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
                       if (webSearchBudgetCheck.failureClass === "budget_exhausted") {
                         stepBudgetConstrainedByWebSearch = true;
                         this.emitEvent("log", {
@@ -38218,7 +38217,7 @@ Return ONLY a JSON object:
                             });
                             if (!recovery.recovered) {
                               throw recovery.failureHint
-                                ? new Error(recovery.failureHint)
+                                ? new Error(recovery.failureHint, { cause: toolError })
                                 : toolError;
                             }
                             result = recovery.result;
@@ -38390,7 +38389,10 @@ Return ONLY a JSON object:
                           }
                           hadToolError = true;
                           toolErrors.add(content.name);
-                          lastToolErrorReason = `Tool ${content.name} failed: ${failureMessage}`;
+                          recordToolFailureReason(
+                            `Tool ${content.name} failed: ${failureMessage}`,
+                            rawOutcome.error,
+                          );
                           toolFailureReasons.set(content.name, [
                             ...(toolFailureReasons.get(content.name) || []),
                             failureMessage,
@@ -38997,7 +38999,10 @@ Return ONLY a JSON object:
                           } else {
                             hadToolError = true;
                             toolErrors.add(content.name);
-                            lastToolErrorReason = `Tool ${content.name} failed: ${reason}`;
+                            recordToolFailureReason(
+                              `Tool ${content.name} failed: ${reason}`,
+                              result,
+                            );
                             toolFailureReasons.set(content.name, [
                               ...(toolFailureReasons.get(content.name) || []),
                               reason,
@@ -39161,8 +39166,9 @@ Return ONLY a JSON object:
                   mcpImageFallbackHint = this.buildMcpImageFallbackHint(mcpImageFallbackTool);
                 } else if (!mcpImageFallbackHint) {
                   simpleImageGenerationStopAfterTool = true;
-                  lastToolErrorReason =
-                    lastToolErrorReason || "Tool generate_image failed or was unavailable.";
+                  if (!lastToolErrorReason) {
+                    recordToolFailureReason("Tool generate_image failed or was unavailable.");
+                  }
                 }
               }
               batchSemanticSummary = this.combineBatchSemanticSummaries(scheduledOutcome.batches);
@@ -39471,6 +39477,9 @@ Return ONLY a JSON object:
               lastFailureReason =
                 lastFailureReason ||
                 unrecoveredHardToolFailureReason ||
+                (lastToolFailureCode && lastToolFailureCode !== "untyped"
+                  ? lastToolErrorReason
+                  : "") ||
                 "All required tools are unavailable or failed. Unable to complete this step.";
               continueLoop = false;
             } else if (failureDecision.shouldStopFromHardFailure) {
@@ -40533,10 +40542,15 @@ Return ONLY a JSON object:
         });
       }
 
+      const stepRecoveryClass = stepFailed
+        ? this.classifyRecoveryFailure(
+            lastFailureReason,
+            lastFailureReason === lastToolErrorReason ? lastToolFailureCode : undefined,
+          )
+        : "external_unknown";
       const shouldPauseForFailureDerivedUserInput =
         stepFailed &&
-        !awaitingUserInput &&
-        isUserActionRequiredFailure(lastFailureReason || "") &&
+        stepRecoveryClass === "user_blocker" &&
         (this.shouldPauseForQuestions || this.shouldPauseForRequiredDecision);
       if (shouldPauseForFailureDerivedUserInput) {
         awaitingUserInput = true;
@@ -40627,7 +40641,7 @@ Return ONLY a JSON object:
           | "external_unknown"
           | "contract_unmet_write_required" = contractUnmetWriteRequired
           ? "contract_unmet_write_required"
-          : this.classifyRecoveryFailure(lastFailureReason || "");
+          : stepRecoveryClass;
         const recoverySignature = this.makeRecoveryFailureSignature(
           step.description,
           lastFailureReason || "",
@@ -40643,7 +40657,8 @@ Return ONLY a JSON object:
           !isVerificationStepDescription(step.description) &&
           this.planRevisionCount < this.maxPlanRevisions;
         const autoRecoveryRequested =
-          budgetStopWithProgress || this.shouldAutoPlanRecovery(step, lastFailureReason || "");
+          budgetStopWithProgress ||
+          this.shouldAutoPlanRecovery(step, lastFailureReason, stepRecoveryClass);
         const runtime = this.getSessionRuntime();
         const recoveryState = runtime.getRecoveryState();
         const shouldHandleRecovery =

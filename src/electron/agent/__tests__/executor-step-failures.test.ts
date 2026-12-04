@@ -3034,6 +3034,62 @@ relationship_memory:
     });
   });
 
+  it.each([
+    {
+      tool: "run_command",
+      error: { status: 429 },
+      message: "HTTP 429 Too Many Requests",
+      pauses: false,
+    },
+    { tool: "web_fetch", error: { status: 403 }, message: "HTTP 403 Forbidden", pauses: false },
+    { tool: "read_file", error: { code: "EACCES" }, message: "Permission denied", pauses: false },
+    { tool: "web_fetch", error: { code: "EAUTH" }, message: "認証に失敗しました", pauses: true },
+    {
+      tool: "web_fetch",
+      error: { code: "INTEGRATION_DISCONNECTED" },
+      message: "接続不可",
+      returnsFailure: true,
+      pauses: true,
+    },
+  ])(
+    "routes $tool failures using the actual tool error: $message",
+    async ({ tool, error, message, pauses, returnsFailure }) => {
+      const input =
+        tool === "run_command"
+          ? { command: "node script.js" }
+          : tool === "web_fetch"
+            ? { url: "https://example.test/data" }
+            : { path: "data.txt" };
+      const executor = createExecutorWithStubs(
+        [toolUseResponse(tool, input), textResponse("Could not retrieve the source data.")],
+        {},
+      ) as Any;
+      executor.shouldPauseForQuestions = true;
+      executor.maxPlanRevisions = 0;
+      executor.toolRegistry.executeTool = vi.fn(async () => {
+        if (returnsFailure) return { success: false, error: message, ...error };
+        throw Object.assign(new Error(message), error);
+      });
+
+      const step: Any = {
+        id: "typed-tool-failure",
+        description: "Retrieve the source data",
+        status: "pending",
+      };
+      const execution = executor.executeStep(step);
+      if (pauses) {
+        await expect(execution).rejects.toMatchObject({
+          name: "AwaitingUserInputError",
+          reasonCode: "user_action_required_failure",
+        });
+      } else {
+        await execution;
+        expect(step.status).toBe("failed");
+      }
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("fails with user_action_required when required-input pauses are disabled", async () => {
     executor = createExecutorWithStubs(
       [

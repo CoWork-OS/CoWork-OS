@@ -3829,6 +3829,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.removeListener(IPC_CHANNELS.PERSONALITY_SETTINGS_CHANGED, subscription);
   },
 
+  // Taste profile APIs
+  getTasteProfile: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_GET),
+  saveTasteProfile: (update: import("../shared/taste").TasteProfileUpdate) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASTE_SAVE, update),
+  addTasteImages: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_ADD_IMAGES),
+  describeTaste: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_DESCRIBE),
+  onTasteChanged: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on(IPC_CHANNELS.TASTE_CHANGED, subscription);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.TASTE_CHANGED, subscription);
+  },
+
   // Queue APIs
   getQueueStatus: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_STATUS),
   getQueueSettings: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_SETTINGS),
@@ -7776,6 +7788,19 @@ export interface ElectronAPI {
   getPersonalityPreview: (draft: Any, contextMode?: string) => Promise<Any>;
   getPersonalityTraitPresets: () => Promise<Any>;
   onPersonalitySettingsChanged: (callback: (settings: Any) => void) => () => void;
+  // Taste profile APIs
+  getTasteProfile: () => Promise<import("../shared/taste").TasteProfileView>;
+  saveTasteProfile: (
+    update: import("../shared/taste").TasteProfileUpdate,
+  ) => Promise<import("../shared/taste").TasteProfileView>;
+  /** Opens an image picker; adds the chosen images as references. */
+  addTasteImages: () => Promise<{
+    view: import("../shared/taste").TasteProfileView;
+    added: number;
+    skipped: Array<{ name: string; reason: string }>;
+  }>;
+  describeTaste: () => Promise<import("../shared/taste").TasteDescribeResult>;
+  onTasteChanged: (callback: () => void) => () => void;
   // Queue APIs
   getQueueStatus: () => Promise<{
     runningCount: number;

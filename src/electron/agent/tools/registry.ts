@@ -1,4 +1,6 @@
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
+import { getTastePromptSafe } from "../../settings/taste-manager";
+import { isTasteAwareSkill } from "../../settings/taste-prompt";
 import {
   beforeToolBlockReason,
   getLifecycleHooksService,
@@ -8168,10 +8170,13 @@ ${skillDescriptions}`;
     }
 
     // Expand the skill prompt with provided parameters
-    const expandedPrompt = skillLoader.expandPrompt(skill, parameters, {
+    const skillPrompt = skillLoader.expandPrompt(skill, parameters, {
       artifactDir,
       workspaceArtifactDir,
     });
+    // Design skills also get the user's taste with how to use their saved references.
+    const tasteBlock = isTasteAwareSkill(skill) ? getTastePromptSafe("full") : "";
+    const expandedPrompt = tasteBlock ? `${skillPrompt}\n\n${tasteBlock}` : skillPrompt;
     // Tool prerequisites determine eligibility; they are not an exhaustive
     // task allowlist. Promoting them to allowedTools would hide unrelated
     // capabilities needed by later steps (for example, saving a summary).

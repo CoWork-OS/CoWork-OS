@@ -550,6 +550,9 @@ import {
 } from "../../shared/google-workspace";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
+import { getTasteManager } from "../settings/taste-manager";
+import { describeAndStoreTaste } from "../settings/taste-describe";
 import { createTaskReadHandler } from "./task-read-authorization";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import { buildVideoPreviewTranscodeArgs } from "./video-preview-transcode";
@@ -11886,6 +11889,25 @@ export async function setupIpcHandlers(
     assertTrustedSender: assertTrustedMailboxSender,
   });
   setupTodayPrepHandlers({ prep: todayPrep, assertTrustedSender: assertTrustedMailboxSender });
+
+  // Taste profile: interests, looks and saved references that design work follows.
+  setupTasteHandlers({
+    taste: getTasteManager(),
+    pickImages: pickTasteImages,
+    describe: describeAndStoreTaste,
+    notifyChanged: () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.TASTE_CHANGED);
+      }
+    },
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("The taste profile is restricted to the main app window");
+      }
+    },
+  });
 
   // Memory Hub "Review": automatic commitment expiries with undo.
   setupMemoryReviewHandlers({

@@ -8896,6 +8896,13 @@ export const IPC_CHANNELS = {
   PERSONALITY_GET_CONFIG_V2: "personality:getConfigV2",
   PERSONALITY_SAVE_CONFIG_V2: "personality:saveConfigV2",
 
+  // Taste profile (interests, looks, saved references) that design work follows
+  TASTE_GET: "taste:get",
+  TASTE_SAVE: "taste:save",
+  TASTE_ADD_IMAGES: "taste:addImages",
+  TASTE_DESCRIBE: "taste:describe",
+  TASTE_CHANGED: "taste:changed", // Event sent to UI when the profile changes
+
   // Task Queue
   QUEUE_GET_STATUS: "queue:getStatus",
   QUEUE_GET_SETTINGS: "queue:getSettings",

@@ -1243,15 +1243,6 @@ html.visual-calm
   color: var(--calm-warning-text);
 }
 
-/* Notices wrap to a second line rather than truncating mid-word. */
-html.visual-calm .calm-sidebar .sidebar-notice-label {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  line-height: 1.3;
-}
-
 /* ---------- Library / Build views ---------- */
 
 /* The main-content card rule (`.app .app-layout > .main-content`) sets

@@ -13,37 +13,45 @@ Append an entry to `SIDEBAR_NOTICES`:
 
 ```ts
 {
-  id: "my-feature-v1",            // stable and unique; never reuse an old id
-  icon: Sparkles,                  // lucide-react icon
-  label: "Try the new thing",      // short, one line
+  id: "my-feature-v1",             // stable and unique; never reuse an old id
+  icon: Sparkles,                   // lucide-react icon, drawn in the card's header
+  label: "New: The new thing",      // one line; the card's accessible name
+  title: "The new thing",           // card heading
+  description: "What it does and where to set it up, in two or three short lines.",
+  cta: "Open settings",             // optional; defaults to "Explore"
+  isNew: true,                      // optional "New" badge in the header
   onActivate: () => { /* open the feature */ },
-  isVisible: () => true,           // optional runtime gate
-  tip: {                          // optional tooltip shown automatically once
-    title: "A useful new feature",
-    description: "Explain the feature and where to configure it.",
-  },
+  isVisible: () => true,            // optional runtime gate
 }
 ```
 
 ## Behavior
 
-- **Dismissable:** the X shows on hover. Dismissed ids are stored in localStorage under
-  `cowork.sidebarNotices.dismissed`, and a dismissed notice never comes back. To show a
-  notice again, give it a new id (for example `-v2`).
-- **First-show animation:** a notice slides in and its icon pops only the first time it is
-  ever shown. Seen ids are stored in `cowork.sidebarNotices.seen`. The animation is
-  turned off when the system asks for reduced motion.
-- **Order:** notices render in array order, so put the most important one first.
-- **First-use tooltip:** notices with `tip` open an anchored tooltip on their first
-  display. **Got it**, Escape, or clicking outside closes it. The tooltip's seen state
-  shares the existing persistent seen ids, so it does not reopen after a reload.
-  Clicking the notice opens its feature or settings; hovering retains a description.
+- **A deck of cards:** the first visible notice sits on top, with the next two peeking out
+  behind it. Each card has a colored header with the notice's icon, the title, the
+  description (clamped to three lines), the action button and, on the top card, a dot for
+  every notice.
+- **Swiping:** drag the top card sideways. It follows the pointer and tilts (up to 8°), and
+  the card behind it rises as it goes. Release past 35% of the card's width, or flick it
+  faster than 0.5 px/ms, and it flies off that side to the back of the deck; otherwise it
+  springs back. Swiping never dismisses. A lone card gives only a little and springs back.
+- **Keyboard and dots:** with the top card focused, Right Arrow sends it to the back and
+  Left Arrow brings the last card back to the top. Clicking a dot jumps to that notice. A
+  polite live region announces "Notice N of M".
+- **Dismissable:** the X removes a notice for good. Dismissed ids are stored in
+  localStorage under `cowork.sidebarNotices.dismissed`, and a dismissed notice never comes
+  back. To show a notice again, give it a new id (for example `-v2`).
+- **First-show animation:** the deck slides in only when it holds a notice never shown
+  before. Seen ids are stored in `cowork.sidebarNotices.seen`.
+- **Reduced motion:** cards fade instead of flying, springing or sliding in.
+- **Order:** notices start in array order, so put the most important one first. The swiped
+  order is kept while notices appear or are dismissed.
 
 ## Current notices
 
 | id | What it does |
 | --- | --- |
-| `google-search-ended-v1` | Shows after web search was moved off the removed Google provider (`retiredProviderSwitch` in the search config status, via `useRetiredSearchSwitch`, which re-checks after Search settings are saved). Its tooltip says Google shut the API down and search now uses another provider or DuckDuckGo; the notice opens Settings → AI Models → Web Search. Tracked in #914. |
-| `meshy-3d-v1` | Announces 3D models with Meshy. Its first-use tooltip explains the feature and where to add the key; the notice opens Meshy's setup in Settings → Connectors. See [3D Models with Meshy](meshy-3d.md). |
+| `google-search-ended-v1` | Shows after web search was moved off the removed Google provider (`retiredProviderSwitch` in the search config status, via `useRetiredSearchSwitch`, which re-checks after Search settings are saved). Its card says Google shut the API down and search now uses another provider or DuckDuckGo; **Open settings** opens Settings → AI Models → Web Search. Tracked in #914. |
+| `meshy-3d-v1` | Announces 3D models with Meshy. Its card explains the feature and where to add the key; **Set up** opens Meshy's setup in Settings → Connectors. See [3D Models with Meshy](meshy-3d.md). |
 | `use-cases-gallery-v1` | Opens the "See how people use CoWork OS" gallery (`UseCasesGallery.tsx`) centered over the visible composer: the welcome screen or Build. Anywhere else it opens over the whole window. |
-| `composer-predictions-v1` | Appears after the first usable composer prediction. Its first-use tooltip explains Tab acceptance and the on/off setting. The notice and **Open settings** action open Appearance settings. Hidden on hosts without the prediction API. |
+| `composer-predictions-v1` | Appears after the first usable composer prediction. Its card explains Tab acceptance and the on/off setting; **Open settings** opens Appearance settings. Hidden on hosts without the prediction API. |

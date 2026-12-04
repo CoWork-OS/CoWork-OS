@@ -1,32 +1,13 @@
-/* Notices sit on the sidebar panel's grid (the --sb-* tokens in
-   sidebar-panel.css): the same inset and radius as the rows, with the icon,
-   the arrow and the dismiss button centred on the axis. The label follows the
-   30px circle by one gap rather than sitting on the 40px column, which it
-   would crowd. */
+/* Notices show as a deck of cards on the sidebar panel's grid (the --sb-*
+   tokens in sidebar-panel.css): the same inset as the rows. The top card
+   follows the pointer through --notice-drag-* variables set on the deck;
+   the cards behind it peek out above and rise as the drag goes on. */
 .sidebar-notices {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 6px var(--sb-inset, 8px) 4px;
+  margin: 8px var(--sb-inset, 8px) 6px;
 }
 
-.sidebar-notice {
-  position: relative;
-  display: flex;
-  align-items: center;
-  border-radius: var(--sb-radius, 8px);
-}
-
-.sidebar-notice:hover {
-  background: var(--color-bg-hover);
-}
-
-.sidebar-notice-new {
+.sidebar-notices-new {
   animation: sidebar-notice-enter 400ms var(--ease-out) both;
-}
-
-.sidebar-notice-new .sidebar-notice-icon {
-  animation: sidebar-notice-icon-pop 700ms 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 @keyframes sidebar-notice-enter {
@@ -40,132 +21,304 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  @keyframes sidebar-notice-enter {
-    from {
-      opacity: 0;
-    }
-  }
+.sidebar-notice-deck {
+  --notice-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  position: relative;
+  display: grid;
 }
 
-@keyframes sidebar-notice-icon-pop {
-  0% {
-    transform: scale(0.6) rotate(-25deg);
-  }
-  100% {
-    transform: none;
-  }
+/* Room for the cards peeking out above the top one. */
+.sidebar-notice-deck.has-stack {
+  padding-top: 7px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-notice-new,
-  .sidebar-notice-new .sidebar-notice-icon {
-    animation: none;
-  }
+.sidebar-notice-deck.has-deep-stack {
+  padding-top: 13px;
 }
 
-.sidebar-notice-main {
+.sidebar-notice-card {
+  --notice-p: var(--notice-drag-progress, 0);
+  /* Every card shares one grid cell, so the deck is as tall as its tallest card. */
+  grid-area: 1 / 1;
+  position: relative;
   display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--sb-gap, 8px);
+  flex-direction: column;
   min-width: 0;
-  /* The 15px arrow centres on the axis. */
-  padding: 6px calc(var(--sb-axis, 24px) - var(--sb-inset, 8px) - 7.5px) 6px var(--sb-pad, 8px);
-  border: none;
-  background: none;
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 12px;
+  background: var(--color-bg-elevated);
+  /* Opaque, so the card behind never shows through (the token can be translucent). */
+  background: rgb(from var(--color-bg-elevated) r g b / 1);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 8px 18px -10px rgba(0, 0, 0, 0.22);
   color: var(--color-text-primary);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
+  transform-origin: 50% 0;
+  transition:
+    transform 420ms var(--notice-spring),
+    opacity 200ms var(--ease-out);
+  outline: none;
 }
 
-.sidebar-notice-icon {
-  display: inline-flex;
+.sidebar-notice-card.is-depth-0 {
+  z-index: 3;
+  opacity: var(--notice-fly-opacity, 1);
+  transform: translateX(var(--notice-drag-x, 0px)) rotate(var(--notice-drag-tilt, 0deg));
+  transform-origin: 50% 140%;
+  touch-action: pan-y;
+}
+
+.sidebar-notice-card.is-depth-0:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--color-accent),
+    0 8px 18px -10px rgba(0, 0, 0, 0.22);
+}
+
+.has-stack > .sidebar-notice-card.is-depth-0 {
+  cursor: grab;
+}
+
+.sidebar-notice-deck[data-mode="dragging"] > .sidebar-notice-card.is-depth-0 {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.sidebar-notice-card.is-depth-1 {
+  z-index: 2;
+  transform: translateY(calc(-7px * (1 - var(--notice-p))))
+    scale(calc(0.94 + 0.06 * var(--notice-p)));
+}
+
+.sidebar-notice-card.is-depth-2 {
+  z-index: 1;
+  transform: translateY(calc(-13px + 6px * var(--notice-p)))
+    scale(calc(0.88 + 0.06 * var(--notice-p)));
+}
+
+/* Cards behind the top one show only their colored header peeking out; the
+   next card's text fades in as the top card is dragged away. */
+.sidebar-notice-card.is-depth-1 .sidebar-notice-body,
+.sidebar-notice-card.is-depth-1 .sidebar-notice-dismiss {
+  opacity: calc(0.25 + 0.75 * var(--notice-p));
+}
+
+.sidebar-notice-card.is-depth-2 .sidebar-notice-body,
+.sidebar-notice-card.is-depth-2 .sidebar-notice-dismiss {
+  opacity: 0;
+}
+
+.sidebar-notice-body,
+.sidebar-notice-dismiss {
+  transition: opacity 200ms var(--ease-out);
+}
+
+/* Following the pointer, and snapping after a card has flown off: no transitions. */
+.sidebar-notice-deck[data-mode="dragging"] > .sidebar-notice-card,
+.sidebar-notice-deck[data-mode="dragging"] .sidebar-notice-body,
+.sidebar-notice-deck[data-mode="snap"] > .sidebar-notice-card,
+.sidebar-notice-deck[data-mode="snap"] .sidebar-notice-body,
+.sidebar-notice-deck[data-mode="snap"] .sidebar-notice-dismiss {
+  transition: none;
+}
+
+.sidebar-notice-deck[data-mode="flying"] > .sidebar-notice-card {
+  transition:
+    transform 240ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    opacity 240ms var(--ease-out);
+}
+
+/* The card that left fades in at the back of the deck. */
+.sidebar-notice-card.is-arriving {
+  animation: sidebar-notice-arrive 320ms var(--ease-out) both;
+}
+
+@keyframes sidebar-notice-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A card brought back to the top slides in from the left. Animates `translate`
+   and `rotate`, which compose with the card's own transform. */
+.sidebar-notice-card.is-returning {
+  animation: sidebar-notice-return 420ms var(--notice-spring) both;
+}
+
+@keyframes sidebar-notice-return {
+  from {
+    opacity: 0;
+    translate: -70% 0;
+    rotate: -8deg;
+  }
+}
+
+.sidebar-notice-art {
+  position: relative;
+  display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  /* The circle centres on the axis by overhanging the icon slot on the left;
-     the label follows one gap after it. */
-  margin-left: calc((var(--sb-icon, 16px) - 30px) / 2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 50%;
-  background: var(--color-bg-glass);
+  height: 64px;
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1.2px) 0 0 / 8px 8px,
+    linear-gradient(135deg, var(--color-accent), var(--color-accent-dark, var(--color-accent)));
+  color: var(--color-accent-contrast, #fff);
 }
 
-.sidebar-notice-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sidebar-notice-art-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14);
 }
 
-.sidebar-notice-arrow {
-  flex-shrink: 0;
-  color: var(--color-text-secondary);
+.sidebar-notice-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .sidebar-notice-dismiss {
   position: absolute;
-  top: 50%;
-  /* 21px wide (13px icon + 4px padding), centred on the axis. */
-  right: calc(var(--sb-axis, 24px) - var(--sb-inset, 8px) - 10.5px);
+  top: 6px;
+  right: 6px;
   display: inline-flex;
   padding: 4px;
   border: none;
-  border-radius: 6px;
-  background: var(--color-bg-secondary);
-  color: var(--color-text-secondary);
-  opacity: 0;
-  transform: translateY(-50%);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.16);
+  color: var(--color-accent-contrast, #fff);
   cursor: pointer;
 }
 
-.sidebar-notice:hover .sidebar-notice-dismiss,
+.sidebar-notice-dismiss:hover,
 .sidebar-notice-dismiss:focus-visible {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.sidebar-notice-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.sidebar-notice-title {
+  margin: 0 0 3px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-notice-description {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.sidebar-notice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.sidebar-notice-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 7px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sidebar-notice-cta:hover {
+  background: var(--color-bg-hover);
+}
+
+.sidebar-notice-dots {
+  display: flex;
+  align-items: center;
+}
+
+/* Each dot keeps a 14px hit area around the small visible mark. */
+.sidebar-notice-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.sidebar-notice-dot::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--color-text-secondary);
+  opacity: 0.35;
+  transition:
+    width 240ms var(--ease-out),
+    opacity 240ms var(--ease-out);
+}
+
+.sidebar-notice-dot.is-current::after {
+  width: 14px;
+  background: var(--color-text-primary);
   opacity: 1;
 }
 
-.sidebar-notice:hover .sidebar-notice-arrow {
-  visibility: hidden;
+.sidebar-notice-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
-.sidebar-notice-dismiss:hover {
-  color: var(--color-text-primary);
-}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-notices-new,
+  .sidebar-notice-card.is-arriving,
+  .sidebar-notice-card.is-returning {
+    animation: none;
+  }
 
-.sidebar-notice-tip {
-  position: fixed;
-  z-index: 1200;
-  width: min(320px, calc(100vw - 24px));
-  padding: 18px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 14px;
-  background: var(--color-bg-elevated);
-  background: rgb(from var(--color-bg-elevated) r g b);
-  color: var(--color-text-primary);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
-}
-
-.sidebar-notice-tip h4 {
-  margin: 0 0 8px;
-  font-size: 15px;
-}
-
-.sidebar-notice-tip p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-}
-
-.sidebar-notice-tip-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
+  .sidebar-notice-card,
+  .sidebar-notice-deck[data-mode="flying"] > .sidebar-notice-card,
+  .sidebar-notice-dot::after {
+    transition: opacity 160ms var(--ease-out);
+  }
 }

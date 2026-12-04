@@ -665,6 +665,15 @@ describe("BedrockProvider usage", () => {
       expect(capturedConverseInput.inferenceConfig.maxTokens).toBe(1_024);
     });
 
+    it("uses the saved Anthropic extra_high alias with the Converse budget shape", async () => {
+      const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "extra_high" });
+      await provider.createMessage(request);
+      expect(capturedConverseInput).toMatchObject({
+        additionalModelRequestFields: { thinking: { type: "enabled", budget_tokens: 32_768 } },
+        inferenceConfig: { maxTokens: 33_792 },
+      });
+    });
+
     it("sends no thinking fields for non-Claude Bedrock models with saved effort", async () => {
       const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "high" });
       await provider.createMessage({ ...request, model: "us.amazon.nova-pro-v1" });

@@ -1,6 +1,7 @@
 import type {
   BedrockRuntimeClient,
   ContentBlock,
+  ConverseCommandInput,
   Message,
   SystemContentBlock,
   ToolConfiguration,
@@ -62,7 +63,7 @@ export class BedrockProvider implements LLMProvider {
   private resolvedModelCache = new Map<string, string>();
   private readonly promptCacheRejectedModels = new Set<string>();
   private readonly thinkingConfigRejectedModels = new Set<string>();
-  private readonly reasoningEffort?: LLMRequest["reasoningEffort"];
+  private readonly reasoningEffort?: string;
   private inferenceProfileCache?: { fetchedAt: number; profiles: InferenceProfileCandidate[] };
   private static readonly CONTINUE_PLACEHOLDER_TEXT = "I understand. Let me continue.";
 
@@ -170,7 +171,20 @@ export class BedrockProvider implements LLMProvider {
       plan = { outputConfig: plan.outputConfig, maxTokens: request.maxTokens };
     }
     const clampedMaxTokens = this.clampToKnownOutputLimit(resolvedModelId, plan.maxTokens);
-    const usesThinkingConfig = Boolean(plan.thinking || plan.outputConfig);
+    // Serialize the Anthropic plan as the JSON document Converse expects.
+    const additionalModelRequestFields: NonNullable<
+      ConverseCommandInput["additionalModelRequestFields"]
+    > = {};
+    if (plan.thinking?.type === "enabled") {
+      additionalModelRequestFields.thinking = {
+        type: "enabled",
+        budget_tokens: plan.thinking.budget_tokens,
+      };
+    } else if (plan.thinking?.type === "adaptive") {
+      additionalModelRequestFields.thinking = { type: "adaptive" };
+    }
+    if (plan.outputConfig) additionalModelRequestFields.output_config = plan.outputConfig;
+    const usesThinkingConfig = Object.keys(additionalModelRequestFields).length > 0;
     const { sdk, client } = await this.getRuntime();
     const command = new sdk.ConverseCommand({
       modelId: resolvedModelId,
@@ -179,12 +193,7 @@ export class BedrockProvider implements LLMProvider {
       inferenceConfig: {
         maxTokens: clampedMaxTokens,
       },
-      ...(usesThinkingConfig && {
-        additionalModelRequestFields: {
-          ...(plan.thinking && { thinking: plan.thinking }),
-          ...(plan.outputConfig && { output_config: plan.outputConfig }),
-        },
-      }),
+      ...(usesThinkingConfig && { additionalModelRequestFields }),
       ...(toolConfig && { toolConfig }),
     });
 

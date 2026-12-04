@@ -563,7 +563,15 @@ export class MCPEventService {
       ]);
       return this.reply(res, 200, {});
     }
-    if (id !== value?.eventId) return this.reply(res, 400, { error: "Event ID mismatch" });
+    // `webhook-id` identifies the delivered message and is covered by the signature. The MCP
+    // Events spec (SEP-3415) says it MUST NOT be derived from `eventId`, so it is not compared
+    // with it. Event identity, and so deduplication, comes from `eventId` (see `accept`).
+    // An invalid occurrence will never become valid, and SEP-3415 senders retry every other
+    // non-2xx response. 410 Gone tells the sender not to retry this delivery, and it does not
+    // affect the subscription itself.
+    if (!this.isValidOccurrence(row, value)) {
+      return this.reply(res, 410, { error: "Invalid event" });
+    }
     await this.accept(row, value);
     if (typeof value.cursor === "string") {
       await serviceStatements(this.db).unit("mcpEvent_setCursor", [row.trigger_id, value.cursor]);
@@ -571,8 +579,8 @@ export class MCPEventService {
     this.reply(res, 200, {});
   }
 
-  private async accept(row: SubscriptionRow, event: Any): Promise<void> {
-    if (
+  private isValidOccurrence(row: SubscriptionRow, event: Any): boolean {
+    return !(
       typeof event?.eventId !== "string" ||
       event.eventId.length > 256 ||
       event.name !== row.event_name ||
@@ -580,7 +588,11 @@ export class MCPEventService {
       !event.data ||
       typeof event.data !== "object" ||
       Array.isArray(event.data)
-    ) {
+    );
+  }
+
+  private async accept(row: SubscriptionRow, event: Any): Promise<void> {
+    if (!this.isValidOccurrence(row, event)) {
       throw new Error("Invalid MCP event occurrence");
     }
     await this.triggers.evaluateEvent({

@@ -6896,6 +6896,70 @@ relationship_memory:
     expect(planDescriptions.length).toBeGreaterThan(2);
   });
 
+  it.each([
+    {
+      tool: "web_search",
+      input: { query: "source of the public figures" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: "Use an alternate source or provider for this step",
+    },
+    {
+      tool: "run_command",
+      input: { command: "node script.js" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: "Use an alternate source or provider for this step",
+    },
+    {
+      tool: "web_search",
+      input: { query: "source of the public figures" },
+      result: { status: 429, error: "一時的に利用できません" },
+      recoveryText: null,
+      recoveryBudgetExhausted: true,
+    },
+    {
+      tool: "read_file",
+      input: { path: "data.txt" },
+      result: { code: "EACCES", error: "アクセスに失敗しました" },
+      recoveryText: "Try a local-runtime remediation path",
+    },
+    {
+      tool: "read_file",
+      input: { path: "data.txt" },
+      result: { error: "アクセスに失敗しました" },
+      recoveryText: null,
+    },
+  ])(
+    "plans bounded automatic recovery from the $tool failure code",
+    async ({ tool, input, result, recoveryText, recoveryBudgetExhausted }) => {
+      const executor = createExecutorWithStubs(
+        [toolUseResponse(tool, input), textResponse("Could not retrieve the source data.")],
+        { [tool]: { success: false, ...result } },
+      ) as Any;
+      executor.shouldPauseForQuestions = true;
+      const failedStep: Any = { id: "1", description: "Retrieve source data", status: "pending" };
+      const pendingStep: Any = { id: "2", description: "Validate output", status: "pending" };
+      executor.plan = { description: "Plan", steps: [failedStep, pendingStep] };
+      executor.maxPlanRevisions = 1;
+      const initialRevisions = recoveryBudgetExhausted ? 1 : 0;
+      executor.planRevisionCount = initialRevisions;
+
+      await executor.executeStep(failedStep);
+      expect(failedStep.status).toBe("failed");
+      const plannedRecovery = executor.plan.steps
+        .filter((step: Any) => step.kind === "recovery")
+        .map((step: Any) => step.description);
+      if (recoveryText) {
+        expect(plannedRecovery).toEqual(
+          expect.arrayContaining([expect.stringContaining(recoveryText)]),
+        );
+        expect(executor.planRevisionCount).toBe(1);
+      } else {
+        expect(plannedRecovery).toEqual([]);
+        expect(executor.planRevisionCount).toBe(initialRevisions);
+      }
+    },
+  );
+
   it("allows a new recovery revision when the failure signature changes between retries", async () => {
     const executor = createExecutorWithStubs(
       [

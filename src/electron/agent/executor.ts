@@ -23526,12 +23526,17 @@ You are continuing a previous conversation. The context from the previous conver
   private shouldAutoPlanRecovery(
     step: PlanStep,
     reason: string,
-    failureClass = this.classifyRecoveryFailure(reason),
+    failureCode = classifyStepFailure(reason),
+    failureClass = this.classifyRecoveryFailure(reason, failureCode),
   ): boolean {
     if (this.isRecoveryPlanStep(step)) return false;
     if (isVerificationStepDescription(step.description)) return false;
     if (failureClass === "user_blocker") return false;
     if (this.planRevisionCount >= this.maxPlanRevisions) return false;
+
+    // Recognized quota and I/O failures use bounded recovery even when the
+    // dependency's message is localized or lacks the legacy recovery phrases.
+    if (failureClass === "provider_quota" || failureCode === "local_io") return true;
 
     const lower = String(reason || "").toLowerCase();
     if (!lower) return false;
@@ -40542,11 +40547,12 @@ Return ONLY a JSON object:
         });
       }
 
+      const stepFailureCode = stepFailed
+        ? ((lastFailureReason === lastToolErrorReason ? lastToolFailureCode : undefined) ??
+          classifyStepFailure(lastFailureReason))
+        : "untyped";
       const stepRecoveryClass = stepFailed
-        ? this.classifyRecoveryFailure(
-            lastFailureReason,
-            lastFailureReason === lastToolErrorReason ? lastToolFailureCode : undefined,
-          )
+        ? this.classifyRecoveryFailure(lastFailureReason, stepFailureCode)
         : "external_unknown";
       const shouldPauseForFailureDerivedUserInput =
         stepFailed &&
@@ -40658,7 +40664,7 @@ Return ONLY a JSON object:
           this.planRevisionCount < this.maxPlanRevisions;
         const autoRecoveryRequested =
           budgetStopWithProgress ||
-          this.shouldAutoPlanRecovery(step, lastFailureReason, stepRecoveryClass);
+          this.shouldAutoPlanRecovery(step, lastFailureReason, stepFailureCode, stepRecoveryClass);
         const runtime = this.getSessionRuntime();
         const recoveryState = runtime.getRecoveryState();
         const shouldHandleRecovery =
@@ -40724,7 +40730,7 @@ Return ONLY a JSON object:
                       ? [
                           {
                             description:
-                              "Switch web_search to an alternate provider/fallback and retry the failed search-dependent step: " +
+                              "Use an alternate source or provider for the failed step without retrying the quota-limited dependency: " +
                               step.description,
                             kind: "recovery",
                           },
@@ -40794,7 +40800,7 @@ Return ONLY a JSON object:
                       ? [
                           {
                             description:
-                              "Retry this step using a different web_search provider/fallback and avoid the quota-limited provider.",
+                              "Use an alternate source or provider for this step without retrying the quota-limited dependency.",
                             kind: "recovery",
                           },
                         ]

@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Sidebar notices are a card deck**: notices above **Automated sessions** now show as stacked cards with a short description and an action button. Drag or flick the top card sideways to see the next one, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](sidebar-notices.md).
+- **Sidebar notices are a card deck**: notices above **Automated sessions** now show as stacked cards with a short description and an action button. Drag or flick the top card sideways to see the next one, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](sidebar-notices.md). [Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4).
 - **Command rules match whole commands, not chains**: an allow rule for a command (from **Always allow** or an import) now covers that command with more arguments, but not a longer program name (`git statusx`) or anything chained, piped or redirected after it (`git status; …`, `| sh`, `> file`). Those ask again. See [Access Profiles](access-profiles.md).
 
 ### Fixed

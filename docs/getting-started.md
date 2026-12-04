@@ -381,7 +381,7 @@ CoWork samples the video into representative still frames for image-capable mode
 - **Command menu**: press **Cmd/Ctrl+K** anywhere to search actions, sessions, files in the workspace, Settings sections and message text in one place. See [Command menu](command-menu.md).
 - **Keyboard shortcuts**: **Cmd/Ctrl+/** lists them all. **Ctrl+1–9** on macOS (**Alt+1–9** elsewhere) opens a session by its place in the list, and **Cmd/Ctrl+Shift+U** goes to the next session that needs you. On macOS, **Cmd+Shift+2** from any app attaches the window in front to your message. With dictation turned on, **Control+Shift+Space** dictates into any app, and with voice tasks turned on, **Control+Shift+Return** starts or steers a session by voice. While the agent works, **Cmd/Ctrl+Enter** sends a message the other way: after this run instead of steering now, or the reverse. See [Keyboard shortcuts](keyboard-shortcuts.md).
   - In the Calm visual style the panel keeps pinned items, your projects and the five most recent other sessions, then **All work** opens Work, which lists every session, automated ones included. Searching or filtering the panel still lists everything.
-- **Notices**: one dismissable notice area above Automated sessions, for tips such as the use-case gallery.
+- **Notices**: what's new sits above Automated sessions as a deck of cards. Drag or flick the top card sideways to see the next, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](sidebar-notices.md). [Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4).
 
 ### Today, Work and Team (Calm)
 

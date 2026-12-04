@@ -21,6 +21,20 @@
   }
 }
 
+/* The sidebar clips its contents, and the top card has only the inset to its
+   right. While a card moves, the sidebar stops clipping and sits above the
+   main pane, so the card can swing and fly past the sidebar's edges. Reduced
+   motion only fades cards, so it needs none of this. */
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar:has(
+    .sidebar-notice-deck:is([data-mode="dragging"], [data-mode="settling"], [data-mode="flying"]),
+    .sidebar-notice-card.is-returning
+  ) {
+    overflow: visible;
+    z-index: 20;
+  }
+}
+
 .sidebar-notice-deck {
   --notice-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
   position: relative;

@@ -146,6 +146,8 @@ const DRAG_SLOP = 4;
 const FLICK_WINDOW_MS = 100;
 const MAX_TILT_DEG = 8;
 const FLY_MS = 240;
+/** Longest spring back; "settling" ends here even if no transition fires (a plain click). */
+const SETTLE_MS = 460;
 
 function readIds(key: string): Set<string> {
   try {
@@ -224,6 +226,7 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
   const suppressClick = useRef(false);
   const busy = useRef(false);
   const flyTimer = useRef<number | undefined>(undefined);
+  const settleTimer = useRef<number | undefined>(undefined);
 
   const visible = SIDEBAR_NOTICES.filter(
     (notice) =>
@@ -246,7 +249,13 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
     if (visible.length > 0) recordSeenSidebarNotices(visible, seen.current);
   }, [visibleIds.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => () => window.clearTimeout(flyTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(flyTimer.current);
+      window.clearTimeout(settleTimer.current);
+    },
+    [],
+  );
 
   // Keyboard focus follows the top card when it changes under the user's focus.
   const refocusTop = useRef(false);
@@ -282,7 +291,14 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
 
   const setDeckMode = (mode: "idle" | "dragging" | "settling" | "flying" | "snap") => {
     const el = deckRef.current;
-    if (el) el.dataset.mode = mode;
+    if (!el) return;
+    el.dataset.mode = mode;
+    window.clearTimeout(settleTimer.current);
+    if (mode === "settling") {
+      settleTimer.current = window.setTimeout(() => {
+        if (deckRef.current?.dataset.mode === "settling") deckRef.current.dataset.mode = "idle";
+      }, SETTLE_MS);
+    }
   };
 
   const commitOrder = (next: string[]) => setOrder(next);
@@ -472,6 +488,8 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
                   onPointerMove={isTop ? onPointerMove : undefined}
                   onPointerUp={isTop ? (event) => endDrag(event, false) : undefined}
                   onPointerCancel={isTop ? (event) => endDrag(event, true) : undefined}
+                  // Capture can go without a pointercancel (the window hides or loses focus).
+                  onLostPointerCapture={isTop ? (event) => endDrag(event, true) : undefined}
                   onClickCapture={(event) => {
                     if (suppressClick.current) {
                       suppressClick.current = false;

@@ -13065,18 +13065,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .action-block-minimal-label.current {
-  background-image: linear-gradient(
-    105deg,
-    var(--color-text-muted) 28%,
-    var(--color-text-secondary) 48%,
-    var(--color-text-muted) 68%
-  );
-  background-size: 220% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: action-block-current-label-shimmer 2.1s ease-in-out infinite;
+  /* The work sweep itself is shared with other live text in styles/index.css. */
+  color: var(--color-text-secondary);
 }
 
 /* A summary row reads as one quiet line: the label brightens and the chevron appears only
@@ -13153,15 +13143,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-secondary);
   -webkit-text-fill-color: currentColor;
   animation: none;
-}
-
-@keyframes action-block-current-label-shimmer {
-  from {
-    background-position: 180% 0;
-  }
-  to {
-    background-position: -20% 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

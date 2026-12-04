@@ -349,12 +349,11 @@ html.platform-darwin.visual-calm .sidebar-rail {
   background: var(--color-bg-sidebar);
 }
 
-html.platform-darwin .title-bar.title-bar-shell {
-  background: rgba(28, 28, 32, 0.42);
-}
-
-html.platform-darwin.theme-light .title-bar.title-bar-shell {
-  background: var(--color-bg-sidebar);
+/* macOS dark: the sidebar colour is transparent there, which shows the window's
+   gray vibrancy. Paint the app surface instead so the navbar is as dark as the
+   rail and the main column below it. */
+html.platform-darwin:not(.theme-light) .title-bar.title-bar-shell {
+  background: var(--color-bg-primary);
 }
 
 /* Calm's surface must also beat the macOS light-mode rule above. */

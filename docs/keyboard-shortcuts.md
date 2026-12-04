@@ -17,7 +17,7 @@ Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser)
 
 ## Tabs
 
-Keep several sessions and pages open and switch between them with one click. Open a session in a tab from its row's **…** menu (**Open in new tab**), with **Cmd-click** (macOS) or **Ctrl-click** (Windows, Linux), or with a middle-click; add **Shift** to the click to switch to the new tab at once. The **+** at the end of the tabs opens Home in a new tab. A plain click in the sidebar still opens the session in the tab you are in.
+Keep several sessions and pages open and switch between them with one click. Open a session in a tab from its row's **…** menu (**Open in new tab**), with **Cmd-click** (macOS) or **Ctrl-click** (Windows, Linux), or with a middle-click; add **Shift** to the click to switch to the new tab at once. The **+** at the end of the tabs opens Home in a new tab. A plain click in the sidebar still opens the session in the tab you are in. [Watch it (26 s)](https://coworkosapp.com/clips/tabs-for-sessions.mp4).
 
 | Shortcut | macOS | Windows / Linux |
 |---|---|---|
@@ -97,7 +97,7 @@ To steer a session that is already working, click the **To:** chip while the pil
 
 ## Sending while the agent works
 
-While the agent is working, a message you send can go three ways:
+While the agent is working, a message you send can go three ways ([watch it (28 s)](https://coworkosapp.com/clips/steer-while-it-works.mp4)):
 
 - **Steer now**: the agent reads it at its next step, inside the run it is doing. This is what Enter does by default and what CoWork always did.
 - **Send after this run**: it waits until the agent finishes, then starts a new turn with it. It shows under **Queued messages** marked **After this run**, and you can edit it there until it starts.

@@ -1,5 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
-import { createPortal } from "react-dom";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { flushSync } from "react-dom";
 import { ArrowUpRight, Box, CalendarClock, Orbit, Sparkles, X } from "lucide-react";
 import { useRetiredSearchSwitch } from "../../hooks/useRetiredSearchSwitch";
 import { useComposerPredictionAvailable } from "../../hooks/useComposerPredictions";
@@ -11,23 +18,34 @@ import "./sidebar-notices.css";
  * Sidebar notification area — the single place for lightweight, dismissable
  * notices in the left sidebar (rendered just above "Automated sessions").
  *
+ * Notices show as a deck of cards: the first card sits on top with the next two
+ * peeking behind it. Drag or flick the top card sideways to send it to the back
+ * of the deck; the X removes a notice for good.
+ *
  * To add a notice, append an entry to SIDEBAR_NOTICES below. Each notice:
  * - has a stable `id` (dismissal and "seen" state are keyed on it, so never reuse one),
- * - shows an icon, a short label and an action,
+ * - shows an icon, a title, a short description and an action button,
  * - can be dismissed with the X; dismissal persists in localStorage,
- * - slides in with an animation only the first time it is ever shown.
+ * - makes the deck slide in only the first time it is ever shown.
  * Use `isVisible` to gate a notice on runtime conditions. Do not add ad-hoc
  * banners elsewhere in the sidebar. See docs/sidebar-notices.md.
  */
 export interface SidebarNotice {
   id: string;
   icon: ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean }>;
+  /** Short one-line name, also the card's accessible name. */
   label: string;
-  /** Runs when the notice body is clicked. */
+  /** Card heading. */
+  title: string;
+  /** Two or three short lines under the heading. */
+  description: string;
+  /** Action button text. Defaults to "Explore". */
+  cta?: string;
+  /** Marks a new feature with a small "New" badge in the card header. */
+  isNew?: boolean;
+  /** Runs when the action button is clicked. */
   onActivate: (ctx: SidebarNoticeContext) => void;
   isVisible?: (ctx: SidebarNoticeVisibilityContext) => boolean;
-  /** A feature-discovery tooltip opens automatically only on its first display. */
-  tip?: { title: string; description: string };
 }
 
 export interface SidebarNoticeVisibilityContext {
@@ -49,11 +67,10 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     id: "google-search-ended-v1",
     icon: CalendarClock,
     label: "Google search has ended",
-    tip: {
-      title: "Web search moved off Google",
-      description:
-        "Google shut down Custom Search on 1 January 2027, so web search now uses another provider you set up, or DuckDuckGo. Choose a different one in Settings → AI Models → Web Search.",
-    },
+    title: "Web search moved off Google",
+    description:
+      "Google shut down Custom Search on 1 January 2027, so web search now uses another provider you set up, or DuckDuckGo. Choose a different one in Settings → AI Models → Web Search.",
+    cta: "Open settings",
     isVisible: ({ searchMovedOffRetiredProvider }) => searchMovedOffRetiredProvider,
     onActivate: () => {
       window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "search" } }));
@@ -63,11 +80,11 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     id: "composer-predictions-v1",
     icon: Sparkles,
     label: "New: Composer predictions",
-    tip: {
-      title: "Your next message, suggested",
-      description:
-        "Predictions appear after a response. Press Tab to accept, then edit and send. Uses your selected LLM provider and consumes tokens. Turn them on or off in Settings → Appearance → Composer.",
-    },
+    title: "Composer predictions",
+    description:
+      "Your next message, suggested after a response. Press Tab to accept, then edit and send. Uses your selected LLM provider and consumes tokens. Turn them on or off in Settings → Appearance → Composer.",
+    cta: "Open settings",
+    isNew: true,
     isVisible: ({ composerPredictionAvailable }) =>
       composerPredictionAvailable &&
       typeof window !== "undefined" &&
@@ -80,11 +97,11 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     id: "meshy-3d-v1",
     icon: Box,
     label: "New: 3D models with Meshy",
-    tip: {
-      title: "Make 3D models in chat",
-      description:
-        "Ask for a game asset, a character or a 3D print. Meshy builds it, the approval card shows the credit cost first, and the model appears in the chat as a 3D view. Add your Meshy key in Settings → Connectors → Meshy.",
-    },
+    title: "3D models with Meshy",
+    description:
+      "Ask for a game asset, a character or a 3D print. The approval card shows the credit cost first, and the model appears in the chat as a 3D view. Add your Meshy key in Settings → Connectors → Meshy.",
+    cta: "Set up",
+    isNew: true,
     onActivate: () => {
       window.dispatchEvent(
         new CustomEvent("open-settings", { detail: { tab: "connectors", connector: "meshy" } }),
@@ -95,6 +112,8 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     id: "use-cases-gallery-v1",
     icon: Orbit,
     label: "See how people use CoWork OS",
+    title: "See how people use CoWork OS",
+    description: "Browse examples of real tasks. Pick one and it fills the composer for you.",
     onActivate: (ctx) => {
       // Prefer the gallery centered over the visible composer: a picked example fills it.
       if (requestUseCasesGallery()) return;
@@ -115,6 +134,19 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
 const DISMISSED_KEY = "cowork.sidebarNotices.dismissed";
 const SEEN_KEY = "cowork.sidebarNotices.seen";
 
+/** Cards drawn: the top one plus two peeking behind it. */
+const DECK_DEPTH = 3;
+/** A release past this share of the card width sends the card to the back. */
+const COMMIT_DISTANCE = 0.35;
+/** ...as does a flick faster than this, in px/ms. */
+const COMMIT_VELOCITY = 0.5;
+/** Movement below this many px counts as a click, not a drag. */
+const DRAG_SLOP = 4;
+/** Only movement within this many ms of release counts toward a flick. */
+const FLICK_WINDOW_MS = 100;
+const MAX_TILT_DEG = 8;
+const FLY_MS = 240;
+
 function readIds(key: string): Set<string> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
@@ -132,103 +164,66 @@ function writeIds(key: string, ids: Set<string>): void {
   }
 }
 
-/** Returns a new feature tip once, retaining the existing animation/dismissal keys. */
-export function recordShownSidebarNotices(
+/** Marks notices as seen (persisted) and returns the ids that were new. */
+export function recordSeenSidebarNotices(
   notices: SidebarNotice[],
   seen = readIds(SEEN_KEY),
-): SidebarNotice | undefined {
-  const firstTip = notices.find((notice) => notice.tip && !seen.has(notice.id));
-  let changed = false;
-  for (const notice of notices) {
-    if (!seen.has(notice.id)) {
-      seen.add(notice.id);
-      changed = true;
-    }
-  }
-  if (changed) writeIds(SEEN_KEY, seen);
-  return firstTip;
+): string[] {
+  const added = notices.filter((notice) => !seen.has(notice.id)).map((notice) => notice.id);
+  for (const id of added) seen.add(id);
+  if (added.length > 0) writeIds(SEEN_KEY, seen);
+  return added;
 }
 
-function SidebarNoticeTip({
-  notice,
-  anchor,
-  onClose,
-  onActivate,
-}: {
-  notice: SidebarNotice;
-  anchor: HTMLElement;
-  onClose: () => void;
-  onActivate: () => void;
-}) {
-  const tipRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
-  useLayoutEffect(() => {
-    const positionTip = () => {
-      const rect = anchor.getBoundingClientRect();
-      const tip = tipRef.current;
-      if (!tip) return;
-      setPosition({
-        left: Math.max(12, Math.min(rect.right + 12, window.innerWidth - tip.offsetWidth - 12)),
-        top: Math.max(12, Math.min(rect.top, window.innerHeight - tip.offsetHeight - 12)),
-      });
-    };
-    positionTip();
-    window.addEventListener("resize", positionTip);
-    window.addEventListener("scroll", positionTip, true);
-    return () => {
-      window.removeEventListener("resize", positionTip);
-      window.removeEventListener("scroll", positionTip, true);
-    };
-  }, [anchor]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    const onOutside = (event: PointerEvent) => {
-      if (!tipRef.current?.contains(event.target as Node) && !anchor.contains(event.target as Node))
-        onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onOutside);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onOutside);
-    };
-  }, [anchor, onClose]);
-  return createPortal(
-    <div
-      ref={tipRef}
-      className="sidebar-notice-tip"
-      style={position}
-      role="dialog"
-      aria-labelledby={`sidebar-notice-tip-${notice.id}`}
-      aria-live="polite"
-    >
-      <h4 id={`sidebar-notice-tip-${notice.id}`}>{notice.tip?.title}</h4>
-      <p>{notice.tip?.description}</p>
-      <div className="sidebar-notice-tip-actions">
-        <button type="button" className="button-secondary" onClick={onActivate}>
-          Open settings
-        </button>
-        <button type="button" className="button-primary" onClick={onClose}>
-          Got it
-        </button>
-      </div>
-    </div>,
-    document.body,
+/** Keeps the deck's current order, dropping hidden ids and appending newly visible ones. */
+export function orderDeck(order: string[], visibleIds: string[]): string[] {
+  const visible = new Set(visibleIds);
+  const kept = order.filter((id) => visible.has(id));
+  const keptSet = new Set(kept);
+  return [...kept, ...visibleIds.filter((id) => !keptSet.has(id))];
+}
+
+/** Rotates the deck so `steps` cards move from the top to the back (negative: back to top). */
+export function rotateDeck(order: string[], steps: number): string[] {
+  if (order.length < 2) return order;
+  const n = ((steps % order.length) + order.length) % order.length;
+  return [...order.slice(n), ...order.slice(0, n)];
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+interface DragState {
+  pointerId: number;
+  startX: number;
+  dx: number;
+  lastX: number;
+  lastT: number;
+  velocity: number;
+  moved: boolean;
 }
 
 export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () => void } = {}) {
   const composerPredictionAvailable = useComposerPredictionAvailable();
   const searchMovedOffRetiredProvider = useRetiredSearchSwitch()?.from === "google";
   const [dismissed, setDismissed] = useState(() => readIds(DISMISSED_KEY));
-  // Snapshot of notices seen before this mount, so only brand-new ones animate.
+  // Snapshot of notices seen before this mount, so only a deck with a brand-new notice animates in.
   const [seenAtMount] = useState(() => readIds(SEEN_KEY));
   const seen = useRef(new Set(seenAtMount));
   const [galleryOpen, setGalleryOpen] = useState(false);
-  const [activeTip, setActiveTip] = useState<string | null>(null);
-  const anchors = useRef(new Map<string, HTMLButtonElement>());
+  const [order, setOrder] = useState<string[]>([]);
+  const [arrivingId, setArrivingId] = useState<string | null>(null);
+  const [returningId, setReturningId] = useState<string | null>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<DragState | null>(null);
+  const suppressClick = useRef(false);
+  const busy = useRef(false);
+  const flyTimer = useRef<number | undefined>(undefined);
 
   const visible = SIDEBAR_NOTICES.filter(
     (notice) =>
@@ -239,79 +234,310 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
       }) ??
         true),
   );
+  const visibleIds = visible.map((notice) => notice.id);
+  const deck = orderDeck(order, visibleIds)
+    .map((id) => visible.find((notice) => notice.id === id))
+    .filter((notice): notice is SidebarNotice => Boolean(notice));
+  const top = deck[0];
+  const topIndex = top ? visible.indexOf(top) : -1;
+  const isNewDeck = visible.some((notice) => !seenAtMount.has(notice.id));
 
   useEffect(() => {
-    if (visible.length === 0) return;
-    const firstTip = recordShownSidebarNotices(visible, seen.current);
-    if (firstTip) setActiveTip(firstTip.id);
-  }, [visible]);
+    if (visible.length > 0) recordSeenSidebarNotices(visible, seen.current);
+  }, [visibleIds.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => window.clearTimeout(flyTimer.current), []);
+
+  // Keyboard focus follows the top card when it changes under the user's focus.
+  const refocusTop = useRef(false);
+  const topId = top?.id;
+  useEffect(() => {
+    if (!refocusTop.current) return;
+    refocusTop.current = false;
+    deckRef.current?.querySelector<HTMLElement>(".sidebar-notice-card.is-depth-0")?.focus();
+  }, [topId]);
+  const keepFocus = () => {
+    refocusTop.current = Boolean(deckRef.current?.contains(document.activeElement));
+  };
+
+  /** Drives the top card and the cards behind it through CSS variables, without re-rendering. */
+  const setDrag = (dx: number, width: number) => {
+    const el = deckRef.current;
+    if (!el) return;
+    const progress = Math.min(1, Math.abs(dx) / Math.max(1, width * COMMIT_DISTANCE));
+    const tilt = Math.max(-MAX_TILT_DEG, Math.min(MAX_TILT_DEG, dx / 14));
+    el.style.setProperty("--notice-drag-x", `${dx}px`);
+    el.style.setProperty("--notice-drag-tilt", `${tilt}deg`);
+    el.style.setProperty("--notice-drag-progress", String(progress));
+  };
+
+  const resetDrag = () => {
+    const el = deckRef.current;
+    if (!el) return;
+    el.style.removeProperty("--notice-drag-x");
+    el.style.removeProperty("--notice-drag-tilt");
+    el.style.removeProperty("--notice-drag-progress");
+    el.style.removeProperty("--notice-fly-opacity");
+  };
+
+  const setDeckMode = (mode: "idle" | "dragging" | "settling" | "flying" | "snap") => {
+    const el = deckRef.current;
+    if (el) el.dataset.mode = mode;
+  };
+
+  const commitOrder = (next: string[]) => setOrder(next);
+
+  /** Sends the top card off one side and brings the next one forward. */
+  const flyOut = (direction: 1 | -1) => {
+    keepFocus();
+    const el = deckRef.current;
+    if (!el || busy.current || deck.length < 2) return;
+    busy.current = true;
+    const width = el.offsetWidth || 240;
+    const leaving = deck[0].id;
+    setDeckMode("flying");
+    if (prefersReducedMotion()) setDrag(0, width);
+    else setDrag(direction * width * 1.25, width);
+    el.style.setProperty("--notice-drag-progress", "1");
+    el.style.setProperty("--notice-fly-opacity", "0");
+    flyTimer.current = window.setTimeout(() => {
+      // Snap without transitions: the next card already sits where the top card goes,
+      // and the one that left fades in at the back of the deck.
+      // All of it runs before the next paint, so no frame shows the old card back in place.
+      setDeckMode("snap");
+      resetDrag();
+      flushSync(() => {
+        commitOrder(
+          rotateDeck(
+            deck.map((notice) => notice.id),
+            1,
+          ),
+        );
+        setReturningId(null);
+        setArrivingId(leaving);
+      });
+      busy.current = false;
+      // Turn transitions back on once the snapped layout has painted.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (deckRef.current?.dataset.mode === "snap") setDeckMode("idle");
+        }),
+      );
+    }, FLY_MS);
+  };
+
+  /** Brings the card at the back of the deck to the top. */
+  const bringBack = () => {
+    keepFocus();
+    if (busy.current || deck.length < 2) return;
+    setArrivingId(null);
+    setReturningId(deck[deck.length - 1].id);
+    commitOrder(
+      rotateDeck(
+        deck.map((notice) => notice.id),
+        -1,
+      ),
+    );
+  };
+
+  /** Moves straight to a notice, from the dots. */
+  const showNotice = (id: string) => {
+    keepFocus();
+    if (busy.current || !top || id === top.id) return;
+    const ids = deck.map((notice) => notice.id);
+    setArrivingId(null);
+    setReturningId(id);
+    commitOrder(rotateDeck(ids, ids.indexOf(id)));
+  };
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (busy.current || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      dx: 0,
+      lastX: event.clientX,
+      lastT: event.timeStamp,
+      velocity: 0,
+      moved: false,
+    };
+    setDeckMode("dragging");
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const raw = event.clientX - state.startX;
+    if (!state.moved && Math.abs(raw) < DRAG_SLOP) return;
+    state.moved = true;
+    // A lone card only gives a little: there is nothing behind it to show.
+    state.dx = deck.length < 2 ? raw * 0.2 : raw;
+    // Velocity over at least a frame, so one jittery sample cannot fake a flick.
+    const dt = event.timeStamp - state.lastT;
+    if (dt >= 16) {
+      state.velocity = (event.clientX - state.lastX) / dt;
+      state.lastX = event.clientX;
+      state.lastT = event.timeStamp;
+    }
+    setDrag(state.dx, deckRef.current?.offsetWidth ?? 240);
+  };
+
+  const endDrag = (event: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    drag.current = null;
+    suppressClick.current = state.moved;
+    const width = deckRef.current?.offsetWidth ?? 240;
+    const far = Math.abs(state.dx) > width * COMMIT_DISTANCE;
+    // A pause before letting go is not a flick.
+    const velocity = event.timeStamp - state.lastT > FLICK_WINDOW_MS ? 0 : state.velocity;
+    const flicked =
+      Math.abs(velocity) > COMMIT_VELOCITY && Math.sign(velocity) === Math.sign(state.dx);
+    if (!cancelled && deck.length > 1 && state.moved && (far || flicked)) {
+      flyOut(state.dx < 0 ? -1 : 1);
+      return;
+    }
+    setDeckMode("settling");
+    resetDrag();
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      flyOut(1);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      bringBack();
+    }
+  };
 
   const dismiss = (id: string) => {
+    keepFocus();
     const next = new Set(dismissed);
     next.add(id);
     writeIds(DISMISSED_KEY, next);
+    setDeckMode("settling");
     setDismissed(next);
-    if (activeTip === id) setActiveTip(null);
   };
 
   const activate = (notice: SidebarNotice) => {
-    setActiveTip(null);
     notice.onActivate({
       openUseCasesFallback: () => setGalleryOpen(true),
       startNewSession: onStartNewSession,
     });
   };
-  const tipNotice = visible.find((notice) => notice.id === activeTip);
-  const tipAnchor = tipNotice ? anchors.current.get(tipNotice.id) : undefined;
 
   return (
     <>
-      {visible.length > 0 && (
-        <section className="sidebar-notices" aria-label="Notifications">
-          {visible.map((notice) => {
-            const Icon = notice.icon;
-            return (
-              <div
-                key={notice.id}
-                className={`sidebar-notice${seenAtMount.has(notice.id) ? "" : " sidebar-notice-new"}`}
-              >
-                <button
-                  type="button"
-                  className="sidebar-notice-main"
-                  ref={(element) => {
-                    if (element) anchors.current.set(notice.id, element);
-                    else anchors.current.delete(notice.id);
+      {top && (
+        <section
+          className={`sidebar-notices${isNewDeck ? " sidebar-notices-new" : ""}`}
+          aria-label="Notifications"
+        >
+          <div
+            ref={deckRef}
+            className={`sidebar-notice-deck${deck.length > 1 ? " has-stack" : ""}${
+              deck.length > 2 ? " has-deep-stack" : ""
+            }`}
+            data-mode="idle"
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget.firstElementChild) {
+                const el = deckRef.current;
+                if (el?.dataset.mode === "settling") el.dataset.mode = "idle";
+              }
+            }}
+          >
+            {deck.slice(0, DECK_DEPTH).map((notice, depth) => {
+              const Icon = notice.icon;
+              const isTop = depth === 0;
+              const motion =
+                notice.id === returningId && isTop
+                  ? " is-returning"
+                  : notice.id === arrivingId && !isTop
+                    ? " is-arriving"
+                    : "";
+              return (
+                <article
+                  key={notice.id}
+                  className={`sidebar-notice-card is-depth-${depth}${motion}`}
+                  aria-label={notice.label}
+                  aria-hidden={isTop ? undefined : true}
+                  inert={isTop ? undefined : true}
+                  tabIndex={isTop ? 0 : -1}
+                  aria-roledescription={deck.length > 1 ? "Swipeable card" : undefined}
+                  onPointerDown={isTop ? onPointerDown : undefined}
+                  onPointerMove={isTop ? onPointerMove : undefined}
+                  onPointerUp={isTop ? (event) => endDrag(event, false) : undefined}
+                  onPointerCancel={isTop ? (event) => endDrag(event, true) : undefined}
+                  onClickCapture={(event) => {
+                    if (suppressClick.current) {
+                      suppressClick.current = false;
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }
                   }}
-                  title={notice.tip?.description}
-                  onClick={() => activate(notice)}
+                  onKeyDown={isTop ? onKeyDown : undefined}
+                  onAnimationEnd={() => {
+                    if (notice.id === arrivingId) setArrivingId(null);
+                    if (notice.id === returningId) setReturningId(null);
+                  }}
                 >
-                  <span className="sidebar-notice-icon">
-                    <Icon size={16} strokeWidth={1.8} aria-hidden />
-                  </span>
-                  <span className="sidebar-notice-label">{notice.label}</span>
-                  <ArrowUpRight className="sidebar-notice-arrow" size={15} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="sidebar-notice-dismiss"
-                  onClick={() => dismiss(notice.id)}
-                  aria-label={`Dismiss: ${notice.label}`}
-                  title="Dismiss"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            );
-          })}
+                  <div className="sidebar-notice-art" aria-hidden="true">
+                    <span className="sidebar-notice-art-icon">
+                      <Icon size={22} strokeWidth={1.7} aria-hidden />
+                    </span>
+                    {notice.isNew && <span className="sidebar-notice-badge">New</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="sidebar-notice-dismiss"
+                    onClick={() => dismiss(notice.id)}
+                    aria-label={`Dismiss: ${notice.label}`}
+                    title="Dismiss"
+                  >
+                    <X size={13} />
+                  </button>
+                  <div className="sidebar-notice-body">
+                    <h3 className="sidebar-notice-title">{notice.title}</h3>
+                    <p className="sidebar-notice-description">{notice.description}</p>
+                    <div className="sidebar-notice-footer">
+                      <button
+                        type="button"
+                        className="sidebar-notice-cta"
+                        onClick={() => activate(notice)}
+                      >
+                        {notice.cta ?? "Explore"}
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </button>
+                      {isTop && visible.length > 1 && (
+                        <div className="sidebar-notice-dots" role="group" aria-label="Notices">
+                          {visible.map((item, index) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className={`sidebar-notice-dot${index === topIndex ? " is-current" : ""}`}
+                              aria-label={`Show notice ${index + 1} of ${visible.length}: ${item.label}`}
+                              aria-current={index === topIndex ? "true" : undefined}
+                              onClick={() => showNotice(item.id)}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          {visible.length > 1 && (
+            <p className="sidebar-notice-status" aria-live="polite">
+              Notice {topIndex + 1} of {visible.length}: {top.label}
+            </p>
+          )}
         </section>
-      )}
-      {tipNotice && tipAnchor && (
-        <SidebarNoticeTip
-          notice={tipNotice}
-          anchor={tipAnchor}
-          onClose={() => setActiveTip(null)}
-          onActivate={() => activate(tipNotice)}
-        />
       )}
       <UseCasesGallery open={galleryOpen} onClose={() => setGalleryOpen(false)} />
     </>

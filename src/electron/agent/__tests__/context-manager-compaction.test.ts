@@ -10,9 +10,13 @@ import type { LLMMessage } from "../llm";
 describe("ContextManager.compactMessagesWithMeta", () => {
   it.each([
     ["gpt-4", 8_192],
+    ["azure/gpt-4", 8_192],
     ["o1-pro", 200_000],
+    ["o1-pro-2025-03-19", 200_000],
     ["o3-mini", 200_000],
+    ["openai/o3-mini-2025-01-31", 200_000],
     ["o4-mini", 200_000],
+    ["openai/o4-mini-2025-04-16", 200_000],
   ] as const)("keeps the published context window for saved %s selections", (model, limit) => {
     expect(new ContextManager(model).getModelTokenLimit()).toBe(limit);
   });

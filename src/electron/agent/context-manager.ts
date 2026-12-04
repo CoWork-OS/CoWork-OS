@@ -5,7 +5,7 @@ import {
   LLMToolResult as _LLMToolResult,
 } from "./llm";
 import { estimateImageTokens } from "./llm/image-utils";
-import { getModelContextWindow } from "../../shared/model-metadata";
+import { getModelContextWindow, modelIdCandidates } from "../../shared/model-metadata";
 import { isGpt62Model } from "../../shared/llm-provider-catalog";
 import { PINNED_CONTEXT_OPEN_TAGS } from "./pinned-context-blocks";
 import {
@@ -119,7 +119,9 @@ function inferModelLimit(modelKey: string): number | null {
   }
   if (catalogueLimit && catalogueLimit > 0) return catalogueLimit;
 
-  if (MODEL_LIMITS[key]) return MODEL_LIMITS[key];
+  for (const candidate of modelIdCandidates(key)) {
+    if (Object.hasOwn(MODEL_LIMITS, candidate)) return MODEL_LIMITS[candidate];
+  }
   if (/gpt-6(?:\.[12])?-(?:astra|sol|terra|luna)/.test(key)) return 1_050_000;
   if (claudeLimit) return claudeLimit;
 

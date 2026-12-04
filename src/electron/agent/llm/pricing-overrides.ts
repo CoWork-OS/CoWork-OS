@@ -67,6 +67,11 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
   "gemini-1.5-pro": { inputPer1M: 1.25, outputPer1M: 5.0 },
   "gemini-pro-1.5": { inputPer1M: 1.25, outputPer1M: 5.0 },
   "gemini-1.5-flash": { inputPer1M: 0.075, outputPer1M: 0.3 },
+  // Keep the published historical rates for legacy model IDs in saved settings.
+  // https://developers.openai.com/api/docs/models/gpt-3.5-turbo
+  "gpt-3.5-turbo": { inputPer1M: 0.5, outputPer1M: 1.5 },
+  // https://developers.openai.com/api/docs/models/o1
+  o1: { inputPer1M: 15.0, outputPer1M: 60.0, cachedInputPer1M: 7.5 },
   "o1-mini": { inputPer1M: 3.0, outputPer1M: 12.0 },
   "o1-preview": { inputPer1M: 15.0, outputPer1M: 60.0 },
   "llama-3.1-405b-instruct": { inputPer1M: 3.0, outputPer1M: 3.0 },

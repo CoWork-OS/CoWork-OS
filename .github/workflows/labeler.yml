@@ -1,7 +1,7 @@
 name: "Pull Request Labeler"
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -10,6 +10,10 @@ permissions:
 
 jobs:
   labeler:
+    # Runs on `pull_request`, not `pull_request_target` (GitHub restricts that trigger on public
+    # repositories by default). Fork and Dependabot PRs get a read-only token on `pull_request`,
+    # so they are skipped instead of failing.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v7

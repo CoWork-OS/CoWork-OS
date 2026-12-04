@@ -60,7 +60,7 @@ The fullscreen button promotes the same viewer into a full-app web preview works
 
 ## Changing Part Of A Page (Edit)
 
-**Edit** in the viewer's toolbar lets you point at the part of a generated page you want changed:
+**Edit** in the viewer's toolbar lets you point at the part of a generated page you want changed ([watch it (28 s)](https://coworkosapp.com/clips/point-and-edit.mp4)):
 
 1. Click **Edit**. A bar says "Click the part of the page to change"; the element under the pointer is outlined. **Esc** or **Cancel** stops.
 2. Click the element. The page's own click handlers don't run for that click.

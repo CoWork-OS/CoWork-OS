@@ -1,0 +1,101 @@
+name: Unpublished RC QA (Windows)
+on:
+  push:
+    branches:
+      - cowork-os/rc-qa-3cb492bf-windows
+permissions:
+  contents: read
+jobs:
+  package-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RC_SOURCE: 3cb492bffe868165769840625db7c4793a5176c9
+      RC_VERSION: 0.5.64-rc.1
+      RC_BASELINE: 0.5.63
+      NODE_OPTIONS: --max-old-space-size=4096
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - name: Checkout validation harness
+        uses: actions/checkout@v7
+        with:
+          path: harness
+          sparse-checkout: .github/rc-qa
+          persist-credentials: false
+      - name: Checkout exact candidate source
+        uses: actions/checkout@v7
+        with:
+          ref: 3cb492bffe868165769840625db7c4793a5176c9
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Build exact source before the prerelease version overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RC_SOURCE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          npm ci --no-audit --no-fund
+          npm run build:with-numbat
+      - name: Package the unpublished Windows NSIS candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=no)"
+          npm version "$RC_VERSION" --no-git-tag-version --ignore-scripts
+          test "$(git diff --name-only)" = $'package-lock.json\npackage.json'
+          node scripts/run_electron_builder.mjs --win --x64 --publish never
+          node scripts/release-artifact-names.mjs
+          node scripts/release-artifact-names.mjs --check
+          printf 'Source SHA: %s\nPackaged version: %s\nRunner OS: %s\n' "$RC_SOURCE" "$RC_VERSION" "$RUNNER_OS" > release/candidate-provenance.txt
+          sha256sum release/*.exe >> release/candidate-provenance.txt
+      - name: Save unpublished Windows installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-windows-x64-0.5.64-rc.1
+          path: |
+            candidate/release/*.exe
+            candidate/release/*.exe.blockmap
+            candidate/release/*.yml
+            candidate/release/candidate-provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+      - name: Download published baseline and verify the release manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP baseline
+          gh release download "v$env:RC_BASELINE" --repo $env:GITHUB_REPOSITORY --pattern "CoWork-OS-Setup-$env:RC_BASELINE.exe" --pattern latest.yml --dir $target
+          $baseline = Join-Path $target "CoWork-OS-Setup-$env:RC_BASELINE.exe"
+          $hash = (Get-FileHash -Algorithm SHA512 $baseline).Hash
+          $expected = [Convert]::ToBase64String([Convert]::FromHexString($hash))
+          if (-not (Select-String -Quiet -SimpleMatch -Path (Join-Path $target latest.yml) -Pattern $expected)) {
+            throw 'The downloaded baseline installer does not match the SHA-512 in its release manifest.'
+          }
+          Write-Host "Published baseline verified: $expected"
+      - name: Run real clean install, upgrade, and Personal Apps migration
+        shell: pwsh
+        run: ..\harness\.github\rc-qa\windows.ps1
+      - name: Save results and sanitized QA evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-windows-rc-qa-evidence
+          path: |
+            ${{ runner.temp }}/rc-evidence/*.json
+            ${{ runner.temp }}/rc-evidence/*.png
+            ${{ runner.temp }}/rc-evidence/*.log
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.json
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.png
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.log
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/failure.txt
+          if-no-files-found: warn

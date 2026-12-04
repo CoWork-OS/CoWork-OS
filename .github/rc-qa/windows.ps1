@@ -4,7 +4,8 @@ $env:RC_EVIDENCE = Join-Path $env:RUNNER_TEMP rc-evidence
 New-Item -ItemType Directory -Force $env:RC_EVIDENCE | Out-Null
 Start-Transcript -Path (Join-Path $env:RC_EVIDENCE installer.log)
 try {
-  $installDir = Join-Path $env:LOCALAPPDATA 'Programs\CoWork OS'
+  # Same default location as scripts/install-windows.ps1.
+  $installDir = Join-Path $env:LOCALAPPDATA 'Programs\cowork-os'
   $env:RC_EXECUTABLE = Join-Path $installDir 'CoWork OS.exe'
   $rc = @(Get-ChildItem release\*.exe)
   if ($rc.Count -ne 1 -or $rc[0].Name -notlike "*$env:RC_VERSION*") {

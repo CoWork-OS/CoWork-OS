@@ -5,6 +5,7 @@ on:
       - cowork-os/rc-qa-3cb492bf-windows
 permissions:
   contents: read
+  actions: read
 jobs:
   package-and-test:
     runs-on: windows-latest
@@ -35,39 +36,25 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: candidate/package-lock.json
-      - name: Build exact source before the prerelease version overlay
+      - name: Prepare the disposable QA harness dependencies
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RC_SOURCE"
-          test -z "$(git status --porcelain --untracked-files=no)"
           git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
           git config --global url."https://github.com/".insteadOf "git@github.com:"
-          npm ci --no-audit --no-fund
-          npm run build:with-numbat
-      - name: Package the unpublished Windows NSIS candidate
+          npm ci --no-audit --no-fund --ignore-scripts
+          node -e 'const fs=require("node:fs"), ts=require("typescript"); const d="dist/electron/shared"; fs.mkdirSync(d,{recursive:true}); fs.writeFileSync(d+"/personal-app-examples.js",ts.transpileModule(fs.readFileSync("src/shared/personal-app-examples.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);'
+      - name: Retrieve and verify the unchanged candidate installer
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -z "$(git status --porcelain --untracked-files=no)"
-          npm version "$RC_VERSION" --no-git-tag-version --ignore-scripts
-          test "$(git diff --name-only)" = $'package-lock.json\npackage.json'
-          node scripts/run_electron_builder.mjs --win --x64 --publish never
-          node scripts/release-artifact-names.mjs
-          node scripts/release-artifact-names.mjs --check
-          printf 'Source SHA: %s\nPackaged version: %s\nRunner OS: %s\n' "$RC_SOURCE" "$RC_VERSION" "$RUNNER_OS" > release/candidate-provenance.txt
-          sha256sum release/*.exe >> release/candidate-provenance.txt
-      - name: Save unpublished Windows installer
-        uses: actions/upload-artifact@v6
-        with:
-          name: cowork-os-windows-x64-0.5.64-rc.1
-          path: |
-            candidate/release/*.exe
-            candidate/release/*.exe.blockmap
-            candidate/release/*.yml
-            candidate/release/candidate-provenance.txt
-          if-no-files-found: error
-          compression-level: 0
+          gh run download 47360616604 --repo "$GITHUB_REPOSITORY" --name cowork-os-windows-x64-0.5.64-rc.1 --dir release
+          grep -Fx "Source SHA: $RC_SOURCE" release/candidate-provenance.txt
+          grep -Fx "Packaged version: $RC_VERSION" release/candidate-provenance.txt
+          grep '  release/.*\.exe$' release/candidate-provenance.txt | sha256sum -c
       - name: Download published baseline and verify the release manifest
         shell: pwsh
         env:

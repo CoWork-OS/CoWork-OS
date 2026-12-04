@@ -58,7 +58,7 @@ try {
     await delay(200);
   }
   assert(page, "No desktop renderer opened.");
-  await page.waitForFunction(() => !!window.electronAPI?.listWorkspaces, { timeout: 30_000 });
+  await page.waitForFunction(() => !!window.electronAPI?.listWorkspaces, null, { timeout: 30_000 });
 
   if (phase === "clean") {
     const initial = await page.evaluate(async () => ({
@@ -67,9 +67,13 @@ try {
       personalApps: !!window.electronAPI.personalApps,
     }));
     assert.equal(initial.appearance.onboardingCompleted, false);
-    assert.deepEqual(initial.workspaces, []);
+    const managedWorkspace = path.join(profile, "company-workspaces", "local").toLowerCase();
+    assert(initial.workspaces.every((workspace) =>
+      workspace.name === "Company: Local Company" &&
+        path.resolve(workspace.path).toLowerCase() === managedWorkspace
+    ), "The clean profile contains a workspace other than the built-in Local Company workspace.");
     assert.equal(initial.personalApps, true);
-    check("A clean profile booted with default onboarding, no saved workspaces, and Personal Apps available.");
+    check("A clean profile booted with default onboarding, no user-created workspaces, and Personal Apps available.");
   } else if (phase === "seed") {
     const seeded = await page.evaluate(async (folder) => {
       const api = window.electronAPI;

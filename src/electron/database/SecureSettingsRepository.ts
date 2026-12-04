@@ -159,6 +159,8 @@ export type SettingsCategory =
   | "calendar-proposals"
   // Reply drafts on Today: whether it's on, and which drafts it prepared.
   | "mail-reply-drafts"
+  // Morning prep on Today: on/off, its time, and which suggestions it prepared.
+  | "today-prep"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"
@@ -177,8 +179,15 @@ export type SettingsCategory =
   | "browser-vault"
   // Settings > Browser (search engine, downloads, agent permissions, developer mode).
   | "browser"
+  // Browser app sign-ins that outlive a host restart: a hash of each session cookie, never
+  // the cookie value (src/host/services/browser-session-store.ts).
+  | "browser-sessions"
   // Computer Use backend that drives a Cua Space; holds its bearer token.
   | "cua-space"
+  // Apps computer use may control without asking in sessions the user started.
+  | "computer-use-apps"
+  // Opt-in Camofox browser provider (loopback server); holds its access and API keys.
+  | "camofox"
   | "adaptive-style-engine"
   | "routine-workflow-secrets"
   | "acp-remote-agent-secrets"
@@ -191,6 +200,8 @@ export type SettingsCategory =
   | "updates"
   // PACT business-agent protocol: settings, and secrets that never enter the pact_* tables.
   | "pact"
+  // Lifecycle hooks the person approved, by workspace and exact content (fingerprint).
+  | "lifecycle-hooks"
   | "pact:grants"
   | "pact:authorization"
   | "pact:signer"

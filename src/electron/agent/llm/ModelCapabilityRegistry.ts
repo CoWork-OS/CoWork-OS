@@ -61,6 +61,10 @@ const PROFILES: ModelCapabilityProfile[] = [
 ];
 
 export class ModelCapabilityRegistry {
+  static isCapability(value: string): value is ModelCapability {
+    return Object.hasOwn(CAPABILITY_SIGNALS, value);
+  }
+
   /**
    * Select the cheapest model that satisfies the required capability.
    * Falls back to "smarter" if no profile can handle the capability.

@@ -10,10 +10,18 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { messageFeedbackReasonLabel } from "../../shared/message-feedback-reasons";
 import type { Workspace } from "../../shared/types";
+import type { UsageSessionBreakdown } from "../../shared/usageSessionBreakdown";
+import {
+  usageInsightsDayCount,
+  usageInsightsRangeFromDates,
+  type UsageInsightsDateRange,
+} from "../../shared/usageInsightsDates";
 import { formatUsageCount } from "./usageInsightsFormatting";
 import { UsageInsightsLlmSection } from "./UsageInsightsLlmSection";
 import { UsageInsightsOverview } from "./UsageInsightsOverview";
+import { UsageInsightsSessionsSection } from "./UsageInsightsSessionsSection";
 import {
   DEFAULT_USAGE_INSIGHTS_PERIOD_PRESET,
   getVisibleUsageInsightsPeriodPresets,
@@ -178,6 +186,7 @@ interface UsageInsightsData {
   llmSuccessRate?: number | null;
   llmSummary?: LlmSummary;
   jevSummary?: JevSummary;
+  sessionUsage?: UsageSessionBreakdown;
   requestsByDay?: RequestDayRow[];
   providerBreakdown?: ProviderSlice[];
   personaMetrics?: Array<{
@@ -209,6 +218,8 @@ interface UsageInsightsData {
 
 interface UsageInsightsPanelProps {
   workspaceId?: string;
+  /** Opens a session from the Top sessions list. */
+  onOpenTask?: (taskId: string) => void;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -267,6 +278,12 @@ interface OverviewLoadState {
   data: UsageInsightsData;
 }
 
+type ReportLoadState = { key: string } & (
+  | { status: "loading" }
+  | { status: "ready"; data: UsageInsightsData }
+  | { status: "error"; message: string }
+);
+
 const ALL_WORKSPACES = "__all__";
 const OVERVIEW_PERIOD_DAYS = 365;
 
@@ -283,17 +300,19 @@ function toISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function daysBetween(start: string, end: string): number {
-  const ms = new Date(end).getTime() - new Date(start).getTime();
-  return Math.max(1, Math.round(ms / 86_400_000));
-}
-
 function isValidWorkspaceId(id: string | undefined): id is string {
   return !!id && (id === ALL_WORKSPACES || !id.startsWith("__temp_workspace__"));
 }
 
-export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageInsightsPanelProps) {
-  const [data, setData] = useState<UsageInsightsData | null>(null);
+function usageReportKey(workspaceId: string, periodDays: number, range?: UsageInsightsDateRange) {
+  return JSON.stringify([workspaceId, periodDays, range?.startMs, range?.endMs]);
+}
+
+export function UsageInsightsPanel({
+  workspaceId: initialWorkspaceId,
+  onOpenTask,
+}: UsageInsightsPanelProps) {
+  const [report, setReport] = useState<ReportLoadState | null>(null);
   const [overviewData, setOverviewData] = useState<OverviewLoadState | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -306,10 +325,7 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
   const [customEnd, setCustomEnd] = useState(() => toISODate(new Date()));
   const [showCustomPicker, setShowCustomPicker] = useState(false);
   const customPickerRef = useRef<HTMLDivElement>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [awuLineMetric, setAwuLineMetric] = useState<"tokens" | "cost">("tokens");
-  const [packAnalytics, setPackAnalytics] = useState<PackSkillMap[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(ALL_WORKSPACES);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
@@ -319,10 +335,18 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
   const requestSeqRef = useRef(0);
   const overviewRequestSeqRef = useRef(0);
 
-  const periodDays = useMemo(
-    () => (selectedPreset === "custom" ? daysBetween(customStart, customEnd) : selectedPreset),
-    [selectedPreset, customStart, customEnd],
+  const customRange = useMemo(
+    () => usageInsightsRangeFromDates(customStart, customEnd),
+    [customStart, customEnd],
   );
+  const range = selectedPreset === "custom" ? (customRange ?? undefined) : undefined;
+  const invalidCustomRange = selectedPreset === "custom" && !customRange;
+  const periodDays =
+    selectedPreset === "custom"
+      ? customRange
+        ? usageInsightsDayCount(customRange)
+        : 1
+      : selectedPreset;
 
   const visiblePresets = useMemo(
     () => getVisibleUsageInsightsPeriodPresets(dataAgeDays),
@@ -341,6 +365,9 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
   }, [visiblePresets, selectedPreset]);
 
   const workspaceId = selectedWorkspaceId;
+  const reportKey = invalidCustomRange ? null : usageReportKey(workspaceId, periodDays, range);
+  const activeReport = report?.key === reportKey ? report : null;
+  const data = activeReport?.status === "ready" ? activeReport.data : null;
 
   const loadWorkspaces = useCallback(async () => {
     try {
@@ -364,32 +391,32 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
   const load = useCallback(async () => {
     if (!isValidWorkspaceId(workspaceId)) return;
     const requestId = ++requestSeqRef.current;
-    const cacheKey = `${workspaceId}|${periodDays}`;
-    const cached = cacheRef.current.get(cacheKey);
-    if (cached) {
-      setData(cached);
-    }
-    setLoading(!cached);
-    setError(null);
+    if (!reportKey) return;
+    const cached = cacheRef.current.get(reportKey);
+    setReport(
+      cached
+        ? { key: reportKey, status: "ready", data: cached }
+        : { key: reportKey, status: "loading" },
+    );
     try {
-      const result = await window.electronAPI.getUsageInsights(workspaceId, periodDays);
-      cacheRef.current.set(cacheKey, result);
+      const result = await window.electronAPI.getUsageInsights(workspaceId, periodDays, range);
       if (requestSeqRef.current !== requestId) return;
-      setData(result);
+      cacheRef.current.set(reportKey, result);
+      setReport({ key: reportKey, status: "ready", data: result });
     } catch (err: unknown) {
       if (requestSeqRef.current !== requestId) return;
-      setError(err instanceof Error ? err.message : "Failed to load usage insights");
-    } finally {
-      if (requestSeqRef.current === requestId) {
-        setLoading(false);
-      }
+      setReport({
+        key: reportKey,
+        status: "error",
+        message: err instanceof Error ? err.message : "Failed to load usage insights",
+      });
     }
-  }, [workspaceId, periodDays]);
+  }, [workspaceId, periodDays, range, reportKey]);
 
   const loadOverview = useCallback(async () => {
     if (!isValidWorkspaceId(workspaceId)) return;
     const requestId = ++overviewRequestSeqRef.current;
-    const cacheKey = `${workspaceId}|${OVERVIEW_PERIOD_DAYS}`;
+    const cacheKey = usageReportKey(workspaceId, OVERVIEW_PERIOD_DAYS);
     const cached = cacheRef.current.get(cacheKey);
     if (cached) {
       setOverviewData({ workspaceId, data: cached });
@@ -402,8 +429,8 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
     setOverviewData((current) => (current?.workspaceId === workspaceId ? current : null));
     try {
       const result = await window.electronAPI.getUsageInsights(workspaceId, OVERVIEW_PERIOD_DAYS);
-      cacheRef.current.set(cacheKey, result);
       if (overviewRequestSeqRef.current !== requestId) return;
+      if (!cacheRef.current.has(cacheKey)) cacheRef.current.set(cacheKey, result);
       setOverviewData({ workspaceId, data: result });
     } catch (err: unknown) {
       if (overviewRequestSeqRef.current === requestId) {
@@ -498,12 +525,12 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
       (value): value is Exclude<UsageInsightsPeriodPreset, "custom"> => value !== undefined,
     );
     for (const preset of adjacent) {
-      const cacheKey = `${workspaceId}|${preset}`;
+      const cacheKey = usageReportKey(workspaceId, preset);
       if (cacheRef.current.has(cacheKey)) continue;
       void window.electronAPI
         .getUsageInsights(workspaceId, preset)
         .then((result) => {
-          cacheRef.current.set(cacheKey, result);
+          if (!cacheRef.current.has(cacheKey)) cacheRef.current.set(cacheKey, result);
         })
         .catch(() => {
           // Ignore prefetch failures.
@@ -511,11 +538,8 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
     }
   }, [workspaceId, periodDays, selectedPreset, visiblePresets]);
 
-  useEffect(() => {
-    if (!data || data.topSkills.length === 0 || pluginPacks.length === 0) {
-      setPackAnalytics([]);
-      return;
-    }
+  const packAnalytics = useMemo(() => {
+    if (!data || data.topSkills.length === 0 || pluginPacks.length === 0) return [];
 
     const skillToPack = new Map<string, { packName: string; packIcon: string }>();
     for (const p of pluginPacks) {
@@ -541,7 +565,7 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
       entry.skills.push(s);
       entry.totalUsage += s.count;
     }
-    setPackAnalytics(Array.from(packMap.values()).sort((a, b) => b.totalUsage - a.totalUsage));
+    return Array.from(packMap.values()).sort((a, b) => b.totalUsage - a.totalUsage);
   }, [data, pluginPacks]);
 
   if (workspacesLoading) {
@@ -567,29 +591,6 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
       <div className="settings-panel insights-panel">
         <h2>Usage Insights</h2>
         <p className="settings-description">Select a workspace to view usage insights.</p>
-      </div>
-    );
-  }
-
-  if (loading && !data) {
-    return (
-      <div className="settings-panel insights-panel">
-        <h2>Usage Insights</h2>
-        <p className="settings-description">Loading\u2026</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="settings-panel insights-panel">
-        <h2>Usage Insights</h2>
-        <p className="settings-description" style={{ color: "var(--color-error, #ef4444)" }}>
-          {error}
-        </p>
-        <button type="button" className="button-secondary" onClick={load}>
-          Retry
-        </button>
       </div>
     );
   }
@@ -665,6 +666,7 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
                 })
               }
               className="insights-workspace-select"
+              aria-label="Workspace"
             >
               <option value={ALL_WORKSPACES}>All Workspaces</option>
               {workspaces.map((w) => (
@@ -719,10 +721,14 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
                         <button
                           type="button"
                           className="insights-period-btn active insights-custom-picker-apply"
+                          disabled={invalidCustomRange}
                           onClick={() => setShowCustomPicker(false)}
                         >
                           Apply
                         </button>
+                        {invalidCustomRange && (
+                          <p role="alert">Choose valid dates covering at most 365 days.</p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -746,6 +752,31 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
           </div>
         </div>
       </div>
+
+      {reportKey !== null && (!activeReport || activeReport.status === "loading") && (
+        <p className="settings-description" role="status">
+          Loading usage report…
+        </p>
+      )}
+      {activeReport?.status === "error" && (
+        <div>
+          <p
+            className="settings-description"
+            role="alert"
+            style={{ color: "var(--color-error, #ef4444)" }}
+          >
+            {activeReport.message}
+          </p>
+          <button type="button" className="button-secondary" onClick={load}>
+            Retry
+          </button>
+        </div>
+      )}
+      {invalidCustomRange && !showCustomPicker && (
+        <p className="settings-description" role="alert">
+          Choose valid dates covering at most 365 days.
+        </p>
+      )}
 
       {/* Hero stats row */}
       {tm && (
@@ -866,7 +897,7 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
                     {feedbackMetrics.topRejectionReasons.map((item) => (
                       <div key={item.reason} className="insights-bar-row">
                         <span className="insights-bar-label" style={{ minWidth: 140 }}>
-                          {item.reason}
+                          {messageFeedbackReasonLabel(item.reason)}
                         </span>
                         <MiniBar
                           value={item.count}
@@ -913,6 +944,10 @@ export function UsageInsightsPanel({ workspaceId: initialWorkspaceId }: UsageIns
             costKnown: m.costKnown,
           }))}
         />
+      )}
+
+      {data && (
+        <UsageInsightsSessionsSection sessionUsage={data.sessionUsage} onOpenTask={onOpenTask} />
       )}
 
       {/* Token/Runtime + AWU row */}

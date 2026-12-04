@@ -4,7 +4,7 @@ export interface TaskMemoryDirectiveSource {
   userPrompt?: string | null;
   parentTaskId?: string | null;
   agentType?: string | null;
-  agentConfig?: { retainMemory?: boolean } | null;
+  agentConfig?: { retainMemory?: boolean; temporary?: boolean } | null;
 }
 
 export function containsNoMemoryDirective(content: unknown): boolean {
@@ -15,6 +15,8 @@ export function taskDisablesMemoryCapture(
   task: TaskMemoryDirectiveSource | null | undefined,
 ): boolean {
   if (!task) return false;
+  // A temporary session never uses or adds to memory.
+  if (task.agentConfig?.temporary === true) return true;
   const retainMemory =
     task.agentConfig?.retainMemory ?? !(task.parentTaskId || task.agentType === "sub");
   if (!retainMemory) return true;

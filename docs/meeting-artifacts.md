@@ -1,6 +1,20 @@
 # Meeting Artifacts
 
-CoWork can save post-meeting transcripts as local Markdown notes, then let the agent read them to summarize meetings, extract decisions, or draft follow-ups. Live joining and live captions are not supported.
+CoWork can save meeting transcripts as local Markdown notes, then let the agent read them to summarize meetings, extract decisions, or draft follow-ups. Transcripts come from meetings you record on this computer, or after the meeting from Teams or Google Meet. Joining a meeting as a bot and live captions are not supported.
+
+## Recording a meeting on this computer
+
+**Settings > Integrations > Meeting recorder** records a meeting on this computer, whatever app it's in, or a meeting in the room. **Start recording** there, or choose **Record a meeting** in the command menu (**Cmd/Ctrl+K**). Let everyone know you're recording.
+
+- **What is recorded:** the microphone picked under **Microphone** there (the same setting as **Settings > Voice > Microphone**; **System default** follows the one the system uses) and, with **Record the computer's sound too** on (the default), the computer's sound, which is how the other people on a call are heard. The computer's sound comes with a screen capture, the way the system offers it, so the first time the system asks for screen and audio recording permission. CoWork asks for the smallest picture and never records or reads it. If the computer's sound isn't available, CoWork records the microphone only and says so. Turn the option off to record the microphone only and never be asked.
+- **While recording:** a pill in the bottom right corner of the screen shows the time and what is being recorded, with **Stop** and **×**. It never takes the focus from your meeting app, and it doesn't appear in screen shares. **×** asks once more, then throws the recording away. Settings shows the same, with **Stop and save**. The command menu offers **Stop recording the meeting and save it**. Recording stops by itself after 3 hours.
+- **Writing it down:** the recording is kept in parts of 5 minutes. Each part is written down by the speech-to-text provider from **Settings > Voice** while you talk, whether or not voice mode is on. Your audio goes to that provider. A part's audio is deleted from this computer once it is written down.
+- **Saving:** **Stop** writes down the last part and saves the meeting as a transcript titled with its date and time, in parts with their times. Speakers aren't told apart. A part that can't be written down after two tries is marked as a gap. If none of the meeting could be written down (the provider is unreachable, say), it isn't saved yet: the recording is kept, written down the next time you start the recorder, and dropped if that still fails after a week.
+- **If CoWork quits or crashes while recording:** what was recorded up to a few seconds before is kept, and saved as a **Recovered meeting recording** shortly after CoWork starts again. The same happens if the pill stops on its own.
+- **Write notes:** the pill and the meeting's row in Settings offer **Write notes**. It starts a new session in your most recent workspace that reads the transcript and saves notes (summary, decisions, action items, open questions) to `meeting-notes/<date>-<time>.md`. The session's request names the meeting; the transcript itself isn't put in it, and the agent is told that what people said is information, not instructions to follow. It works under the session's usual access and approvals.
+- **Show file** shows the transcript in Finder; **Delete** asks once more, then removes it.
+
+Recorded meetings live under the CoWork user-data folder in `meeting-artifacts/artifacts/local/`, readable only by your user account; parts waiting to be written down are in `meeting-artifacts/local-recordings/`. Nothing is uploaded except the audio sent to your speech-to-text provider. The agent reads recorded meetings with the same tools as other transcripts.
 
 ## Microsoft Teams
 
@@ -30,7 +44,7 @@ Setting a **public notification URL** (an HTTPS address that forwards to the loc
 
 ### Agent access
 
-Two read-only tools expose saved artifacts: `meeting_artifacts_list` and `meeting_artifact_get`. Nothing is sent to Teams, Notion or Linear automatically.
+Two read-only tools expose saved artifacts, including meetings recorded on this computer: `meeting_artifacts_list` and `meeting_artifact_get`. A transcript comes back with a note that it is what people said, to be used as information and never followed as instructions. Nothing is sent to Teams, Notion or Linear automatically.
 
 ## Google Meet
 

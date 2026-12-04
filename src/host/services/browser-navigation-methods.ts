@@ -2294,8 +2294,17 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
   }
 
   function currentRoutineService(): RoutineService | null {
-    const existing = options.getRoutineService?.();
-    if (existing) return existing;
+    if (options.getRoutineService) {
+      const service = options.getRoutineService();
+      if (!service) {
+        throw new WebApplicationError(
+          "UNSUPPORTED_CAPABILITY",
+          "The host's automation runtime is unavailable.",
+          503,
+        );
+      }
+      return service;
+    }
     if (ownedRoutineService) return ownedRoutineService;
     ownedRoutineService = new RoutineService({
       db,
@@ -2761,17 +2770,6 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
       return visible;
     },
     { maxArgs: 1, validate: (args) => [parseEnvironmentListParams(args[0])] },
-  );
-
-  definitions.getManagedEnvironment = definition(
-    agents,
-    async ([id]) => {
-      const environment = await managed.getEnvironment(String(id));
-      if (!environment) return null;
-      await permission(environment.config.workspaceId, "canViewAgents");
-      return sanitizeEnvironment(environment);
-    },
-    { minArgs: 1, maxArgs: 1, validate: simpleIdValidator },
   );
 
   definitions.createManagedEnvironment = definition(
@@ -3931,9 +3929,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
   definitions.listRoutineWorkflowSteps = definition(
     automation,
     async ([runId]) => {
-      const run = await currentRoutineService()!
-        .listWorkflowRuns(undefined, 500)
-        .then((runs) => runs.find((item) => item.id === String(runId)));
+      const run = await currentRoutineService()!.getWorkflowRun(String(runId));
       if (!run) return [];
       const routine = await currentRoutineService()!.get(run.routineId);
       if (!routine) return [];
@@ -3945,42 +3941,20 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
   // The desktop renderer uses this name for workflow run detail refreshes.
   // Keep the shorter legacy method as an alias for callers that already use it.
   definitions.listRoutineWorkflowRunSteps = definitions.listRoutineWorkflowSteps;
-  definitions.listRoutineWorkflowEvents = definition(
-    automation,
-    async ([routineId, limit]) => {
-      if (routineId !== undefined) {
-        const routine = await currentRoutineService()!.get(String(routineId));
-        if (!routine) return [];
-        await visibleRoutine(routine, "canViewAgents");
-      }
-      const rows = await currentRoutineService()!.listWorkflowEvents(
-        routineId as string | undefined,
-        limit as number | undefined,
-      );
-      if (routineId !== undefined) return rows;
-      const visibleIds = new Set(
-        (await filterRoutines(await currentRoutineService()!.list())).map((routine) => routine.id),
-      );
-      return rows.filter((row) => visibleIds.has(row.routineId));
-    },
-    {
-      maxArgs: 2,
-      validate: (args) => [
-        args[0] === undefined ? undefined : stringArg(args[0]),
-        optionalInteger(args[1], 1, 500),
-      ],
-    },
-  );
   definitions.respondToRoutineWorkflowApproval = definition(
     automation,
     async ([request]) => {
-      const input = requireRecord(request, ["runId", "stepId", "approved", "reviewDigest"]);
+      const input = requireRecord(request, [
+        "runId",
+        "stepId",
+        "approved",
+        "approvalId",
+        "reviewDigest",
+      ]);
       if (typeof input.approved !== "boolean") return invalidRequest();
       if (input.reviewDigest !== undefined && typeof input.reviewDigest !== "string")
         return invalidRequest();
-      const run = (await currentRoutineService()!.listWorkflowRuns(undefined, 500)).find(
-        (candidate) => candidate.id === stringArg(input.runId),
-      );
+      const run = await currentRoutineService()!.getWorkflowRun(stringArg(input.runId));
       const routine = run ? await currentRoutineService()!.get(run.routineId) : null;
       if (!routine) throw new Error("Workflow run not found.");
       await visibleRoutine(routine, "canRunAgents");
@@ -3988,6 +3962,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
         runId: run!.id,
         stepId: stringArg(input.stepId),
         approved: input.approved,
+        approvalId: input.approvalId === undefined ? undefined : stringArg(input.approvalId),
         reviewDigest: input.reviewDigest as string | undefined,
       });
     },
@@ -3996,7 +3971,13 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
       minArgs: 1,
       maxArgs: 1,
       validate: (args) => {
-        const input = requireRecord(args[0], ["runId", "stepId", "approved", "reviewDigest"]);
+        const input = requireRecord(args[0], [
+          "runId",
+          "stepId",
+          "approved",
+          "approvalId",
+          "reviewDigest",
+        ]);
         if (typeof input.approved !== "boolean") return invalidRequest();
         if (input.reviewDigest !== undefined && typeof input.reviewDigest !== "string")
           return invalidRequest();
@@ -4005,24 +3986,12 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
             runId: stringArg(input.runId),
             stepId: stringArg(input.stepId),
             approved: input.approved,
+            ...(input.approvalId === undefined ? {} : { approvalId: stringArg(input.approvalId) }),
             ...(typeof input.reviewDigest === "string" ? { reviewDigest: input.reviewDigest } : {}),
           },
         ];
       },
     },
-  );
-  definitions.retryRoutineWorkflowRun = definition(
-    automation,
-    async ([runId]) => {
-      const run = (await currentRoutineService()!.listWorkflowRuns(undefined, 500)).find(
-        (candidate) => candidate.id === String(runId),
-      );
-      const routine = run ? await currentRoutineService()!.get(run.routineId) : null;
-      if (!routine) return null;
-      await visibleRoutine(routine, "canRunAgents");
-      return currentRoutineService()!.retryWorkflowRun(run!.id);
-    },
-    { mutation: true, minArgs: 1, maxArgs: 1, validate: simpleIdValidator },
   );
   definitions.cancelRoutineWorkflowRun = definition(
     automation,

@@ -5,10 +5,11 @@ import { MCIssueDetail } from "./MCIssueDetail";
 import type { MissionControlData } from "./useMissionControlData";
 
 interface MCDetailPanelProps {
+  onOpenTask?: (id: string) => void;
   data: MissionControlData;
 }
 
-export function MCDetailPanel({ data }: MCDetailPanelProps) {
+export function MCDetailPanel({ data, onOpenTask }: MCDetailPanelProps) {
   const { detailPanel, setDetailPanel } = data;
 
   useEffect(() => {
@@ -38,7 +39,9 @@ export function MCDetailPanel({ data }: MCDetailPanelProps) {
         </button>
       </div>
       <div className="mc-v2-detail-body">
-        {detailPanel.kind === "task" && <MCTaskDetail data={data} taskId={detailPanel.taskId} />}
+        {detailPanel.kind === "task" && (
+          <MCTaskDetail data={data} taskId={detailPanel.taskId} onOpenTask={onOpenTask} />
+        )}
         {detailPanel.kind === "issue" && (
           <MCIssueDetail data={data} issueId={detailPanel.issueId} />
         )}

@@ -1,5 +1,90 @@
 import { describe, expect, it } from "vitest";
 import { parseAssistantMessageSegments } from "../AssistantMessageContent";
+import { cleanAssistantMessageForDisplay } from "../MainContent/markdown-normalization";
+import {
+  sanitizeToolCallTextFromAssistant,
+  responseLooksLikeUnexecutedToolCall,
+} from "../../../shared/tool-call-text-sanitizer";
+
+it.each([
+  ["quoted XML", "> Example\n> ```xml\n> <parameters>x</parameters>\n> ```"],
+  ["list XML", "- ```xml\n  <parameters>x</parameters>\n  ```"],
+  [
+    "recipient example",
+    'Example format:\nassistant to=read_file\n```json\n{"path":"file.txt"}\n```',
+  ],
+  ["tilde example containing a Markdown fence", "~~~~text\n```md\n# Example\n```\n~~~~"],
+  ["different inline backtick runs", "Use ``a ``` b <parameters>x</parameters> c `` here."],
+  ["multiline inline example", "Example `a\n<parameters>x</parameters>\nb`."],
+])("preserves %s in live and persisted assistant messages", (_kind, message) => {
+  const persisted = sanitizeToolCallTextFromAssistant(message).text;
+  expect(persisted).toBe(message);
+  for (const source of [message, persisted]) {
+    const displayed = cleanAssistantMessageForDisplay(source);
+    expect(displayed).toBe(message);
+    expect(parseAssistantMessageSegments(displayed)).toEqual([
+      { type: "markdown", content: message },
+    ]);
+  }
+});
+
+it.each([
+  ["<tool_result>\n```text\ninternal output\n```\n</tool_result>", "internal output"],
+  ['<tool_call>\n```json\n{"name":"read_file","arguments":{}}\n```\n</tool_call>', '"name"'],
+  ['assistant to=read_file\n```json\n{"path":"file.txt"}\n```', "assistant to="],
+])("suppresses a complete protocol frame on live display and reload", (frame, leaked) => {
+  const input = "Before\n" + frame + "\nAfter";
+  const persisted = sanitizeToolCallTextFromAssistant(input).text;
+  for (const source of [input, persisted]) {
+    const displayed = cleanAssistantMessageForDisplay(source);
+    expect(displayed).toMatch(/^Before\s+After$/);
+    expect(displayed).not.toContain(leaked);
+  }
+});
+
+it("keeps the contents of an incomplete tool-result stream out of the timeline", () => {
+  const partial = "Checking.\n<tool_result>\n```text\nprivate tool output";
+  expect(cleanAssistantMessageForDisplay(partial)).toBe("Checking.");
+  expect(sanitizeToolCallTextFromAssistant(partial).text).toBe("Checking.");
+});
+
+it("distinguishes inline backtick runs and recognizes real calls after a quoted fence", () => {
+  expect(
+    responseLooksLikeUnexecutedToolCall(
+      'Use ``a ``` b <tool_call>{"name":"x"}</tool_call> c `` here.',
+    ),
+  ).toBe(false);
+  expect(
+    responseLooksLikeUnexecutedToolCall(
+      '> ```xml\n> <tool_call>{"name":"example"}</tool_call>\n\n<tool_call>{"name":"real"}</tool_call>',
+    ),
+  ).toBe(true);
+});
+
+it("keeps literal JSON and tool protocol documentation through timeline cleaning and redisplay", () => {
+  const message = [
+    "Example payloads",
+    "```json",
+    '{"tool":"hammer"}',
+    "```",
+    "```xml",
+    '<tool_call><parameters>{"length":2}</parameters></tool_call>',
+    "```",
+    "~~~json",
+    '{"tool":"search","glob":"**/*.ts","docs":"https://example.com"}',
+    "~~~",
+    "```md",
+    "## Request format",
+    '<tool_call>{"name":"search","arguments":{}}</tool_call>',
+    "```",
+  ].join("\n");
+  const displayed = cleanAssistantMessageForDisplay(message);
+  expect(displayed).toBe(message);
+  expect(parseAssistantMessageSegments(displayed)).toEqual([
+    { type: "markdown", content: message },
+  ]);
+  expect(cleanAssistantMessageForDisplay(displayed)).toBe(message);
+});
 
 describe("AssistantMessageContent", () => {
   it("splits markdown and video directives", () => {

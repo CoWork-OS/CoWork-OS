@@ -30,16 +30,11 @@ function createOkResponse(data: Any) {
 }
 
 function createErrorResponse(status: number, statusText: string, data: Any) {
-  const headers = new Map<string, string>([["x-ms-request-id", "req-123"]]);
-  return {
-    ok: false,
+  return new Response(JSON.stringify(data), {
     status,
     statusText,
-    headers: {
-      get: (name: string) => headers.get(name.toLowerCase()) || headers.get(name) || null,
-    },
-    json: vi.fn().mockResolvedValue(data),
-  };
+    headers: { "x-ms-request-id": "req-123" },
+  });
 }
 
 function createStreamingResponse(chunks: string[]) {
@@ -63,6 +58,170 @@ function createStreamingResponse(chunks: string[]) {
 }
 
 describe("AzureOpenAIProvider", () => {
+  it.each([
+    [429, { message: "rate limited" }],
+    [500, { message: "upstream failure" }],
+    [401, { message: "unauthorized" }],
+    [400, { message: "tools.0.input_schema: unsupported reasoning_effort" }],
+    [400, { message: "reasoning_effort is not supported with function tools" }],
+  ])("preserves effort and returns the original Azure %s error", async (status, error) => {
+    mockFetch.mockResolvedValue(createErrorResponse(Number(status), "Rejected", { error }));
+    const provider = new AzureOpenAIProvider(baseConfig);
+    await expect(
+      provider.createMessage({ model: "gpt-6-sol", maxTokens: 1024, messages: [] }),
+    ).rejects.toThrow();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once when Azure rejects the requested effort value", async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        createErrorResponse(400, "Bad Request", {
+          error: {
+            code: "unsupported_value",
+            param: "reasoning.effort",
+            message: "Unsupported value: 'xhigh'. Supported values are 'low', 'medium', 'high'.",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(createOkResponse({ output: [] }));
+    await new AzureOpenAIProvider(baseConfig).createMessage({
+      model: "gpt-6-sol",
+      maxTokens: 1024,
+      messages: [],
+    });
+    expect(
+      mockFetch.mock.calls.map(([, options]) => JSON.parse(options.body).reasoning.effort),
+    ).toEqual(["xhigh", "high"]);
+  });
+
+  it.each([false, true])(
+    "replays Azure encrypted state on an unchanged request, streaming=%s",
+    async (streaming) => {
+      const item = {
+        type: "reasoning",
+        id: "rs_1",
+        summary: [],
+        encrypted_content: "synthetic-ciphertext",
+      };
+      const call = { type: "function_call", call_id: "call_1", name: "lookup", arguments: "{}" };
+      const output = { status: "completed", output: [item, call] };
+      mockFetch
+        .mockResolvedValueOnce(
+          streaming
+            ? createStreamingResponse([
+                "data: " +
+                  JSON.stringify({ type: "response.output_item.done", output_index: 0, item }) +
+                  "\n\n",
+                "data: " +
+                  JSON.stringify({
+                    type: "response.completed",
+                    response: { ...output, output: [call] },
+                  }) +
+                  "\n\n",
+              ])
+            : createOkResponse(output),
+        )
+        .mockImplementation(async () => createOkResponse({ output: [] }));
+      const provider = new AzureOpenAIProvider(baseConfig);
+      const input: LLMRequest = {
+        model: "gpt-6-sol",
+        maxTokens: 1024,
+        reasoningEffort: "low",
+        messages: [{ role: "user", content: "lookup" }],
+      };
+      const first = await provider.createMessage({
+        ...input,
+        ...(streaming ? { onStreamProgress: vi.fn() } : {}),
+      });
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({
+        reasoning: { effort: "low" },
+        store: false,
+        include: ["reasoning.encrypted_content"],
+      });
+      const messages: LLMRequest["messages"] = [
+        ...input.messages,
+        { role: "assistant", content: first.content, reasoning: first.reasoning },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "ok" }] },
+      ];
+      for (const [model, firstText, hasState] of [
+        ["gpt-6-sol", "lookup", true],
+        ["gpt-6-luna", "lookup", false],
+        ["gpt-6-sol", "edited", false],
+      ] as const) {
+        await provider.createMessage({
+          ...input,
+          model,
+          messages: [{ role: "user", content: firstText }, ...messages.slice(1)],
+        });
+        const sent = JSON.parse(mockFetch.mock.calls.at(-1)![1].body).input;
+        expect(sent.some((value: Any) => value.encrypted_content === item.encrypted_content)).toBe(
+          hasState,
+        );
+      }
+    },
+  );
+
+  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+    "uses Responses for a %s deployment's tool round trip",
+    async (model) => {
+      mockFetch
+        .mockResolvedValueOnce(
+          createOkResponse({
+            status: "completed",
+            output: [{ type: "function_call", name: "lookup", call_id: "call_1", arguments: "{}" }],
+          }),
+        )
+        .mockResolvedValueOnce(
+          createOkResponse({
+            status: "completed",
+            output: [{ type: "message", content: [{ type: "output_text", text: "Done" }] }],
+          }),
+        );
+      const provider = new AzureOpenAIProvider({
+        ...baseConfig,
+        azureDeployment: model,
+        azureReasoningEffort: "none",
+      });
+      const request: Parameters<typeof provider.createMessage>[0] = {
+        model,
+        maxTokens: 128,
+        messages: [{ role: "user", content: "Check the fixture" }],
+        tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+      };
+
+      const first = await provider.createMessage(request);
+      expect(first.stopReason).toBe("tool_use");
+      await provider.createMessage({
+        ...request,
+        messages: [
+          ...request.messages,
+          { role: "assistant", content: first.content },
+          {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "call_1", content: "ok" }],
+          },
+        ],
+      });
+
+      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+        "https://example.openai.azure.com/openai/v1/responses",
+        "https://example.openai.azure.com/openai/v1/responses",
+      ]);
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({
+        model,
+        reasoning: { effort: "low" },
+        tools: [expect.objectContaining({ name: "lookup" })],
+      });
+      expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toMatchObject({
+        model,
+        input: expect.arrayContaining([
+          { type: "function_call_output", call_id: "call_1", output: "ok" },
+        ]),
+      });
+    },
+  );
+
   it.each(["gpt-6-sol", "gpt-6-luna", "my deployment"])(
     "routes a %s deployment through Responses with max reasoning",
     async (model) => {
@@ -180,40 +339,23 @@ describe("AzureOpenAIProvider", () => {
           },
         }),
       )
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message:
-              "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(createOkResponse({ choices: [] }));
 
     const provider = new AzureOpenAIProvider(baseConfig);
     const result = await provider.testConnection();
 
     expect(result).toEqual({ success: true });
-    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
 
     const firstBody = JSON.parse(mockFetch.mock.calls[0][1].body);
     const secondBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-    const thirdBody = JSON.parse(mockFetch.mock.calls[2][1].body);
     expect(firstBody.max_tokens).toBe(16);
-    expect(secondBody.max_tokens).toBe(16);
-    expect(secondBody.reasoning_effort).toBe("high");
-    expect(thirdBody.max_completion_tokens).toBe(16);
+    expect(secondBody.reasoning_effort).toBe("xhigh");
+    expect(secondBody.max_completion_tokens).toBe(16);
   });
 
   it("falls back to Responses API when chat completions are unsupported during connection test", async () => {
     mockFetch
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(
         createErrorResponse(400, "Bad Request", {
           error: {
@@ -227,16 +369,14 @@ describe("AzureOpenAIProvider", () => {
     const result = await provider.testConnection();
 
     expect(result).toEqual({ success: true });
-    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
 
     const [firstUrl] = mockFetch.mock.calls[0];
-    const [secondUrl] = mockFetch.mock.calls[1];
-    const [thirdUrl, thirdOptions] = mockFetch.mock.calls[2];
+    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[1];
     expect(firstUrl).toContain("/chat/completions?api-version=2024-05-01");
-    expect(secondUrl).toContain("/chat/completions?api-version=2024-05-01");
-    expect(thirdUrl).toBe("https://example.openai.azure.com/openai/v1/responses");
+    expect(responsesUrl).toBe("https://example.openai.azure.com/openai/v1/responses");
 
-    const body = JSON.parse(thirdOptions.body);
+    const body = JSON.parse(responsesOptions.body);
     expect(body.max_output_tokens).toBe(16);
     expect(body.input[0].content[0].text).toBe("Hi");
   });
@@ -455,13 +595,6 @@ describe("AzureOpenAIProvider", () => {
         }),
       )
       .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
-      .mockResolvedValueOnce(
         createOkResponse({
           output: [{ type: "message", content: [{ type: "output_text", text: "hello" }] }],
           usage: { input_tokens: 2, output_tokens: 3 },
@@ -482,7 +615,7 @@ describe("AzureOpenAIProvider", () => {
     expect(response.stopReason).toBe("end_turn");
     expect(response.usage).toEqual({ inputTokens: 2, outputTokens: 3 });
 
-    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[2];
+    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[1];
     expect(responsesUrl).toBe("https://example.openai.azure.com/openai/v1/responses");
     const body = JSON.parse(responsesOptions.body);
     expect(body.instructions).toBe("system prompt");
@@ -493,13 +626,6 @@ describe("AzureOpenAIProvider", () => {
 
   it("shortens replayed tool call IDs in Responses API fallback requests", async () => {
     mockFetch
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(
         createErrorResponse(400, "Bad Request", {
           error: {
@@ -546,7 +672,7 @@ describe("AzureOpenAIProvider", () => {
       ],
     });
 
-    const [, responsesOptions] = mockFetch.mock.calls[2];
+    const [, responsesOptions] = mockFetch.mock.calls[1];
     const body = JSON.parse(responsesOptions.body);
     const functionCall = body.input.find((item: Any) => item.type === "function_call");
     const functionOutput = body.input.find((item: Any) => item.type === "function_call_output");
@@ -564,7 +690,6 @@ describe("AzureOpenAIProvider", () => {
       },
     };
     mockFetch
-      .mockResolvedValueOnce(createErrorResponse(400, "Bad Request", unsupportedToolsWithReasoning))
       .mockResolvedValueOnce(createErrorResponse(400, "Bad Request", unsupportedToolsWithReasoning))
       .mockResolvedValueOnce(
         createOkResponse({
@@ -600,12 +725,9 @@ describe("AzureOpenAIProvider", () => {
     expect(response.usage).toEqual({ inputTokens: 11, outputTokens: 5 });
 
     const [firstUrl, firstOptions] = mockFetch.mock.calls[0];
-    const [secondUrl, secondOptions] = mockFetch.mock.calls[1];
-    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[2];
+    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[1];
     expect(firstUrl).toContain("/chat/completions?api-version=2024-05-01");
-    expect(secondUrl).toContain("/chat/completions?api-version=2024-05-01");
     expect(JSON.parse(firstOptions.body).reasoning_effort).toBe("xhigh");
-    expect(JSON.parse(secondOptions.body).reasoning_effort).toBe("high");
     expect(responsesUrl).toBe("https://example.openai.azure.com/openai/v1/responses");
 
     const responsesBody = JSON.parse(responsesOptions.body);
@@ -617,13 +739,6 @@ describe("AzureOpenAIProvider", () => {
 
   it("sends prompt_cache_key with stable instructions and volatile system input on Responses fallback", async () => {
     mockFetch
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(
         createErrorResponse(400, "Bad Request", {
           error: {
@@ -682,7 +797,7 @@ describe("AzureOpenAIProvider", () => {
       cacheWriteTokens: 4,
     });
 
-    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[2];
+    const [responsesUrl, responsesOptions] = mockFetch.mock.calls[1];
     expect(responsesUrl).toBe("https://example.openai.azure.com/openai/v1/responses");
     const body = JSON.parse(responsesOptions.body);
     expect(body.prompt_cache_key).toBe("stable-prefix-hash");
@@ -702,13 +817,6 @@ describe("AzureOpenAIProvider", () => {
         createOkResponse({
           choices: [{ message: { content: "hello" }, finish_reason: "stop" }],
           usage: { prompt_tokens: 5, completion_tokens: 7 },
-        }),
-      )
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
         }),
       )
       .mockResolvedValueOnce(
@@ -756,19 +864,12 @@ describe("AzureOpenAIProvider", () => {
       ...request,
       model: "gpt-5.2-codex",
     });
-    const responsesBody = JSON.parse(mockFetch.mock.calls[3][1].body);
+    const responsesBody = JSON.parse(mockFetch.mock.calls[2][1].body);
     expect(responsesBody.tool_choice).toBe("none");
   });
 
   it("streams the Responses API fallback when a stream callback is provided", async () => {
     mockFetch
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(
         createErrorResponse(400, "Bad Request", {
           error: {
@@ -812,19 +913,10 @@ describe("AzureOpenAIProvider", () => {
     expect(JSON.parse(firstOptions.body).stream).toBe(true);
     const [, secondOptions] = mockFetch.mock.calls[1];
     expect(JSON.parse(secondOptions.body).stream).toBe(true);
-    const [, thirdOptions] = mockFetch.mock.calls[2];
-    expect(JSON.parse(thirdOptions.body).stream).toBe(true);
   });
 
   it("parses streamed Responses API tool calls into tool_use blocks", async () => {
     mockFetch
-      .mockResolvedValueOnce(
-        createErrorResponse(400, "Bad Request", {
-          error: {
-            message: "The chatCompletion operation does not work with the specified model.",
-          },
-        }),
-      )
       .mockResolvedValueOnce(
         createErrorResponse(400, "Bad Request", {
           error: {

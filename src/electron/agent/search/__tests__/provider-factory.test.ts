@@ -324,22 +324,33 @@ describe("SearchProviderFactory", () => {
         allowPrivate: true,
       });
     });
+
+    it("no longer offers Google Custom Search (#914)", () => {
+      vi.spyOn(SearchProviderFactory, "loadSettings").mockReturnValue({
+        primaryProvider: "brave",
+        fallbackProvider: null,
+        brave: { apiKey: "brave" },
+      });
+
+      const providers = SearchProviderFactory.getConfigStatus().providers;
+
+      expect(providers.map((provider) => provider.type)).not.toContain("google");
+    });
   });
 
   describe("provider execution order", () => {
     it("uses only the explicit primary and fallback", () => {
       const settings = {
         primaryProvider: "tavily",
-        fallbackProvider: "google",
+        fallbackProvider: "brave",
         tavily: { apiKey: "tavily" },
         brave: { apiKey: "brave" },
         serpapi: { apiKey: "serpapi" },
-        google: { apiKey: "google", searchEngineId: "id" },
       } as Any;
 
       const order = (SearchProviderFactory as Any).getProviderExecutionOrder(settings);
 
-      expect(order).toEqual(["tavily", "google"]);
+      expect(order).toEqual(["tavily", "brave"]);
     });
 
     it("uses no alternate provider when fallback is None", () => {
@@ -347,7 +358,7 @@ describe("SearchProviderFactory", () => {
         primaryProvider: "tavily",
         fallbackProvider: null,
         tavily: { apiKey: "tavily" },
-        google: { apiKey: "google", searchEngineId: "id" },
+        brave: { apiKey: "brave" },
       } as Any;
 
       const order = (SearchProviderFactory as Any).getProviderExecutionOrder(settings);
@@ -404,7 +415,7 @@ describe("SearchProviderFactory", () => {
 
       vi.spyOn(SearchProviderFactory, "loadSettings").mockReturnValue({
         primaryProvider: "tavily",
-        fallbackProvider: "google",
+        fallbackProvider: "brave",
         tavily: { apiKey: "tavily" },
         brave: { apiKey: "brave" },
       } as Any);
@@ -443,7 +454,7 @@ describe("SearchProviderFactory", () => {
 
       vi.spyOn(SearchProviderFactory, "loadSettings").mockReturnValue({
         primaryProvider: "tavily",
-        fallbackProvider: "google",
+        fallbackProvider: "brave",
         tavily: { apiKey: "tavily" },
         brave: { apiKey: "brave" },
       } as Any);
@@ -488,7 +499,7 @@ describe("SearchProviderFactory", () => {
 
       vi.spyOn(SearchProviderFactory, "loadSettings").mockReturnValue({
         primaryProvider: "tavily",
-        fallbackProvider: "google",
+        fallbackProvider: "brave",
         tavily: { apiKey: "tavily" },
         brave: { apiKey: "brave" },
       } as Any);
@@ -707,6 +718,240 @@ describe("SearchProviderFactory", () => {
       expect(second.provider).toBe("brave");
       expect(tavilyProvider.search).toHaveBeenCalledTimes(1);
       expect(braveProvider.search).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("Keenable (#893)", () => {
+    const repo = () => SecureSettingsRepository.getInstance() as Any;
+
+    it("is offered but not configured or auto-selected until it is turned on", () => {
+      repo().load.mockReturnValue({ primaryProvider: null, fallbackProvider: null });
+
+      const status = SearchProviderFactory.getConfigStatus();
+
+      expect(status.primaryProvider).toBeNull();
+      expect(status.providers.find((p) => p.type === "keenable")).toMatchObject({
+        configured: false,
+        supportedTypes: ["web"],
+      });
+      expect(status.keenable).toEqual({ enabled: false, hasApiKey: false });
+    });
+
+    it("can be the fallback once turned on, without a key", () => {
+      const settings = {
+        primaryProvider: "tavily",
+        fallbackProvider: "keenable",
+        tavily: { apiKey: "tavily" },
+        keenable: { enabled: true },
+      } as Any;
+
+      expect((SearchProviderFactory as Any).getProviderExecutionOrder(settings)).toEqual([
+        "tavily",
+        "keenable",
+      ]);
+    });
+
+    it("keeps a saved key when only the switch is saved, and never returns the key", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "keenable",
+        fallbackProvider: null,
+        keenable: { enabled: true, apiKey: "keen_saved" },
+      });
+
+      SearchProviderFactory.saveSettings({
+        primaryProvider: "keenable",
+        fallbackProvider: null,
+        keenable: { enabled: true },
+      });
+
+      expect(repo().save).toHaveBeenCalledWith(
+        "search",
+        expect.objectContaining({
+          primaryProvider: "keenable",
+          keenable: { enabled: true, apiKey: "keen_saved" },
+        }),
+      );
+      const status = SearchProviderFactory.getConfigStatus();
+      expect(status.keenable).toEqual({ enabled: true, hasApiKey: true });
+      expect(JSON.stringify(status)).not.toContain("keen_saved");
+    });
+
+    it("drops Keenable from routing when it is turned off", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "brave",
+        fallbackProvider: "keenable",
+        brave: { apiKey: "brave" },
+        keenable: { enabled: true },
+      });
+
+      SearchProviderFactory.saveSettings({
+        primaryProvider: "brave",
+        fallbackProvider: "keenable",
+        keenable: { enabled: false },
+      });
+
+      expect(repo().save).toHaveBeenCalledWith(
+        "search",
+        expect.objectContaining({ fallbackProvider: null, keenable: { enabled: false } }),
+      );
+    });
+
+    it("passes the saved key to the provider", () => {
+      repo().load.mockReturnValue({
+        primaryProvider: "keenable",
+        fallbackProvider: null,
+        keenable: { enabled: true, apiKey: "keen_saved" },
+      });
+
+      const provider = SearchProviderFactory.createProvider();
+
+      expect(provider.type).toBe("keenable");
+      expect((provider as Any).apiKey).toBe("keen_saved");
+    });
+  });
+
+  describe("settings saved before Google Custom Search was removed (#914)", () => {
+    const repo = () => SecureSettingsRepository.getInstance() as Any;
+
+    it("moves a Google primary to the configured fallback, drops the key and records the switch", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "google",
+        fallbackProvider: "brave",
+        google: { apiKey: "key", searchEngineId: "engine" },
+        brave: { apiKey: "brave" },
+      });
+
+      const settings = SearchProviderFactory.loadSettings() as Any;
+
+      expect(settings.primaryProvider).toBe("brave");
+      expect(settings.fallbackProvider).toBeNull();
+      expect(settings.google).toBeUndefined();
+      expect(settings.retiredProviderSwitch).toMatchObject({
+        from: "google",
+        fromName: "Google Custom Search",
+        to: "brave",
+        toName: "Brave Search",
+      });
+      const saved = repo().save.mock.calls[0][1];
+      expect(saved).toMatchObject({ primaryProvider: "brave", fallbackProvider: null });
+      expect(saved).not.toHaveProperty("google");
+    });
+
+    it("moves a Google primary to the next configured provider when there is no fallback", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "google",
+        fallbackProvider: null,
+        google: { apiKey: "key", searchEngineId: "engine" },
+        tavily: { apiKey: "tavily" },
+      });
+
+      expect(SearchProviderFactory.loadSettings()).toMatchObject({
+        primaryProvider: "tavily",
+        fallbackProvider: null,
+      });
+    });
+
+    it("moves a Google-only setup to DuckDuckGo", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "google",
+        fallbackProvider: null,
+        google: { apiKey: "key", searchEngineId: "engine" },
+      });
+
+      const settings = SearchProviderFactory.loadSettings();
+
+      expect(settings.primaryProvider).toBe("duckduckgo");
+      expect(settings.retiredProviderSwitch).toMatchObject({ from: "google", to: "duckduckgo" });
+      expect((SearchProviderFactory as Any).getProviderExecutionOrder(settings)).toEqual([
+        "duckduckgo",
+      ]);
+    });
+
+    it("clears a Google fallback without recording a primary switch", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "tavily",
+        fallbackProvider: "google",
+        tavily: { apiKey: "tavily" },
+        google: { apiKey: "key", searchEngineId: "engine" },
+      });
+
+      const settings = SearchProviderFactory.loadSettings();
+
+      expect(settings).toMatchObject({ primaryProvider: "tavily", fallbackProvider: null });
+      expect(settings.retiredProviderSwitch).toBeUndefined();
+      expect(repo().save).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops a leftover Google key that no route uses", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "brave",
+        fallbackProvider: null,
+        brave: { apiKey: "brave" },
+        google: { apiKey: "key", searchEngineId: "engine" },
+      });
+
+      const settings = SearchProviderFactory.loadSettings() as Any;
+
+      expect(settings).toMatchObject({ primaryProvider: "brave", fallbackProvider: null });
+      expect(settings.google).toBeUndefined();
+      expect(settings.retiredProviderSwitch).toBeUndefined();
+      expect(repo().save.mock.calls[0][1]).not.toHaveProperty("google");
+    });
+
+    it("leaves settings without Google untouched", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "brave",
+        fallbackProvider: null,
+        brave: { apiKey: "brave" },
+      });
+
+      SearchProviderFactory.loadSettings();
+
+      expect(repo().save).not.toHaveBeenCalled();
+    });
+
+    it("cannot create a Google provider", () => {
+      expect(() =>
+        SearchProviderFactory.createProviderFromConfig({ type: "google" } as Any),
+      ).toThrow(/Unknown search provider type: google/);
+    });
+
+    it("reports the switch in the config status", () => {
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "google",
+        fallbackProvider: null,
+        google: { apiKey: "key", searchEngineId: "engine" },
+        brave: { apiKey: "brave" },
+      });
+
+      const status = SearchProviderFactory.getConfigStatus();
+
+      expect(status.providers.map((provider) => provider.type)).not.toContain("google");
+      expect(status.primaryProvider).toBe("brave");
+      expect(status.retiredProviderSwitch).toMatchObject({ from: "google", to: "brave" });
+    });
+
+    it("keeps the recorded switch when settings are saved later", () => {
+      const switchRecord = {
+        from: "google",
+        fromName: "Google Custom Search",
+        to: "brave",
+        toName: "Brave Search",
+        at: "2027-01-01T00:00:00.000Z",
+      };
+      repo().load.mockReturnValueOnce({
+        primaryProvider: "brave",
+        fallbackProvider: null,
+        brave: { apiKey: "brave" },
+        retiredProviderSwitch: switchRecord,
+      });
+
+      SearchProviderFactory.saveSettings({ primaryProvider: "brave", fallbackProvider: null });
+
+      expect(repo().save).toHaveBeenCalledWith(
+        "search",
+        expect.objectContaining({ retiredProviderSwitch: switchRecord }),
+      );
     });
   });
 });

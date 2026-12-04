@@ -4,6 +4,7 @@ import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
   getGeneratedImagePathForTaskEvent,
+  getGeneratedVisualForTaskEvent,
   getVisibleGeneratedImageCards,
   type GeneratedImageCard,
 } from "../MainContent/artifact-logic";
@@ -39,7 +40,7 @@ describe("generated image artifact cards", () => {
     expect(collectGeneratedImageStacks([call, created, assistant])).toEqual([
       {
         anchorEventIndex: 1,
-        images: [{ path: "sunset.png", eventId: "created", eventIndex: 1 }],
+        images: [{ path: "sunset.png", eventId: "created", eventIndex: 1, kind: "image" }],
       },
     ]);
   });
@@ -64,7 +65,7 @@ describe("generated image artifact cards", () => {
     ]);
   });
 
-  it("does not surface browser screenshots or MCP videos", () => {
+  it("does not surface browser screenshots or plain copied images", () => {
     const browserShot = makeEvent("browser", 100, "file_created", {
       path: "screenshot-1.png",
       type: "screenshot",
@@ -79,7 +80,89 @@ describe("generated image artifact cards", () => {
     expect(getGeneratedImagePathForTaskEvent(browserShot)).toBeNull();
     expect(getGeneratedImagePathForTaskEvent(plainImage)).toBeNull();
     expect(getGeneratedImagePathForTaskEvent(mcpVideo)).toBeNull();
-    expect(collectGeneratedImageStacks([browserShot, plainImage, mcpVideo])).toEqual([]);
+    expect(getGeneratedVisualForTaskEvent(browserShot)).toBeNull();
+    expect(getGeneratedVisualForTaskEvent(plainImage)).toBeNull();
+    expect(collectGeneratedImageStacks([browserShot, plainImage])).toEqual([]);
+  });
+
+  it("surfaces generated videos as video cards, but not plain copied videos", () => {
+    const generated = makeEvent("gen", 100, "file_created", {
+      path: "clips/teaser.mp4",
+      type: "video",
+      mimeType: "video/mp4",
+    });
+    const mcpVideo = makeEvent("mcp", 150, "file_created", {
+      path: "clip.webm",
+      type: "video",
+      source: "mcp",
+    });
+    const copied = makeEvent("copied", 200, "file_created", { path: "raw.mp4" });
+
+    expect(getGeneratedVisualForTaskEvent(generated)).toEqual({
+      path: "clips/teaser.mp4",
+      kind: "video",
+    });
+    expect(getGeneratedVisualForTaskEvent(copied)).toBeNull();
+    expect(collectGeneratedImageStacks([generated, mcpVideo, copied])).toEqual([
+      {
+        anchorEventIndex: 0,
+        images: [
+          { path: "clips/teaser.mp4", eventId: "gen", eventIndex: 0, kind: "video" },
+          { path: "clip.webm", eventId: "mcp", eventIndex: 1, kind: "video" },
+        ],
+      },
+    ]);
+  });
+
+  it("skips a video the answer already plays inline with a video directive", () => {
+    const video = makeEvent("video", 100, "file_created", { path: "out/promo.mp4", type: "video" });
+    const image = makeEvent("image", 120, "file_created", { path: "cover.png", type: "image" });
+    const assistant = makeEvent("assistant", 200, "assistant_message", {
+      message: 'Here it is:\n\n::video{path="out/promo.mp4" title="Promo"}',
+    });
+
+    expect(collectImagePaths([video, image, assistant])).toEqual(["cover.png"]);
+  });
+
+  it("puts outputs with no assistant text between them in one stack anchored at the first", () => {
+    const first = makeEvent("a", 100, "file_created", { path: "hero-v1.png", type: "image" });
+    const call = makeEvent("call", 110, "tool_call", { tool: "generate_image" });
+    const second = makeEvent("b", 120, "file_created", { path: "hero-v2.png", type: "image" });
+    const video = makeEvent("c", 130, "file_created", { path: "hero.mp4", type: "video" });
+    const note = makeEvent("note", 140, "assistant_message", { message: "Now the icons." });
+    const icon = makeEvent("d", 150, "file_created", { path: "icon.png", type: "image" });
+    const followUp = makeEvent("user", 160, "user_message", { message: "One more" });
+    const last = makeEvent("e", 170, "file_created", { path: "banner.png", type: "image" });
+
+    const stacks = collectGeneratedImageStacks([
+      first,
+      call,
+      second,
+      video,
+      note,
+      icon,
+      followUp,
+      last,
+    ]);
+    expect(stacks.map((stack) => stack.anchorEventIndex)).toEqual([0, 5, 7]);
+    expect(stacks.map((stack) => stack.images.map((image) => image.path))).toEqual([
+      ["hero-v1.png", "hero-v2.png", "hero.mp4"],
+      ["icon.png"],
+      ["banner.png"],
+    ]);
+  });
+
+  it("keeps one stack across an assistant turn that has nothing to read", () => {
+    const first = makeEvent("a", 100, "file_created", { path: "one.png", type: "image" });
+    const internal = makeEvent("internal", 110, "assistant_message", {
+      message: "Checking the next prompt.",
+      internal: true,
+    });
+    const empty = makeEvent("empty", 120, "assistant_message", { message: "  " });
+    const second = makeEvent("b", 130, "file_created", { path: "two.png", type: "image" });
+    const stacks = collectGeneratedImageStacks([first, internal, empty, second]);
+    expect(stacks).toHaveLength(1);
+    expect(stacks[0].images.map((image) => image.path)).toEqual(["one.png", "two.png"]);
   });
 
   it("skips an image card when an assistant answer already embeds the image inline", () => {
@@ -105,7 +188,7 @@ describe("generated image artifact cards", () => {
     expect(collectImagePaths([created, vector, assistant])).toEqual(["logo.svg"]);
   });
 
-  it("keeps the latest eight images, never document cards, and folds past five", () => {
+  it("keeps the latest images up to the limit, never document cards, and folds a long strip", () => {
     const images = Array.from({ length: 10 }, (_, index) =>
       makeEvent(`img-${index}`, 100 + index, "file_created", {
         path: `img-${index}.png`,
@@ -115,18 +198,27 @@ describe("generated image artifact cards", () => {
     const doc = makeEvent("doc", 500, "file_created", { path: "report.docx" });
 
     const paths = collectImagePaths([...images, doc]);
-    expect(paths).toHaveLength(8);
-    expect(paths[0]).toBe("img-2.png");
+    expect(paths).toHaveLength(10);
     expect(paths).not.toContain("report.docx");
+    const limited = collectGeneratedImageStacks([...images, doc], 8).flatMap((stack) =>
+      stack.images.map((image) => image.path),
+    );
+    expect(limited).toHaveLength(8);
+    expect(limited[0]).toBe("img-2.png");
 
     const cards: GeneratedImageCard[] = paths.map((path, eventIndex) => ({ path, eventIndex }));
     expect(getVisibleGeneratedImageCards(cards, false)).toEqual({
-      visibleImages: cards.slice(0, 5),
+      visibleImages: cards.slice(0, 7),
       hiddenCount: 3,
     });
     expect(getVisibleGeneratedImageCards(cards, true).hiddenCount).toBe(0);
-    expect(estimateGeneratedImageStackHeight(cards, true)).toBeGreaterThan(
+    // Expanding the strip never shrinks the row; with 20 outputs it wraps onto more lines.
+    expect(estimateGeneratedImageStackHeight(cards, true)).toBeGreaterThanOrEqual(
       estimateGeneratedImageStackHeight(cards, false),
+    );
+    const many = [...cards, ...cards].map((card, eventIndex) => ({ ...card, eventIndex }));
+    expect(estimateGeneratedImageStackHeight(many, true)).toBeGreaterThan(
+      estimateGeneratedImageStackHeight(many, false),
     );
   });
 });

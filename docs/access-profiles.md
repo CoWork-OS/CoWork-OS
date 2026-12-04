@@ -46,6 +46,11 @@ is saved only after the decision passes the same checks as **Allow once**, and
 never for task-scoped consent or an exact-write review. Remove it from the
 workspace-local rules in the permission settings.
 
+A command rule covers the saved command and the same command with more arguments:
+a rule for `git status` covers `git status --short`, but not `git statusx`, and not a
+command that goes on to chain, pipe or redirect (`;`, `&&`, `|`, `>`, `$(…)`, backticks).
+Those ask again.
+
 Private Browser Workbench dialogs and native credential confirmations are separate from the
 tool-approval queue. Automatic review cannot suppress them, and agent card fills require fresh
 approval without a standing grant. See [Private browser credentials and checkout](security-guide.md#private-browser-credentials-and-checkout).
@@ -390,6 +395,15 @@ domain-aware proxy. Therefore a profile with domain-scoped network rules cannot
 run arbitrary shell/code networking unless a domain-aware proxy exists; the
 request fails closed. Full-profile shell egress also depends on the coarse
 administrator shell-network gate.
+
+On macOS, subprocess TCP listeners also require enabled network access and
+administrator permission. A network-disabled command cannot start a dev or test
+server, even on `127.0.0.1` or `::1`. Outbound connections to existing loopback
+services remain available. The kernel denies listening in child processes too,
+including children that detach into a different process group. Playwright QA
+reports a policy error before starting a macOS server without this authority.
+Docker network isolation continues to permit servers inside its private
+container; they are not published to the host.
 
 In a network `on-request` profile, every `run_command` invocation requires
 explicit approval for the command and its potential network access, including

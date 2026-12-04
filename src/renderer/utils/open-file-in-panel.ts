@@ -6,11 +6,16 @@ import { canPreviewWebPageInApp } from "../../shared/web-page-formats";
 import { canOpenSpreadsheetInApp } from "../../shared/spreadsheet-formats";
 import { canPreviewDocumentInApp } from "../../shared/document-formats";
 import { canPreviewPresentationInApp } from "../../shared/presentation-formats";
+import { isSecurityFindingsPath } from "../../shared/security-findings";
 
-export type ArtifactOpeners = Partial<Record<GeneratedInlinePreviewKind, (path: string) => void>>;
+/** What opens in a side-panel viewer: generated files, plus a security audit's findings. */
+export type SidePanelViewerKind = GeneratedInlinePreviewKind | "security-findings";
+
+export type ArtifactOpeners = Partial<Record<SidePanelViewerKind, (path: string) => void>>;
 
 /** The side-panel viewer kind that can open this file in CoWork, if any. */
-export function getSidePanelViewerKind(filePath: string): GeneratedInlinePreviewKind | null {
+export function getSidePanelViewerKind(filePath: string): SidePanelViewerKind | null {
+  if (isSecurityFindingsPath(filePath)) return "security-findings";
   const kind = getInlinePreviewKindForGeneratedFile({ path: filePath });
   switch (kind) {
     case "html":

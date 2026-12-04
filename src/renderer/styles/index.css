@@ -1,6 +1,10 @@
 /* Global layers. Component-local ordering can use small integers within its own stacking context.
    See docs/renderer-layers.md before adding an overlay or body portal. */
 :root {
+  /* An icon's box has empty space around its glyph, so equal padding leaves a
+     button's icon side looking wider. Icon+label buttons take this much off
+     the padding on their icon side to balance them optically. */
+  --optical-icon-trim: 2px;
   --layer-shell: 100;
   --layer-popover: 1000;
   --layer-modal: 2000;
@@ -1469,8 +1473,9 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  min-width: min(420px, max(0px, calc(100% - 398px)));
-  max-width: max(0px, calc(100% - 398px));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
+  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
+  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
   min-height: 0;
   height: 100%;
 }
@@ -2899,6 +2904,9 @@ a,
 .replay-controls-row {
   display: flex;
   align-items: center;
+  /* A narrow column (side chat or browser open) moves the speed group to a second line
+     instead of wrapping the step counter and clipping the close button. */
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
 }
@@ -2968,6 +2976,7 @@ a,
 }
 
 .replay-step-counter {
+  white-space: nowrap;
   font-size: 12px;
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
@@ -4545,7 +4554,13 @@ a,
   color: var(--color-text-muted);
 }
 
+/* A row of buttons (About, CoWork Pulse, Import). Adjacent JSX buttons have no space
+   between them, so the row needs its own gap or they touch. */
 .update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-top: 16px;
 }
 
@@ -11577,6 +11592,81 @@ a,
   color: var(--color-text-secondary);
 }
 
+.builtin-tool-allowed-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.builtin-tool-allowed-apps-empty {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.builtin-tool-allowed-apps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.builtin-tool-allowed-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.builtin-tool-allowed-app-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.builtin-tool-allowed-app-name {
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.builtin-tool-allowed-app-id {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.builtin-tool-allowed-app-remove {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.builtin-tool-allowed-app-remove:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.builtin-tool-allowed-app-remove:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.builtin-tool-allowed-apps-error {
+  font-size: 11px;
+  color: var(--color-error);
+}
+
 .builtin-tool-timeout-input {
   width: 110px;
   padding: 4px 6px;
@@ -12480,6 +12570,14 @@ a,
 }
 
 /* Error state */
+.file-viewer-action-error {
+  color: var(--color-error);
+  font-size: 13px;
+  margin: 0;
+  padding: 8px 18px;
+  overflow-wrap: anywhere;
+}
+
 .file-viewer-error {
   display: flex;
   flex-direction: column;
@@ -19906,7 +20004,8 @@ a,
   font-size: 12px;
   color: var(--color-text-muted, #6b7280);
   cursor: pointer;
-  padding: 4px 8px;
+  /* The chevron ends the label, so its side is trimmed (--optical-icon-trim). */
+  padding: 4px calc(8px - var(--optical-icon-trim)) 4px 8px;
   border-radius: var(--radius-sm, 6px);
   border: none;
   background: transparent;
@@ -20304,11 +20403,9 @@ a,
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 30px;
   box-sizing: border-box;
   margin: 0 !important;
-  padding: 0 8px 0 12px !important;
-  border-radius: 7px;
+  /* Height, padding and radius come from the sidebar panel grid (sidebar-panel.css). */
 }
 
 .sidebar-workspace-row:hover,
@@ -20322,8 +20419,6 @@ a,
   justify-content: flex-start;
   min-width: 0;
   flex: 1;
-  height: 30px;
-  gap: 5px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -20537,12 +20632,10 @@ a,
 .automated-folder-header {
   display: flex;
   align-items: center;
-  gap: 5px;
   width: 100%;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 7px 10px 7px 20px;
   color: var(--color-text-muted, #6b7280);
   font-size: 11px;
   font-weight: 600;
@@ -20580,11 +20673,6 @@ a,
 }
 
 /* In focused density mode, tighten up the folder header a bit */
-.density-focused .automated-folder-header {
-  padding: 6px 10px 6px 20px;
-  font-size: 10px;
-}
-
 /* Pagination load-more hint shown at the bottom of the task list */
 .task-list-load-more {
   display: block;
@@ -21491,9 +21579,11 @@ a,
   background: transparent !important;
 }
 
+/* Third column: the hover "More" button. Without it the button wrapped to a second row and
+   every file card doubled in height. */
 .right-panel .cli-file-item {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   gap: 8px;
   min-height: 34px;
   padding: 0 10px !important;
@@ -23757,7 +23847,12 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   /* --composer-menu-max-width: room left in the chat column (composer-menu-fit.ts). */
   width: min(720px, var(--composer-menu-max-width, calc(100vw - 64px)));
   max-width: min(720px, var(--composer-menu-max-width, calc(100vw - 64px)));
-  max-height: min(calc((var(--mention-option-row-height) * 8) + 76px), calc(100vh - 180px));
+  /* --composer-menu-max-height: room above (or below) the composer (composer-menu-fit.ts). */
+  max-height: min(
+    calc((var(--mention-option-row-height) * 8) + 76px),
+    calc(100vh - 180px),
+    var(--composer-menu-max-height, 100vh)
+  );
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -23869,8 +23964,14 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
 
 /* Slash command autocomplete (reuses mention styles) */
 .slash-autocomplete-dropdown {
-  max-height: 300px;
+  max-height: min(300px, var(--composer-menu-max-height, 300px));
   overflow-y: auto;
+}
+
+/* Too little room above the composer: open the menu below it instead. */
+.mention-autocomplete-dropdown[data-placement="below"] {
+  top: calc(100% + 8px);
+  bottom: auto;
 }
 
 .slash-command-icon {

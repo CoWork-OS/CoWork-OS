@@ -1,3 +1,5 @@
+import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
+import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { normalizeResponseToolMetadata } from "./response-tool-metadata";
@@ -27,10 +29,14 @@ import { loadAnthropicSdk } from "./sdk-loaders";
 import { BedrockProvider } from "./bedrock-provider";
 import { OllamaProvider } from "./ollama-provider";
 import { GeminiProvider } from "./gemini-provider";
-import { OPENROUTER_DEFAULT_MODEL, OpenRouterProvider } from "./openrouter-provider";
+import {
+  OPENROUTER_DEFAULT_MODEL,
+  OPENROUTER_PARETO_CODE_MODEL,
+  OpenRouterProvider,
+} from "./openrouter-provider";
 import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
 import { getClientIdentityHeaders } from "./client-identity";
-import { OpenAIProvider } from "./openai-provider";
+import { CHATGPT_SUBSCRIPTION_MODEL_IDS, OpenAIProvider } from "./openai-provider";
 import { getOpenAISiwcClientId } from "./openai-siwc-oauth";
 import { AzureOpenAIProvider } from "./azure-openai-provider";
 import { AzureAnthropicProvider } from "./azure-anthropic-provider";
@@ -55,8 +61,16 @@ import {
   CUSTOM_PROVIDER_CATALOG,
   CUSTOM_PROVIDER_MAP,
   CUSTOM_PROVIDER_IDS,
+  FABLE_5_2_MODEL,
   GEMINI_DEFAULT_MODEL,
+  GEMINI_NEON_MODEL,
+  isGeminiNeonModel,
+  getBundledModelInfo,
+  QWEN4_MAX_MODEL,
+  GPT_6_2_MODELS,
+  isGpt62Model,
   KIMI_CODE_CHINA_BASE_URL,
+  OPENROUTER_FREE_MODEL_ID,
   type ProviderCatalogEntry,
 } from "../../../shared/llm-provider-catalog";
 import { withLlmModelSelectionMetadata } from "../../../shared/llm-model-selection";
@@ -95,6 +109,15 @@ const MASKED_VALUE = "***configured***";
 const ENCRYPTED_PREFIX = "encrypted:";
 let llmCallLogCounter = 0;
 const observedModelMaxTokens = new Map<string, number>();
+// Routing aliases can choose a different upstream model even with identical settings.
+const dynamicOutputLimitModels = new Set([
+  OPENROUTER_PARETO_CODE_MODEL,
+  OPENROUTER_FREE_MODEL_ID,
+  "openrouter/auto",
+  "openrouter/auto-code",
+  "openrouter/auto-beta",
+  "openrouter/fusion",
+]);
 const logger = createLogger("LLMProviderFactory");
 const OPENAI_OAUTH_DEFAULT_MODEL = "gpt-6-astra";
 
@@ -104,26 +127,7 @@ export interface OpenRouterImageModel {
   description: string;
   supported_parameters: Record<string, Any>;
 }
-const OPENAI_OAUTH_SUPPORTED_MODELS = new Set([
-  "gpt-6-astra",
-  "gpt-6.1-sol",
-  "gpt-6.1-terra",
-  "gpt-6-sol",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-  "gpt-5.6-terra",
-  "gpt-5.6-luna",
-  "gpt-5.5",
-  "gpt-5.4",
-  "gpt-5.4-mini",
-  "gpt-5.4-nano",
-  "gpt-5.3-codex-spark",
-  "gpt-5.3-codex",
-  "gpt-5.2",
-  "gpt-5.2-codex",
-  "gpt-5.1",
-  "gpt-5.1-codex-max",
-]);
+const OPENAI_OAUTH_SUPPORTED_MODELS = new Set<string>(CHATGPT_SUBSCRIPTION_MODEL_IDS);
 const CUSTOM_PROVIDER_ALIASES: Partial<Record<LLMProviderType, LLMProviderType>> = {
   "kimi-coding": "kimi-code",
 };
@@ -291,75 +295,134 @@ function summarizeLLMResponse(response: LLMResponse): Record<string, unknown> {
   };
 }
 
-function parseMaxTokensLimitFromError(error: Any): number | null {
-  const message = String(error?.message || "");
-  if (!message) return null;
-
-  const patterns = [
-    // Anthropic: "max_tokens: 70000 > 64000, which is the maximum allowed number of output tokens"
-    /max_tokens:\s*\d+\s*>\s*(\d+)/i,
-    // OpenAI: "This model supports at most 16384 completion tokens"
-    /supports at most\s+(\d+)\s+(?:completion|output)\s+tokens/i,
-    // Generic: "max_tokens (70000) exceeds the maximum of 64000"
-    /(?:max_tokens|max_output_tokens|max_completion_tokens|maxOutputTokens)\b[^\n]*?\b(?:exceeds?|greater than|larger than)\b[^0-9\n]*(\d+)/i,
-    /model limit of\s+(\d+)/i,
-    /lower than\s+(\d+)/i,
-    /max(?:imum)?\s+tokens(?:\s+value)?\s+(?:that is\s+)?lower than\s+(\d+)/i,
-    /maximum tokens[^0-9]*(\d+)/i,
-    // Bedrock Converse API: "must be less than or equal to N"
-    /less than or equal to\s+(\d+)/i,
-    // Bedrock Converse API: "maxTokens: value (N) ... must be ... N"
-    /maxTokens.*?(?:less than|at most|equal to)\s+(\d+)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = message.match(pattern);
-    if (!match) continue;
-    const parsed = Number(match[1]);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.floor(parsed);
-    }
-  }
-
-  return null;
-}
-
-function clampRequestToObservedModelLimit(request: LLMRequest): {
-  request: LLMRequest;
-  adjusted: boolean;
-  observedLimit: number | null;
-} {
-  const model = typeof request.model === "string" ? request.model : "";
-  if (!model) return { request, adjusted: false, observedLimit: null };
-
-  const observedLimit = observedModelMaxTokens.get(model) ?? null;
-  if (!observedLimit || !Number.isFinite(request.maxTokens) || request.maxTokens <= 0) {
-    return { request, adjusted: false, observedLimit };
-  }
-
-  const capped = Math.max(1, observedLimit - 1);
-  if (request.maxTokens <= capped) {
-    return { request, adjusted: false, observedLimit };
-  }
-
-  return {
-    request: { ...request, maxTokens: capped },
-    adjusted: true,
-    observedLimit,
+/** A limit confirmed by a retry is specific to the serving route and requested model. */
+function outputLimitRoute(config: LLMProviderConfig): string {
+  const routes: Partial<Record<LLMProviderType, unknown[]>> = {
+    azure: [config.azureEndpoint, config.azureDeployment, config.azureApiVersion],
+    "azure-anthropic": [
+      config.azureAnthropicEndpoint,
+      config.azureAnthropicDeployment,
+      config.azureAnthropicApiVersion,
+    ],
+    bedrock: [config.awsRegion || "us-east-1", config.awsProfile],
+    openai: [config.openaiBaseUrl, Boolean(config.openaiAccessToken), config.openaiSiwcClientId],
+    "openai-compatible": [config.openaiCompatibleBaseUrl],
+    ollama: [config.ollamaBaseUrl || PROVIDER_DEFAULT_BASE_URLS.ollama],
+    openrouter: [config.openrouterBaseUrl || PROVIDER_DEFAULT_BASE_URLS.openrouter],
+    deepseek: [config.deepseekBaseUrl || PROVIDER_DEFAULT_BASE_URLS.deepseek],
+    groq: [config.groqBaseUrl || PROVIDER_DEFAULT_BASE_URLS.groq],
+    xai: [config.xaiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.xai],
+    "xai-oauth": [config.xaiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.xai],
+    kimi: [config.kimiBaseUrl || PROVIDER_DEFAULT_BASE_URLS.kimi],
+    pi: [config.piProvider],
   };
+  const route = routes[config.type] ?? [
+    config.providerBaseUrl || getCustomProviderEntry(config.type)?.baseUrl,
+  ];
+  return createHash("sha256")
+    .update(JSON.stringify([config.type, ...route]))
+    .digest("hex");
 }
 
-function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
+function parseMaxTokensLimitFromError(error: Any): number | null {
+  const status = error?.status ?? error?.$metadata?.httpStatusCode;
+  if (status != null && status !== 400 && status !== 422) return null;
+  const sdkError = error?.cause ?? error;
+  const detail = error?.errorData?.error ?? sdkError?.error?.error ?? sdkError?.error;
+  const parameter = detail?.param ?? sdkError?.param;
+  if (
+    parameter &&
+    !/^(?:inferenceConfig\.)?max_?(?:(?:completion|output)_?)?tokens$/i.test(parameter)
+  ) {
+    return null;
+  }
+
+  const message = String(detail?.message ?? error?.providerMessage ?? error?.message ?? "").trim();
+  if (
+    detail?.code === "context_length_exceeded" ||
+    /\b(?:remaining (?:context|tokens)|(?:input|prompt) (?:length|tokens)|context (?:window|length|limit|size|budget))\b/i.test(
+      message,
+    )
+  )
+    return null;
+  // Match a request-level field or the exact Bedrock Converse path. Arbitrary
+  // tool schemas can contain fields with the same name.
+  const fieldMessage = message.replace(
+    /^(?:\d+ validation errors? detected:\s*)?value ['"][^'"]+['"] at ['"](?=inferenceConfig\.maxTokens['"])/i,
+    "",
+  );
+  const named =
+    /^(?:invalid (?:value for |parameter:\s*)?)?['"`]?(?:inferenceConfig\.)?max_?(?:(?:completion|output)_?)?tokens\b/i.exec(
+      fieldMessage,
+    );
+  // OpenAI may state the model's completion limit without naming the field.
+  const explicit =
+    named || parameter || /^(?:(?:this|the) )?model supports\b/i.test(message)
+      ? message.match(
+          /\bmodel supports at most\s+([\d,]+)\s+(?:completion|output) tokens(?:, whereas you provided [\d,]+)?[.!]?$/i,
+        )
+      : null;
+  const tail = named ? fieldMessage.slice(named[0].length) : parameter ? message : "";
+  // Only accept a comparison attached to this field, not a second validation
+  // error elsewhere in the message or the available space left in this prompt.
+  const fieldValue = tail.replace(/^[\s'":]*/, "");
+  // Anthropic prints the rejected value on the left of the inequality.
+  const exceeded = fieldValue.match(
+    /^[\d,]+\s*>\s*([\d,]+)(?:, which is the maximum allowed number of (?:output|completion) tokens(?: for [\w./:-]+)?)?[.!]?$/i,
+  );
+  const constraint = fieldValue
+    .replace(/^(?:value\s*)?(?:\([\d,]+\)|[\d,]+)\s*/i, "")
+    .replace(/^failed to satisfy constraint:\s*member\s+/i, "")
+    .replace(/^(?:must|should)\s+(?:be|have (?:a )?value)\s+/i, "");
+  const comparison = constraint.match(
+    /^(less than or equal to|less than|lower than|at most|cannot (?:exceed|be greater than)|<=|<|exceeds? (?:the )?(?:maximum(?: of)?|model limit of))\s*([\d,]+)(?:\s+for (?:this|the) model)?[.!]?$/i,
+  );
+  const digits = explicit?.[1] ?? exceeded?.[1] ?? comparison?.[2];
+  if (!digits) return null;
+  const exclusive = comparison && !explicit && /^(?:less than|lower than|<)$/i.test(comparison[1]);
+  const limit = Number(digits.replace(/,/g, "")) - (exclusive ? 1 : 0);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+}
+
+function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfig): LLMProvider {
+  const defaultEffort =
+    adapter instanceof BedrockProvider ||
+    adapter instanceof OpenRouterProvider ||
+    adapter instanceof PiProvider ||
+    adapter instanceof OpenCodeProvider
+      ? config.reasoningEffort
+      : undefined;
+  const provider = wrapProviderWithLocalInferenceAdmission(
+    adapter,
+    resolveLocalInferenceResourceKey(config, resolveCustomProviderId(config.type)),
+  );
+  const route = outputLimitRoute(config);
   const alreadyWrapped = (provider as Any).__detailedLLMLoggingWrapped === true;
   if (alreadyWrapped) return provider;
 
   const wrapped: LLMProvider = {
     type: provider.type,
-    async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
+      const request =
+        defaultEffort && originalRequest.reasoningEffort === undefined
+          ? { ...originalRequest, reasoningEffort: defaultEffort }
+          : originalRequest;
       const callId = ++llmCallLogCounter;
       const startedAt = Date.now();
-      const preflight = clampRequestToObservedModelLimit(request);
-      const effectiveRequest = preflight.request;
+      const model = request.model || config.model;
+      // MoA delegates recovery to the concrete slot provider. Retrying the
+      // preset here would repeat the entire reference/aggregator workflow.
+      const singleRequest = Boolean(model) && config.type !== "moa";
+      const modelBase = model.trim().toLowerCase().split(":", 1)[0];
+      const limitKey =
+        singleRequest && !dynamicOutputLimitModels.has(modelBase)
+          ? JSON.stringify([route, model])
+          : null;
+      const observedLimit = limitKey ? observedModelMaxTokens.get(limitKey) : undefined;
+      const effectiveRequest =
+        observedLimit && Number.isFinite(request.maxTokens) && request.maxTokens > observedLimit
+          ? { ...request, maxTokens: observedLimit }
+          : request;
       // Tag side-channel calls (no tools, very short system, small maxTokens) to avoid
       // confusing them with main agentic loop calls in the logs.
       const isSideCall =
@@ -371,10 +434,10 @@ function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
         `[LLM:${provider.type}] #${callId}${tag} start`,
         summarizeLLMRequest(effectiveRequest),
       );
-      if (preflight.adjusted) {
+      if (effectiveRequest !== request) {
         console.log(`[LLM:${provider.type}] #${callId} using observed model token limit`, {
           model: effectiveRequest.model,
-          observedLimit: preflight.observedLimit,
+          observedLimit,
           requestedMaxTokens: request.maxTokens,
           adjustedMaxTokens: effectiveRequest.maxTokens,
         });
@@ -394,45 +457,36 @@ function wrapProviderWithDetailedLogging(provider: LLMProvider): LLMProvider {
         return response;
       } catch (error: Any) {
         let effectiveError = error;
-        const parsedLimit = parseMaxTokensLimitFromError(error);
+        const retryMaxTokens = singleRequest ? parseMaxTokensLimitFromError(error) : null;
         if (
-          parsedLimit &&
+          retryMaxTokens &&
           Number.isFinite(effectiveRequest.maxTokens) &&
-          effectiveRequest.maxTokens >= parsedLimit
+          effectiveRequest.maxTokens > retryMaxTokens
         ) {
-          const model = typeof effectiveRequest.model === "string" ? effectiveRequest.model : "";
-          if (model) {
-            observedModelMaxTokens.set(model, parsedLimit);
-          }
-          const retryMaxTokens = Math.max(1, parsedLimit - 1);
-          const shouldRetry = retryMaxTokens !== effectiveRequest.maxTokens;
-          if (shouldRetry) {
-            console.warn(`[LLM:${provider.type}] #${callId} retrying with provider token cap`, {
-              model: effectiveRequest.model,
-              parsedLimit,
-              previousMaxTokens: effectiveRequest.maxTokens,
-              retryMaxTokens,
-            });
-            const retriedRequest: LLMRequest = {
-              ...effectiveRequest,
-              maxTokens: retryMaxTokens,
-            };
-            try {
-              const response = normalizeResponseToolMetadata(
-                await provider.createMessage(retriedRequest),
-              );
-              console.log(
-                `[LLM:${provider.type}] #${callId}${tag} success in ${Date.now() - startedAt}ms`,
-                {
-                  ...summarizeLLMResponse(response),
-                  retriedWithMaxTokens: retryMaxTokens,
-                  learnedModelLimit: parsedLimit,
-                },
-              );
-              return response;
-            } catch (retryError: Any) {
-              effectiveError = retryError;
+          console.warn(`[LLM:${provider.type}] #${callId} retrying with provider token cap`, {
+            model,
+            previousMaxTokens: effectiveRequest.maxTokens,
+            retryMaxTokens,
+          });
+          try {
+            const response = normalizeResponseToolMetadata(
+              await provider.createMessage({ ...effectiveRequest, maxTokens: retryMaxTokens }),
+            );
+            if (limitKey) {
+              const priorLimit = observedModelMaxTokens.get(limitKey) ?? Infinity;
+              observedModelMaxTokens.set(limitKey, Math.min(priorLimit, retryMaxTokens));
             }
+            console.log(
+              `[LLM:${provider.type}] #${callId} success in ${Date.now() - startedAt}ms`,
+              {
+                ...summarizeLLMResponse(response),
+                retriedWithMaxTokens: retryMaxTokens,
+                ...(limitKey ? { learnedModelLimit: observedModelMaxTokens.get(limitKey) } : {}),
+              },
+            );
+            return response;
+          } catch (retryError: Any) {
+            effectiveError = retryError;
           }
         }
 
@@ -490,11 +544,14 @@ function resolveLocalInferenceResourceKey(
 }
 
 function getKnownCustomProviderModels(entry: ProviderCatalogEntry): CachedModelInfo[] {
-  return (entry.knownModels || []).map((modelId) => ({
-    key: modelId,
-    displayName: modelId,
-    description: entry.description || `${entry.name} model`,
-  }));
+  return (entry.knownModels || []).map(
+    (key) =>
+      getBundledModelInfo(key) || {
+        key,
+        displayName: key,
+        description: entry.description || `${entry.name} model`,
+      },
+  );
 }
 
 function mergeCustomProviderModels(
@@ -590,6 +647,7 @@ function createCustomProvider(
 
   if (resolvedType === "atomic-chat") {
     return new AtomicChatProvider({
+      diagnosticFetch: config.diagnosticFetch,
       apiKey,
       baseUrl,
       defaultModel: model,
@@ -601,6 +659,7 @@ function createCustomProvider(
     isOpenCodeBaseUrl(baseUrl)
   ) {
     return new OpenCodeProvider({
+      diagnosticFetch: config.diagnosticFetch,
       type: resolvedType,
       providerName: entry.name,
       apiKey,
@@ -611,6 +670,7 @@ function createCustomProvider(
 
   if (entry.compatibility === "openai") {
     return new OpenAICompatibleProvider({
+      diagnosticFetch: config.diagnosticFetch,
       type: resolvedType,
       providerName: entry.name,
       apiKey,
@@ -621,6 +681,7 @@ function createCustomProvider(
   }
 
   return new AnthropicCompatibleProvider({
+    diagnosticFetch: config.diagnosticFetch,
     type: resolvedType,
     providerName: entry.name,
     apiKey,
@@ -1197,6 +1258,32 @@ export interface ResolvedTaskModelSelection {
 /**
  * Factory for creating LLM providers
  */
+const OMLX_DISCOVERY_MESSAGES: Record<string, string> = {
+  authentication_rejected:
+    "oMLX requires a valid API key. Copy the key from oMLX Security settings into the API Key field, then refresh models again.",
+  valid_empty:
+    "oMLX is reachable but reported no models. Download a chat model in oMLX, then refresh again.",
+  unreachable:
+    "Could not reach oMLX at the configured URL. Check that the server is running and the Base URL matches oMLX settings.",
+  timeout: "oMLX model discovery timed out. Check the server and try again.",
+  invalid_response:
+    "oMLX returned an incompatible model list. Check the Base URL points to its OpenAI-compatible API.",
+  cancelled: "oMLX model discovery was cancelled.",
+};
+
+const RAPID_MLX_DISCOVERY_MESSAGES: Record<string, string> = {
+  authentication_rejected:
+    "Rapid-MLX requires a valid API key. Enter the RAPID_MLX_API_KEY the server was started with, then refresh models again.",
+  valid_empty:
+    "Rapid-MLX is reachable but reported no models. Start it with a model (rapid-mlx serve <model>), then refresh again.",
+  unreachable:
+    "Could not reach Rapid-MLX at the configured URL. Check that rapid-mlx serve is running and the Base URL port matches (8000 by default, up to 8009 if it was busy).",
+  timeout: "Rapid-MLX model discovery timed out. Check the server and try again.",
+  invalid_response:
+    "Rapid-MLX returned an incompatible model list. Check the Base URL points to its OpenAI-compatible API (ending in /v1).",
+  cancelled: "Rapid-MLX model discovery was cancelled.",
+};
+
 export class LLMProviderFactory {
   private static legacySettingsPath: string;
   private static cachedSettings: LLMSettings | null = null;
@@ -1815,6 +1902,51 @@ export class LLMProviderFactory {
     return modelKey;
   }
 
+  /** Only deliberate child choices are pins. Omitting stale task fields keeps global failover available. */
+  static resolveDelegatedModelConfig(
+    parent: AgentConfig | undefined,
+    requestedClaudeKey?: string,
+  ): Pick<AgentConfig, "providerType" | "modelKey" | "modelPinned"> {
+    if (!requestedClaudeKey && !parent?.modelPinned) return {};
+    const active = this.resolveTaskModelSelection(parent);
+    const inherited =
+      parent?.modelPinned && active.modelSource === "explicit_override"
+        ? { providerType: active.providerType, modelKey: active.modelKey, modelPinned: true }
+        : {};
+    if (!requestedClaudeKey) return inherited;
+    const providerType = active.providerType;
+    let modelKey = requestedClaudeKey;
+    if (providerType !== "anthropic" && providerType !== "bedrock") {
+      const routing = this.getProviderRoutingSettings(this.loadSettings(), providerType);
+      if (routing.strongModelKey === routing.cheapModelKey) return inherited;
+      const tier = requestedClaudeKey.startsWith("haiku-")
+        ? routing.cheapModelKey
+        : routing.strongModelKey;
+      if (!tier) return inherited;
+      modelKey = tier;
+    }
+    return { providerType, modelKey, modelPinned: true };
+  }
+
+  /** A profile label describes a model actually dispatched on this provider. */
+  static getEffectiveModelProfile(
+    settings: LLMSettings,
+    providerType: LLMProviderType,
+    modelKey: string,
+  ): LlmProfile | undefined {
+    const routing = this.getProviderRoutingSettings(settings, providerType);
+    const key = this.normalizeProviderModelKey(providerType, modelKey);
+    if (key && routing.strongModelKey !== routing.cheapModelKey) {
+      if (key === routing.strongModelKey) return "strong";
+      if (key === routing.cheapModelKey) return "cheap";
+    }
+    if ((providerType === "anthropic" || providerType === "bedrock") && key) {
+      if (/\bopus[-.]/i.test(key)) return "strong";
+      if (/\bhaiku[-.]/i.test(key)) return "cheap";
+    }
+    return undefined;
+  }
+
   static resolveTaskModelSelection(
     taskAgentConfig?: Pick<
       AgentConfig,
@@ -2342,6 +2474,22 @@ export class LLMProviderFactory {
    * Environment variables are no longer used for security reasons.
    */
   static createProvider(overrideConfig?: Partial<LLMProviderConfig>): LLMProvider {
+    return this.createProviderFromConfig(this.resolveProviderConfig(overrideConfig));
+  }
+
+  /**
+   * A digest of the saved settings a provider for this type and model is built from: keys,
+   * endpoints and options. It changes when the user edits that provider's connection, so a
+   * running session can tell its provider is out of date.
+   */
+  static providerConnectionKey(type: LLMProviderType, model: string): string {
+    const config = this.resolveProviderConfig({ type, model });
+    return createHash("sha256").update(JSON.stringify(config)).digest("hex");
+  }
+
+  private static resolveProviderConfig(
+    overrideConfig?: Partial<LLMProviderConfig>,
+  ): LLMProviderConfig {
     const settings = this.loadSettings();
     const providerType = overrideConfig?.type || settings.providerType;
     const customConfig = getCustomProviderConfig(settings.customProviders, providerType);
@@ -2386,9 +2534,16 @@ export class LLMProviderFactory {
             settings.bedrock?.model,
           );
 
+    const routingEffort = this.getProviderRoutingSettingsNode(
+      settings,
+      providerType,
+    )?.reasoningEffort;
     const config: LLMProviderConfig = {
       type: providerType,
       model: resolvedModel,
+      reasoningEffort:
+        overrideConfig?.reasoningEffort ??
+        (routingEffort === "extra_high" ? "xhigh" : routingEffort),
       // Anthropic config - from settings only
       anthropicApiKey:
         normalizeSecret(overrideConfig?.anthropicApiKey) ||
@@ -2497,7 +2652,7 @@ export class LLMProviderFactory {
       providerBaseUrl: overrideConfig?.providerBaseUrl || customConfig?.baseUrl,
     };
 
-    return this.createProviderFromConfig(config);
+    return config;
   }
 
   /**
@@ -2515,12 +2670,7 @@ export class LLMProviderFactory {
     if (customEntry) {
       const resolvedType = resolveCustomProviderId(config.type);
       const provider = createCustomProvider(config, customEntry, resolvedType);
-      return wrapProviderWithDetailedLogging(
-        wrapProviderWithLocalInferenceAdmission(
-          provider,
-          resolveLocalInferenceResourceKey(config, resolvedType),
-        ),
-      );
+      return wrapProviderForInference(provider, config);
     }
 
     let provider: LLMProvider;
@@ -2571,6 +2721,7 @@ export class LLMProviderFactory {
           ? OpenCodeProvider
           : OpenAICompatibleProvider;
         provider = new ProviderClass({
+          diagnosticFetch: config.diagnosticFetch,
           type: "openai-compatible",
           providerName: "OpenAI-Compatible",
           apiKey: config.openaiCompatibleApiKey || "",
@@ -2592,12 +2743,7 @@ export class LLMProviderFactory {
         throw new Error(`Unknown provider type: ${config.type}`);
     }
 
-    return wrapProviderWithDetailedLogging(
-      wrapProviderWithLocalInferenceAdmission(
-        provider,
-        resolveLocalInferenceResourceKey(config, config.type),
-      ),
-    );
+    return wrapProviderForInference(provider, config);
   }
 
   /**
@@ -2942,7 +3088,7 @@ export class LLMProviderFactory {
         fallbackChain: [],
         fallbackOccurred: false,
         manualOverride: false,
-        profileHint: routingSettings.profileRoutingEnabled ? "cheap" : "strong",
+        profileHint: this.getEffectiveModelProfile(settings, settings.providerType, currentModel),
         updatedAt: Date.now(),
       },
     };
@@ -3017,7 +3163,7 @@ export class LLMProviderFactory {
           ? customConfig.cachedModels
           : currentModel
             ? [
-                {
+                getBundledModelInfo(currentModel) || {
                   key: currentModel,
                   displayName: currentModel,
                   description: customEntry.description || `${customEntry.name} model`,
@@ -3073,9 +3219,20 @@ export class LLMProviderFactory {
                 displayName: value.displayName,
                 description: value.description,
               }));
+        const neon = GEMINI_MODELS[GEMINI_NEON_MODEL.id];
         return {
           currentModel,
-          models: attachMetadata(ensureCurrentModel(modelList, currentModel)),
+          models: attachMetadata(
+            ensureCurrentModel(
+              modelList.some(({ key }) => isGeminiNeonModel(key))
+                ? modelList
+                : [
+                    ...modelList,
+                    { key: neon.id, displayName: neon.displayName, description: neon.description },
+                  ],
+              currentModel,
+            ),
+          ),
         };
       }
 
@@ -3089,13 +3246,20 @@ export class LLMProviderFactory {
                 displayName: value.displayName,
                 description: value.description,
               }));
-        const terra = OPENROUTER_MODELS["openai/gpt-6.1-terra"];
-        if (!modelList.some((model) => model.key === terra.id)) {
-          modelList = [
-            ...modelList,
-            { key: terra.id, displayName: terra.displayName, description: terra.description },
-          ];
-        }
+        const releaseModels = [
+          OPENROUTER_MODELS[GEMINI_NEON_MODEL.gatewayId],
+          OPENROUTER_MODELS[QWEN4_MAX_MODEL.openRouterId],
+          OPENROUTER_MODELS["openai/gpt-6.1-terra"],
+          OPENROUTER_MODELS["openai/gpt-6.2-astra"],
+          OPENROUTER_MODELS["openai/gpt-6.2-sol"],
+          OPENROUTER_MODELS["anthropic/claude-fable-5.2"],
+        ];
+        modelList = [
+          ...modelList,
+          ...releaseModels
+            .filter(({ id }) => !modelList.some(({ key }) => key === id))
+            .map(({ id, displayName, description }) => ({ key: id, displayName, description })),
+        ];
         return {
           currentModel,
           models: attachMetadata(ensureCurrentModel(modelList, currentModel)),
@@ -3119,20 +3283,28 @@ export class LLMProviderFactory {
       }
 
       case "openai": {
+        const authMethod = resolveOpenAIAuthMethod(settings.openai);
+        const hasPlanCatalog = authMethod === "oauth" && settings.openai?.oauthVariant === "siwc";
         const currentModel =
           normalizeOpenAIModelForAuth(
             settings.openai?.model,
-            resolveOpenAIAuthMethod(settings.openai),
+            authMethod,
             settings.openai?.chatgptPlanType,
           ) || "gpt-6-astra";
+        const gpt62Models = GPT_6_2_MODELS.map(({ id, name, description }) => ({
+          key: id,
+          displayName: name,
+          description,
+        }));
         const defaultOpenAIModels =
-          resolveOpenAIAuthMethod(settings.openai) === "oauth"
+          authMethod === "oauth"
             ? [
                 {
                   key: "gpt-6-astra",
                   displayName: "GPT-6 Astra",
                   description: "GPT-6 Astra for ChatGPT subscription access",
                 },
+                ...gpt62Models,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3200,6 +3372,7 @@ export class LLMProviderFactory {
                   displayName: "GPT-6 Astra",
                   description: "Flagship model for complex reasoning and coding",
                 },
+                ...gpt62Models,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3256,8 +3429,10 @@ export class LLMProviderFactory {
           cachedModels && cachedModels.length > 0
             ? [
                 ...defaultOpenAIModels
-                  .filter((model) =>
-                    ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"].includes(model.key),
+                  .filter(
+                    ({ key }) =>
+                      ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"].includes(key) ||
+                      (!hasPlanCatalog && isGpt62Model(key)),
                   )
                   .filter((model) => !cachedModels.some((cached) => cached.key === model.key)),
                 ...cachedModels,
@@ -3334,31 +3509,31 @@ export class LLMProviderFactory {
 
       case "anthropic": {
         const currentModel = normalizeAnthropicModelKey(settings.modelKey);
-        const modelList =
+        let modelList =
           settings.cachedAnthropicModels && settings.cachedAnthropicModels.length > 0
             ? settings.cachedAnthropicModels.filter(
                 (model) => !isRetiredAnthropicModelReference(model.key),
               )
             : [
                 {
-                  key: "opus-4-6",
-                  displayName: "Opus 4.6",
+                  key: "opus-5-5",
+                  displayName: "Opus 5.5",
                   description: "Most capable model for complex tasks",
                 },
                 {
-                  key: "opus-4-5",
-                  displayName: "Opus 4.5",
-                  description: "Previous flagship Claude model",
+                  key: "sonnet-5-5",
+                  displayName: "Sonnet 5.5",
+                  description: "Best model for everyday coding tasks",
+                },
+                {
+                  key: "opus-4-6",
+                  displayName: "Opus 4.6",
+                  description: "Previous Opus model",
                 },
                 {
                   key: "sonnet-4-6",
                   displayName: "Sonnet 4.6",
-                  description: "Best model for everyday coding tasks",
-                },
-                {
-                  key: "sonnet-4-5",
-                  displayName: "Sonnet 4.5",
-                  description: "Previous generation balanced model",
+                  description: "Previous Sonnet model",
                 },
                 {
                   key: "haiku-4-5",
@@ -3371,6 +3546,16 @@ export class LLMProviderFactory {
                   description: "Older Claude 4 model",
                 },
               ];
+        if (!modelList.some(({ key }) => key === FABLE_5_2_MODEL.id)) {
+          modelList = [
+            ...modelList,
+            {
+              key: FABLE_5_2_MODEL.id,
+              displayName: FABLE_5_2_MODEL.name,
+              description: FABLE_5_2_MODEL.description,
+            },
+          ];
+        }
         return {
           currentModel,
           models: attachMetadata(ensureCurrentModel(modelList, currentModel)),
@@ -3758,7 +3943,7 @@ export class LLMProviderFactory {
 
     // Extract model family and version from whatever remains.
     // Handles both "Family Version" (Opus 4.6) and "Version Family" (3.5 Sonnet).
-    const families = ["Opus", "Sonnet", "Haiku"];
+    const families = ["Opus", "Sonnet", "Haiku", "Fable"];
     let family = "";
     let version = "";
 
@@ -3803,14 +3988,14 @@ export class LLMProviderFactory {
     //  [region.]anthropic.claude-<family>-<version>[-date][-vN:M]
     //  [region.]anthropic.claude-<version>-<family>[-date][-vN:M]
     const idMatch = raw.match(
-      /^(?:(us|eu|ap[\w-]*|sa)\.)?anthropic\.claude-(.+?)(?:-\d{8,})?(?:-v\d+:\d+)?$/i,
+      /^(?:(us|eu|ap[\w-]*|sa|global)\.)?anthropic\.claude-(.+?)(?:-\d{8,})?(?:-v\d+:\d+)?$/i,
     );
     if (!idMatch) return null;
 
-    const regionPrefix = idMatch[1]?.toUpperCase() || "";
+    const regionPrefix = idMatch[1]?.toUpperCase().replace(/^GLOBAL$/, "GL") || "";
     const slug = idMatch[2]; // e.g. "opus-4-5", "3-5-sonnet", "sonnet-4-6"
 
-    const families = ["opus", "sonnet", "haiku"];
+    const families = ["opus", "sonnet", "haiku", "fable"];
     let family = "";
     let version = "";
 
@@ -3860,11 +4045,14 @@ export class LLMProviderFactory {
       id: value.bedrock,
       name: value.displayName,
       provider: "Anthropic",
-      description: key.includes("opus")
-        ? "Most capable for complex tasks (inference profile)"
-        : key.includes("sonnet")
-          ? "Balanced performance and speed (inference profile)"
-          : "Fast and efficient (inference profile)",
+      description:
+        key === FABLE_5_2_MODEL.id
+          ? FABLE_5_2_MODEL.description
+          : key.includes("opus")
+            ? "Most capable for complex tasks (inference profile)"
+            : key.includes("sonnet")
+              ? "Balanced performance and speed (inference profile)"
+              : "Fast and efficient (inference profile)",
     }));
 
     try {
@@ -3997,6 +4185,7 @@ export class LLMProviderFactory {
    */
   static async getOllamaModels(
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ name: string; size: number; modified: string }>> {
     const settings = this.loadSettings();
     const url = baseUrl || settings.ollama?.baseUrl || "http://localhost:11434";
@@ -4013,6 +4202,7 @@ export class LLMProviderFactory {
     try {
       console.log(`[ProviderFactory] Fetching Ollama models from ${url}...`);
       const provider = new OllamaProvider({
+        diagnosticFetch,
         type: "ollama",
         model: "",
         ollamaBaseUrl: url,
@@ -4039,38 +4229,7 @@ export class LLMProviderFactory {
     const settingsKey = settings.gemini?.apiKey;
     const key = await resolveSecretValue(normalizedApiKey || settingsKey);
 
-    const defaultModels = [
-      {
-        name: "gemini-2.5-pro",
-        displayName: "Gemini 2.5 Pro",
-        description: "Most capable model for complex tasks",
-      },
-      {
-        name: "gemini-2.5-flash",
-        displayName: "Gemini 2.5 Flash",
-        description: "Fast and efficient for most tasks",
-      },
-      {
-        name: "gemini-2.0-flash",
-        displayName: "Gemini 2.0 Flash",
-        description: "Balanced speed and capability",
-      },
-      {
-        name: "gemini-2.0-flash-lite",
-        displayName: "Gemini 2.0 Flash Lite",
-        description: "Fastest and most cost-effective",
-      },
-      {
-        name: "gemini-1.5-pro",
-        displayName: "Gemini 1.5 Pro",
-        description: "Previous generation pro model",
-      },
-      {
-        name: "gemini-1.5-flash",
-        displayName: "Gemini 1.5 Flash",
-        description: "Previous generation flash model",
-      },
-    ];
+    const defaultModels = GeminiProvider.getDefaultModels();
 
     if (!key) {
       // Return default models if no API key
@@ -4106,24 +4265,24 @@ export class LLMProviderFactory {
 
     const defaultModels = [
       {
-        id: "opus-4-6",
-        displayName: "Opus 4.6",
+        id: "opus-5-5",
+        displayName: "Opus 5.5",
         description: "Most capable model for complex tasks",
       },
       {
-        id: "opus-4-5",
-        displayName: "Opus 4.5",
-        description: "Previous flagship Claude model",
+        id: "sonnet-5-5",
+        displayName: "Sonnet 5.5",
+        description: "Best model for everyday coding tasks",
+      },
+      {
+        id: "opus-4-6",
+        displayName: "Opus 4.6",
+        description: "Previous Opus model",
       },
       {
         id: "sonnet-4-6",
         displayName: "Sonnet 4.6",
-        description: "Best model for everyday coding tasks",
-      },
-      {
-        id: "sonnet-4-5",
-        displayName: "Sonnet 4.5",
-        description: "Previous generation balanced model",
+        description: "Previous Sonnet model",
       },
       {
         id: "haiku-4-5",
@@ -4134,6 +4293,11 @@ export class LLMProviderFactory {
         id: "sonnet-4",
         displayName: "Sonnet 4",
         description: "Older Claude 4 model",
+      },
+      {
+        id: FABLE_5_2_MODEL.id,
+        displayName: FABLE_5_2_MODEL.name,
+        description: FABLE_5_2_MODEL.description,
       },
     ];
 
@@ -4198,6 +4362,7 @@ export class LLMProviderFactory {
   static async getOpenRouterModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ id: string; name: string; context_length: number }>> {
     const settings = this.loadSettings();
     // Normalize empty strings to undefined
@@ -4236,6 +4401,26 @@ export class LLMProviderFactory {
         name: "Claude Opus 4.6",
         context_length: 1000000,
       },
+      ...GPT_6_2_MODELS.map(({ id, name }) => ({
+        id: `openai/${id}`,
+        name,
+        context_length: 1_050_000,
+      })),
+      {
+        id: OPENROUTER_MODELS["anthropic/claude-fable-5.2"].id,
+        name: FABLE_5_2_MODEL.name,
+        context_length: 1_000_000,
+      },
+      {
+        id: GEMINI_NEON_MODEL.gatewayId,
+        name: GEMINI_NEON_MODEL.displayName,
+        context_length: GEMINI_NEON_MODEL.contextLength,
+      },
+      {
+        id: QWEN4_MAX_MODEL.openRouterId,
+        name: QWEN4_MAX_MODEL.displayName,
+        context_length: QWEN4_MAX_MODEL.contextLength,
+      },
       { id: "openai/gpt-6.1-terra", name: "GPT-6.1 Terra", context_length: 1_050_000 },
       { id: "openai/gpt-4o", name: "GPT-4o", context_length: 128000 },
       { id: "openai/gpt-4o-mini", name: "GPT-4o Mini", context_length: 128000 },
@@ -4258,6 +4443,7 @@ export class LLMProviderFactory {
 
     try {
       const provider = new OpenRouterProvider({
+        diagnosticFetch,
         type: "openrouter",
         model: "",
         openrouterApiKey: key,
@@ -4281,6 +4467,7 @@ export class LLMProviderFactory {
   static async getOpenRouterImageModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<OpenRouterImageModel[]> {
     const settings = this.loadSettings();
     const resolvedBaseUrl = (
@@ -4332,7 +4519,7 @@ export class LLMProviderFactory {
     if (!key) return defaultModels;
 
     try {
-      const response = await fetch(`${resolvedBaseUrl}/images/models`, {
+      const response = await (diagnosticFetch ?? fetch)(`${resolvedBaseUrl}/images/models`, {
         headers: {
           Authorization: `Bearer ${key}`,
           ...getOpenRouterAttributionHeaders(),
@@ -4370,7 +4557,11 @@ export class LLMProviderFactory {
     const settings = this.loadSettings();
     // Normalize empty strings to undefined
     const normalizedApiKey = apiKey?.trim() || undefined;
-    const key = await resolveSecretValue(normalizedApiKey || settings.openai?.apiKey);
+    const useSubscription =
+      !normalizedApiKey && resolveOpenAIAuthMethod(settings.openai) === "oauth";
+    const key = useSubscription
+      ? undefined
+      : await resolveSecretValue(normalizedApiKey || settings.openai?.apiKey);
     // Check for OAuth access token if no API key
     const accessToken = settings.openai?.accessToken;
     const refreshToken = settings.openai?.refreshToken;
@@ -4381,6 +4572,7 @@ export class LLMProviderFactory {
         name: "GPT-6 Astra",
         description: "Flagship model for complex reasoning and coding",
       },
+      ...GPT_6_2_MODELS,
       {
         id: "gpt-6.1-sol",
         name: "GPT-6.1 Sol",
@@ -4418,7 +4610,7 @@ export class LLMProviderFactory {
     ];
 
     // For OAuth users, use pi-ai SDK's model list directly
-    if (accessToken && refreshToken && !key) {
+    if (useSubscription && accessToken && refreshToken) {
       logger.debug("Using OpenAI OAuth - fetching models from pi-ai SDK...");
       try {
         const provider = new OpenAIProvider({
@@ -4435,99 +4627,7 @@ export class LLMProviderFactory {
         return models;
       } catch (error) {
         logger.error("Failed to get OpenAI models from pi-ai SDK:", error);
-        // Return ChatGPT-specific defaults for OAuth users
-        return [
-          {
-            id: "gpt-6-astra",
-            name: "GPT-6 Astra",
-            description: "GPT-6 Astra for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-6.1-sol",
-            name: "GPT-6.1 Sol",
-            description: "GPT-6.1 Sol for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-6.1-terra",
-            name: "GPT-6.1 Terra",
-            description: "GPT-6.1 Terra for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-6-sol",
-            name: "GPT-6 Sol",
-            description: "GPT-6 Sol for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-6-luna",
-            name: "GPT-6 Luna",
-            description: "GPT-6 Luna for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.6-sol",
-            name: "GPT-5.6 Sol",
-            description: "GPT-5.6 Sol for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.6-terra",
-            name: "GPT-5.6 Terra",
-            description: "GPT-5.6 Terra for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.6-luna",
-            name: "GPT-5.6 Luna",
-            description: "GPT-5.6 Luna for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.5",
-            name: "GPT-5.5",
-            description: "Latest ChatGPT/Codex subscription model",
-          },
-          {
-            id: "gpt-5.4",
-            name: "GPT-5.4",
-            description: "Current Codex model for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.4-mini",
-            name: "GPT-5.4 Mini",
-            description: "Fast GPT-5.4 model for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.4-nano",
-            name: "GPT-5.4 Nano",
-            description: "Fastest GPT-5.4 model for ChatGPT subscription access",
-          },
-          {
-            id: "gpt-5.3-codex-spark",
-            name: "GPT-5.3 Codex Spark",
-            description: "Entitlement-dependent Codex Spark model",
-          },
-          {
-            id: "gpt-5.1-codex-max",
-            name: "GPT-5.1 Codex Max",
-            description: "Maximum capability for complex tasks",
-          },
-          {
-            id: "gpt-5.1",
-            name: "GPT-5.1",
-            description: "Balanced performance and capability",
-          },
-          {
-            id: "gpt-5.2-codex",
-            name: "GPT-5.2 Codex",
-            description: "Advanced reasoning model",
-          },
-          {
-            id: "gpt-5.3-codex",
-            name: "GPT-5.3 Codex",
-            description: "Advanced reasoning model",
-          },
-          {
-            id: "gpt-5.2",
-            name: "GPT-5.2",
-            description: "Most advanced reasoning",
-          },
-        ];
+        return OpenAIProvider.getDefaultCodexModels();
       }
     }
 
@@ -4557,6 +4657,7 @@ export class LLMProviderFactory {
   static async getGroqModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ id: string; name: string }>> {
     const settings = this.loadSettings();
     const normalizedApiKey = apiKey?.trim() || undefined;
@@ -4584,6 +4685,7 @@ export class LLMProviderFactory {
 
     try {
       const provider = new GroqProvider({
+        diagnosticFetch,
         type: "groq",
         model: "",
         groqApiKey: key,
@@ -4602,6 +4704,7 @@ export class LLMProviderFactory {
   static async getXAIModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ id: string; name: string }>> {
     const settings = this.loadSettings();
     const normalizedApiKey = apiKey?.trim() || undefined;
@@ -4631,6 +4734,7 @@ export class LLMProviderFactory {
 
     try {
       const provider = new XAIProvider({
+        diagnosticFetch,
         type: "xai",
         model: "",
         xaiApiKey: key,
@@ -4649,6 +4753,7 @@ export class LLMProviderFactory {
   static async getKimiModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ id: string; name: string }>> {
     const settings = this.loadSettings();
     const normalizedApiKey = apiKey?.trim() || undefined;
@@ -4676,6 +4781,7 @@ export class LLMProviderFactory {
 
     try {
       const provider = new KimiProvider({
+        diagnosticFetch,
         type: "kimi",
         model: "",
         kimiApiKey: key,
@@ -4698,6 +4804,7 @@ export class LLMProviderFactory {
   static async getDeepSeekModels(
     apiKey?: string,
     baseUrl?: string,
+    diagnosticFetch?: ProviderDiagnosticFetch,
   ): Promise<Array<{ id: string; name: string }>> {
     const settings = this.loadSettings();
     const normalizedApiKey = apiKey?.trim() || undefined;
@@ -4722,6 +4829,7 @@ export class LLMProviderFactory {
 
     try {
       const provider = new DeepSeekProvider({
+        diagnosticFetch,
         type: "deepseek",
         model: "deepseek-chat",
         deepseekApiKey: key,
@@ -4916,13 +5024,16 @@ export class LLMProviderFactory {
   }
 
   /**
-   * Fetch available models from an OpenAI-compatible endpoint
+   * Fetch available models from an OpenAI-compatible endpoint. `cacheModels: false` is for a
+   * probe of another endpoint, which must not replace the configured endpoint's cached list.
    */
   static async getOpenAICompatibleModels(
     baseUrl: string,
     apiKey?: string,
+    options: { cacheModels?: boolean; diagnosticFetch?: ProviderDiagnosticFetch } = {},
   ): Promise<CachedModelInfo[]> {
     const provider = new OpenAICompatibleProvider({
+      diagnosticFetch: options.diagnosticFetch,
       type: "openai-compatible",
       providerName: "OpenAI-Compatible",
       apiKey: (await resolveSecretValue(apiKey)) || "",
@@ -4930,14 +5041,19 @@ export class LLMProviderFactory {
       defaultModel: "",
     });
 
-    const models = await provider.getAvailableModels();
-    const cachedModels = models.map((m) => ({
+    // A failed request is an error, not an empty list: returning [] showed nothing in Settings
+    // and replaced the saved model list with an empty one.
+    const result = await provider.getAvailableModelsDetailed();
+    if (result.status !== "success" && result.status !== "valid_empty") {
+      throw new Error(result.error || "Couldn't load models from the OpenAI-compatible endpoint.");
+    }
+    const cachedModels = result.models.map((m) => ({
       key: m.id,
       displayName: m.name || m.id,
       description: "OpenAI-compatible model",
     }));
 
-    this.saveCachedModels("openai-compatible", cachedModels);
+    if (options.cacheModels !== false) this.saveCachedModels("openai-compatible", cachedModels);
     return cachedModels;
   }
 
@@ -4946,6 +5062,7 @@ export class LLMProviderFactory {
     overrides?: {
       apiKey?: string;
       baseUrl?: string;
+      diagnosticFetch?: ProviderDiagnosticFetch;
     },
   ): Promise<CachedModelInfo[]> {
     const resolvedProviderType = resolveCustomProviderId(providerType);
@@ -5029,6 +5146,7 @@ export class LLMProviderFactory {
       isOpenCodeBaseUrl(baseUrl)
     ) {
       provider = new OpenCodeProvider({
+        diagnosticFetch: overrides?.diagnosticFetch,
         type: resolvedProviderType,
         providerName: entry.name,
         apiKey,
@@ -5037,12 +5155,14 @@ export class LLMProviderFactory {
       });
     } else if (resolvedProviderType === "atomic-chat") {
       provider = new AtomicChatProvider({
+        diagnosticFetch: overrides?.diagnosticFetch,
         apiKey,
         baseUrl,
         defaultModel: entry.defaultModel,
       });
     } else if (entry.compatibility === "anthropic") {
       provider = new AnthropicCompatibleProvider({
+        diagnosticFetch: overrides?.diagnosticFetch,
         type: resolvedProviderType,
         providerName: entry.name,
         apiKey,
@@ -5051,6 +5171,7 @@ export class LLMProviderFactory {
       });
     } else {
       provider = new OpenAICompatibleProvider({
+        diagnosticFetch: overrides?.diagnosticFetch,
         type: resolvedProviderType,
         providerName: entry.name,
         apiKey,
@@ -5061,22 +5182,15 @@ export class LLMProviderFactory {
     }
 
     let models: Array<{ id: string; name: string }>;
-    if (resolvedProviderType === "omlx" && provider instanceof OpenAICompatibleProvider) {
+    if (
+      (resolvedProviderType === "omlx" || resolvedProviderType === "rapid-mlx") &&
+      provider instanceof OpenAICompatibleProvider
+    ) {
       const discovery = await provider.getAvailableModelsDetailed({ timeoutMs: 5_000 });
       if (discovery.status !== "success") {
-        const messages: Record<string, string> = {
-          authentication_rejected:
-            "oMLX requires a valid API key. Copy the key from oMLX Security settings into the API Key field, then refresh models again.",
-          valid_empty:
-            "oMLX is reachable but reported no models. Download a chat model in oMLX, then refresh again.",
-          unreachable:
-            "Could not reach oMLX at the configured URL. Check that the server is running and the Base URL matches oMLX settings.",
-          timeout: "oMLX model discovery timed out. Check the server and try again.",
-          invalid_response:
-            "oMLX returned an incompatible model list. Check the Base URL points to its OpenAI-compatible API.",
-          cancelled: "oMLX model discovery was cancelled.",
-        };
-        throw new Error(messages[discovery.status] || "oMLX model discovery failed.");
+        const messages =
+          resolvedProviderType === "omlx" ? OMLX_DISCOVERY_MESSAGES : RAPID_MLX_DISCOVERY_MESSAGES;
+        throw new Error(messages[discovery.status] || `${entry.name} model discovery failed.`);
       }
       models = discovery.models;
     } else {
@@ -5129,6 +5243,7 @@ export class LLMProviderFactory {
   static async getAtomicChatModelsDetailed(overrides?: {
     apiKey?: string;
     baseUrl?: string;
+    diagnosticFetch?: ProviderDiagnosticFetch;
   }): Promise<AtomicChatModelDiscoveryResult> {
     const entry = getCustomProviderEntry("atomic-chat");
     const settings = this.loadSettings();
@@ -5156,6 +5271,7 @@ export class LLMProviderFactory {
     }
 
     const provider = new AtomicChatProvider({
+      diagnosticFetch: overrides?.diagnosticFetch,
       apiKey,
       baseUrl,
       defaultModel: entry.defaultModel || "auto",

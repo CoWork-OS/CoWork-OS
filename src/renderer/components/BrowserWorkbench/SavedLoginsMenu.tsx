@@ -3,10 +3,17 @@ import { KeyRound } from "lucide-react";
 import type {
   BrowserVaultCommand,
   BrowserVaultItem,
-  BrowserVaultSource,
+  BrowserVaultManagerStatus,
 } from "../../../shared/browser-vault";
 
-type Source = { source: BrowserVaultSource; installed: boolean; unlocked: boolean };
+const detectionMessages: Record<
+  NonNullable<BrowserVaultManagerStatus["detectionError"]>,
+  string
+> = {
+  permission_denied: "permission denied",
+  timed_out: "version check timed out",
+  cli_failed: "version check failed",
+};
 
 /** 1Password's listing does not advertise whether an item has an authenticator. */
 export function savedVerificationCodeCommand(item: BrowserVaultItem): BrowserVaultCommand | null {
@@ -30,7 +37,7 @@ export function SavedLoginsMenu({
   onNotice: (message: string) => void;
 }) {
   const [items, setItems] = useState<BrowserVaultItem[]>([]);
-  const [sources, setSources] = useState<Source[]>([]);
+  const [sources, setSources] = useState<BrowserVaultManagerStatus[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -48,7 +55,9 @@ export function SavedLoginsMenu({
       .then((result) => {
         if (!cancelled) {
           setItems(Array.isArray(result.items) ? (result.items as BrowserVaultItem[]) : []);
-          setSources(Array.isArray(result.sources) ? (result.sources as Source[]) : []);
+          setSources(
+            Array.isArray(result.sources) ? (result.sources as BrowserVaultManagerStatus[]) : [],
+          );
         }
       })
       .catch(() => {
@@ -170,6 +179,15 @@ export function SavedLoginsMenu({
           >
             Add payment card for this site
           </button>
+          {sources.map(
+            ({ source, detectionError }) =>
+              detectionError && (
+                <span key={source} role="status">
+                  {source === "onepassword" ? "1Password" : "Bitwarden"} CLI:{" "}
+                  {detectionMessages[detectionError]}
+                </span>
+              ),
+          )}
           {sources
             .filter((source) => source.installed)
             .map((source) => (

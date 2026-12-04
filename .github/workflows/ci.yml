@@ -38,6 +38,8 @@ jobs:
         with:
           node-version: "24"
       - run: node --test scripts/qa/validate-doc-versions.test.mjs
+      - run: node scripts/qa/validate-doc-links.mjs
+      - run: node --test scripts/qa/validate-doc-links.test.mjs
       - run: npm run test:release-surfaces
       - run: npm run qa:docs-versions
       - run: npm run qa:positioning-copy
@@ -56,16 +58,13 @@ jobs:
         run: |
           set -euo pipefail
           version="8.30.1"
-          # TODO(security): pin this download by sha256 before relying on it.
-          # GitHub permits deleting and re-uploading a release asset under the
-          # same name, so the version tag alone does not identify these bytes,
-          # and this binary is installed onto PATH and executed on every push
-          # to main. Fill in the digest from
-          #   https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_checksums.txt
-          # then add:  echo "${sha256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+          # Published in gitleaks_8.30.1_checksums.txt for the linux_x64 archive.
+          sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          sudo install "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
           gitleaks version
 
       - name: Resolve commit range
@@ -195,11 +194,66 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # Same Electron download cache as Tests (macOS); shard 1 saves it.
+      - name: Resolve Electron version
+        id: electron
+        run: echo "version=$(node -p "require('electron/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron download
+        id: electron-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+
       - name: Install Electron binary
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron-cache
         run: node node_modules/electron/install.js
 
+      - name: Save Electron download
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
+      - name: Install Chromium system dependencies
+        timeout-minutes: 9
+        run: |
+          # Retry on Ubuntu's archive if the runner's Azure mirror stalls.
+          if ! timeout --verbose --kill-after=10s 180s npx playwright install-deps chromium; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i 's|://azure\.archive\.ubuntu\.com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
+            fi
+            timeout --verbose --kill-after=10s 240s npx playwright install-deps chromium
+          fi
+
+      - name: Resolve Playwright version and browser path
+        id: playwright
+        run: |
+          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+
+      - name: Restore Chromium download
+        id: chromium-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: playwright-chromium-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
       - name: Install Chromium for browser integration tests
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
+        run: |
+          timeout --verbose --kill-after=10s 90s npx playwright install chromium ||
+            timeout --verbose --kill-after=10s 90s npx playwright install chromium
+
+      - name: Save Chromium download
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.chromium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ steps.chromium-cache.outputs.cache-primary-key }}
 
       - name: Rebuild node-pty for tests
         run: npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
@@ -240,12 +294,64 @@ jobs:
       - name: Run tests
         run: npx vitest run --shard=${{ matrix.shard }}/4
 
+      - name: Check renderer performance budgets
+        if: matrix.shard == 1
+        env:
+          COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
+        run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
+
+  test-macos-scope:
+    # Decides whether Tests (macOS) runs, on a cheap Linux runner. Pushes to main and
+    # manual runs always run it. Pull requests run it only when they touch what the
+    # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
+    # dev servers, background shell processes, macOS app workers) or the test setup.
+    # #878 changed that code with the job skipped and broke six tests on main.
+    name: Tests (macOS) scope
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+
+    steps:
+      # Pull requests list their files through the API, so no checkout is needed.
+      - name: Detect macOS-sensitive changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            macos:
+              - 'src/electron/agent/sandbox/**'
+              - 'src/electron/agent/qa/**'
+              - 'src/electron/agent/tools/shell-tools.ts'
+              - 'src/electron/agent/tools/background-processes.ts'
+              - 'src/electron/agent/tools/__tests__/shell-tools-background*.test.ts'
+              - 'src/electron/security/**'
+              - 'src/electron/admin/policies.ts'
+              - 'src/shared/shell-network.ts'
+              - 'src/electron/applications/**'
+              - 'src/electron/utils/document-generators/latex-compiler.ts'
+              - 'tests/security/**'
+              - 'vitest.config.mts'
+              - '.github/workflows/ci.yml'
+
+      - name: Decide whether to run
+        id: decide
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ steps.changes.outputs.macos }}" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS-sensitive changes in this pull request; Tests (macOS) is skipped."
+          fi
+
   test-macos:
     # The release workflow runs the suite on macOS too (sandbox-exec, Keychain and slower
     # runners); run it on every push to main (and on manual runs) so macOS-only failures
-    # surface right after merge, not mid-release. Pull requests skip it to keep their CI fast.
+    # surface right after merge, not mid-release. It takes longer than the Linux shards,
+    # so pull requests run it only when test-macos-scope says they need it.
     name: Tests (macOS)
-    if: github.event_name != 'pull_request'
+    needs: [test-macos-scope]
+    if: needs.test-macos-scope.outputs.run == 'true'
     runs-on: macos-latest
 
     steps:
@@ -261,8 +367,32 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # The Electron zip comes from a GitHub release, and a 504 there failed run
+      # 42584233276 before any test ran. Pushes to main save the zip per version; other
+      # runs restore it, and install.js checks it against the checksums.json bundled
+      # in the electron package without touching the network.
+      - name: Resolve Electron version
+        id: electron
+        run: echo "version=$(node -p "require('electron/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron download
+        id: electron-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+
       - name: Install Electron binary
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron-cache
         run: node node_modules/electron/install.js
+
+      - name: Save Electron download
+        if: github.event_name != 'pull_request' && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
 
       - name: Install Chromium for browser integration tests
         run: npx playwright install chromium
@@ -282,6 +412,11 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Check renderer performance budgets
+        env:
+          COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
+        run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
 
   targeted-eval:
     name: Targeted Eval (Agent Changes)

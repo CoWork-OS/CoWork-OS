@@ -1,6 +1,12 @@
 /** Public metadata only. Secret answers travel over the private IPC response, never task events. */
 export type BrowserVaultKind = "login" | "payment" | "address";
 export type BrowserVaultSource = "local" | "onepassword" | "bitwarden";
+export interface BrowserVaultManagerStatus {
+  source: Exclude<BrowserVaultSource, "local">;
+  installed: boolean;
+  unlocked: boolean;
+  detectionError?: "permission_denied" | "timed_out" | "cli_failed";
+}
 export type BrowserVaultFields = Record<string, string>;
 export interface BrowserVaultItem {
   id: string;
@@ -11,6 +17,19 @@ export interface BrowserVaultItem {
   username?: string;
   hasOtp?: boolean;
   source: BrowserVaultSource;
+}
+/**
+ * An imported cookie jar (a cookies.txt file), saved encrypted for the Camofox browser.
+ * Metadata only: cookie values never leave the main process.
+ */
+export interface BrowserCookieJarListing {
+  id: string;
+  label: string;
+  source: string;
+  /** Distinct cookie domains without a leading dot, sorted; at most 12. */
+  sites: string[];
+  cookies: number;
+  createdAt: number;
 }
 export interface BrowserVaultPrompt {
   id: string;

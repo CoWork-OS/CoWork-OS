@@ -82,6 +82,34 @@ describe("TaskExecutor tool allow-list semantics", () => {
     for (const name of ["run_command", "computer_environment", "process_output", "stop_process"])
       expect(allowed.has(name)).toBe(true);
   });
+  it("offers process_output and stop_process wherever run_command is offered", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { title: "Start the dev server", prompt: "Run the build", agentConfig: {} };
+    executor.toolRegistry = { isTaskComputerSelected: () => false };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    for (const kind of ["analysis", "mutation_required", "verification"] as const) {
+      const allowed = executor.buildStepToolAllowlist(
+        { requiredTools: new Set() },
+        kind,
+        "code",
+        "Start the dev server in the background and check its output",
+      );
+      expect(allowed.has("run_command")).toBe(true);
+      expect(allowed.has("process_output")).toBe(true);
+      expect(allowed.has("stop_process")).toBe(true);
+    }
+    // A native GUI step without explicit shell intent drops run_command and its helpers.
+    const gui = executor.buildStepToolAllowlist(
+      { requiredTools: new Set() },
+      "mutation_required",
+      "general",
+      "Open Calculator and press the buttons",
+      "Open Calculator on this Mac and press the buttons",
+    );
+    expect(gui.has("run_command")).toBe(false);
+    expect(gui.has("process_output")).toBe(false);
+  });
+
   it("keeps phone tools and the durable gateway together for Android steps", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { agentConfig: {} };
@@ -306,6 +334,76 @@ describe("TaskExecutor tool allow-list semantics", () => {
 
     expect(allowlist.has("channel_list_chats")).toBe(true);
     expect(allowlist.has("channel_history")).toBe(true);
+  });
+
+  it("offers session_read to steps whose text links a session", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { title: "Go on", prompt: "Go on", agentConfig: { taskIntent: "execution" } };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const build = (text: string) =>
+      (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+        executor,
+        { requiredTools: new Set<string>() },
+        "analysis",
+        "general",
+        text,
+      );
+    expect(
+      build(
+        "Continue from [Fix the login bug](cowork://tasks/0b8f6a52-6f0e-4c4f-9a59-1d2a3b4c5d6e)",
+      ).has("session_read"),
+    ).toBe(true);
+    expect(build("Fix the login bug").has("session_read")).toBe(false);
+  });
+
+  it("offers the secret request tool to steps that call an API", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = {
+      title: "Issues",
+      prompt: "List my issues",
+      agentConfig: { taskIntent: "execution" },
+    };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const build = (text: string) =>
+      (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+        executor,
+        { requiredTools: new Set<string>() },
+        "analysis",
+        "general",
+        text,
+      );
+    expect(build("Call the GitHub API with my token").has("request_protected_credential")).toBe(
+      true,
+    );
+    expect(build("Summarise the README").has("request_protected_credential")).toBe(false);
+  });
+
+  it("keeps the meeting transcript tools in every step of a notes task", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = {
+      title: "Notes: Meeting recording, 30 Nov 2026, 14:05",
+      prompt: "Write notes for the meeting. Read its transcript with meeting_artifact_get.",
+      agentConfig: { taskIntent: "execution" },
+    };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const allowlist = (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+      executor,
+      { requiredTools: new Set<string>() },
+      "mutation_required",
+      "general",
+      "Notes: Meeting recording\nWrite notes for the meeting. Read its transcript with meeting_artifact_get.",
+    );
+    expect(allowlist.has("meeting_artifact_get")).toBe(true);
+    expect(allowlist.has("meeting_artifacts_list")).toBe(true);
+
+    const other = (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+      executor,
+      { requiredTools: new Set<string>() },
+      "analysis",
+      "general",
+      "Fix the login bug",
+    );
+    expect(other.has("meeting_artifact_get")).toBe(false);
   });
 
   it("ignores unrecognized integration mention tool names in step-scoped allowlists", () => {

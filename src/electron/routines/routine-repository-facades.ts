@@ -28,6 +28,7 @@ const ROUTINE_WORKFLOW_METHODS = [
   "getStep",
   "findStep",
   "updateStep",
+  "recordApproval",
   "enqueueEvent",
   "claimNextEvent",
   "updateEvent",

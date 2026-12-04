@@ -81,6 +81,11 @@ export function createAgentRoleAssignmentHandler(deps: AgentRoleAssignmentDeps) 
     if (agentRoleId && !nextRole) throw new Error("Agent role not found");
     const task = await deps.taskRepo.findById(taskId);
     if (!task) throw new Error("Task not found");
+    if (task.agentConfig?.missionBoardWorkflow || task.agentConfig?.missionBoardStage) {
+      throw new Error(
+        "The assignee and reviewer are fixed when the Mission Board workflow starts.",
+      );
+    }
     const previousRoleId = task.assignedAgentRoleId;
     const previousRole = previousRoleId
       ? await deps.agentRoleRepo.findById(previousRoleId)

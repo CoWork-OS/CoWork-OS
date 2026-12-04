@@ -17,12 +17,21 @@ import type {
   HumanInputPolicy,
   MoaPreset,
 } from "../../../shared/types";
+import {
+  FABLE_5_2_MODEL,
+  GEMINI_NEON_MODEL,
+  QWEN4_MAX_MODEL,
+} from "../../../shared/llm-provider-catalog";
+import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 
 export type { LLMProviderType, AzureReasoningEffort, OpenAIReasoningEffort, LLMTextVerbosity };
 
 export interface LLMProviderConfig {
+  /** Trusted host transport for discovery/connection tests; never used for inference. */
+  diagnosticFetch?: ProviderDiagnosticFetch;
   type: LLMProviderType;
   model: string;
+  reasoningEffort?: LLMRequest["reasoningEffort"];
   // Anthropic-specific
   anthropicApiKey?: string;
   /** Saved reasoning effort; mapped to thinking/effort per model (anthropic-thinking.ts). */
@@ -160,6 +169,8 @@ export interface LLMToolUse {
   providerMetadata?: {
     geminiFunctionName?: string;
     geminiThoughtSignature?: string;
+    geminiFunctionCallId?: string;
+    vertexThoughtSignature?: string;
   };
   /**
    * Provider-side arguments or call metadata are invalid. The executor must turn
@@ -282,6 +293,11 @@ export const PROVIDER_IMAGE_CAPS: Record<string, LLMProviderImageCaps> = {
     maxImageBytes: 20 * 1024 * 1024,
     supportedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
   },
+  "rapid-mlx": {
+    supportsImages: true,
+    maxImageBytes: 20 * 1024 * 1024,
+    supportedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+  },
   mlx: { supportsImages: false, maxImageBytes: 0, supportedMimeTypes: [] },
   groq: { supportsImages: false, maxImageBytes: 0, supportedMimeTypes: [] },
   // Text-only default; K3, K2.6 and K2.7 Code take images (see getProviderImageCaps).
@@ -332,9 +348,16 @@ export interface LLMReasoningItem {
    * "anthropic": a thinking/redacted_thinking block (see anthropic-thinking.ts).
    * "chat-reasoning-content": a Chat Completions `reasoning_content` string (Kimi K3).
    */
-  format: "openai-responses" | "pi-ai" | "anthropic" | "chat-reasoning-content";
+  format:
+    | "openai-responses"
+    | "pi-ai"
+    | "anthropic"
+    | "chat-reasoning-content"
+    | "openrouter-reasoning-details";
   model: string;
   data: unknown;
+  /** Signature scope for stateless reasoning captured by a provider adapter. */
+  replayHash?: string;
 }
 
 /** Transport-only context that preceded an assistant response; never user content. */
@@ -503,6 +526,16 @@ export interface LLMProvider {
 export const ANTHROPIC_HEALTHCHECK_MODEL_ID = "claude-haiku-4-5-20251001";
 
 export const MODELS = {
+  "opus-5-5": {
+    anthropic: "claude-opus-5-5",
+    bedrock: "anthropic.claude-opus-5-5",
+    displayName: "Opus 5.5",
+  },
+  "sonnet-5-5": {
+    anthropic: "claude-sonnet-5-5",
+    bedrock: "anthropic.claude-sonnet-5-5",
+    displayName: "Sonnet 5.5",
+  },
   "opus-4-6": {
     anthropic: "claude-opus-4-6",
     bedrock: "anthropic.claude-opus-4-6",
@@ -543,21 +576,35 @@ export const MODELS = {
     bedrock: "us.anthropic.claude-3-5-haiku-20241022-v1:0",
     displayName: "Haiku 3.5",
   },
+  [FABLE_5_2_MODEL.id]: {
+    anthropic: FABLE_5_2_MODEL.id,
+    bedrock: "global.anthropic.claude-fable-5-2",
+    displayName: FABLE_5_2_MODEL.name,
+  },
 } as const;
 
+// Anthropic retires Claude Sonnet 4.5 on 30 November 2026 and Claude Opus 4.5 on
+// 22 January 2027; after that the API answers both with a 404.
+// https://platform.claude.com/docs/en/about-claude/model-deprecations
 const RETIRED_ANTHROPIC_MODEL_IDS: Record<string, string> = {
-  "claude-3-5-sonnet-20241022": "claude-sonnet-4-5",
+  "claude-opus-4-5-20251101": "claude-opus-5-5",
+  "claude-opus-4-5": "claude-opus-5-5",
+  "claude-sonnet-4-5": "claude-sonnet-5-5",
+  "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
+  "claude-3-5-sonnet-20241022": "claude-sonnet-5-5",
   "claude-3-5-haiku-20241022": ANTHROPIC_HEALTHCHECK_MODEL_ID,
 };
 
 const RETIRED_ANTHROPIC_MODEL_KEYS: Record<string, string> = {
-  "sonnet-3-5": "sonnet-4-5",
+  "opus-4-5": "opus-5-5",
+  "sonnet-4-5": "sonnet-5-5",
+  "sonnet-3-5": "sonnet-5-5",
   "haiku-3-5": "haiku-4-5",
 };
 
 const LEGACY_ANTHROPIC_MODEL_IDS: Record<string, string> = {
-  "claude-opus-4-5-20250514": "claude-opus-4-5-20251101",
-  "claude-sonnet-4-5-20250514": "claude-sonnet-4-5",
+  "claude-opus-4-5-20250514": "claude-opus-5-5",
+  "claude-sonnet-4-5-20250514": "claude-sonnet-5-5",
   "claude-haiku-4-5": ANTHROPIC_HEALTHCHECK_MODEL_ID,
   "claude-haiku-4-5-20250514": ANTHROPIC_HEALTHCHECK_MODEL_ID,
   ...RETIRED_ANTHROPIC_MODEL_IDS,
@@ -585,6 +632,11 @@ export function isRetiredAnthropicModelReference(model: string): boolean {
  * Available Gemini models from Google AI Studio
  */
 export const GEMINI_MODELS = {
+  [GEMINI_NEON_MODEL.id]: {
+    id: GEMINI_NEON_MODEL.id,
+    displayName: GEMINI_NEON_MODEL.displayName,
+    description: GEMINI_NEON_MODEL.description,
+  },
   "gemini-2.5-pro": {
     id: "gemini-2.5-pro",
     displayName: "Gemini 2.5 Pro",
@@ -617,13 +669,21 @@ export const GEMINI_MODELS = {
   },
 } as const;
 
-export type GeminiModelKey = keyof typeof GEMINI_MODELS;
-
 /**
  * Popular OpenRouter models
  * OpenRouter provides access to many models from different providers
  */
 export const OPENROUTER_MODELS = {
+  [QWEN4_MAX_MODEL.openRouterId]: {
+    id: QWEN4_MAX_MODEL.openRouterId,
+    displayName: QWEN4_MAX_MODEL.displayName,
+    description: QWEN4_MAX_MODEL.description,
+  },
+  [GEMINI_NEON_MODEL.gatewayId]: {
+    id: GEMINI_NEON_MODEL.gatewayId,
+    displayName: GEMINI_NEON_MODEL.displayName,
+    description: GEMINI_NEON_MODEL.description,
+  },
   "openrouter/pareto-code": {
     id: "openrouter/pareto-code",
     displayName: "Pareto Code Router",
@@ -643,6 +703,21 @@ export const OPENROUTER_MODELS = {
     id: "anthropic/claude-opus-4.6",
     displayName: "Claude Opus 4.6",
     description: "Anthropic's most capable model",
+  },
+  "anthropic/claude-fable-5.2": {
+    id: "anthropic/claude-fable-5.2",
+    displayName: FABLE_5_2_MODEL.name,
+    description: FABLE_5_2_MODEL.description,
+  },
+  "openai/gpt-6.2-astra": {
+    id: "openai/gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra",
+    description: "Complex reasoning, coding, and professional work",
+  },
+  "openai/gpt-6.2-sol": {
+    id: "openai/gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol",
+    description: "Efficient coding and everyday agent workflows",
   },
   "openai/gpt-6.1-terra": {
     id: "openai/gpt-6.1-terra",
@@ -680,8 +755,6 @@ export const OPENROUTER_MODELS = {
     description: "DeepSeek's conversational model",
   },
 } as const;
-
-export type OpenRouterModelKey = keyof typeof OPENROUTER_MODELS;
 
 /**
  * Available OpenAI models
@@ -745,8 +818,6 @@ export const OPENAI_MODELS = {
   },
 } as const;
 
-export type OpenAIModelKey = keyof typeof OPENAI_MODELS;
-
 /**
  * Popular Groq models
  */
@@ -762,8 +833,6 @@ export const GROQ_MODELS = {
     description: "Higher capability Groq model",
   },
 } as const;
-
-export type GroqModelKey = keyof typeof GROQ_MODELS;
 
 /**
  * Popular xAI (Grok) models
@@ -791,8 +860,6 @@ export const XAI_MODELS = {
   },
 } as const;
 
-export type XAIModelKey = keyof typeof XAI_MODELS;
-
 /**
  * Kimi (Moonshot) models
  */
@@ -819,8 +886,6 @@ export const KIMI_MODELS = {
   },
 } as const;
 
-export type KimiModelKey = keyof typeof KIMI_MODELS;
-
 export const DEEPSEEK_MODELS = {
   "deepseek-chat": {
     id: "deepseek-chat",
@@ -828,8 +893,6 @@ export const DEEPSEEK_MODELS = {
     description: "DeepSeek's OpenAI-compatible non-thinking chat model",
   },
 } as const;
-
-export type DeepSeekModelKey = keyof typeof DEEPSEEK_MODELS;
 
 /**
  * Pi provider backends
@@ -876,8 +939,6 @@ export const OLLAMA_MODELS = {
   gemma2: { displayName: "Gemma 2", size: "9B" },
 } as const;
 
-export type OllamaModelKey = keyof typeof OLLAMA_MODELS;
-
 export type ModelKey = keyof typeof MODELS;
 
-export const DEFAULT_MODEL: ModelKey = "opus-4-5";
+export const DEFAULT_MODEL: ModelKey = "opus-5-5";

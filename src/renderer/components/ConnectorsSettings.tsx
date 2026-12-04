@@ -11,6 +11,7 @@ import { GoogleWorkspaceSettings } from "./GoogleWorkspaceSettings";
 import { AgentMailSettings } from "./AgentMailSettings";
 import { DropboxSettings } from "./DropboxSettings";
 import { TeamsMeetingSettings } from "./TeamsMeetingSettings";
+import { MeetingRecorderSettings } from "./MeetingRecorder/MeetingRecorderSettings";
 import { SharePointSettings } from "./SharePointSettings";
 import { PactSettings } from "./PactSettings";
 import { ConnectorBrandIcon } from "./ConnectorBrandIcon";
@@ -801,6 +802,7 @@ const INTEGRATION_COMPONENTS: Record<NativeIntegrationKey, ReactNode> = {
   box: <BoxSettings />,
   dropbox: <DropboxSettings />,
   "teams-meetings": <TeamsMeetingSettings />,
+  "meeting-recorder": <MeetingRecorderSettings />,
   pact: <PactSettings />,
 };
 
@@ -1179,7 +1181,11 @@ export function ConnectorsSettings({
   }
 
   const connectedCount = connectorRows.filter((r) => r.status?.status === "connected").length;
-  const availableCount = connectorRows.filter((r) => r.status?.status !== "connected").length;
+  // Native setup entries are also shown in All and Available, so include them
+  // in those catalog totals alongside the MCP connectors.
+  const allCount = connectorRows.length + INTEGRATIONS.length;
+  const availableCount =
+    connectorRows.filter((r) => r.status?.status !== "connected").length + INTEGRATIONS.length;
   const normalizedSearchQuery = normalizeConnectorSearch(searchQuery);
 
   const filteredRows = connectorRows
@@ -1223,7 +1229,7 @@ export function ConnectorsSettings({
         <div className="cm-filter-tabs" role="tablist">
           {(
             [
-              { key: "all", label: "All", count: connectorRows.length },
+              { key: "all", label: "All", count: allCount },
               { key: "connected", label: "Connected", count: connectedCount },
               { key: "available", label: "Available", count: availableCount },
             ] as const

@@ -1,5 +1,5 @@
 import type { Task, TaskEvent, Workspace } from "../../shared/types";
-import { isTerminalTaskStatus } from "../../shared/task-status";
+import { isActiveTaskStatus, isIdleFork, isTerminalTaskStatus } from "../../shared/task-status";
 import {
   TaskEventRepository,
   TaskStore,
@@ -18,6 +18,15 @@ type SessionPayload = Record<string, unknown>;
 const logger = createLogger("SessionRetentionService");
 
 const QUEUED_ATTACHMENT_ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
+/**
+ * Archiving hides a session from every list but does not stop it, so a session with running work
+ * would keep working (and could ask for approval) where nobody sees it. A fork waiting for its next
+ * message is pending but idle.
+ */
+function hasRunningWork(rows: readonly Task[]): boolean {
+  return rows.some((task) => isActiveTaskStatus(task.status) && !isIdleFork(task));
+}
+
 // Matches the session lineage cap used by archiveSession.
 const WORKSPACE_ARCHIVE_TASK_LIMIT = 10000;
 
@@ -60,6 +69,8 @@ export interface SessionRetentionFilters {
   maxTokens?: number;
   minCost?: number;
   maxCost?: number;
+  /** Only archived sessions, archived before this long ago (cleanup of old archived sessions). */
+  archivedOlderThanMs?: number;
 }
 
 export interface SessionPruneResult {
@@ -74,6 +85,9 @@ export interface SessionPruneResult {
   /** Tasks whose deletion failed; they are left in place for the next run. */
   failedTaskIds: string[];
 }
+
+/** Sessions automatic archiving leaves alone: a panel's own session and side chats. */
+const AUTO_ARCHIVE_SKIPPED_SOURCES = new Set(["managed_agent_panel", "side_chat"]);
 
 export class SessionRetentionService {
   constructor(
@@ -107,8 +121,23 @@ export class SessionRetentionService {
     if (rows.length === 0) {
       throw new Error(`Session not found: ${sessionId}`);
     }
+    if (hasRunningWork(rows)) {
+      throw new Error("This session is still running. Stop it or let it finish, then archive it.");
+    }
     return {
       metadata: this.metadataRepo.archive(sessionId),
+      taskCount: rows.length,
+    };
+  }
+
+  /** Brings an archived session back to the sidebar; its tasks were never touched. */
+  unarchiveSession(sessionId: string): { metadata: TaskSessionMetadata; taskCount: number } {
+    const rows = this.tasksForSession(sessionId);
+    if (rows.length === 0) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+    return {
+      metadata: this.metadataRepo.unarchive(sessionId),
       taskCount: rows.length,
     };
   }
@@ -121,17 +150,54 @@ export class SessionRetentionService {
   archiveWorkspaceSessions(
     workspaceId: string,
     options: { excludeSources?: Array<NonNullable<Task["source"]>> } = {},
-  ): { sessionCount: number } {
+  ): { sessionCount: number; skippedRunning: number } {
     const tasks = this.taskRepo.findSidebarSummaries(WORKSPACE_ARCHIVE_TASK_LIMIT, 0, {
       workspaceId,
       includeArchivedSessions: false,
       excludeBotConversations: true,
       excludeSources: options.excludeSources,
     });
-    const sessionIds = tasks
-      .filter((task) => !task.parentTaskId)
-      .map((task) => task.sessionId || task.id);
-    return { sessionCount: this.metadataRepo.archiveMany(sessionIds) };
+    const sessionIds = [
+      ...new Set(
+        tasks.filter((task) => !task.parentTaskId).map((task) => task.sessionId || task.id),
+      ),
+    ];
+    const idle = sessionIds.filter((sessionId) => !hasRunningWork(this.tasksForSession(sessionId)));
+    return {
+      sessionCount: this.metadataRepo.archiveMany(idle),
+      skippedRunning: sessionIds.length - idle.length,
+    };
+  }
+
+  /**
+   * Archives sessions with no activity for `olderThanMs`: never a pinned or running one, a bot
+   * conversation, or a panel's own session. With `dryRun`, only counts them.
+   */
+  archiveInactiveSessions(options: { olderThanMs: number; dryRun?: boolean }): {
+    sessionCount: number;
+    sessionIds: string[];
+  } {
+    const cutoff = Date.now() - options.olderThanMs;
+    const candidates = this.listSessions({ limit: 100_000 }).filter(
+      (session) =>
+        !session.archivedAt &&
+        !session.pinned &&
+        session.terminal &&
+        session.updatedAt < cutoff &&
+        !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source)),
+    );
+    const sessionIds = candidates
+      .map((session) => session.id)
+      .filter((sessionId) => {
+        const tasks = this.tasksForSession(sessionId);
+        return (
+          tasks.length > 0 &&
+          !hasRunningWork(tasks) &&
+          !tasks.some((task) => task.agentConfig?.botConversation === true)
+        );
+      });
+    if (!options.dryRun && sessionIds.length > 0) this.metadataRepo.archiveMany(sessionIds);
+    return { sessionCount: sessionIds.length, sessionIds };
   }
 
   renameSession(sessionId: string, name: string): TaskSessionMetadata {
@@ -186,6 +252,13 @@ export class SessionRetentionService {
       }
       if (tasks.some((task) => task.pinned === true)) {
         result.skippedPinned += 1;
+        continue;
+      }
+      // Bot conversations are kept when cleaning up archived sessions.
+      if (
+        typeof filters.archivedOlderThanMs === "number" &&
+        tasks.some((task) => task.agentConfig?.botConversation === true)
+      ) {
         continue;
       }
       let sessionFullyDeleted = true;
@@ -478,6 +551,20 @@ export class SessionRetentionService {
   private isPruneCandidate(session: TaskSessionSummary, filters: SessionRetentionFilters): boolean {
     if (!session.terminal) return false;
     if (session.pinned) return false;
+    if (
+      typeof filters.archivedOlderThanMs === "number" &&
+      Number.isFinite(filters.archivedOlderThanMs)
+    ) {
+      // Archived long enough ago and untouched since (a follow-up in an archived session keeps
+      // it), and never a panel's own session or a side chat.
+      const cutoff = Date.now() - filters.archivedOlderThanMs;
+      return (
+        typeof session.archivedAt === "number" &&
+        session.archivedAt < cutoff &&
+        session.updatedAt < cutoff &&
+        !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source))
+      );
+    }
     if (filters.includeArchived !== true && session.archivedAt) return false;
     if (filters.all === true) return true;
     if (typeof filters.olderThanMs === "number" && Number.isFinite(filters.olderThanMs)) {

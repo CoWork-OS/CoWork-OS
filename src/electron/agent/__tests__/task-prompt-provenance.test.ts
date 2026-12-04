@@ -7,9 +7,11 @@ import type { Task } from "../../../shared/types";
 import { TaskExecutor } from "../executor";
 import { AgentDaemon } from "../daemon";
 import {
+  USER_SPOKEN_TASK_PROMPT,
   USER_TYPED_TASK_PROMPT,
   forkedTaskPromptProvenance,
   isTaskPromptFromUser,
+  isTaskPromptTypedOrSpoken,
 } from "../task-prompt-provenance";
 import { PermissionSettingsManager } from "../../security/permission-settings-manager";
 import { MemoryFeaturesManager } from "../../settings/memory-features-manager";
@@ -55,7 +57,19 @@ describe("task prompt provenance", () => {
     ).toBe(true);
   });
 
+  it("never counts a spoken prompt as typed, though it is the person's", () => {
+    const spoken = { ...USER_SPOKEN_TASK_PROMPT };
+    expect(isTaskPromptFromUser(spoken)).toBe(false);
+    expect(isTaskPromptTypedOrSpoken(spoken)).toBe(true);
+    expect(isTaskPromptTypedOrSpoken(typed)).toBe(true);
+    expect(isTaskPromptTypedOrSpoken({})).toBe(false);
+  });
+
   it("lets a fork keep the marker only when it reuses the source task's prompt", () => {
+    expect(forkedTaskPromptProvenance(USER_SPOKEN_TASK_PROMPT, true)).toEqual(
+      USER_SPOKEN_TASK_PROMPT,
+    );
+    expect(forkedTaskPromptProvenance(USER_SPOKEN_TASK_PROMPT, false)).toEqual({});
     expect(forkedTaskPromptProvenance(typed, true)).toEqual(typed);
     expect(forkedTaskPromptProvenance(typed, false)).toEqual({});
     expect(forkedTaskPromptProvenance({}, true)).toEqual({});
@@ -199,6 +213,27 @@ describeWithSqlite("task prompt provenance through storage and creation paths", 
       promptProvenance: "admin" as Any,
     });
     expect(taskStore.findById(unknownValue.id)?.promptProvenance).toBeUndefined();
+
+    const spoken = taskStore.create({
+      title: "Rules",
+      prompt: RULE_REQUEST,
+      status: "pending",
+      workspaceId,
+      ...USER_SPOKEN_TASK_PROMPT,
+    });
+    expect(taskStore.findById(spoken.id)?.promptProvenance).toBe("user_spoken");
+  });
+
+  it("keeps add_behavioral_rule hidden for a task started by voice", () => {
+    // Spoken words are sent unread, so audio playing nearby could put a rule request in them.
+    const spoken = taskStore.create({
+      title: "Rules",
+      prompt: RULE_REQUEST,
+      status: "pending",
+      workspaceId,
+      ...USER_SPOKEN_TASK_PROMPT,
+    });
+    expect(toolsOfferedFor(taskStore.findById(spoken.id)!)).toEqual(["read_file"]);
   });
 
   it("exposes add_behavioral_rule for a task the user typed in the desktop app", async () => {
@@ -297,6 +332,7 @@ describeWithSqlite("task prompt provenance through storage and creation paths", 
       await import("../../routines/workflow/action-executor");
     let createdTaskId = "";
     const runAction = createRoutineWorkflowActionExecutor({
+      stepAgentConfig: () => ({}),
       // As main.ts creates workflow step tasks.
       createAgentTask: async (params) => {
         const task = await createThroughDaemon({ ...params, source: "api" });

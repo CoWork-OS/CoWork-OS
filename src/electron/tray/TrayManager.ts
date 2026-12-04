@@ -30,6 +30,29 @@ import { DatabaseManager } from "../database/schema";
 import { type Channel } from "../database/repositories";
 import { AgentDaemon } from "../agent/daemon";
 import { QuickInputWindow } from "./QuickInputWindow";
+import { WindowCaptureShortcut } from "../window-capture/window-capture-shortcut";
+import {
+  DictationShortcut,
+  microphoneAccess,
+  preferredMicrophone,
+  microphoneStatus,
+} from "../dictation/dictation-shortcut";
+import { getVoiceService } from "../voice/VoiceService";
+import { MeetingArtifactsService } from "../meetings/meeting-artifacts-service";
+import { artifactIdFor } from "../meetings/artifact-store";
+import { MeetingRecorder } from "../meetings/recorder/meeting-recorder";
+import { RecorderWindow } from "../meetings/recorder/recorder-window";
+import { RecordingFiles } from "../meetings/recorder/recording-files";
+import { buildLocalMeetingMarkdown } from "../meetings/recorder/meeting-transcript";
+import { buildMeetingNotesRequest } from "../meetings/recorder/meeting-notes";
+import { VoiceTaskShortcut } from "../voice-tasks/voice-task-shortcut";
+import {
+  isVoiceTaskSteerable,
+  voiceTaskTargets,
+  voiceTaskTitle,
+  VOICE_TASK_WORKING_STATUSES,
+} from "../voice-tasks/voice-task-sessions";
+import type { VoiceTaskTarget } from "../voice-tasks/voice-task-controller";
 import { getUpdatePrompt } from "../updater";
 import {
   TEMP_WORKSPACE_NAME,
@@ -37,6 +60,12 @@ import {
   IPC_CHANNELS,
   Workspace,
   isTempWorkspaceId,
+  COMPLETION_NOTIFICATION_MODES,
+  isNotificationSound,
+  type DictationSetupStatus,
+  type MeetingArtifactSummary,
+  type MeetingRecorderStatus,
+  type TraySettings as SharedTraySettings,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { getUserDataDir } from "../utils/user-data-dir";
@@ -59,7 +88,7 @@ import {
 import { showDesktopNotification } from "../notifications/desktop-delivery";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
-import { USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
+import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
 
 const trayLogger = createLogger("TrayManager");
@@ -88,14 +117,7 @@ export interface TrayManagerOptions {
   closeToTray?: boolean;
 }
 
-export interface TraySettings {
-  enabled: boolean;
-  showDockIcon: boolean;
-  startMinimized: boolean;
-  closeToTray: boolean;
-  showNotifications: boolean;
-  showApprovalSavedNotifications: boolean;
-}
+export type TraySettings = SharedTraySettings;
 
 const DEFAULT_SETTINGS: TraySettings = {
   enabled: false,
@@ -104,6 +126,19 @@ const DEFAULT_SETTINGS: TraySettings = {
   closeToTray: true,
   showNotifications: true,
   showApprovalSavedNotifications: false,
+  showApprovalNotifications: true,
+  showQuestionNotifications: true,
+  completionNotifications: "unfocused",
+  notificationSound: "default",
+  preventSleepWhileRunning: true,
+  confirmQuitWhileRunning: true,
+  windowCaptureShortcut: true,
+  // Off until turned on: it needs the microphone, Accessibility and a speech-to-text provider.
+  dictationShortcut: false,
+  // Off until turned on: it needs the microphone and a speech-to-text provider.
+  voiceTaskShortcut: false,
+  // The other people on a call; off records the microphone only.
+  meetingCallAudio: true,
 };
 
 /**
@@ -154,6 +189,44 @@ export function normalizeTraySettings(raw: Partial<TraySettings> | null | undefi
       typeof merged.showApprovalSavedNotifications === "boolean"
         ? merged.showApprovalSavedNotifications
         : DEFAULT_SETTINGS.showApprovalSavedNotifications,
+    showApprovalNotifications:
+      typeof merged.showApprovalNotifications === "boolean"
+        ? merged.showApprovalNotifications
+        : DEFAULT_SETTINGS.showApprovalNotifications,
+    showQuestionNotifications:
+      typeof merged.showQuestionNotifications === "boolean"
+        ? merged.showQuestionNotifications
+        : DEFAULT_SETTINGS.showQuestionNotifications,
+    completionNotifications: COMPLETION_NOTIFICATION_MODES.includes(merged.completionNotifications)
+      ? merged.completionNotifications
+      : DEFAULT_SETTINGS.completionNotifications,
+    notificationSound: isNotificationSound(merged.notificationSound)
+      ? merged.notificationSound
+      : DEFAULT_SETTINGS.notificationSound,
+    preventSleepWhileRunning:
+      typeof merged.preventSleepWhileRunning === "boolean"
+        ? merged.preventSleepWhileRunning
+        : DEFAULT_SETTINGS.preventSleepWhileRunning,
+    confirmQuitWhileRunning:
+      typeof merged.confirmQuitWhileRunning === "boolean"
+        ? merged.confirmQuitWhileRunning
+        : DEFAULT_SETTINGS.confirmQuitWhileRunning,
+    windowCaptureShortcut:
+      typeof merged.windowCaptureShortcut === "boolean"
+        ? merged.windowCaptureShortcut
+        : DEFAULT_SETTINGS.windowCaptureShortcut,
+    dictationShortcut:
+      typeof merged.dictationShortcut === "boolean"
+        ? merged.dictationShortcut
+        : DEFAULT_SETTINGS.dictationShortcut,
+    voiceTaskShortcut:
+      typeof merged.voiceTaskShortcut === "boolean"
+        ? merged.voiceTaskShortcut
+        : DEFAULT_SETTINGS.voiceTaskShortcut,
+    meetingCallAudio:
+      typeof merged.meetingCallAudio === "boolean"
+        ? merged.meetingCallAudio
+        : DEFAULT_SETTINGS.meetingCallAudio,
   };
 }
 
@@ -166,6 +239,21 @@ export class TrayManager {
   private taskRepo: TaskRepository | null = null;
   private workspaceRepo: WorkspaceRepository | null = null;
   private settings: TraySettings = DEFAULT_SETTINGS;
+  private readonly windowCapture = new WindowCaptureShortcut(
+    () => this.mainWindow,
+    () => this.showMainWindow(),
+  );
+  // The two voice shortcuts share the microphone, the pill's place and Escape: one at a time.
+  private readonly dictation: DictationShortcut = new DictationShortcut(
+    (): boolean => this.voiceTasks.busy,
+  );
+  private readonly voiceTasks: VoiceTaskShortcut = new VoiceTaskShortcut({
+    otherBusy: (): boolean => this.dictation.busy,
+    listTargets: () => this.listVoiceTaskTargets(),
+    startTask: (text) => this.startVoiceTask(text),
+    steerTask: (taskId, text) => this.steerVoiceTask(taskId, text),
+    openTask: (taskId) => this.openTaskInMainWindow(taskId),
+  });
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
   private activeTaskCount: number = 0;
@@ -267,6 +355,18 @@ export class TrayManager {
 
     // Register global shortcut for quick input (Cmd+Shift+Space)
     this.registerGlobalShortcut();
+    // Cmd+Shift+2 attaches the window in front to the message box (macOS, when turned on).
+    this.windowCapture.apply(this.settings.windowCaptureShortcut);
+    // Control+Shift+Space dictates into the app in front (macOS, when turned on).
+    this.dictation.apply(this.settings.dictationShortcut);
+    // Control+Shift+Return starts or steers a session by voice (macOS, when turned on).
+    this.voiceTasks.apply(this.settings.voiceTaskShortcut);
+    // Save meetings left by a run that quit or crashed while recording, once things settle.
+    const recovery = setTimeout(() => {
+      // Through the recorder, which never treats the recording under way as left over.
+      if (!this.shuttingDown) void this.getMeetingRecorder().recoverLeftovers();
+    }, 30_000);
+    recovery.unref?.();
 
     console.log("[TrayManager] Initialized");
   }
@@ -515,13 +615,9 @@ export class TrayManager {
    */
   private async handleQuickTaskSubmit(prompt: string, workspaceId?: string): Promise<void> {
     if (!this.taskRepo || !this.workspaceRepo || !this.agentDaemon) {
-      // Fall back to sending to main window
-      console.log("[TrayManager] Agent daemon not available, falling back to main window");
+      // The task cannot be started here; bring the main window forward instead.
+      console.log("[TrayManager] Agent daemon not available, showing the main window");
       this.showMainWindow();
-      this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_QUICK_TASK, {
-        task: prompt,
-        workspaceId,
-      });
       return;
     }
 
@@ -531,21 +627,7 @@ export class TrayManager {
     this.currentStepInfo = "";
 
     try {
-      // Get or select workspace
-      let wsId = workspaceId;
-      if (!wsId) {
-        // Get the first non-temp workspace, or use temp workspace as fallback
-        const workspaces = (await this.workspaceRepo.findAll()).filter(
-          (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
-        );
-        if (workspaces.length > 0) {
-          wsId = workspaces[0].id;
-        } else {
-          // No user workspaces, use temp workspace
-          const tempWorkspace = await this.getOrCreateTempWorkspace();
-          wsId = tempWorkspace.id;
-        }
-      }
+      const wsId = workspaceId || (await this.defaultTaskWorkspaceId());
 
       // Create task
       const task = await this.taskRepo.create({
@@ -578,6 +660,196 @@ export class TrayManager {
       );
       this.currentQuickTaskId = null;
     }
+  }
+
+  /** The most recently used workspace that isn't temporary, or the temporary one. */
+  private async defaultTaskWorkspaceId(): Promise<string> {
+    if (!this.workspaceRepo) throw new Error("Workspaces aren't available.");
+    const workspaces = (await this.workspaceRepo.findAll()).filter(
+      (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+    );
+    if (workspaces.length > 0) return workspaces[0].id;
+    return (await this.getOrCreateTempWorkspace()).id;
+  }
+
+  /**
+   * Sessions the voice task shortcut can send words to: yours, working now, and not waiting
+   * for you to answer a question or an approval (spoken words must never read as that answer).
+   */
+  private async listVoiceTaskTargets(): Promise<VoiceTaskTarget[]> {
+    if (!this.taskRepo) return [];
+    const working = await this.taskRepo.findByStatus([...VOICE_TASK_WORKING_STATUSES]);
+    return voiceTaskTargets(
+      working.filter((task) => !this.agentDaemon?.hasPendingUserDecisionForTask(task.id)),
+    );
+  }
+
+  /** A new session from spoken words, started in the background (the main window stays put). */
+  private async startVoiceTask(text: string): Promise<VoiceTaskTarget> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    const title = voiceTaskTitle(text);
+    const task = await this.taskRepo.create({
+      title,
+      prompt: text,
+      workspaceId: await this.defaultTaskWorkspaceId(),
+      status: "queued",
+      agentConfig: taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+      // Said to the voice task shortcut and sent unread: the person's, but never "typed", so it
+      // can't expose the admin-lane tools (Task.promptProvenance).
+      ...USER_SPOKEN_TASK_PROMPT,
+    });
+    await this.agentDaemon.startTask(task);
+    return { taskId: task.id, title };
+  }
+
+  /**
+   * Spoken words to a working session, as a message that steers it. The session is checked
+   * again here: it was picked when listening started. No "user_typed" provenance: spoken text
+   * was sent unread, so it never exposes the admin-lane tools.
+   */
+  private async steerVoiceTask(taskId: string, text: string): Promise<void> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    // Picked up to a few minutes ago: it must still be working, and not waiting for an answer,
+    // so the words neither revive a finished session nor answer a question.
+    const task = await this.taskRepo.findById(taskId);
+    if (
+      !task ||
+      !(VOICE_TASK_WORKING_STATUSES as readonly string[]).includes(task.status) ||
+      !isVoiceTaskSteerable(task) ||
+      this.agentDaemon.hasPendingUserDecisionForTask(taskId)
+    ) {
+      throw new Error("That session can't take messages now.");
+    }
+    await this.agentDaemon.sendMessage(taskId, text, undefined, undefined, {
+      messageSource: "user",
+      messageId: randomUUID(),
+      returnOnAccepted: true,
+    });
+  }
+
+  // ---- Meeting recorder ----
+
+  private meetingRecorder: MeetingRecorder | null = null;
+  private recorderWindow: RecorderWindow | null = null;
+
+  private recordingFiles(): RecordingFiles {
+    return new RecordingFiles(path.join(getUserDataDir(), "meeting-artifacts", "local-recordings"));
+  }
+
+  getMeetingRecorderStatus(): MeetingRecorderStatus {
+    return this.getMeetingRecorder().status();
+  }
+
+  async startMeetingRecording(): Promise<MeetingRecorderStatus> {
+    const recorder = this.getMeetingRecorder();
+    // Anything left from an earlier run is saved first, in the background.
+    void recorder.recoverLeftovers();
+    return recorder.start();
+  }
+
+  stopMeetingRecording(): Promise<MeetingRecorderStatus> {
+    return this.getMeetingRecorder().stop();
+  }
+
+  /** From the app's own window: start the notes session and show it there. */
+  async writeMeetingNotes(artifactId: string): Promise<{ taskId: string } | null> {
+    const started = await this.getMeetingRecorder().writeNotes(artifactId);
+    if (started) this.openTaskInMainWindow(started.taskId);
+    return started;
+  }
+
+  private getMeetingRecorder(): MeetingRecorder {
+    if (this.meetingRecorder) return this.meetingRecorder;
+    const window = new RecorderWindow(
+      (action) => void this.meetingRecorder?.onAction(action),
+      () => void this.meetingRecorder?.windowGone(),
+      preferredMicrophone,
+    );
+    const meetings = () => {
+      const service = MeetingArtifactsService.getInstance();
+      if (!service) throw new Error("Meeting transcripts aren't available.");
+      return service;
+    };
+    this.recorderWindow = window;
+    this.meetingRecorder = new MeetingRecorder({
+      window,
+      files: this.recordingFiles(),
+      microphoneAccess,
+      microphoneStatus,
+      transcriptionReady: () => getVoiceService().isTranscriptionAvailable(),
+      // force: starting a recording is its own consent to speech-to-text, whether or not
+      // voice mode is on. quiet: the words go only into the saved meeting.
+      transcribe: (audio) => getVoiceService().transcribe(audio, { force: true, quiet: true }),
+      wantsCallAudio: () => this.settings.meetingCallAudio,
+      saveMeeting: (input) =>
+        meetings().saveLocalMeeting(
+          {
+            id: artifactIdFor("local", input.sessionId),
+            provider: "local",
+            title: input.title,
+            startTime: new Date(input.startedAt).toISOString(),
+            endTime: new Date(input.endedAt).toISOString(),
+            retrievedAt: new Date().toISOString(),
+            cueCount: input.parts.length,
+            recordings: [],
+            sourceRef: {
+              audio:
+                input.callAudio === "on" || input.callAudio === "lost"
+                  ? "microphone+computer"
+                  : "microphone",
+            },
+          },
+          buildLocalMeetingMarkdown(input),
+        ),
+      startNotes: (artifact) => this.startMeetingNotes(artifact),
+      getArtifact: (id) => MeetingArtifactsService.getInstance()?.store.get(id) ?? null,
+      openTask: (taskId) => this.openTaskInMainWindow(taskId),
+      revealArtifact: (id) => {
+        const markdownPath = MeetingArtifactsService.getInstance()?.store.markdownPathFor(id);
+        if (markdownPath) _shell.showItemInFolder(markdownPath);
+      },
+      newId: () => randomUUID(),
+      now: () => Date.now(),
+      schedule: (callback, ms) => {
+        const timer = setTimeout(callback, ms);
+        return () => clearTimeout(timer);
+      },
+      emit: (status) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed())
+            win.webContents.send(IPC_CHANNELS.MEETING_RECORDER_CHANGED, status);
+        }
+      },
+      log: (message) => trayLogger.info(`[MeetingRecorder] ${message}`),
+    });
+    return this.meetingRecorder;
+  }
+
+  /**
+   * A new session that writes notes from a recorded meeting, in the most recent workspace.
+   * The prompt is CoWork's, not typed (no provenance): it names the meeting, and the agent
+   * reads the transcript itself, as information.
+   */
+  private async startMeetingNotes(artifact: MeetingArtifactSummary): Promise<{ taskId: string }> {
+    if (!this.taskRepo || !this.agentDaemon) throw new Error("Sessions aren't available.");
+    const request = buildMeetingNotesRequest(artifact);
+    const task = await this.taskRepo.create({
+      title: request.title,
+      prompt: request.prompt,
+      workspaceId: await this.defaultTaskWorkspaceId(),
+      status: "queued",
+      agentConfig: taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+    });
+    await this.agentDaemon.startTask(task);
+    return { taskId: task.id };
+  }
+
+  private openTaskInMainWindow(taskId: string): void {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    this.showMainWindow();
+    win.webContents.send(IPC_CHANNELS.NAVIGATE_TO_TASK, taskId);
   }
 
   /**
@@ -900,10 +1172,7 @@ export class TrayManager {
     if (!this.mainWindow) return;
 
     this.mainWindow.on("close", (event) => {
-      if (this.shuttingDown || !this.settings.closeToTray) return;
-      // Without a tray icon only macOS can bring a hidden window back (from the Dock),
-      // so elsewhere the window closes normally.
-      if (!this.tray && process.platform !== "darwin") return;
+      if (!this.hidesWindowOnClose()) return;
 
       event.preventDefault();
       this.mainWindow?.hide();
@@ -913,6 +1182,16 @@ export class TrayManager {
         app.dock?.hide();
       }
     });
+  }
+
+  /**
+   * True when closing the main window hides it and the app keeps running. Without a tray
+   * icon only macOS can bring a hidden window back (from the Dock), so elsewhere the
+   * window closes normally.
+   */
+  hidesWindowOnClose(): boolean {
+    if (this.shuttingDown || !this.settings.closeToTray) return false;
+    return !!this.tray || process.platform === "darwin";
   }
 
   /**
@@ -1055,9 +1334,33 @@ export class TrayManager {
         this.destroyTray();
       }
       this.applyDockIconSetting();
+      this.windowCapture.apply(this.settings.windowCaptureShortcut);
+      this.dictation.apply(this.settings.dictationShortcut);
+      this.voiceTasks.apply(this.settings.voiceTaskShortcut);
     } catch (error) {
       console.error("[TrayManager] Failed to save settings:", error);
     }
+  }
+
+  /** What dictation into other apps needs (Settings checklist). */
+  getDictationStatus(): DictationSetupStatus {
+    return this.withVoiceTaskStatus(this.dictation.status(this.settings.dictationShortcut));
+  }
+
+  async requestDictationMicrophone(): Promise<DictationSetupStatus> {
+    return this.withVoiceTaskStatus(
+      await this.dictation.requestMicrophone(this.settings.dictationShortcut),
+    );
+  }
+
+  private withVoiceTaskStatus(status: DictationSetupStatus): DictationSetupStatus {
+    return {
+      ...status,
+      voiceTask: {
+        enabled: this.settings.voiceTaskShortcut,
+        shortcutRegistered: this.voiceTasks.shortcutRegistered,
+      },
+    };
   }
 
   /**
@@ -1078,6 +1381,7 @@ export class TrayManager {
       title,
       message: body,
       taskId,
+      sound: this.settings.notificationSound,
     };
     showDesktopNotification(notification);
   }
@@ -1094,6 +1398,15 @@ export class TrayManager {
 
     // Unregister global shortcut
     this.unregisterGlobalShortcut();
+    this.windowCapture.dispose();
+    this.dictation.dispose();
+    this.voiceTasks.dispose();
+    const recorder = this.meetingRecorder;
+    const recorderWindow = this.recorderWindow;
+    this.meetingRecorder = null;
+    this.recorderWindow = null;
+    // What was recorded so far is kept and saved at the next start.
+    void (recorder?.shutdown() ?? Promise.resolve()).finally(() => recorderWindow?.destroy());
 
     if (this.quickInputWindow) {
       this.quickInputWindow.destroy();

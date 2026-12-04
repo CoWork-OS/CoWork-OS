@@ -18,6 +18,7 @@ import {
 } from "../../shared/types";
 import { createLogger } from "../utils/logger";
 import { createSystemVoiceRuntime, type SystemVoiceRuntime } from "./system-voice";
+import { vocabularyPrompt } from "../../shared/dictation-vocabulary";
 
 // ElevenLabs API configuration
 const ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1";
@@ -201,8 +202,13 @@ export class VoiceService extends EventEmitter {
    * @param audioData - Audio data as Buffer
    * @param options - Optional settings
    * @param options.force - If true, bypass the enabled check (useful for channel audio messages)
+   * @param options.quiet - If true, the text is only returned: no "transcript" or "error" event
+   *   carries it or the provider's error to the main window (dictation into other apps)
    */
-  async transcribe(audioData: Buffer, options?: { force?: boolean }): Promise<string> {
+  async transcribe(
+    audioData: Buffer,
+    options?: { force?: boolean; quiet?: boolean },
+  ): Promise<string> {
     if (!this.settings.enabled && !options?.force) {
       throw new Error("Voice mode is disabled");
     }
@@ -242,9 +248,15 @@ export class VoiceService extends EventEmitter {
           throw new Error(`Unknown STT provider: ${this.settings.sttProvider}`);
       }
 
-      this.emit("transcript", transcript);
+      if (!options?.quiet) this.emit("transcript", transcript);
       return transcript;
     } catch (error) {
+      if (options?.quiet) {
+        // Dictation: the provider's message can echo request details, so it stays out of
+        // the log, the voice state and the main window; the caller reports the failure.
+        console.error("[VoiceService] STT error:", (error as Error)?.name ?? "Error");
+        throw error;
+      }
       console.error("[VoiceService] STT error:", error);
       this.updateState({ error: (error as Error).message });
       this.emit("error", error);
@@ -483,6 +495,9 @@ export class VoiceService extends EventEmitter {
     formData.append("file", blob, "audio.webm");
     formData.append("model", "whisper-1");
     formData.append("language", this.settings.language.split("-")[0]); // e.g., 'en' from 'en-US'
+    // Names and jargon from Settings > Voice > Vocabulary, as the transcription hint.
+    const openaiHint = vocabularyPrompt(this.settings.vocabulary);
+    if (openaiHint) formData.append("prompt", openaiHint);
 
     const response = await fetch(`${OPENAI_API_BASE}/audio/transcriptions`, {
       method: "POST",
@@ -577,6 +592,8 @@ export class VoiceService extends EventEmitter {
     const formData = new FormData();
     formData.append("file", blob, "audio.webm");
     formData.append("language", this.settings.language.split("-")[0]);
+    const azureHint = vocabularyPrompt(this.settings.vocabulary);
+    if (azureHint) formData.append("prompt", azureHint);
 
     const response = await fetch(url, {
       method: "POST",

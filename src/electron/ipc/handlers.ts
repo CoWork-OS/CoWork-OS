@@ -2,6 +2,12 @@ import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
 } from "../../shared/execution-environment";
+import {
+  loadSessionRetentionSettings,
+  saveSessionRetentionSettings,
+} from "../sessions/session-retention-settings";
+import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
+import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
@@ -47,13 +53,17 @@ import {
   AgentTeamRunRepository,
   AgentTeamThoughtRepository,
   MentionRepository,
-  WorkingStateRepository,
 } from "../agents/agent-repository-facades";
 import {
   BotMessageRepository,
+  TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
+import { PullRequestStatusReader } from "../git/pull-request-status";
+import { TaskPullRequestIndex } from "../git/task-pull-requests";
+import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
+import { normalizeConnectorRules } from "../../shared/connector-rules";
 import {
   ApprovalRepository,
   ArtifactRepository,
@@ -77,12 +87,21 @@ import {
   dialog,
   app as _app,
   nativeTheme,
+  clipboard,
   type IpcMainInvokeEvent,
 } from "electron";
-import { normalizeTaskEvents } from "../agent/timeline/timeline-normalizer";
 
-import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-paths";
+import {
+  assertWorkspaceFilesystemAccess,
+  evaluateWorkspaceFilesystemAccess,
+} from "../security/access-profile-paths";
 import { createBackgroundKitPathGuard } from "../security/background-write-guard";
+import {
+  approveCompletedTaskSkillSchema,
+  COMPLETED_TASK_SKILL_EVENTS,
+  CompletedTaskSkillService,
+} from "../agent/skills/CompletedTaskSkillService";
+import { loadPolicies } from "../admin/policies";
 import { withEffectiveAccessProfile } from "../security/effective-workspace";
 import { withSettingsResponseStyleMirror } from "../memory/memory-read-side";
 import * as path from "path";
@@ -97,7 +116,6 @@ import {
   MemoryObservationTimelineRequestSchema,
   MemoryRecentRequestSchema,
   MemorySaveSettingsRequestSchema,
-  MemorySearchRequestSchema,
   MemoryTimelineRequestSchema,
   MemoryWriteApproveRequestSchema,
   MemoryWriteRejectRequestSchema,
@@ -114,6 +132,7 @@ import mime from "mime-types";
 import { z } from "zod";
 import { getUserDataDir } from "../utils/user-data-dir";
 import { resolveImageOcrChars, runOcrFromImagePath, shouldRunImageOcr } from "./image-viewer-ocr";
+import { parseUsageInsightsDateRange } from "../../shared/usageInsightsDates";
 import { resolveRealPathWithinWorkspace } from "./viewer-path-security";
 import { buildWebPagePreviewFromPath } from "../utils/web-preview";
 import {
@@ -131,10 +150,7 @@ import {
   writeSpreadsheetPreviewToFile,
 } from "../utils/spreadsheet-preview";
 import type { SpreadsheetPreview } from "../../shared/spreadsheet-preview";
-import type {
-  SpreadsheetPatch,
-  SpreadsheetViewportRequest,
-} from "../../shared/spreadsheet-workbook";
+import type { SpreadsheetPatch } from "../../shared/spreadsheet-workbook";
 import { spreadsheetWorkbookSessionService } from "../spreadsheet/SpreadsheetWorkbookSessionService";
 import { buildDocumentPreviewFromFile } from "../utils/document-preview";
 import { writeEditableDocumentBlocksToDocxFile } from "../utils/document-writer";
@@ -145,6 +161,12 @@ import { MailboxService } from "../mailbox/MailboxService";
 import { AgentMailAdminService } from "../agentmail/AgentMailAdminService";
 import { AgentMailRealtimeService } from "../agentmail/AgentMailRealtimeService";
 import { createMailboxStatementPort } from "../mailbox/mailbox-statement-port";
+import {
+  createMailboxThreadTask,
+  findMailboxThreadTask,
+  type MailboxThreadTaskDeps,
+} from "../mailbox/mailbox-thread-task";
+import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { ManagedSessionService } from "../managed/ManagedSessionService";
 import {
   ManagedSessionRequirementCorrectionRequestSchema,
@@ -263,6 +285,7 @@ import {
   wasComposerDraftSent,
 } from "../agent/runtime/composer-draft-sent-check";
 import { SessionRetentionService } from "../sessions/SessionRetentionService";
+import { createTaskDeleter } from "../sessions/task-deletion";
 
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
@@ -315,7 +338,6 @@ import {
   GoogleWorkspaceSettingsData,
   DropboxSettingsData,
   SharePointSettingsData,
-  TaskExportQuery,
   WorkspaceKitStatus,
   WorkspaceKitInitRequest,
   WorkspaceKitProjectCreateRequest,
@@ -330,12 +352,8 @@ import {
   MemoryObservationSearchQuery,
   ChronicleSettings,
   ChronicleCaptureStatus,
-  ChronicleResolvedContext,
   LLMRoutingRuntimeState,
   ShellSessionInfo,
-  ShellSessionScope,
-  GithubPullRequestReviewSummary,
-  TerminalTabCompletionResult,
   TerminalTabRunResult,
   TaskEvent,
   TaskEventDetailRequest,
@@ -389,11 +407,10 @@ import {
   testJevProvider,
 } from "../agent/jev";
 import { SearchProviderFactory, SearchSettings, SearchProviderType } from "../agent/search";
-import { ShellSessionManager } from "../agent/tools/shell-session-manager";
-import { GitHubReviewService } from "../git/GitHubReviewService";
 import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { setupTerminalBlockRunHandlers } from "./terminal-block-run-handlers";
+import { setupSecurityFindingsHandlers } from "./security-findings-handlers";
 import { setupAgentTerminalHandlers } from "./agent-terminal-handlers";
 import { normalizeTerminalAttachInput } from "../terminal/terminal-input-policy";
 import { ChannelGateway } from "../gateway";
@@ -407,12 +424,15 @@ import {
 import { getWatchdogService } from "../agent/watchdog/WatchdogService";
 import { toPublicChannel } from "./channel-config-sanitizer";
 import { buildSavedLLMSettings } from "./llm-settings-save";
-import { buildTaskExportJson } from "../reports/task-export";
 import { listIntegrationMentionOptions } from "../integrations/integration-mention-options";
 import { ProfileManager } from "../profiles/ProfileManager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { resolveAccessProfileDefinitionWithStatus } from "../../shared/access-profiles";
-import { applyDefaultAccessProfile } from "../security/access-profile-resolver";
+import {
+  applyAccessProfileToWorkspace,
+  applyDefaultAccessProfile,
+  resolveEffectiveAccessProfile,
+} from "../security/access-profile-resolver";
 import { TaskProposalService } from "../task-proposals/TaskProposalService";
 import { removeWorkspacePermissionManifestRule } from "../security/workspace-permission-manifest";
 import {
@@ -428,6 +448,7 @@ import {
   TaskRenameSchema,
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
+  TaskConnectorOffSchema,
   AgentRoleModelFieldsSchema,
   TaskMessageSchema,
   EditQueuedTaskInputSchema,
@@ -435,7 +456,6 @@ import {
   FileImportSchema,
   FileImportDataSchema,
   DocumentEditorOpenSessionSchema,
-  DocumentEditorListVersionsSchema,
   DocumentEditRequestSchema,
   ApprovalResponseSchema,
   InputRequestResponseSchema,
@@ -444,6 +464,7 @@ import {
   SearchSettingsSchema,
   NotionSettingsSchema,
   CuaSpaceSettingsSchema,
+  CamofoxSettingsSchema,
   BoxSettingsSchema,
   OneDriveSettingsSchema,
   GoogleWorkspaceSettingsSchema,
@@ -460,7 +481,6 @@ import {
   GeneratePairingSchema,
   ChannelSpecializationCreateSchema,
   ChannelSpecializationUpdateSchema,
-  ChannelSpecializationResolveSchema,
   GuardrailSettingsSchema,
   EmailChannelConfigSchema,
   UUIDSchema,
@@ -529,14 +549,11 @@ import {
   upsertGoogleWorkspaceAccount,
 } from "../../shared/google-workspace";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
+import { setupSessionArchiveHandlers } from "./session-archive-handlers";
 import { createTaskReadHandler } from "./task-read-authorization";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import { buildVideoPreviewTranscodeArgs } from "./video-preview-transcode";
-import {
-  YouTubeIngestionService,
-  YouTubeQuestionService,
-  YouTubeTranscriptStore,
-} from "../youtube";
+import { YouTubeQuestionService } from "../youtube";
 import { assertYouTubeIngestionAccess, createYouTubeIngestionOptions } from "../youtube/access";
 
 import { getCustomSkillLoader } from "../agent/custom-skill-loader";
@@ -545,6 +562,7 @@ import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { MCPSettingsManager } from "../mcp/settings";
+import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
 import { assertMcpServerEnableAllowed, assertMcpServerNotBlocked } from "../mcp/connector-policy";
@@ -556,12 +574,17 @@ import { CoWorkHostProvider } from "../mcp/host/CoWorkHostProvider";
 import { SecureMcpTunnelSettingsManager } from "../tunnels/settings";
 import { SecureMcpTunnelSupervisor } from "../tunnels/TunnelSupervisor";
 import { BuiltinToolsSettingsManager } from "../agent/tools/builtin-settings";
+import { ComputerUseAppAllowlist, isValidBundleId } from "../computer-use/always-allowed-apps";
 import {
   ChronicleCaptureService,
   ChronicleMemoryService,
   ChronicleObservationRepository,
   ChronicleSettingsManager,
 } from "../chronicle";
+import {
+  isValidChronicleBundleId,
+  normalizeExcludedApps,
+} from "../chronicle/ChronicleSettingsManager";
 import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
 import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
@@ -578,12 +601,17 @@ import {
   resolveCuaSpaceEndpoint,
 } from "../computer-use/cua-space/settings";
 import type { CuaSpaceConnectionResult, CuaSpaceSettingsUpdate } from "../../shared/cua-space";
+import { CamofoxClient } from "../agent/browser/camofox-client";
+import { getCamofoxPolicyProxy } from "../agent/browser/camofox-policy-proxy";
+import { checkCamofoxConnection } from "../agent/browser/camofox-session";
+import { CamofoxSettingsManager } from "../agent/browser/camofox-settings";
+import type { CamofoxConnectionResult, CamofoxSettingsUpdate } from "../../shared/camofox";
+import { evaluateNetworkPolicy } from "../security/network-policy";
 import {
   MCPServerConfigSchema,
   MCPServerUpdateSchema,
   MCPSettingsSchema,
   MCPRegistrySearchSchema,
-  HookMappingSchema,
 } from "../utils/validation";
 import { NotificationService, NativeNotificationCenter } from "../notifications";
 import { showDesktopNotification } from "../notifications/desktop-delivery";
@@ -593,6 +621,7 @@ import {
 } from "../notifications/integration-auth";
 import type {
   NotificationType,
+  TraySettings,
   HooksSettingsData,
   HookMappingData,
   GmailHooksSettingsData,
@@ -629,6 +658,10 @@ import { setupAttentionHandlers } from "./attention-handlers";
 import { createAgentRoleAssignmentHandler } from "./agent-role-assignment-handlers";
 import { setupCalendarHandlers } from "./calendar-handlers";
 import { setupMailReplyDraftHandlers } from "./mail-reply-draft-handlers";
+import { setupTodayPrepHandlers } from "./today-prep-handlers";
+import { TodayPrepService, type TodayPrepStoredState } from "../today/TodayPrepService";
+import type { TodayPrepState } from "../../shared/today-prep";
+import { getReadOnlyExecutionToolRestrictions } from "../agent/runtime/worker-role-registry";
 import {
   MailReplyDraftsService,
   type MailReplyDraftsState,
@@ -646,6 +679,8 @@ import {
   toAttentionCommitment,
 } from "../attention/attention-sources";
 import { setupMemoryHealthHandlers } from "./memory-health-handlers";
+import { setupPersonalAppHandlers } from "../personal-apps/ipc";
+import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -657,6 +692,7 @@ import { AnswerImageService } from "../answer-surfaces/AnswerImageService";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
 import { setupAgentImportHandlers } from "./agent-import-handlers";
+import { setupStorageHandlers } from "./storage-handlers";
 import { setupPactHandlers } from "./pact-handlers";
 import { PactSurfaceService } from "../pact/pact-surface-service";
 import { PactSettingsManager } from "../pact/settings";
@@ -692,6 +728,7 @@ import {
 import { createLogger, setLogObserver } from "../utils/logger";
 import { isApprovedImportFile } from "../security/file-import-approvals";
 import { FileProvenanceRegistry } from "../security/file-provenance-registry";
+import { listImageVersions } from "../file-hub/image-versions";
 
 type FileViewerRequestOptions = {
   workspacePath?: string;
@@ -701,7 +738,7 @@ type FileViewerRequestOptions = {
   includePdfBase64?: boolean;
   presentationRenderMode?: PptxPreviewRenderMode;
 };
-type MacSystemSettingsTarget = "microphone" | "dictation";
+type MacSystemSettingsTarget = "microphone" | "dictation" | "accessibility";
 
 let sharedPptxPreviewService: PptxPreviewService | null = null;
 
@@ -950,7 +987,7 @@ const generateTranscodedVideoPreviewDataUrl = async (
 };
 
 const isMacSystemSettingsTarget = (value: unknown): value is MacSystemSettingsTarget =>
-  value === "microphone" || value === "dictation";
+  value === "microphone" || value === "dictation" || value === "accessibility";
 
 const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<void> => {
   const urlCandidates =
@@ -959,11 +996,16 @@ const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<v
           "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
           "x-apple.systempreferences:com.apple.preference.security?Privacy",
         ]
-      : [
-          "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
-          "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
-          "x-apple.systempreferences:com.apple.preference.keyboard",
-        ];
+      : target === "accessibility"
+        ? [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            "x-apple.systempreferences:com.apple.preference.security?Privacy",
+          ]
+        : [
+            "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
+            "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
+            "x-apple.systempreferences:com.apple.preference.keyboard",
+          ];
 
   for (const url of urlCandidates) {
     try {
@@ -975,7 +1017,7 @@ const openMacSystemSettings = async (target: MacSystemSettingsTarget): Promise<v
   }
 
   const appleScriptCandidates: string[][] =
-    target === "microphone"
+    target === "microphone" || target === "accessibility"
       ? [
           [
             'tell application "System Settings" to activate',
@@ -1227,25 +1269,43 @@ async function validateJevBaseUrl(
 
 // Configure rate limits for sensitive channels
 rateLimiter.configure(IPC_CHANNELS.TASK_CREATE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.SESSION_CLEANUP_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.IMAGE_VERSIONS_LIST, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUESTS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, RATE_LIMIT_CONFIGS.frequent);
+rateLimiter.configure(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_SEND_MESSAGE, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_START, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(
+  IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS,
+  RATE_LIMIT_CONFIGS.standard,
+);
+rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_STOP, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_WRAP_UP, RATE_LIMIT_CONFIGS.limited);
-rateLimiter.configure(IPC_CHANNELS.TASK_CONTINUE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_FORK_SESSION, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_UPDATE_WORKSPACE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PIN, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.BOT_METRICS_SUMMARY, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.BOT_CAPABILITIES_GET, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_SET_MODEL, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.TASK_SET_CONNECTOR_OFF, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_LIST, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_START, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_START_ALL, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_DO_HERE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_DISMISS, RATE_LIMIT_CONFIGS.standard);
-rateLimiter.configure(IPC_CHANNELS.TASK_EXPORT_JSON, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_LIST, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_LIST_FOR_WORKSPACES, RATE_LIMIT_CONFIGS.frequent);
@@ -1254,6 +1314,7 @@ rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_REFRESH_FOR_WORKSPACES, RATE_LIMI
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_DISMISS, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_SNOOZE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_EDIT, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_RATE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_ACT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_ADD_COMMITMENT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.LLM_SAVE_SETTINGS, RATE_LIMIT_CONFIGS.limited);
@@ -1263,6 +1324,10 @@ rateLimiter.configure(
   RATE_LIMIT_CONFIGS.limited,
 );
 rateLimiter.configure(IPC_CHANNELS.COMPUTER_USE_TEST_CUA_SPACE, RATE_LIMIT_CONFIGS.limited);
+// Camofox settings carry keys, and the check drives the user's Camofox server.
+rateLimiter.configure(IPC_CHANNELS.CAMOFOX_SETTINGS_SAVE, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.CAMOFOX_TEST_CONNECTION, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.CAMOFOX_COPY_START_COMMAND, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.LLM_RESET_PROVIDER_CREDENTIALS, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.LLM_TEST_PROVIDER, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.JEV_TEST_PROVIDER, RATE_LIMIT_CONFIGS.expensive);
@@ -1344,6 +1409,33 @@ function assertTrustedMailboxSender(event: Any): void {
   }
 }
 
+/** A mailbox id from the renderer: a non-empty string of at most 200 characters. */
+function readMailboxIpcId(value: unknown, label: string): string;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options: { optional: true },
+): string | undefined;
+function readMailboxIpcId(
+  value: unknown,
+  label: string,
+  options?: { optional?: boolean },
+): string | undefined {
+  if (value === undefined || value === null) {
+    if (options?.optional) return undefined;
+    throw new Error(`Missing mailbox ${label} id`);
+  }
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(`Invalid mailbox ${label} id`);
+  }
+  return value;
+}
+
 function looksLikeCodeMultitaskRequest(text: string): boolean {
   const codeCue = new RegExp(
     "\\b(code|repo|repository|bug|fix|implement|refactor|test|build|lint|" +
@@ -1405,185 +1497,6 @@ async function approveTerminalCommand(params: {
   if (!approved) {
     throw new Error("User denied command execution");
   }
-}
-
-function findCompletionTokenStart(line: string, cursor: number): number {
-  let quote: "'" | '"' | null = null;
-  let escaped = false;
-  for (let index = 0; index < cursor; index += 1) {
-    const char = line[index];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (char === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-    }
-  }
-
-  quote = null;
-  escaped = false;
-  for (let index = cursor - 1; index >= 0; index -= 1) {
-    const char = line[index];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (char === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if (/\s/.test(char)) return index + 1;
-  }
-  return 0;
-}
-
-function unquoteCompletionToken(token: string): string {
-  if (
-    (token.startsWith("'") && token.endsWith("'")) ||
-    (token.startsWith('"') && token.endsWith('"'))
-  ) {
-    return token.slice(1, -1);
-  }
-  return token.replace(/\\(\s)/g, "$1");
-}
-
-function quoteCompletionToken(value: string, originalToken: string): string {
-  if (originalToken.startsWith("'")) {
-    return `'${value.replace(/'/g, "'\\''")}`;
-  }
-  if (originalToken.startsWith('"')) {
-    return `"${value.replace(/(["\\$`])/g, "\\$1")}`;
-  }
-  return value.replace(/([\s"'\\$`!])/g, "\\$1");
-}
-
-function commonPrefix(values: string[]): string {
-  if (values.length === 0) return "";
-  let prefix = values[0] || "";
-  for (const value of values.slice(1)) {
-    while (prefix && !value.startsWith(prefix)) {
-      prefix = prefix.slice(0, -1);
-    }
-  }
-  return prefix;
-}
-
-async function completeTerminalInput(params: {
-  line: string;
-  cursor: number;
-  cwd: string;
-}): Promise<TerminalTabCompletionResult> {
-  const cursor = Math.max(0, Math.min(params.cursor, params.line.length));
-  const tokenStart = findCompletionTokenStart(params.line, cursor);
-  const tokenEnd = cursor;
-  const rawToken = params.line.slice(tokenStart, tokenEnd);
-  const token = unquoteCompletionToken(rawToken);
-  const expandedToken = token.startsWith("~") ? path.join(os.homedir(), token.slice(1)) : token;
-  const hasPathSeparator = /[\\/]/.test(expandedToken);
-  const isCommandPosition = params.line.slice(0, tokenStart).trim().length === 0;
-  const isEmptyToken = rawToken.length === 0;
-  const candidateDir = hasPathSeparator
-    ? path.resolve(params.cwd, path.dirname(expandedToken))
-    : params.cwd;
-  const entryPrefix = hasPathSeparator ? path.basename(expandedToken) : expandedToken;
-
-  let matches: string[];
-  if (isCommandPosition && !hasPathSeparator && !isEmptyToken) {
-    const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
-    const names = new Set<string>();
-    await Promise.all(
-      pathDirs.map(async (dir) => {
-        try {
-          const entries = await fs.readdir(dir);
-          await Promise.all(
-            entries.map(async (entry) => {
-              if (!entry.startsWith(entryPrefix)) return;
-              try {
-                const stat = await fs.stat(path.join(dir, entry));
-                if (stat.isFile() && (process.platform === "win32" || (stat.mode & 0o111) !== 0)) {
-                  names.add(`${entry} `);
-                }
-              } catch {
-                // Ignore vanished PATH entries.
-              }
-            }),
-          );
-        } catch {
-          // Ignore unreadable PATH entries.
-        }
-      }),
-    );
-    matches = Array.from(names).sort((a, b) => a.localeCompare(b));
-  } else {
-    let entries: string[];
-    try {
-      entries = await fs.readdir(candidateDir);
-    } catch {
-      return { line: params.line, cursor, matches: [], completed: false };
-    }
-
-    matches = await Promise.all(
-      entries
-        .filter((entry) => entry.startsWith(entryPrefix))
-        .sort((a, b) => a.localeCompare(b))
-        .map(async (entry) => {
-          try {
-            const stat = await fs.stat(path.join(candidateDir, entry));
-            return `${entry}${stat.isDirectory() ? path.sep : ""}`;
-          } catch {
-            return entry;
-          }
-        }),
-    );
-  }
-  if (matches.length === 0) {
-    return { line: params.line, cursor, matches: [], completed: false };
-  }
-
-  const prefix = commonPrefix(matches);
-  const replacementName =
-    matches.length === 1
-      ? matches[0] || ""
-      : prefix.length > entryPrefix.length
-        ? prefix
-        : entryPrefix;
-  if (replacementName === entryPrefix && matches.length > 1) {
-    return { line: params.line, cursor, matches, completed: false };
-  }
-
-  const replacementPath = hasPathSeparator
-    ? path.join(path.dirname(expandedToken), replacementName)
-    : replacementName;
-  const replacement = quoteCompletionToken(
-    matches.length === 1 && !replacementName.endsWith(path.sep) && !replacementName.endsWith(" ")
-      ? `${replacementPath} `
-      : replacementPath,
-    rawToken,
-  );
-  const nextLine = `${params.line.slice(0, tokenStart)}${replacement}${params.line.slice(tokenEnd)}`;
-  return {
-    line: nextLine,
-    cursor: tokenStart + replacement.length,
-    matches,
-    completed: true,
-  };
 }
 
 async function planMultitaskLanes(prompt: string, laneCount: number) {
@@ -2177,7 +2090,6 @@ export async function setupIpcHandlers(
   const teamItemRepo = new AgentTeamItemRepository(db);
   const teamThoughtRepo = new AgentTeamThoughtRepository(db);
   const taskLabelRepo = new TaskLabelRepository(db);
-  const workingStateRepo = new WorkingStateRepository(db);
   const documentEditorSessionService = new DocumentEditorSessionService(
     workspaceRepo,
     taskRepo,
@@ -2284,6 +2196,8 @@ export async function setupIpcHandlers(
     createChildTask: (params) => agentDaemon.createChildTask(params as Any),
     cancelTask: (taskId: string) => agentDaemon.cancelTask(taskId),
     wrapUpTask: (taskId: string) => agentDaemon.wrapUpTask(taskId),
+    carryUntrustedSources: (fromTaskId, toTaskId) =>
+      agentDaemon.carryUntrustedSources(fromTaskId, toTaskId),
     createOrchestrationGraphRun: (params) => agentDaemon.createOrchestrationGraphRun(params as Any),
     appendOrchestrationGraphNodes: (params) =>
       agentDaemon.appendOrchestrationGraphNodes(params as Any),
@@ -2959,11 +2873,6 @@ export async function setupIpcHandlers(
     return workspace;
   };
 
-  const getValidatedYoutubeWorkspacePath = async (
-    workspaceId: unknown,
-    options: { requireNetwork?: boolean } = {},
-  ): Promise<string> => (await getValidatedYoutubeWorkspace(workspaceId, options)).path;
-
   const getValidatedYoutubeIngestionWorkspace = async (
     workspaceId: unknown,
     url: string,
@@ -2973,33 +2882,6 @@ export async function setupIpcHandlers(
     assertYouTubeIngestionAccess(workspace, url, toolName);
     return workspace;
   };
-
-  ipcMain.handle(
-    IPC_CHANNELS.YOUTUBE_INGEST_VIDEO,
-    async (_, data: { workspaceId: string; url: string; language?: string; force?: boolean }) => {
-      checkRateLimit(IPC_CHANNELS.YOUTUBE_INGEST_VIDEO, RATE_LIMIT_CONFIGS.expensive);
-      const payload = validateInput(
-        z.object({
-          workspaceId: WorkspaceIdSchema,
-          url: z.string().trim().min(1).max(2000),
-          language: z.string().trim().min(2).max(12).optional(),
-          force: z.boolean().optional(),
-        }),
-        data,
-        "YouTube ingest request",
-      );
-      const workspace = await getValidatedYoutubeIngestionWorkspace(
-        payload.workspaceId,
-        payload.url,
-        "youtube_ingest_video",
-      );
-      return new YouTubeIngestionService(
-        payload.workspaceId,
-        workspace.path,
-        createYouTubeIngestionOptions(workspace),
-      ).ingest(payload);
-    },
-  );
 
   ipcMain.handle(
     IPC_CHANNELS.YOUTUBE_ASK_VIDEO,
@@ -3041,51 +2923,6 @@ export async function setupIpcHandlers(
         workspace.path,
         createYouTubeIngestionOptions(workspace),
       ).ask(payload);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.YOUTUBE_SEARCH_SEGMENTS,
-    async (
-      _,
-      data: { workspaceId: string; query: string; videoIds?: string[]; limit?: number },
-    ) => {
-      checkRateLimit(IPC_CHANNELS.YOUTUBE_SEARCH_SEGMENTS, RATE_LIMIT_CONFIGS.standard);
-      const payload = validateInput(
-        z.object({
-          workspaceId: WorkspaceIdSchema,
-          query: z.string().trim().min(1).max(1000),
-          videoIds: z.array(z.string().trim().min(1).max(32)).max(50).optional(),
-          limit: z.number().int().min(1).max(50).optional(),
-        }),
-        data,
-        "YouTube transcript search request",
-      );
-      await getValidatedYoutubeWorkspacePath(payload.workspaceId);
-      return {
-        ok: true,
-        results: await YouTubeTranscriptStore.search(payload),
-      };
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.YOUTUBE_LIST_VIDEOS,
-    async (_, data: { workspaceId: string; limit?: number }) => {
-      checkRateLimit(IPC_CHANNELS.YOUTUBE_LIST_VIDEOS, RATE_LIMIT_CONFIGS.standard);
-      const payload = validateInput(
-        z.object({
-          workspaceId: WorkspaceIdSchema,
-          limit: z.number().int().min(1).max(200).optional(),
-        }),
-        data,
-        "YouTube list videos request",
-      );
-      await getValidatedYoutubeWorkspacePath(payload.workspaceId);
-      return {
-        ok: true,
-        videos: await YouTubeTranscriptStore.listVideos(payload.workspaceId, payload.limit ?? 50),
-      };
     },
   );
 
@@ -3582,7 +3419,9 @@ export async function setupIpcHandlers(
             htmlContent = webPreview.htmlContent;
             // Served from cowork-preview:// so the page's own scripts can run.
             if (webPreview.canPreview && htmlContent) {
-              webPreviewUrl = createWebPreviewUrl(htmlContent);
+              // The served copy carries the dormant click-to-edit picker; htmlContent stays
+              // the file's own HTML.
+              webPreviewUrl = createWebPreviewUrl(injectWebElementPicker(htmlContent));
             }
             content = null; // HTML content is in htmlContent
             break;
@@ -3733,12 +3572,6 @@ export async function setupIpcHandlers(
         };
       }
     },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.SPREADSHEET_GET_VIEWPORT,
-    async (_, data: SpreadsheetViewportRequest) =>
-      spreadsheetWorkbookSessionService.getViewport(data),
   );
 
   ipcMain.handle(
@@ -4152,15 +3985,6 @@ export async function setupIpcHandlers(
     return documentEditorSessionService.openSession(validated.filePath, validated.workspacePath);
   });
 
-  ipcMain.handle(IPC_CHANNELS.DOCUMENT_LIST_VERSIONS, async (_, data) => {
-    const validated = validateInput(
-      DocumentEditorListVersionsSchema,
-      data,
-      "document editor version list",
-    );
-    return documentEditorSessionService.listVersions(validated.filePath, validated.workspacePath);
-  });
-
   ipcMain.handle(IPC_CHANNELS.DOCUMENT_START_EDIT_TASK, async (_, data) => {
     checkRateLimit(IPC_CHANNELS.TASK_CREATE);
     const validated = validateInput(DocumentEditRequestSchema, data, "document edit request");
@@ -4217,7 +4041,40 @@ export async function setupIpcHandlers(
       sortBy:
         data?.sortBy === "recent" ? "recent" : data?.sortBy === "priority" ? "priority" : undefined,
       limit: typeof data?.limit === "number" ? data.limit : undefined,
+      triageTab:
+        data?.triageTab === "primary" ||
+        data?.triageTab === "later" ||
+        data?.triageTab === "archived"
+          ? data.triageTab
+          : undefined,
     });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_TRIAGE_COUNTS, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const accountId = readMailboxIpcId(data?.accountId, "account", { optional: true });
+    return mailboxService.getTriageCounts({ accountId });
+  });
+
+  const mailboxThreadTaskDeps: MailboxThreadTaskDeps = {
+    mailbox: mailboxService,
+    getTask: async (taskId) => (await agentDaemon.getTaskById(taskId)) || null,
+    createTask: (params) => agentDaemon.createTask(params),
+    agentConfig: () =>
+      taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings()),
+  };
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_GET, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return findMailboxThreadTask(mailboxThreadTaskDeps, threadId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MAILBOX_THREAD_TASK_CREATE, async (event, data?: Any) => {
+    assertTrustedMailboxSender(event);
+    // Only the thread id crosses IPC: the prompt is built in main from the mailbox database.
+    const threadId = readMailboxIpcId(data?.threadId, "thread");
+    return createMailboxThreadTask(mailboxThreadTaskDeps, threadId);
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_GET_THREAD, async (event, threadId: string) => {
@@ -4239,11 +4096,6 @@ export async function setupIpcHandlers(
       workspaceId: typeof data?.workspaceId === "string" ? data.workspaceId : undefined,
       threadId: typeof data?.threadId === "string" ? data.threadId : undefined,
     });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_AUTOMATION_LIST_THREAD, async (event, threadId: string) => {
-    assertTrustedMailboxSender(event);
-    return mailboxService.listThreadAutomations(threadId);
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_AUTOMATION_CREATE_RULE, async (event, data?: Any) => {
@@ -4310,13 +4162,6 @@ export async function setupIpcHandlers(
     return mailboxService.getMailboxDigest(
       typeof data?.workspaceId === "string" ? data.workspaceId : undefined,
     );
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_TODAY_DIGEST, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    return mailboxService.getMailboxTodayDigest({
-      limitPerBucket: typeof data?.limitPerBucket === "number" ? data.limitPerBucket : undefined,
-    });
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_SENDER_CLEANUP_DIGEST, async (event, data?: Any) => {
@@ -4413,68 +4258,11 @@ export async function setupIpcHandlers(
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_ADD_DRAFT_ATTACHMENT, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    const draftId = typeof data?.draftId === "string" ? data.draftId : "";
-    if (!draftId) throw new Error("Missing mailbox draft id");
-    const input = data?.input || {};
-    return mailboxService.addMailboxDraftAttachment(draftId, {
-      path: typeof input?.path === "string" ? input.path : "",
-      filename: typeof input?.filename === "string" ? input.filename : undefined,
-      mimeType: typeof input?.mimeType === "string" ? input.mimeType : undefined,
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_REMOVE_DRAFT_ATTACHMENT, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    const draftId = typeof data?.draftId === "string" ? data.draftId : "";
-    const attachmentId = typeof data?.attachmentId === "string" ? data.attachmentId : "";
-    if (!draftId) throw new Error("Missing mailbox draft id");
-    if (!attachmentId) throw new Error("Missing mailbox draft attachment id");
-    return mailboxService.removeMailboxDraftAttachment(draftId, attachmentId);
-  });
-
   ipcMain.handle(IPC_CHANNELS.MAILBOX_SEND_DRAFT, async (event, data?: Any) => {
     assertTrustedMailboxSender(event);
     const draftId = typeof data?.draftId === "string" ? data.draftId : "";
     if (!draftId) throw new Error("Missing mailbox draft id");
     return mailboxService.sendMailboxDraft(draftId);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_SCHEDULE_SEND, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    const draftId = typeof data?.draftId === "string" ? data.draftId : "";
-    const scheduledAt = typeof data?.scheduledAt === "number" ? data.scheduledAt : 0;
-    if (!draftId) throw new Error("Missing mailbox draft id");
-    return mailboxService.scheduleMailboxSend(draftId, scheduledAt);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_UPDATE_CLIENT_SETTINGS, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    return mailboxService.updateMailboxClientSettings({
-      remoteContentPolicy:
-        data?.remoteContentPolicy === "load" ||
-        data?.remoteContentPolicy === "block" ||
-        data?.remoteContentPolicy === "ask"
-          ? data.remoteContentPolicy
-          : undefined,
-      sendDelaySeconds:
-        typeof data?.sendDelaySeconds === "number" ? data.sendDelaySeconds : undefined,
-      syncRecentDays: typeof data?.syncRecentDays === "number" ? data.syncRecentDays : undefined,
-      attachmentCache:
-        data?.attachmentCache === "metadata_on_demand" ||
-        data?.attachmentCache === "recent_cache" ||
-        data?.attachmentCache === "never_cache"
-          ? data.attachmentCache
-          : undefined,
-      notifications:
-        data?.notifications === "all" ||
-        data?.notifications === "priority" ||
-        data?.notifications === "needs_reply" ||
-        data?.notifications === "off"
-          ? data.notifications
-          : undefined,
-    });
   });
 
   ipcMain.handle(IPC_CHANNELS.MAILBOX_RETRY_ACTION, async (event, data?: Any) => {
@@ -4509,13 +4297,6 @@ export async function setupIpcHandlers(
     const draftId = typeof data?.draftId === "string" ? data.draftId : "";
     if (!draftId) throw new Error("Missing mailbox draft id");
     return mailboxService.cancelMailboxDraftSend(draftId);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_UNDO_ACTION, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    const actionId = typeof data?.actionId === "string" ? data.actionId : "";
-    if (!actionId) throw new Error("Missing mailbox action id");
-    return mailboxService.undoMailboxAction(actionId);
   });
 
   ipcMain.handle(
@@ -4590,24 +4371,6 @@ export async function setupIpcHandlers(
   );
 
   ipcMain.handle(
-    IPC_CHANNELS.MAILBOX_IDENTITY_RESOLVE,
-    async (event, data?: { threadId?: string }) => {
-      assertTrustedMailboxSender(event);
-      if (!data?.threadId) throw new Error("Missing threadId for mailbox identity resolution");
-      return mailboxService.resolveContactIdentity(data.threadId);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.MAILBOX_IDENTITY_GET,
-    async (event, data?: { contactIdentityId?: string }) => {
-      assertTrustedMailboxSender(event);
-      if (!data?.contactIdentityId) throw new Error("Missing contactIdentityId");
-      return mailboxService.getContactIdentity(data.contactIdentityId);
-    },
-  );
-
-  ipcMain.handle(
     IPC_CHANNELS.MAILBOX_IDENTITY_LIST,
     async (event, data?: { workspaceId?: string }) => {
       assertTrustedMailboxSender(event);
@@ -4660,19 +4423,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.MAILBOX_IDENTITY_TIMELINE, async (event, data?: Any) => {
-    assertTrustedMailboxSender(event);
-    return mailboxService.getRelationshipTimeline({
-      threadId: typeof data?.threadId === "string" ? data.threadId : undefined,
-      contactIdentityId:
-        typeof data?.contactIdentityId === "string" ? data.contactIdentityId : undefined,
-      companyHint: typeof data?.companyHint === "string" ? data.companyHint : undefined,
-      limit: typeof data?.limit === "number" ? data.limit : undefined,
-      startAt: typeof data?.startAt === "number" ? data.startAt : undefined,
-      endAt: typeof data?.endAt === "number" ? data.endAt : undefined,
-    });
-  });
-
   ipcMain.handle(IPC_CHANNELS.MAILBOX_IDENTITY_CANDIDATES, async (event, data?: Any) => {
     assertTrustedMailboxSender(event);
     return mailboxService.listIdentityCandidates(
@@ -4705,15 +4455,6 @@ export async function setupIpcHandlers(
       assertTrustedMailboxSender(event);
       if (!data?.handleId) throw new Error("Missing handleId");
       return mailboxService.unlinkIdentityHandle(data.handleId);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.MAILBOX_IDENTITY_PREFERENCE,
-    async (event, data?: { contactIdentityId?: string }) => {
-      assertTrustedMailboxSender(event);
-      if (!data?.contactIdentityId) throw new Error("Missing contactIdentityId");
-      return mailboxService.getChannelPreferenceSummary(data.contactIdentityId);
     },
   );
 
@@ -4856,15 +4597,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(
-    IPC_CHANNELS.MAILBOX_SAVED_VIEW_REVIEW_SCHEDULE,
-    async (event, data?: { viewId?: string }) => {
-      assertTrustedMailboxSender(event);
-      if (!data?.viewId) throw new Error("Missing viewId for review schedule");
-      return mailboxService.createReviewScheduleForSavedView(data.viewId);
-    },
-  );
-
   ipcMain.handle(IPC_CHANNELS.MAILBOX_APPLY_ACTION, async (event, data?: Any) => {
     assertTrustedMailboxSender(event);
     return mailboxService.applyAction({
@@ -4995,15 +4727,6 @@ export async function setupIpcHandlers(
     return getOrCreateTempWorkspace(options);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKSPACE_PRUNE_TEMP, async (_, options?: { dryRun?: boolean }) => {
-    return pruneTempWorkspaces({
-      db,
-      tempWorkspaceRoot,
-      protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
-      dryRun: options?.dryRun === true,
-    });
-  });
-
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_SELECT, async (_, id: string) => {
     const workspace = await workspaceRepo.findById(id);
     if (workspace) {
@@ -5054,58 +4777,13 @@ export async function setupIpcHandlers(
     return workspaceRepo.findById(id);
   });
 
-  ipcMain.handle(
-    IPC_CHANNELS.GITHUB_REVIEW_LIST,
-    async (
-      _,
-      data: {
-        workspacePath: string;
-      },
-    ): Promise<
-      { success: true; data: GithubPullRequestReviewSummary } | { success: false; error: string }
-    > => {
-      try {
-        if (!data?.workspacePath?.trim()) {
-          return { success: false, error: "Workspace path is required." };
-        }
-        const summary = await GitHubReviewService.getReviewSummary(data.workspacePath);
-        return { success: true, data: summary };
-      } catch (error: Any) {
-        return {
-          success: false,
-          error: error?.message || "Failed to load GitHub review comments.",
-        };
-      }
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.GITHUB_REVIEW_BUILD_TASK_PROMPT,
-    async (
-      _,
-      data: {
-        workspacePath: string;
-        threadIds?: string[];
-      },
-    ): Promise<
-      | { success: true; prompt: string; summary: GithubPullRequestReviewSummary }
-      | { success: false; error: string }
-    > => {
-      try {
-        if (!data?.workspacePath?.trim()) {
-          return { success: false, error: "Workspace path is required." };
-        }
-        const summary = await GitHubReviewService.getReviewSummary(data.workspacePath);
-        const prompt = GitHubReviewService.buildAddressPrompt(summary, data.threadIds || []);
-        return { success: true, prompt, summary };
-      } catch (error: Any) {
-        return {
-          success: false,
-          error: error?.message || "Failed to build GitHub review task prompt.",
-        };
-      }
-    },
-  );
+  // Security findings workbench: only files inside a workspace the person set up. The
+  // person's decisions live in the app's own folder, outside every workspace.
+  setupSecurityFindingsHandlers({
+    listWorkspacePaths: async () =>
+      (await workspaceRepo.findAll()).map((workspace) => workspace.path).filter(Boolean),
+    storeDir: path.join(_app.getPath("userData"), "security-findings"),
+  });
 
   // Run buttons on shell code blocks in answers: authorized and audited per conversation.
   setupTerminalBlockRunHandlers({
@@ -5125,6 +4803,7 @@ export async function setupIpcHandlers(
 
   // The agent's background processes, shown as read-only tabs in the terminal panel.
   setupAgentTerminalHandlers({
+    principalForEvent,
     authorizeTask: (event, taskId, capability) => authorizeTaskForEvent(event, taskId, capability),
     recordAction: async (event, taskId, action, tabId) => {
       const authorization = await authorizeTaskForEvent(event, taskId, "manage");
@@ -5287,39 +4966,6 @@ export async function setupIpcHandlers(
   );
 
   ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_COMPLETE,
-    async (
-      _,
-      data: {
-        tabId: string;
-        workspaceId: string;
-        taskId?: string;
-        line: string;
-        cursor: number;
-        cwd?: string;
-      },
-    ): Promise<TerminalTabCompletionResult> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      assertTerminalShellAllowed(workspace, await resolveTerminalTask(workspace, data?.taskId));
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) throw new Error("Terminal tab not found for workspace.");
-      let cwd = workspace.path;
-      try {
-        cwd = await resolveWorkspaceContainedCwd(workspace.path, data.cwd || tab.cwd);
-      } catch {
-        cwd = await resolveWorkspaceContainedCwd(workspace.path);
-      }
-      return completeTerminalInput({
-        line: String(data.line || ""),
-        cursor: Number.isFinite(data.cursor) ? data.cursor : String(data.line || "").length,
-        cwd,
-      });
-    },
-  );
-
-  ipcMain.handle(
     IPC_CHANNELS.TERMINAL_TAB_STOP,
     async (
       _,
@@ -5373,6 +5019,10 @@ export async function setupIpcHandlers(
       ? {
           ...accessProfileAgentConfig,
           ...(accessProfileAgentConfig.autonomousMode ? { allowUserInput: false } : {}),
+          // A temporary session keeps nothing: no memory and no Chronicle, whatever else asked.
+          ...(accessProfileAgentConfig.temporary === true
+            ? { temporary: true, retainMemory: false, chronicleMode: "disabled" as const }
+            : {}),
         }
       : undefined;
 
@@ -5845,40 +5495,6 @@ export async function setupIpcHandlers(
   });
 
   ipcMain.handle(
-    IPC_CHANNELS.SESSION_SEARCH,
-    async (event, request?: { query?: string; workspaceId?: string; limit?: number }) => {
-      const query = typeof request?.query === "string" ? request.query.trim().slice(0, 120) : "";
-      if (query.length < 2) return [];
-      const workspaceId =
-        typeof request?.workspaceId === "string" ? request.workspaceId.trim().slice(0, 128) : "";
-      const limit =
-        typeof request?.limit === "number" && Number.isFinite(request.limit)
-          ? Math.min(50, Math.max(1, Math.floor(request.limit)))
-          : 20;
-      const principalId = principalForEvent(event);
-      if (principalId === sessionMembershipService.getLocalPrincipal().principalId) {
-        return agentDaemon.searchSessions(query, workspaceId || undefined, limit);
-      }
-      const { tasks } = await principalCapabilities.filterAndPaginateTasks(
-        (pageLimit, pageOffset) =>
-          taskRepo.search(query, {
-            workspaceId: workspaceId || undefined,
-            limit: pageLimit,
-            offset: pageOffset,
-          }),
-        "view",
-        principalId,
-        limit,
-        0,
-      );
-      return tasks.flatMap((task) => {
-        const progress = agentDaemon.getSessionProgress(task.id);
-        return progress ? [{ task, progress }] : [];
-      });
-    },
-  );
-
-  ipcMain.handle(
     IPC_CHANNELS.TASK_LIST,
     async (
       event,
@@ -5953,6 +5569,7 @@ export async function setupIpcHandlers(
         excludeBotConversations?: boolean;
         excludeSources?: Array<NonNullable<Task["source"]>>;
         workspaceId?: string;
+        archivedSessionsOnly?: boolean;
         cursor?: {
           id?: string;
           pinned?: boolean;
@@ -5979,6 +5596,7 @@ export async function setupIpcHandlers(
             excludeBotConversations: opts?.excludeBotConversations !== false,
             excludeSources: opts?.excludeSources,
             workspaceId,
+            archivedSessionsOnly: opts?.archivedSessionsOnly === true,
             cursor: opts?.cursor,
           }),
         "view",
@@ -6180,82 +5798,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  // Export task summaries as a structured JSON blob (prompt-free by design)
-  ipcMain.handle(IPC_CHANNELS.TASK_EXPORT_JSON, async (event, rawQuery?: TaskExportQuery) => {
-    checkRateLimit(IPC_CHANNELS.TASK_EXPORT_JSON);
-
-    const query: TaskExportQuery = {
-      workspaceId: typeof rawQuery?.workspaceId === "string" ? rawQuery.workspaceId : undefined,
-      taskIds: Array.isArray(rawQuery?.taskIds)
-        ? rawQuery.taskIds
-            .filter((id): id is string => typeof id === "string")
-            .map((id) => id.trim())
-            .filter(Boolean)
-        : undefined,
-      limit:
-        typeof rawQuery?.limit === "number" && Number.isFinite(rawQuery.limit)
-          ? rawQuery.limit
-          : undefined,
-      offset:
-        typeof rawQuery?.offset === "number" && Number.isFinite(rawQuery.offset)
-          ? rawQuery.offset
-          : undefined,
-    };
-
-    const maxLimit = 2000;
-    const limit = Math.min(Math.max(query.limit ?? 500, 1), maxLimit);
-    const offset = Math.max(query.offset ?? 0, 0);
-
-    let tasks: Task[] = [];
-
-    if (query.taskIds && query.taskIds.length > 0) {
-      tasks = (await Promise.all(query.taskIds.map((id) => taskRepo.findById(id)))).filter(
-        (t): t is Task => !!t,
-      );
-    } else if (query.workspaceId) {
-      const all = await taskRepo.findByWorkspace(query.workspaceId);
-      tasks = (
-        await principalCapabilities.filterTasks(all, "view", principalForEvent(event))
-      ).slice(offset, offset + limit);
-    } else {
-      ({ tasks } = await principalCapabilities.filterAndPaginateTasks(
-        (pageLimit, pageOffset) => taskRepo.findAll(pageLimit, pageOffset),
-        "view",
-        principalForEvent(event),
-        limit,
-        offset,
-      ));
-    }
-    tasks = await principalCapabilities.filterTasks(tasks, "view", principalForEvent(event));
-
-    const taskIds = tasks.map((task) => task.id);
-    const events =
-      taskIds.length > 0
-        ? taskEventRepo.findByTaskIds(taskIds, [
-            "file_created",
-            "file_modified",
-            "file_deleted",
-            "llm_usage",
-          ])
-        : [];
-
-    const workspaceIds = Array.from(new Set(tasks.map((task) => task.workspaceId)));
-    const workspaces = (
-      await Promise.all(workspaceIds.map((id) => workspaceRepo.findById(id)))
-    ).filter((ws): ws is Workspace => !!ws);
-
-    return buildTaskExportJson({
-      query: {
-        ...query,
-        // Materialize defaults/caps so callers see what was actually applied.
-        ...(query.taskIds && query.taskIds.length > 0 ? {} : { limit, offset }),
-      },
-      tasks,
-      workspaces,
-      events,
-    });
-  });
-
   ipcMain.handle(IPC_CHANNELS.TASK_CANCEL, async (event, id: string) => {
     const authorization = await authorizeTaskForEvent(event, id, "manage");
     try {
@@ -6338,21 +5880,6 @@ export async function setupIpcHandlers(
       validated,
       "manage",
       "task_resume_requested",
-      validated,
-      undefined,
-      authorization.actor.principalId,
-    );
-  });
-
-  ipcMain.handle(IPC_CHANNELS.TASK_CONTINUE, async (event, id: string) => {
-    checkRateLimit(IPC_CHANNELS.TASK_CONTINUE);
-    const validated = validateInput(UUIDSchema, id, "task ID");
-    const authorization = await authorizeTaskForEvent(event, validated, "manage");
-    await agentDaemon.continueTask(validated);
-    await sessionMembershipService.recordTaskAction(
-      validated,
-      "manage",
-      "task_continued",
       validated,
       undefined,
       authorization.actor.principalId,
@@ -6544,6 +6071,14 @@ export async function setupIpcHandlers(
     return task;
   });
 
+  // The Workspace section's per-conversation connector switches. Narrowing only.
+  ipcMain.handle(IPC_CHANNELS.TASK_SET_CONNECTOR_OFF, async (event, data) => {
+    checkRateLimit(IPC_CHANNELS.TASK_SET_CONNECTOR_OFF);
+    const validated = validateInput(TaskConnectorOffSchema, data, "conversation connector");
+    await authorizeTaskForEvent(event, validated.taskId, "manage");
+    return agentDaemon.setTaskConnectorOff(validated.taskId, validated.connectorId, validated.off);
+  });
+
   ipcMain.handle(IPC_CHANNELS.TASK_PIN, async (_, id: string) => {
     checkRateLimit(IPC_CHANNELS.TASK_PIN);
     const validated = validateInput(UUIDSchema, id, "task ID");
@@ -6554,13 +6089,9 @@ export async function setupIpcHandlers(
     return task;
   });
 
-  ipcMain.handle(IPC_CHANNELS.TASK_ARCHIVE, async (_, id: string) => {
-    const validated = validateInput(UUIDSchema, id, "task ID");
-    const task = await taskRepo.findById(validated);
-    if (!task) {
-      throw new Error(`Task not found: ${validated}`);
-    }
-    return sessionRetentionService.archiveSession(task.sessionId || task.id);
+  setupSessionArchiveHandlers({
+    findTask: (taskId) => taskRepo.findById(taskId),
+    sessions: sessionRetentionService,
   });
 
   ipcMain.handle(
@@ -6574,48 +6105,148 @@ export async function setupIpcHandlers(
     },
   );
 
-  /** Delete one task and everything derived from it (the TASK_DELETE path). */
-  const deleteTaskCompletely = async (id: string): Promise<void> => {
-    const existingTask = await taskRepo.findById(id);
-    // Capture only validated durable refs while the receipt events still
-    // exist. Release them after the DB delete succeeds so a failed delete
-    // leaves the task and its attachments retryable.
-    const queuedAttachmentRefs = agentDaemon.captureQueuedAttachmentRefsForTask(id);
+  // Deleting a task for good (the TASK_DELETE path); a temporary session takes the tasks it
+  // started with it.
+  const { deleteTaskCompletely, deleteLeftoverTemporarySessions } = createTaskDeleter({
+    tasks: taskRepo,
+    workspaces: workspaceRepo,
+    daemon: agentDaemon,
+    closeBrowserTabViews: closeBrowserTabViewsForTask,
+    purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
+    logger,
+  });
 
-    // Cancel the task if it's running
-    await agentDaemon.cancelTask(id);
-    // Its in-app browser pages (native tab views stay alive while hidden) go with it.
-    closeBrowserTabViewsForTask(id);
-
-    // Best-effort cleanup of on-disk worktree resources before metadata deletion.
-    if (existingTask?.worktreePath || existingTask?.worktreeBranch) {
-      try {
-        await agentDaemon.getWorktreeManager().cleanup(id, true);
-      } catch (error) {
-        logger.warn(`[TASK_DELETE] Worktree cleanup failed for ${id}:`, error);
-      }
-    }
-
-    // Delete from database. An explicit user delete also removes the memory derived from
-    // the task (archive memories, KG facts, Playbook evidence) in the same transaction.
-    await taskRepo.delete(id, { purgeDerivedMemory: true });
-    agentDaemon.releaseCapturedQueuedAttachmentRefs(id, queuedAttachmentRefs);
-
-    // Then the task's file-side memory: transcripts and Chronicle observations.
-    if (existingTask) {
-      const workspace = await workspaceRepo.findById(existingTask.workspaceId);
-      await MemoryWorkspacePurgeService.purgeTaskFiles({
-        taskId: id,
-        workspacePath: workspace?.path,
-        purgeDerivedMemory: true,
-      });
-    }
+  // Settings > Storage session cleanup: automatic archiving and deleting old archived sessions,
+  // and a preview or run of both now. The owner's decision; pinned and running sessions are
+  // never touched.
+  const sessionCleanupOwnerOnly = (event: IpcMainInvokeEvent) => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can change session cleanup.");
   };
+  // Turning deleting on, or making it sooner, starts its waiting period again.
+  const archivedCleanupArmedAt = (
+    current: { enabled?: boolean; afterDays?: number; armedAt?: number } | undefined,
+    nextDays: number,
+  ): number | undefined => {
+    if (nextDays <= 0) return undefined;
+    const wasOn = current?.enabled === true && typeof current.armedAt === "number";
+    if (wasOn && typeof current?.afterDays === "number" && nextDays >= current.afterDays)
+      return current.armedAt;
+    return Date.now();
+  };
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_GET, async (event) => {
+    sessionCleanupOwnerOnly(event);
+    const settings = loadSessionRetentionSettings();
+    return normalizeSessionCleanupSettings({
+      archiveAfterDays: settings.autoArchive?.enabled ? settings.autoArchive.afterDays : 0,
+      deleteArchivedAfterDays: settings.archivedCleanup?.enabled
+        ? settings.archivedCleanup.afterDays
+        : 0,
+    });
+  });
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE, async (event, value: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_SETTINGS_SAVE);
+    sessionCleanupOwnerOnly(event);
+    const next = normalizeSessionCleanupSettings(value);
+    const current = loadSessionRetentionSettings();
+    saveSessionRetentionSettings({
+      ...current,
+      autoArchive: {
+        ...current.autoArchive,
+        enabled: next.archiveAfterDays > 0,
+        afterDays: next.archiveAfterDays || current.autoArchive?.afterDays,
+      },
+      archivedCleanup: {
+        ...current.archivedCleanup,
+        enabled: next.deleteArchivedAfterDays > 0,
+        afterDays: next.deleteArchivedAfterDays || current.archivedCleanup?.afterDays,
+        armedAt: archivedCleanupArmedAt(current.archivedCleanup, next.deleteArchivedAfterDays),
+      },
+    });
+    return next;
+  });
+  // An image's versions, for the version strip under pinned comments: names in the image's
+  // folder and the workspace folder, for a workspace CoWork knows.
+  ipcMain.handle(IPC_CHANNELS.IMAGE_VERSIONS_LIST, async (_event, data: unknown) => {
+    checkRateLimit(IPC_CHANNELS.IMAGE_VERSIONS_LIST);
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const filePath = typeof body.filePath === "string" ? body.filePath : "";
+    const workspacePath = typeof body.workspacePath === "string" ? body.workspacePath : "";
+    if (!filePath || !workspacePath || filePath.length > 4096 || workspacePath.length > 4096)
+      return [];
+    const known = (await workspaceRepo.findAll()).some(
+      (workspace) => path.resolve(workspace.path) === path.resolve(workspacePath),
+    );
+    if (!known) return [];
+    return listImageVersions(filePath, workspacePath);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_CLEANUP_RUN, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_CLEANUP_RUN);
+    sessionCleanupOwnerOnly(event);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const choice = normalizeSessionCleanupSettings(body);
+    const dryRun = body.dryRun !== false;
+    const result = await agentDaemon.runSessionCleanup({
+      archiveAfterDays: choice.archiveAfterDays,
+      deleteArchivedAfterDays: choice.deleteArchivedAfterDays,
+      dryRun,
+    });
+    return { ...result, dryRun };
+  });
+
+  // The session's open web pages, for @-mentioning one in the message box: title and address
+  // only (no page content), web pages only, for someone who may view the task.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_WORKBENCH_TABS_LIST, async (event, data: unknown) => {
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId)) return [];
+    await authorizeTaskForEvent(event, taskId, "view");
+    const tabs = getBrowserWorkbenchService().getTabs(taskId, "default");
+    return (Array.isArray(tabs) ? tabs : [])
+      .filter((tab) => typeof tab?.url === "string" && /^https?:\/\//i.test(tab.url))
+      .slice(0, 50)
+      .map((tab) => ({
+        tabId: String(tab.tabId ?? "").slice(0, 100),
+        title: String(tab.title || "").slice(0, 200),
+        url: String(tab.url).slice(0, 2000),
+        active: tab.active === true,
+      }));
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");
     await deleteTaskCompletely(id);
   });
+
+  // Temporary sessions left over from the last run (the app quit before you left them) are
+  // deleted for good shortly after start; one that was resumed is stopped with it.
+  setTimeout(() => {
+    void (async () => {
+      try {
+        await deleteLeftoverTemporarySessions();
+      } catch (error) {
+        logger.warn("[Temporary session] Startup cleanup failed:", error);
+      }
+    })();
+  }, 15_000).unref?.();
+
+  const personalAppFolders = setupPersonalAppHandlers(
+    db,
+    (event) => {
+      const win = getMainWindow();
+      if (
+        !win ||
+        win.webContents !== event.sender ||
+        !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      )
+        throw new Error("Personal apps are available in the main desktop window.");
+    },
+    (id) => workspaceRepo.findById(id),
+    withEffectiveAccessProfile,
+  );
 
   // Remove a workspace from CoWork: its sessions (each deleted like TASK_DELETE), its
   // memory in every store, then the workspace record. Files in the folder are never touched.
@@ -6628,7 +6259,11 @@ export async function setupIpcHandlers(
       throw new Error("The scratch workspace for work without a folder can't be removed.");
     }
     const tasks = await taskRepo.findByWorkspace(workspaceId);
-    for (const task of tasks) await deleteTaskCompletely(task.id);
+    for (const task of tasks) {
+      // A temporary session's sub-agents are already gone with it.
+      if (!(await taskRepo.findById(task.id))) continue;
+      await deleteTaskCompletely(task.id);
+    }
     const memory = await MemoryWorkspacePurgeService.purgeWorkspace({
       id: workspaceId,
       path: workspace.path,
@@ -6641,6 +6276,7 @@ export async function setupIpcHandlers(
           : "This folder could not be removed.",
       );
     }
+    personalAppFolders.closeWorkspace(workspaceId);
     return { removed: true, tasks: tasks.length, memoryErrors: Object.keys(memory.errors) };
   });
 
@@ -6837,37 +6473,74 @@ export async function setupIpcHandlers(
     },
   );
 
-  // Semantic timeline projection — normalizer runs on the read path, no DB changes needed
-  handleTaskRead(IPC_CHANNELS.TASK_SEMANTIC_TIMELINE, async (_, taskId: string) => {
-    const startedAt = Date.now();
-    const maxEvents = 1200;
-    const events = taskEventRepo.findRecentByTaskId(taskId, maxEvents);
-    const sorted = [...events].sort((a, b) => a.timestamp - b.timestamp);
-    const timeline = normalizeTaskEvents(sorted);
-    const dbMs = Date.now() - startedAt;
-    const jsonStartedAt = Date.now();
-    const serializedBytes = getSerializedByteSize(timeline);
-    const jsonMs = Date.now() - jsonStartedAt;
-    const { payloadBytes, largestEventPayloadBytes } = summarizeEventPayloads(sorted);
-    logIpcPerf(IPC_CHANNELS.TASK_SEMANTIC_TIMELINE, {
+  /** True when `eventId` is one of the task's own replies (a message or completion summary). */
+  const replyEventRepo = new TaskEventReplayRepository(db);
+  const isTaskReplyEvent = async (taskId: string, eventId: string): Promise<boolean> => {
+    const replies = await replyEventRepo.findByTaskIdAndTypes(
       taskId,
-      rowCount: sorted.length,
-      projectedRowCount: timeline.length,
-      dbMs,
-      jsonMs,
-      mapMs: dbMs,
-      payloadBytes,
-      largestEventPayloadBytes,
-      serializedBytes,
-    });
-    warnLargeTaskEventPayloads(
-      IPC_CHANNELS.TASK_SEMANTIC_TIMELINE,
-      taskId,
-      sorted.length,
-      payloadBytes,
-      largestEventPayloadBytes,
+      ["assistant_message", "task_completed"],
+      2000,
     );
-    return timeline;
+    return replies.some((event) => event.id === eventId);
+  };
+
+  // Settings > Lifecycle hooks: the workspace's hooks file and approving each hook by its exact
+  // content. Approving re-reads the file in main, so only content shown can be approved.
+  const lifecycleHooksWorkspace = async (value: unknown) => {
+    const id = validateInput(WorkspaceIdSchema, value, "workspace id");
+    const workspace = await workspaceRepo.findById(id);
+    if (!workspace) throw new Error("This folder is no longer in CoWork.");
+    return workspace;
+  };
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS, async (event, workspaceId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_STATUS);
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can review hooks.");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.status(await lifecycleHooksWorkspace(workspaceId));
+  });
+  ipcMain.handle(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.LIFECYCLE_HOOKS_SET_APPROVAL);
+    // Approving a command to run is the owner's decision in the desktop window.
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId)
+      throw new Error("Only the owner can approve hooks.");
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint : "";
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error("Invalid hook fingerprint");
+    if (typeof body.approved !== "boolean") throw new Error("Invalid approval");
+    const service = getLifecycleHooksService();
+    if (!service) throw new Error("Lifecycle hooks aren't available yet.");
+    return service.setApproval(
+      await lifecycleHooksWorkspace(body.workspaceId),
+      fingerprint,
+      body.approved,
+    );
+  });
+
+  // Pull requests a session opened (`gh pr create`, a connector's create_pull_request) and
+  // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
+  // session itself opened can be read.
+  const pullRequestEventRepo = new TaskEventReplayRepository(db);
+  const taskPullRequests = new TaskPullRequestIndex({
+    readToolEvents: (taskId, types, max) =>
+      pullRequestEventRepo.findByTaskIdAndTypes(taskId, types, max),
+    reader: new PullRequestStatusReader(),
+  });
+  // The id is used exactly as authorized: one with spaces around it is refused, not trimmed.
+  const pullRequestTaskId = (value: unknown): string => {
+    if (typeof value !== "string" || !value || value !== value.trim() || value.length > 200)
+      throw new Error("Invalid task ID");
+    return value;
+  };
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUESTS, async (_, taskId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUESTS);
+    return taskPullRequests.list(pullRequestTaskId(taskId));
+  });
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, async (_, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS);
+    const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
+    return taskPullRequests.status(pullRequestTaskId(body.taskId), body.url, body.force === true);
   });
 
   handleTaskRead(IPC_CHANNELS.TASK_LEARNING_PROGRESS, async (_, taskId: string) => {
@@ -6911,99 +6584,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  const shellSessionManager = ShellSessionManager.getInstance();
-  const emitShellSessionLifecycle = (
-    taskId: string,
-    action: "reset" | "closed",
-    session: ShellSessionInfo | null,
-  ): void => {
-    if (!session) return;
-    agentDaemon.logEvent(taskId, `shell_session_${action}`, {
-      message: action === "reset" ? "Shell session reset" : "Shell session closed",
-      reason: action === "reset" ? "manual_reset" : "manual_close",
-      session,
-    });
-  };
-
-  ipcMain.handle(
-    IPC_CHANNELS.SHELL_SESSION_GET,
-    async (
-      _,
-      data: {
-        taskId?: string;
-        workspaceId?: string;
-        scope?: ShellSessionScope;
-      },
-    ) => {
-      const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : "";
-      const workspaceId = typeof data?.workspaceId === "string" ? data.workspaceId.trim() : "";
-      if (!taskId || !workspaceId) return null;
-      return shellSessionManager.getSessionInfo(taskId, workspaceId, data.scope || "task");
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.SHELL_SESSION_LIST,
-    async (
-      _,
-      data?: {
-        taskId?: string;
-        workspaceId?: string;
-      },
-    ) => {
-      const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : undefined;
-      const workspaceId =
-        typeof data?.workspaceId === "string" ? data.workspaceId.trim() : undefined;
-      return shellSessionManager.listSessions(taskId, workspaceId);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.SHELL_SESSION_RESET,
-    async (
-      _,
-      data: {
-        taskId?: string;
-        workspaceId?: string;
-        scope?: ShellSessionScope;
-      },
-    ) => {
-      const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : "";
-      const workspaceId = typeof data?.workspaceId === "string" ? data.workspaceId.trim() : "";
-      if (!taskId || !workspaceId) return null;
-      const session = await shellSessionManager.resetSession(
-        taskId,
-        workspaceId,
-        data.scope || "task",
-      );
-      emitShellSessionLifecycle(taskId, "reset", session);
-      return session;
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.SHELL_SESSION_CLOSE,
-    async (
-      _,
-      data: {
-        taskId?: string;
-        workspaceId?: string;
-        scope?: ShellSessionScope;
-      },
-    ) => {
-      const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : "";
-      const workspaceId = typeof data?.workspaceId === "string" ? data.workspaceId.trim() : "";
-      if (!taskId || !workspaceId) return null;
-      const session = await shellSessionManager.closeSession(
-        taskId,
-        workspaceId,
-        data.scope || "task",
-      );
-      emitShellSessionLifecycle(taskId, "closed", session);
-      return session;
-    },
-  );
-
   ipcMain.handle(IPC_CHANNELS.TASK_QUEUED_INPUTS, async (event, id) => {
     checkRateLimit(IPC_CHANNELS.TASK_QUEUED_INPUTS);
     const taskId = validateInput(UUIDSchema, id, "task ID");
@@ -7023,6 +6603,7 @@ export async function setupIpcHandlers(
     const validated = validateInput(TaskMessageSchema, data, "task message");
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
+    let daemonOwnsImages = false;
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -7033,8 +6614,16 @@ export async function setupIpcHandlers(
           ...(validated.expectedTurnId ? { expectedTurnId: validated.expectedTurnId } : {}),
           ...(validated.interactionMode ? { interactionMode: validated.interactionMode } : {}),
           ...(validated.deliveryMode ? { deliveryMode: validated.deliveryMode } : {}),
+          ...(validated.waitForTurn ? { waitForTurn: true } : {}),
           messageSource: "user" as const,
-          ...(validated.returnOnAccepted ? { returnOnAccepted: true } : {}),
+          ...(validated.returnOnAccepted
+            ? {
+                returnOnAccepted: true,
+                ...(validatedImages?.some((image) => image.tempFile)
+                  ? { onAcceptedTurnFinished: () => cleanupTaskImageTempFiles(validatedImages) }
+                  : {}),
+              }
+            : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
           ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
           ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
@@ -7052,13 +6641,16 @@ export async function setupIpcHandlers(
             : validated.surfaceOrigin
               ? { surfaceOrigin: validated.surfaceOrigin }
               : {}),
+          // Retry under a reply: kept only when it names one of this task's own replies.
+          ...(validated.retryOfEventId &&
+          (await isTaskReplyEvent(validated.taskId, validated.retryOfEventId))
+            ? { retryOfEventId: validated.retryOfEventId }
+            : {}),
         },
       );
-      // If the message was queued for a running executor, the executor owns
-      // the image data now — skip temp file cleanup so it can read them later.
-      if (!result.queued || result.duplicate) {
-        await cleanupTaskImageTempFiles(validatedImages);
-      }
+      // Both queued turns and newly accepted background turns can read images after IPC returns.
+      daemonOwnsImages =
+        !result.duplicate && (result.queued || result.deliveryStatus === "accepted");
       await sessionMembershipService.recordTaskAction(
         validated.taskId,
         "contribute",
@@ -7068,9 +6660,8 @@ export async function setupIpcHandlers(
         authorization.actor.principalId,
       );
       return result;
-    } catch (err) {
-      await cleanupTaskImageTempFiles(validatedImages);
-      throw err;
+    } finally {
+      if (!daemonOwnsImages) await cleanupTaskImageTempFiles(validatedImages);
     }
   });
 
@@ -7140,7 +6731,8 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_RESPOND, async (_, data) => {
     const validated = validateInput(InputRequestResponseSchema, data, "input request response");
-    return agentDaemon.respondToInputRequest(validated);
+    // Answered in this app's window: the origin is set here, never by the renderer.
+    return agentDaemon.respondToInputRequest({ ...validated, origin: "desktop" });
   });
 
   // Session auto-approve handlers
@@ -7154,12 +6746,8 @@ export async function setupIpcHandlers(
 
   // Artifact handlers
   handleTaskRead(IPC_CHANNELS.ARTIFACT_LIST, async (_, taskId: string) => {
-    return artifactRepo.findByTaskId(taskId);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.ARTIFACT_PREVIEW, async () => {
-    // TODO: Implement artifact preview
-    return null;
+    const validatedId = validateInput(UUIDSchema, taskId, "task ID");
+    return artifactRepo.findByTaskId(validatedId);
   });
 
   // Agents Hub handlers
@@ -7415,10 +7003,6 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.MANAGED_ENVIRONMENT_LIST_IPC, async (_, params?: Any) => {
     return managedSessionService.listEnvironments(params);
   });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_ENVIRONMENT_GET_IPC, async (_, environmentId: string) => {
-    const validatedEnvironmentId = validateInput(StringIdSchema, environmentId, "environment ID");
-    return (await managedSessionService.getEnvironment(validatedEnvironmentId)) || null;
-  });
   ipcMain.handle(IPC_CHANNELS.MANAGED_ENVIRONMENT_CREATE_IPC, async (_, request: Any) => {
     return managedSessionService.createEnvironment(request);
   });
@@ -7475,21 +7059,6 @@ export async function setupIpcHandlers(
       "session handoff export",
     );
     return managedSessionService.exportHandoff(validated);
-  });
-  ipcMain.handle(IPC_CHANNELS.WORK_CONTEXT_LIST_IPC, async (_, params?: Any) => {
-    return workContextService.list(params || {});
-  });
-  ipcMain.handle(IPC_CHANNELS.WORK_CONTEXT_GET_IPC, async (_, contextId: string) => {
-    return (await workContextService.get(contextId)) || null;
-  });
-  ipcMain.handle(IPC_CHANNELS.WORK_CONTEXT_CREATE_IPC, async (_, request: Any) => {
-    return workContextService.create(request);
-  });
-  ipcMain.handle(IPC_CHANNELS.WORK_CONTEXT_UPDATE_IPC, async (_, request: Any) => {
-    return (await workContextService.update(request)) || null;
-  });
-  ipcMain.handle(IPC_CHANNELS.WORK_CONTEXT_MEMBER_ADD_IPC, async (_, request: Any) => {
-    return (await workContextService.addMember(request)) || null;
   });
   ipcMain.handle(IPC_CHANNELS.SESSION_MEMBERS_GET_IPC, async (event, request: Any) => {
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
@@ -7551,24 +7120,80 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_FULFILL, async (event, request: Any) => {
     const requestId = requireString(request?.requestId, "requestId");
     await authorizeProtectedCredentialRequest(event, requestId);
-    return protectedCredentialService.fulfillRequest(
+    const credential = protectedCredentialService.fulfillRequest(
       requestId,
       typeof request?.value === "string" ? request.value : "",
     );
+    // The task's "add a secret" card, if one waits on this request, continues with it.
+    const taskId = protectedCredentialService.requestTaskId(requestId);
+    if (taskId) {
+      await agentDaemon
+        .settleProtectedCredentialCardForRequest(taskId, requestId, true)
+        .catch((error) => logger.warn("Could not settle the secret card:", error));
+    }
+    return credential;
   });
   ipcMain.handle(
     IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_DENY,
     async (event, requestId: string) => {
       const id = requireString(requestId, "requestId");
       await authorizeProtectedCredentialRequest(event, id);
-      return protectedCredentialService.denyRequest(id);
+      const denied = protectedCredentialService.denyRequest(id);
+      const taskId = protectedCredentialService.requestTaskId(id);
+      if (taskId) {
+        await agentDaemon
+          .settleProtectedCredentialCardForRequest(taskId, id, false)
+          .catch((error) => logger.warn("Could not settle the secret card:", error));
+      }
+      return denied;
     },
   );
-  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_LIST, async () => {
+  // The vault is the local owner's: listing, adding, changing or removing secrets is only for
+  // their own window, never a collaborator's or a remote client's.
+  const requireVaultOwner = (event: IpcMainInvokeEvent): void => {
+    if (principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId) {
+      throw new Error("Only the owner of this computer can manage its secrets.");
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_LIST, async (event) => {
+    requireVaultOwner(event);
     return protectedCredentialService.listCredentials();
   });
-  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, async (_, credentialId: string) => {
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REVOKE, async (event, credentialId: string) => {
+    requireVaultOwner(event);
     return protectedCredentialService.revokeCredential(requireString(credentialId, "credentialId"));
+  });
+  // Settings > Secrets. The value goes only into the protected vault and is never sent back.
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD, async (event, request: Any) => {
+    requireVaultOwner(event);
+    checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_ADD);
+    const destinations = Array.isArray(request?.destinationAllowlist)
+      ? request.destinationAllowlist.filter((value: unknown) => typeof value === "string")
+      : [];
+    return protectedCredentialService.addCredential({
+      name: requireString(request?.name, "name"),
+      value: typeof request?.value === "string" ? request.value : "",
+      destinationAllowlist: destinations,
+    });
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS,
+    async (event, request: Any) => {
+      requireVaultOwner(event);
+      checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_UPDATE_DESTINATIONS);
+      const destinations = Array.isArray(request?.destinationAllowlist)
+        ? request.destinationAllowlist.filter((value: unknown) => typeof value === "string")
+        : [];
+      return protectedCredentialService.updateCredentialDestinations(
+        requireString(request?.credentialId, "credentialId"),
+        destinations,
+      );
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, async (event, credentialId: unknown) => {
+    requireVaultOwner(event);
+    checkRateLimit(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE);
+    return protectedCredentialService.deleteCredential(requireString(credentialId, "credentialId"));
   });
 
   const previewForTask = async (previewId: string) => {
@@ -7666,28 +7291,6 @@ export async function setupIpcHandlers(
     return managedSessionService.getSessionWorkpaper(validatedSessionId);
   });
   ipcMain.handle(
-    IPC_CHANNELS.MANAGED_SESSION_GENERATE_AUDIO_SUMMARY,
-    async (_, payload: { sessionId: string; config?: Any }) => {
-      return managedSessionService.generateAudioSummary(payload.sessionId, payload.config);
-    },
-  );
-  ipcMain.handle(
-    IPC_CHANNELS.AGENT_WORKSPACE_MEMBERSHIP_LIST_IPC,
-    async (_, workspaceId?: string) => {
-      return managedSessionService.listWorkspaceMemberships(workspaceId);
-    },
-  );
-  ipcMain.handle(
-    IPC_CHANNELS.AGENT_WORKSPACE_MEMBERSHIP_UPDATE_IPC,
-    async (_, request: { workspaceId: string; principalId: string; role: string }) => {
-      return managedSessionService.updateWorkspaceMembership({
-        workspaceId: request.workspaceId,
-        principalId: request.principalId,
-        role: request.role as Any,
-      });
-    },
-  );
-  ipcMain.handle(
     IPC_CHANNELS.AGENT_WORKSPACE_PERMISSION_SNAPSHOT_IPC,
     async (_, payload: { workspaceId: string; principalId?: string }) => {
       return managedSessionService.getMyWorkspacePermissions(payload.workspaceId);
@@ -7757,19 +7360,76 @@ export async function setupIpcHandlers(
     return customSkillLoader.listSkills();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async () => {
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_TASKS, async (_, workspaceId?: string) => {
     await ensureCustomSkillLoaderInitialized();
+    if (typeof workspaceId === "string" && workspaceId.length <= 150) {
+      const workspace = await workspaceRepo.findById(workspaceId);
+      if (workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id)) {
+        try {
+          assertWorkspaceFilesystemAccess(
+            withEffectiveAccessProfile(workspace),
+            "skills",
+            "read",
+            "workspace skills",
+          );
+          return customSkillLoader.forWorkspace(workspace.path).listTaskSkills();
+        } catch {
+          // Keep shared shortcuts available when workspace skill access is restricted.
+        }
+      }
+    }
     return customSkillLoader.listTaskSkills();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_LIST_GUIDELINES, async () => {
+  const completedTaskSkills = new CompletedTaskSkillService(customSkillLoader);
+  const loadCompletedTaskSkillContext = async (
+    event: Electron.IpcMainInvokeEvent,
+    taskId: string,
+  ) => {
+    if (
+      BrowserWindow.fromWebContents(event.sender) !== computerUseMainWindow() ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("Skill reviews require the main desktop window.");
+    }
+    const task = await taskRepo.findById(taskId);
+    if (!task) throw new Error("Task was not found.");
+    const workspace = await workspaceRepo.findById(task.workspaceId);
+    if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
+      throw new Error("Open a completed task from a persistent workspace.");
+    }
+    const effectiveWorkspace = applyAccessProfileToWorkspace(
+      workspace,
+      resolveEffectiveAccessProfile({
+        task,
+        workspace,
+        settings: PermissionSettingsManager.loadSettings(),
+        adminPolicies: loadPolicies(),
+      }),
+    );
+    const events = await taskEventRepo.findByTaskIdAndTypes(
+      task.id,
+      COMPLETED_TASK_SKILL_EVENTS,
+      300,
+    );
     await ensureCustomSkillLoaderInitialized();
-    return customSkillLoader.listGuidelineSkills();
+    return { task, workspace: effectiveWorkspace, events };
+  };
+
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_DRAFT);
+    const context = await loadCompletedTaskSkillContext(
+      event,
+      validateInput(UUIDSchema, input, "task id"),
+    );
+    return completedTaskSkills.draft(context.workspace, context.task, context.events);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_GET, async (_, id: string) => {
-    await ensureCustomSkillLoaderInitialized();
-    return customSkillLoader.getSkill(id);
+  ipcMain.handle(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.COMPLETED_TASK_SKILL_APPROVE);
+    const request = validateInput(approveCompletedTaskSkillSchema, input, "skill approval");
+    const context = await loadCompletedTaskSkillContext(event, request.taskId);
+    return completedTaskSkills.approve(context.workspace, context.task, context.events, request);
   });
 
   ipcMain.handle(
@@ -7843,10 +7503,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_GET_DETAILS, async (_, skillId: string) => {
-    return skillRegistry.getSkillDetails(skillId);
-  });
-
   ipcMain.handle(
     IPC_CHANNELS.SKILL_REGISTRY_INSTALL,
     async (_, skillId: string, version?: string) => {
@@ -7895,27 +7551,6 @@ export async function setupIpcHandlers(
     return result;
   });
 
-  ipcMain.handle(
-    IPC_CHANNELS.SKILL_REGISTRY_UPDATE,
-    async (_, skillId: string, version?: string) => {
-      const result = await skillRegistry.update(skillId, version);
-      if (result.success) {
-        await ensureCustomSkillLoaderInitialized();
-        await customSkillLoader.reloadSkills();
-        customSkillLoader.clearEligibilityCache();
-      }
-      return result;
-    },
-  );
-
-  ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_UPDATE_ALL, async () => {
-    const result = await skillRegistry.updateAll();
-    await ensureCustomSkillLoaderInitialized();
-    await customSkillLoader.reloadSkills();
-    customSkillLoader.clearEligibilityCache();
-    return result;
-  });
-
   ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_UNINSTALL, async (_, skillId: string) => {
     const result = skillRegistry.uninstall(skillId);
     if (result.success) {
@@ -7925,20 +7560,8 @@ export async function setupIpcHandlers(
     return result;
   });
 
-  ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_LIST_MANAGED, async () => {
-    return skillRegistry.listManagedSkills();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_CHECK_UPDATES, async (_, skillId: string) => {
-    return skillRegistry.checkForUpdates(skillId);
-  });
-
   ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_GET_STATUS, async () => {
     return customSkillLoader.getSkillStatus();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.SKILL_REGISTRY_GET_ELIGIBLE, async () => {
-    return customSkillLoader.getEligibleSkills();
   });
 
   const { getCapabilityBundleSecurityService } =
@@ -8005,22 +7628,6 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.IMPORT_SECURITY_LIST_QUARANTINED, async () => {
     return capabilitySecurityService.listQuarantinedImports();
   });
-
-  ipcMain.handle(
-    IPC_CHANNELS.IMPORT_SECURITY_GET_REPORT,
-    async (_, request: import("../../shared/types").ImportSecurityReportRequest) => {
-      const pluginRegistry = getPluginRegistry();
-      const activePackPath =
-        request.bundleKind === "plugin-pack"
-          ? pluginRegistry.getPlugin(request.bundleId)?.path
-          : undefined;
-      return capabilitySecurityService.getImportSecurityReport(
-        request,
-        skillRegistry.getManagedSkillsDir(),
-        activePackPath,
-      );
-    },
-  );
 
   ipcMain.handle(IPC_CHANNELS.IMPORT_SECURITY_RETRY_QUARANTINED, async (_, recordId: string) => {
     const result = await capabilitySecurityService.retryQuarantinedImport(recordId);
@@ -8730,14 +8337,21 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.LLM_GET_OPENAI_COMPATIBLE_MODELS,
-    async (_, baseUrl: string, apiKey?: string) => {
+    async (_, baseUrl: string, apiKey?: string, options?: unknown) => {
       checkRateLimit(IPC_CHANNELS.LLM_GET_OPENAI_COMPATIBLE_MODELS);
       const validatedBaseUrl = await validateOpenAICompatibleBaseUrl(baseUrl, {
         allowLoopback: true,
       });
+      // Only an explicit `cacheModels: false` (an onboarding probe) skips the model cache.
+      const cacheModels = !(
+        options &&
+        typeof options === "object" &&
+        (options as { cacheModels?: unknown }).cacheModels === false
+      );
       return LLMProviderFactory.getOpenAICompatibleModels(
         validatedBaseUrl,
         validateOptionalProviderApiKey(apiKey, "OpenAI-compatible provider"),
+        { cacheModels },
       );
     },
   );
@@ -10381,35 +9995,12 @@ export async function setupIpcHandlers(
     return { success: true };
   });
 
-  ipcMain.handle(IPC_CHANNELS.PERSONALITY_GET_DEFINITIONS, async () => {
-    return PersonalityManager.getDefinitions();
-  });
-
   ipcMain.handle(IPC_CHANNELS.PERSONALITY_GET_PERSONAS, async () => {
     return PersonalityManager.getPersonaDefinitions();
   });
 
   ipcMain.handle(IPC_CHANNELS.PERSONALITY_GET_RELATIONSHIP_STATS, async () => {
     return PersonalityManager.getRelationshipStats();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.PERSONALITY_SET_ACTIVE, async (_, personalityId) => {
-    PersonalityManager.setActivePersonality(personalityId);
-    // Event emission is handled by PersonalityManager.saveSettings()
-    return { success: true };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.PERSONALITY_SET_PERSONA, async (_, personaId) => {
-    PersonalityManager.setActivePersona(personaId);
-    // Event emission is handled by PersonalityManager.saveSettings()
-    return { success: true };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.PERSONALITY_RESET, async (_, preserveRelationship?: boolean) => {
-    checkRateLimit(IPC_CHANNELS.PERSONALITY_RESET);
-    PersonalityManager.resetToDefaults(preserveRelationship);
-    // Event emission is handled by PersonalityManager.resetToDefaults()
-    return { success: true };
   });
 
   ipcMain.handle(IPC_CHANNELS.PERSONALITY_GET_CONFIG_V2, async () => {
@@ -10652,21 +10243,6 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.AGENT_ROLE_GET_DEFAULTS, async () => {
-    const { DEFAULT_AGENT_ROLES } = await import("../../shared/types");
-    return DEFAULT_AGENT_ROLES;
-  });
-
-  ipcMain.handle(IPC_CHANNELS.AGENT_ROLE_SEED_DEFAULTS, async () => {
-    checkRateLimit(IPC_CHANNELS.AGENT_ROLE_SEED_DEFAULTS);
-    return agentRoleRepo.seedDefaults();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.AGENT_ROLE_SYNC_DEFAULTS, async () => {
-    checkRateLimit(IPC_CHANNELS.AGENT_ROLE_SYNC_DEFAULTS);
-    return agentRoleRepo.syncNewDefaults();
-  });
-
   // Activity Feed handlers
   ipcMain.handle(IPC_CHANNELS.ACTIVITY_LIST, async (_, query: Any) => {
     const validated = validateInput(WorkspaceIdSchema, query.workspaceId, "workspace ID");
@@ -10828,11 +10404,6 @@ export async function setupIpcHandlers(
       return teamRepo.listByWorkspace(validated, includeInactive ?? false);
     },
   );
-
-  ipcMain.handle(IPC_CHANNELS.TEAM_GET, async (_, id: string) => {
-    const validated = validateInput(UUIDSchema, id, "team ID");
-    return teamRepo.findById(validated);
-  });
 
   ipcMain.handle(IPC_CHANNELS.TEAM_CREATE, async (_, request: Any) => {
     checkRateLimit(IPC_CHANNELS.TEAM_CREATE);
@@ -11012,11 +10583,6 @@ export async function setupIpcHandlers(
     const teamId = validateInput(UUIDSchema, query.teamId, "team ID");
     const limit = typeof query.limit === "number" ? query.limit : undefined;
     return teamRunRepo.listByTeam(teamId, limit);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.TEAM_RUN_GET, async (_, id: string) => {
-    const validated = validateInput(UUIDSchema, id, "team run ID");
-    return teamRunRepo.findById(validated);
   });
 
   ipcMain.handle(IPC_CHANNELS.TEAM_RUN_CREATE, async (_, request: Any) => {
@@ -11372,21 +10938,23 @@ export async function setupIpcHandlers(
   // Usage Insights
   ipcMain.handle(
     IPC_CHANNELS.USAGE_INSIGHTS_GET,
-    async (_, workspaceId: string, periodDays?: number) => {
+    async (_, workspaceId: string, periodDays?: number, rawRange?: unknown) => {
       checkRateLimit(IPC_CHANNELS.USAGE_INSIGHTS_GET);
       // Allow "__all__" sentinel for cross-workspace aggregation
       const validatedWorkspaceId =
         workspaceId === "__all__" ? null : validateInput(UUIDSchema, workspaceId, "workspace ID");
       // Clamp period to a reasonable range to prevent excessive DB scans
       const clampedPeriod = Math.min(Math.max(Math.round(periodDays ?? 7), 1), 365);
+      const range = parseUsageInsightsDateRange(rawRange);
       const { UsageInsightsService } = await import("../reports/UsageInsightsService");
       const service = new UsageInsightsService(db);
       // DB4: with the reporting reader the scans run off the main thread; a reader
       // failure rejects this call rather than returning an empty or host-computed report.
       const { getReportingReader } = await import("../database/async/runtime");
       const reader = await getReportingReader();
-      if (reader) return service.generateInReader(reader, validatedWorkspaceId, clampedPeriod);
-      return service.generate(validatedWorkspaceId, clampedPeriod);
+      if (reader)
+        return service.generateInReader(reader, validatedWorkspaceId, clampedPeriod, { range });
+      return service.generate(validatedWorkspaceId, clampedPeriod, range);
     },
   );
 
@@ -11476,7 +11044,22 @@ export async function setupIpcHandlers(
                 workspaceName: labelForWorkspace(id),
               })),
           );
-          const tasks = perWorkspace.flat();
+          // A session started without a folder runs in its own temporary workspace. "All
+          // workspaces" counts those too, as Usage Insights does: without them the summary
+          // was empty for anyone who never picked a folder.
+          const temporarySessions = allMode
+            ? (
+                (await taskRepo.findByCreatedAtRange({
+                  startMs: sinceMs,
+                  endMs: Date.now(),
+                  limit: 200,
+                })) || []
+              )
+                .filter((task) => isTempWorkspaceId(task.workspaceId))
+                .slice(0, 100)
+                .map((task) => ({ ...task, workspaceName: "Temporary workspace" }))
+            : [];
+          const tasks = [...perWorkspace.flat(), ...temporarySessions];
           return tasks.sort((a: Any, b: Any) => (b.createdAt || 0) - (a.createdAt || 0));
         },
         searchMemory: async (_currentWorkspaceId, query, limit) => {
@@ -11730,6 +11313,28 @@ export async function setupIpcHandlers(
     },
   );
 
+  // Thumbs on a Today suggestion card; null takes the rating back.
+  ipcMain.handle(
+    IPC_CHANNELS.SUGGESTIONS_RATE,
+    async (_, workspaceId: string, suggestionId: string, rating: unknown) => {
+      checkRateLimit(IPC_CHANNELS.SUGGESTIONS_RATE);
+      const validatedWorkspaceId = validateInput(WorkspaceIdSchema, workspaceId, "workspace ID");
+      const validatedSuggestionId = validateInput(UUIDSchema, suggestionId, "suggestion ID");
+      const validatedRating = validateInput(
+        z.enum(["up", "down"]).nullable(),
+        rating,
+        "suggestion rating",
+      );
+      const { ProactiveSuggestionsService } = await import("../agent/ProactiveSuggestionsService");
+      const success = await ProactiveSuggestionsService.rate(
+        validatedWorkspaceId,
+        validatedSuggestionId,
+        validatedRating,
+      );
+      return { success };
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.SUGGESTIONS_ACT,
     async (_, workspaceId: string, suggestionId: string) => {
@@ -11761,9 +11366,62 @@ export async function setupIpcHandlers(
   );
 
   // Task Board handlers
+  const missionBoardWorkflowSchema = z
+    .object({
+      requestId: z.string().uuid(),
+      workspaceId: z.string().uuid(),
+      title: z.string().trim().min(1).max(120),
+      brief: z.string().trim().min(1).max(12_000),
+      assigneeRoleId: z.string().uuid(),
+      reviewerRoleId: z.string().uuid(),
+      dependencyTaskId: z.string().uuid().optional(),
+    })
+    .strict();
+  const requireLocalMissionBoard = (event: IpcMainInvokeEvent) => {
+    const mainWindow = getMainWindow();
+    if (
+      !mainWindow ||
+      BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+      event.senderFrame !== event.sender.mainFrame ||
+      principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+    ) {
+      throw new Error("Mission Board workflows require the main desktop window.");
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const request = validateInput(missionBoardWorkflowSchema, input, "Mission Board workflow");
+    if (request.dependencyTaskId)
+      await authorizeTaskForEvent(event, request.dependencyTaskId, "view");
+    return agentDaemon.createMissionBoardWorkflow(request);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "view");
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, async (event, input: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW);
+    requireLocalMissionBoard(event);
+    const taskId = validateInput(UUIDSchema, input, "Mission Board task ID");
+    await authorizeTaskForEvent(event, taskId, "manage");
+    const workflow = await agentDaemon.getMissionBoardWorkflow(taskId);
+    if (["completed", "cancelled", "needs_review"].includes(workflow.phase)) {
+      throw new Error("This workflow has already stopped.");
+    }
+    await agentDaemon.cancelTask(taskId);
+    return agentDaemon.getMissionBoardWorkflow(taskId);
+  });
+
   ipcMain.handle(IPC_CHANNELS.TASK_MOVE_COLUMN, async (_, taskId: string, column: string) => {
     checkRateLimit(IPC_CHANNELS.TASK_MOVE_COLUMN);
     const validatedId = validateInput(UUIDSchema, taskId, "task ID");
+    if ((await taskRepo.findById(validatedId))?.agentConfig?.missionBoardWorkflow) {
+      throw new Error("The workflow sets the stage of this Mission Board card.");
+    }
     const task = await taskRepo.moveToColumn(validatedId, column);
     if (task) {
       getMainWindow()?.webContents.send(IPC_CHANNELS.TASK_BOARD_EVENT, {
@@ -11881,105 +11539,6 @@ export async function setupIpcHandlers(
     return taskLabelRepo.list({ workspaceId: validated });
   });
 
-  ipcMain.handle(IPC_CHANNELS.TASK_LABEL_CREATE, async (_, request: Any) => {
-    checkRateLimit(IPC_CHANNELS.TASK_LABEL_CREATE);
-    const validatedWorkspaceId = validateInput(
-      WorkspaceIdSchema,
-      request.workspaceId,
-      "workspace ID",
-    );
-    return taskLabelRepo.create({
-      ...request,
-      workspaceId: validatedWorkspaceId,
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.TASK_LABEL_UPDATE, async (_, id: string, request: Any) => {
-    checkRateLimit(IPC_CHANNELS.TASK_LABEL_UPDATE);
-    const validated = validateInput(UUIDSchema, id, "label ID");
-    return taskLabelRepo.update(validated, request);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.TASK_LABEL_DELETE, async (_, id: string) => {
-    checkRateLimit(IPC_CHANNELS.TASK_LABEL_DELETE);
-    const validated = validateInput(UUIDSchema, id, "label ID");
-    return { success: await taskLabelRepo.delete(validated) };
-  });
-
-  // Working State handlers
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_GET, async (_, id: string) => {
-    const validated = validateInput(UUIDSchema, id, "working state ID");
-    return workingStateRepo.findById(validated);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_GET_CURRENT, async (_, query: Any) => {
-    const validatedAgentRoleId = validateInput(UUIDSchema, query.agentRoleId, "agent role ID");
-    const validatedWorkspaceId = validateInput(UUIDSchema, query.workspaceId, "workspace ID");
-    return workingStateRepo.getCurrent({
-      agentRoleId: validatedAgentRoleId,
-      workspaceId: validatedWorkspaceId,
-      taskId: query.taskId,
-      stateType: query.stateType,
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_UPDATE, async (_, request: Any) => {
-    checkRateLimit(IPC_CHANNELS.WORKING_STATE_UPDATE);
-    const validatedAgentRoleId = validateInput(UUIDSchema, request.agentRoleId, "agent role ID");
-    const validatedWorkspaceId = validateInput(UUIDSchema, request.workspaceId, "workspace ID");
-    return workingStateRepo.update({
-      agentRoleId: validatedAgentRoleId,
-      workspaceId: validatedWorkspaceId,
-      taskId: request.taskId,
-      stateType: request.stateType,
-      content: request.content,
-      fileReferences: request.fileReferences,
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_HISTORY, async (_, query: Any) => {
-    const validatedAgentRoleId = validateInput(UUIDSchema, query.agentRoleId, "agent role ID");
-    const validatedWorkspaceId = validateInput(UUIDSchema, query.workspaceId, "workspace ID");
-    return workingStateRepo.getHistory({
-      agentRoleId: validatedAgentRoleId,
-      workspaceId: validatedWorkspaceId,
-      limit: query.limit,
-      offset: query.offset,
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_RESTORE, async (_, id: string) => {
-    checkRateLimit(IPC_CHANNELS.WORKING_STATE_RESTORE);
-    const validated = validateInput(UUIDSchema, id, "working state ID");
-    return workingStateRepo.restore(validated);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_DELETE, async (_, id: string) => {
-    checkRateLimit(IPC_CHANNELS.WORKING_STATE_DELETE);
-    const validated = validateInput(UUIDSchema, id, "working state ID");
-    return { success: await workingStateRepo.delete(validated) };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.WORKING_STATE_LIST_FOR_TASK, async (_, taskId: string) => {
-    const validated = validateInput(UUIDSchema, taskId, "task ID");
-    return workingStateRepo.listForTask(validated);
-  });
-
-  // Context Policy handlers (per-context security DM vs group)
-  ipcMain.handle(
-    IPC_CHANNELS.CONTEXT_POLICY_GET,
-    async (_, channelId: string, contextType: string) => {
-      return contextPolicyManager.getPolicy(channelId, contextType as "dm" | "group");
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.CONTEXT_POLICY_GET_FOR_CHAT,
-    async (_, channelId: string, chatId: string, isGroup: boolean) => {
-      return contextPolicyManager.getPolicyForChat(channelId, chatId, isGroup);
-    },
-  );
-
   ipcMain.handle(IPC_CHANNELS.CONTEXT_POLICY_LIST, async (_, channelId: string) => {
     return contextPolicyManager.getPoliciesForChannel(channelId);
   });
@@ -11997,31 +11556,6 @@ export async function setupIpcHandlers(
         securityMode: options.securityMode as "open" | "allowlist" | "pairing" | undefined,
         toolRestrictions: options.toolRestrictions,
       });
-    },
-  );
-
-  ipcMain.handle(IPC_CHANNELS.CONTEXT_POLICY_DELETE, async (_, channelId: string) => {
-    checkRateLimit(IPC_CHANNELS.CONTEXT_POLICY_DELETE);
-    return { count: await contextPolicyManager.deleteByChannel(channelId) };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.CONTEXT_POLICY_CREATE_DEFAULTS, async (_, channelId: string) => {
-    checkRateLimit(IPC_CHANNELS.CONTEXT_POLICY_CREATE_DEFAULTS);
-    await contextPolicyManager.createDefaultPolicies(channelId);
-    return { success: true };
-  });
-
-  ipcMain.handle(
-    IPC_CHANNELS.CONTEXT_POLICY_IS_TOOL_ALLOWED,
-    async (_, channelId: string, contextType: string, toolName: string, toolGroups: string[]) => {
-      return {
-        allowed: await contextPolicyManager.isToolAllowed(
-          channelId,
-          contextType as "dm" | "group",
-          toolName,
-          toolGroups,
-        ),
-      };
     },
   );
 
@@ -12073,15 +11607,6 @@ export async function setupIpcHandlers(
     return { success: await channelSpecializationRepo.delete(validatedId) };
   });
 
-  ipcMain.handle(IPC_CHANNELS.CHANNEL_SPECIALIZATION_RESOLVE, async (_, data: unknown) => {
-    const validated = validateInput(
-      ChannelSpecializationResolveSchema,
-      data,
-      "channel specialization resolve",
-    );
-    return (await channelSpecializationRepo.resolve(validated)) || null;
-  });
-
   // Queue handlers
   ipcMain.handle(IPC_CHANNELS.QUEUE_GET_STATUS, async () => {
     return agentDaemon.getQueueStatus();
@@ -12095,12 +11620,6 @@ export async function setupIpcHandlers(
     checkRateLimit(IPC_CHANNELS.QUEUE_SAVE_SETTINGS);
     agentDaemon.saveQueueSettings(settings);
     return { success: true };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.QUEUE_CLEAR, async () => {
-    checkRateLimit(IPC_CHANNELS.QUEUE_CLEAR);
-    const result = await agentDaemon.clearStuckTasks();
-    return { success: true, ...result };
   });
 
   // Watchdog control loop settings (Settings > Automations > Queue)
@@ -12119,16 +11638,19 @@ export async function setupIpcHandlers(
   // MCP handlers
   setupMCPHandlers();
 
-  // Infrastructure handlers
-
-  // Scraping (Scrapling) handlers
-  setupScrapingHandlers();
-
   // Local AI (MLX-LM / hf-agents / llama.cpp) handlers
   setupLocalAIHandlers();
 
   // Notification handlers
   setupNotificationHandlers();
+  if (notificationService) {
+    const stopReminders = startPersonalAppReminders(
+      db,
+      (id) => workspaceRepo.findById(id),
+      notificationService,
+    );
+    _app.once("will-quit", stopReminders);
+  }
 
   // Hooks (Webhooks & Gmail Pub/Sub) handlers
   await setupHooksHandlers(agentDaemon);
@@ -12229,6 +11751,67 @@ export async function setupIpcHandlers(
       SecureSettingsRepository.getInstance().save("calendar-proposals", state),
   });
 
+  // Morning prep on Today (opt-in): a few suggestions run as read-only background tasks at
+  // the time the user picks, so their cards can open a finished result.
+  const todayPrep = new TodayPrepService({
+    loadState: () =>
+      SecureSettingsRepository.isInitialized()
+        ? SecureSettingsRepository.getInstance().load<TodayPrepStoredState>("today-prep")
+        : undefined,
+    updateState: (mutate) => {
+      if (!SecureSettingsRepository.isInitialized()) return false;
+      SecureSettingsRepository.getInstance().update<TodayPrepStoredState>("today-prep", (current) =>
+        mutate(current ?? { settings: { enabled: false, time: "07:00" }, prepared: [] }),
+      );
+      return true;
+    },
+    listCandidates: async () => {
+      const { ProactiveSuggestionsService } = await import("../agent/ProactiveSuggestionsService");
+      return listSuggestionsAcross(await workspaceRepo.findAll(), (id, opts, ids) =>
+        ProactiveSuggestionsService.listActive(id, opts, ids),
+      );
+    },
+    // Read-only by construction: the access resolver turns readOnlyExecution into a
+    // read-only profile (no writes, no shell, no approvals), and the tool denylist is the
+    // one read-only helpers use. It never pauses to ask the user anything.
+    startReadOnlyTask: ({ title, prompt, workspaceId }) =>
+      agentDaemon.createTask({
+        title,
+        prompt,
+        workspaceId,
+        source: "cron",
+        agentConfig: {
+          readOnlyExecution: true,
+          permissionMode: "plan",
+          shellAccess: false,
+          allowUserInput: false,
+          retainMemory: false,
+          toolRestrictions: getReadOnlyExecutionToolRestrictions(),
+        },
+      }),
+    getTaskState: async (taskId): Promise<TodayPrepState | null> => {
+      const task = await taskRepo.findById(taskId);
+      if (!task) return null;
+      if (task.status === "completed") return "ready";
+      if (
+        task.status === "failed" ||
+        task.status === "cancelled" ||
+        task.status === "interrupted"
+      ) {
+        return "failed";
+      }
+      return "running";
+    },
+    isSurfaceOn: () => AppearanceManager.loadSettings().todayFeedEnabled === true,
+    onChanged: () => notifyAttentionChanged(),
+    log: (message, error) => logger.warn(message, error),
+  });
+  if (!shouldDisableBackgroundAutostart()) {
+    const runTodayPrep = () => void todayPrep.runIfDue().catch(() => 0);
+    setTimeout(runTodayPrep, 3 * 60 * 1000).unref?.();
+    setInterval(runTodayPrep, 15 * 60 * 1000).unref?.();
+  }
+
   // Shared "needs you" queue: one snapshot of everything waiting on the user (approvals,
   // agent questions, paused sessions, flow steps, due commitments and suggestions), plus
   // commitments memory recently closed, which can still be undone.
@@ -12265,6 +11848,9 @@ export async function setupIpcHandlers(
       findCalendarHold: () => calendarProposals.suggestedHold(),
       listMailReplyDrafts: () => mailReplyDrafts.list(),
       shouldOfferMailReplyDrafts: () => mailReplyDrafts.shouldOffer(),
+      isCalendarConnected: () => calendarService.isConnected(),
+      isMailChecked: () => mailReplyDrafts.isEnabled(),
+      listPreparedSuggestions: () => todayPrep.list(),
       listMemoryChanges: async () =>
         listMemoryChangesAcross(await workspaceRepo.findAll(), (id, since) =>
           memoryReviewService.recentSince(id, since),
@@ -12299,6 +11885,7 @@ export async function setupIpcHandlers(
     onChanged: attentionSignal.notifyChanged,
     assertTrustedSender: assertTrustedMailboxSender,
   });
+  setupTodayPrepHandlers({ prep: todayPrep, assertTrustedSender: assertTrustedMailboxSender });
 
   // Memory Hub "Review": automatic commitment expiries with undo.
   setupMemoryReviewHandlers({
@@ -12473,6 +12060,9 @@ export async function setupIpcHandlers(
       customSkillLoader.clearEligibilityCache();
     },
   });
+
+  // Settings > Storage: sizes of the profile folder, clearing caches, database copies.
+  setupStorageHandlers();
 }
 
 /**
@@ -12630,6 +12220,7 @@ function setupMCPHandlers(): void {
   rateLimiter.configure(IPC_CHANNELS.MCP_TEST_SERVER, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_REGISTRY_INSTALL, RATE_LIMIT_CONFIGS.expensive);
   rateLimiter.configure(IPC_CHANNELS.MCP_CONNECTOR_OAUTH_START, RATE_LIMIT_CONFIGS.expensive);
+  rateLimiter.configure(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, RATE_LIMIT_CONFIGS.expensive);
 
   // Initialize MCP settings manager
   MCPSettingsManager.initialize();
@@ -12656,21 +12247,20 @@ function setupMCPHandlers(): void {
       MCPSettingsManager.loadSettings().servers.map((server) => [server.id, server]),
     );
     for (const server of validated.servers || []) {
-      assertMcpServerEnableAllowed(previousServers.get(server.id), server);
+      const previous = previousServers.get(server.id);
+      assertMcpServerEnableAllowed(previous, server);
       // The Workday admin connection is edited only through its own handlers; the
       // renderer sees its secret masked, so a whole-settings save keeps the stored one.
-      const workdayAdmin = previousServers.get(server.id)?.workdayAdmin;
+      const workdayAdmin = previous?.workdayAdmin;
       if (workdayAdmin) server.workdayAdmin = workdayAdmin;
+      if (previous?.reviewedReadOnlyRoute === mcpReadReviewRoute(server)) {
+        server.reviewedReadOnlyTools = previous.reviewedReadOnlyTools;
+        server.reviewedReadOnlyRoute = previous.reviewedReadOnlyRoute;
+      }
     }
     MCPSettingsManager.saveSettings(validated);
     MCPSettingsManager.clearCache();
     return { success: true };
-  });
-
-  // Get all servers
-  ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVERS, async () => {
-    const settings = MCPSettingsManager.loadSettings();
-    return settings.servers;
   });
 
   // Add a server
@@ -12684,12 +12274,14 @@ function setupMCPHandlers(): void {
 
   // Update a server
   ipcMain.handle(IPC_CHANNELS.MCP_UPDATE_SERVER, async (_, serverId: string, updates) => {
+    // A change can rebuild the tool catalog and notify every window; keep it from flooding.
+    checkRateLimit(IPC_CHANNELS.MCP_UPDATE_SERVER);
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
-    const validatedUpdates = validateInput(
+    const { expectedReadReviewVersion, ...validatedUpdates } = validateInput(
       MCPServerUpdateSchema,
       updates,
       "server updates",
-    ) as Partial<MCPServerConfig>;
+    );
     const current = MCPSettingsManager.getServer(validatedId);
     if (current) {
       // registryId is the connector identity admin policy matches on; it is set at install.
@@ -12701,7 +12293,23 @@ function setupMCPHandlers(): void {
       }
       assertMcpServerEnableAllowed(current, { ...current, ...validatedUpdates });
     }
-    return MCPSettingsManager.updateServer(validatedId, validatedUpdates);
+    if (validatedUpdates.rules !== undefined)
+      validatedUpdates.rules = normalizeConnectorRules(validatedUpdates.rules);
+    const updated = MCPSettingsManager.updateServer(
+      validatedId,
+      validatedUpdates,
+      expectedReadReviewVersion,
+    );
+    // Turning a tool off or on, or changing the connector's rules, takes effect at once: the
+    // catalog the agent sees is rebuilt.
+    if (validatedUpdates.disabledTools !== undefined || validatedUpdates.rules !== undefined) {
+      try {
+        MCPClientManager.getInstance().refreshToolCatalog();
+      } catch {
+        // Not running yet: the catalog is built with the setting when servers connect.
+      }
+    }
+    return updated ? { ...updated, reviewedReadOnlyRoute: undefined } : null;
   });
 
   // Remove a server
@@ -12748,6 +12356,13 @@ function setupMCPHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_TOOLS, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
     return MCPClientManager.getInstance().getServerTools(validatedId);
+  });
+
+  // Asks a connected server for its tool list again. Takes only the server id.
+  ipcMain.handle(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS, async (_, serverId: string) => {
+    checkRateLimit(IPC_CHANNELS.MCP_REFRESH_SERVER_TOOLS);
+    const validatedId = validateInput(UUIDSchema, serverId, "server ID");
+    return MCPClientManager.getInstance().refreshServerTools(validatedId);
   });
 
   // Get tools from all servers
@@ -12821,48 +12436,6 @@ function setupMCPHandlers(): void {
   // In-app Workday agent setup through the tenant's Agent System of Record API
   setupWorkdayAgentHandlers({ openExternal: (url) => shell.openExternal(url) });
 
-  // MCP Host handlers
-  ipcMain.handle(IPC_CHANNELS.MCP_HOST_START, async (_, requestedPort?: number) => {
-    const hostServer = MCPHostServer.getInstance();
-    ensureMCPHostProvider();
-
-    if (
-      typeof requestedPort === "number" &&
-      Number.isFinite(requestedPort) &&
-      requestedPort >= 1024
-    ) {
-      const { authToken } = await hostServer.startHttp(Math.floor(requestedPort));
-      return {
-        success: true,
-        transport: "http",
-        port: hostServer.getHttpPort(),
-        authToken,
-      };
-    }
-
-    await hostServer.startStdio();
-    return { success: true, transport: "stdio" };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MCP_HOST_STOP, async () => {
-    const hostServer = MCPHostServer.getInstance();
-    await hostServer.stop();
-    return { success: true };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MCP_HOST_GET_STATUS, async () => {
-    const hostServer = MCPHostServer.getInstance();
-    return {
-      running: hostServer.isRunning(),
-      transport: hostServer.getTransportMode(),
-      port: hostServer.getHttpPort(),
-      authRequired: hostServer.getTransportMode() === "http",
-      toolCount: hostServer.hasToolProvider()
-        ? MCPClientManager.getInstance().getAllTools().length
-        : 0,
-    };
-  });
-
   setupSecureMcpTunnelHandlers();
 
   // =====================
@@ -12883,10 +12456,20 @@ function setupMCPHandlers(): void {
     return BuiltinToolsSettingsManager.getToolsByCategory();
   });
 
+  // The renderer can list and remove always-allowed apps, never add one: an app is added only
+  // when the user answers "Always allow" on a computer use approval (AgentDaemon).
+  ipcMain.handle(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_LIST, async () => {
+    return ComputerUseAppAllowlist.list();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_REMOVE, async (_, rawBundleId: unknown) => {
+    if (!isValidBundleId(rawBundleId)) throw new Error("A valid app bundle ID is required");
+    return ComputerUseAppAllowlist.remove(rawBundleId);
+  });
+
   // Chronicle IPC input validation: renderer data is untrusted, so every
   // CHRONICLE_* payload is shape-checked and capped before use.
   const CHRONICLE_MAX_ID_LENGTH = 200;
-  const CHRONICLE_MAX_QUERY_LENGTH = 2_000;
   const CHRONICLE_MAX_LIST_LIMIT = 500;
   const chronicleIsPlainObject = (value: unknown): value is Record<string, unknown> =>
     Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -12928,6 +12511,10 @@ function setupMCPHandlers(): void {
     ) {
       out.consentAcceptedAt = input.consentAcceptedAt as number | null;
     }
+    // Shape-checked and capped again by ChronicleSettingsManager; an empty list is allowed.
+    if (Array.isArray(input.excludedApps)) {
+      out.excludedApps = normalizeExcludedApps(input.excludedApps.slice(0, 500));
+    }
     return out;
   };
 
@@ -12946,19 +12533,42 @@ function setupMCPHandlers(): void {
     return ChronicleCaptureService.getInstance().getStatus();
   });
 
-  ipcMain.handle(
-    IPC_CHANNELS.CHRONICLE_QUERY_RECENT_CONTEXT,
-    async (_, input: unknown): Promise<ChronicleResolvedContext[]> => {
-      if (!chronicleIsPlainObject(input)) return [];
-      const query = typeof input.query === "string" ? input.query : "";
-      if (query.length > CHRONICLE_MAX_QUERY_LENGTH) return [];
-      return ChronicleCaptureService.getInstance().queryRecentContext({
-        query,
-        limit: chronicleClampInt(input.limit, 5, 1, 10),
-        useFallback: input.useFallback === true,
-      });
-    },
-  );
+  ipcMain.handle(IPC_CHANNELS.CHRONICLE_LIST_TIMELINE, async (_, input: unknown) => {
+    const limit = chronicleIsPlainObject(input) ? chronicleClampInt(input.limit, 60, 1, 240) : 60;
+    return ChronicleCaptureService.getInstance().listTimeline(limit);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CHRONICLE_DELETE_FRAME, async (_, input: unknown) => {
+    const frameId = chronicleIsPlainObject(input) ? input.frameId : undefined;
+    if (typeof frameId !== "string" || !/^[0-9a-f-]{36}$/i.test(frameId)) {
+      throw new Error("A valid frame id is required");
+    }
+    return { deleted: await ChronicleCaptureService.getInstance().deleteFrame(frameId) };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CHRONICLE_CLEAR_TIMELINE, async () => {
+    await ChronicleCaptureService.getInstance().clearTimeline();
+    return { success: true };
+  });
+
+  // Keep an app out of Chronicle: add it to the excluded apps and delete its buffered frames.
+  ipcMain.handle(IPC_CHANNELS.CHRONICLE_EXCLUDE_APP, async (_, input: unknown) => {
+    const record = chronicleIsPlainObject(input) ? input : {};
+    if (!isValidChronicleBundleId(record.bundleId)) {
+      throw new Error("A valid app bundle ID is required");
+    }
+    const current = ChronicleSettingsManager.loadSettings();
+    const next = ChronicleSettingsManager.saveSettings({
+      excludedApps: [
+        ...current.excludedApps,
+        { bundleId: record.bundleId, name: typeof record.name === "string" ? record.name : "" },
+      ],
+    });
+    const capture = ChronicleCaptureService.getInstance();
+    capture.setExcludedApps(next.excludedApps);
+    const deletedFrames = await capture.deleteFramesForApp(record.bundleId);
+    return { settings: next, deletedFrames };
+  });
 
   ipcMain.handle(IPC_CHANNELS.CHRONICLE_LIST_OBSERVATIONS, async (_, input: unknown) => {
     const workspaceId = chronicleWorkspaceId(input);
@@ -13079,6 +12689,66 @@ function setupMCPHandlers(): void {
     return await cuaSpaceTest;
   });
 
+  ipcMain.handle(IPC_CHANNELS.CAMOFOX_SETTINGS_GET, async () =>
+    CamofoxSettingsManager.getDisplaySettings(),
+  );
+
+  // Only the app's own top frame may change the Camofox switch, its server or its keys.
+  const fromTopFrame = (event: IpcMainInvokeEvent) =>
+    Boolean(event.senderFrame) && event.senderFrame?.parent === null;
+
+  ipcMain.handle(IPC_CHANNELS.CAMOFOX_SETTINGS_SAVE, async (event, update) => {
+    if (!fromTopFrame(event)) throw new Error("Not allowed.");
+    checkRateLimit(IPC_CHANNELS.CAMOFOX_SETTINGS_SAVE);
+    const validated = validateInput(
+      CamofoxSettingsSchema,
+      update,
+      "Camofox settings",
+    ) as CamofoxSettingsUpdate;
+    CamofoxSettingsManager.save(validated);
+    return CamofoxSettingsManager.getDisplaySettings();
+  });
+
+  // The proxy password goes from the main process to the clipboard; the renderer never has it.
+  ipcMain.handle(IPC_CHANNELS.CAMOFOX_COPY_START_COMMAND, async (event) => {
+    if (!fromTopFrame(event)) throw new Error("Not allowed.");
+    checkRateLimit(IPC_CHANNELS.CAMOFOX_COPY_START_COMMAND);
+    await clipboard.writeText(CamofoxSettingsManager.startCommandWithProxyPassword());
+  });
+
+  let camofoxTest: Promise<CamofoxConnectionResult> | null = null;
+  ipcMain.handle(IPC_CHANNELS.CAMOFOX_TEST_CONNECTION, async (event) => {
+    if (!fromTopFrame(event)) throw new Error("Not allowed.");
+    // One check at a time; a repeat click joins the running one.
+    if (camofoxTest) return await camofoxTest;
+    checkRateLimit(IPC_CHANNELS.CAMOFOX_TEST_CONNECTION);
+    const settings = CamofoxSettingsManager.loadEnabled();
+    if (!settings) {
+      return {
+        reachable: false,
+        error: "Turn Camofox on with a loopback server URL and an access key first.",
+      };
+    }
+    camofoxTest = checkCamofoxConnection(
+      settings,
+      new CamofoxClient({
+        origin: settings.origin,
+        accessKey: settings.accessKey,
+        apiKey: settings.apiKey,
+      }),
+      getCamofoxPolicyProxy(),
+      // No workspace here: the admin network policy, plus the proxy's internal-address boundary.
+      (url) => {
+        const decision = evaluateNetworkPolicy({ url, toolName: "browser_request" });
+        if (decision.action !== "allow")
+          throw new Error(`Network access denied: ${decision.reason}`);
+      },
+    ).finally(() => {
+      camofoxTest = null;
+    });
+    return await camofoxTest;
+  });
+
   ipcMain.handle(IPC_CHANNELS.COMPUTER_USE_END_SESSION, async () => {
     await ComputerUseSessionManager.getInstance().endSessionManual();
     return { success: true };
@@ -13108,8 +12778,49 @@ function setupMCPHandlers(): void {
     return trayManager.getSettings();
   });
 
+  // What the dictation shortcut needs, for the checklist under its setting. Takes no input.
+  ipcMain.handle(IPC_CHANNELS.TRAY_GET_DICTATION_STATUS, async () => {
+    const { trayManager } = await import("../tray");
+    return trayManager.getDictationStatus();
+  });
+
+  // Asks macOS for the microphone when it hasn't asked yet; otherwise reports the answer.
+  ipcMain.handle(IPC_CHANNELS.TRAY_REQUEST_DICTATION_MICROPHONE, async () => {
+    const { trayManager } = await import("../tray");
+    return trayManager.requestDictationMicrophone();
+  });
+
+  // The meeting recorder. Start and stop take no input; the person starts it from their own
+  // window, and the pill on screen shows it is recording for as long as it does.
+  ipcMain.handle(IPC_CHANNELS.MEETING_RECORDER_GET_STATUS, async () => {
+    const { trayManager } = await import("../tray");
+    return trayManager.getMeetingRecorderStatus();
+  });
+  ipcMain.handle(IPC_CHANNELS.MEETING_RECORDER_START, async () => {
+    checkRateLimit(IPC_CHANNELS.MEETING_RECORDER_START);
+    const { trayManager } = await import("../tray");
+    return trayManager.startMeetingRecording();
+  });
+  ipcMain.handle(IPC_CHANNELS.MEETING_RECORDER_STOP, async () => {
+    checkRateLimit(IPC_CHANNELS.MEETING_RECORDER_STOP);
+    const { trayManager } = await import("../tray");
+    return trayManager.stopMeetingRecording();
+  });
+  ipcMain.handle(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES, async (_event, artifactId: unknown) => {
+    checkRateLimit(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES);
+    if (typeof artifactId !== "string" || !/^local:[A-Za-z0-9_-]{8,128}$/.test(artifactId)) {
+      throw new Error("Only a meeting recorded on this computer can have notes written here.");
+    }
+    const { trayManager } = await import("../tray");
+    return trayManager.writeMeetingNotes(artifactId);
+  });
+
   ipcMain.handle(IPC_CHANNELS.TRAY_SAVE_SETTINGS, async (_, settings) => {
     const { trayManager } = await import("../tray");
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+      return { success: false, settings: trayManager.getSettings() };
+    }
+    // Values are coerced field by field in normalizeTraySettings; unknown keys are dropped.
     await trayManager.saveSettings(settings);
     return { success: true, settings: trayManager.getSettings() };
   });
@@ -13118,100 +12829,6 @@ function setupMCPHandlers(): void {
   // Cron (Scheduled Tasks) Handlers
   // =====================
   setupCronHandlers();
-}
-
-/**
- * Set up Scraping (Scrapling integration) IPC handlers
- */
-function setupScrapingHandlers(): void {
-  // oxlint-disable-next-line typescript/no-require-imports
-  const { ScrapingSettingsManager } = require("../scraping/scraping-settings");
-
-  ipcMain.handle(IPC_CHANNELS.SCRAPING_GET_SETTINGS, async () => {
-    return ScrapingSettingsManager.loadSettings();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.SCRAPING_SAVE_SETTINGS, async (_: Any, settings: Any) => {
-    ScrapingSettingsManager.saveSettings(settings);
-    return { success: true };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.SCRAPING_GET_STATUS, async () => {
-    const settings = ScrapingSettingsManager.loadSettings();
-    // Check if Python and Scrapling are available
-    return new Promise((resolve) => {
-      const pythonPath = settings.pythonPath || "python3";
-      if (!/^[a-zA-Z0-9_\-./\\: ]+$/.test(pythonPath)) {
-        resolve({
-          installed: false,
-          pythonAvailable: false,
-          version: null,
-          error: `Invalid Python path: '${pythonPath}'`,
-        });
-        return;
-      }
-      const child = spawnProcess(pythonPath, [
-        "-c",
-        "import scrapling; print(getattr(scrapling, '__version__', 'unknown'))",
-      ]);
-
-      let stdout = "";
-      let stderr = "";
-
-      child.stdout?.on("data", (data: Buffer) => {
-        stdout += data.toString();
-      });
-      child.stderr?.on("data", (data: Buffer) => {
-        stderr += data.toString();
-      });
-
-      child.on("error", () => {
-        resolve({
-          installed: false,
-          pythonAvailable: false,
-          version: null,
-          error: `Python not found at '${pythonPath}'`,
-        });
-      });
-
-      child.on("close", (code: number | null) => {
-        if (code === 0) {
-          resolve({
-            installed: true,
-            pythonAvailable: true,
-            version: stdout.trim(),
-          });
-        } else {
-          resolve({
-            installed: false,
-            pythonAvailable: true,
-            version: null,
-            error: stderr.trim() || "Scrapling not installed",
-          });
-        }
-      });
-
-      // Timeout after 10 seconds
-      setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-        resolve({
-          installed: false,
-          pythonAvailable: false,
-          version: null,
-          error: "Status check timed out",
-        });
-      }, 10000);
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.SCRAPING_RESET, async () => {
-    ScrapingSettingsManager.resetSettings();
-    return { success: true };
-  });
 }
 
 /**
@@ -13323,14 +12940,6 @@ function setupCronHandlers(): void {
     if (!service) return false;
     return service.clearRunHistory(id);
   });
-
-  // Get webhook status
-  ipcMain.handle(IPC_CHANNELS.CRON_GET_WEBHOOK_STATUS, async () => {
-    const service = getCronService();
-    if (!service) return { enabled: false };
-    const status = await service.status();
-    return status.webhook ?? { enabled: false };
-  });
 }
 
 /**
@@ -13341,10 +12950,7 @@ function setupNotificationHandlers(): void {
   const nativeNotificationCenter = NativeNotificationCenter.getInstance();
 
   // Clicking a notification brings the main window to focus and opens the task.
-  const handleNotificationClick = (_notificationId: string, taskId?: string) => {
-    void notificationService
-      ?.markRead(_notificationId)
-      .catch((error) => console.warn("[Notifications] Could not mark notification read:", error));
+  const handleNotificationClick = (notificationId: string, taskId?: string) => {
     const mainWin = getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
       if (mainWin.isMinimized()) mainWin.restore();
@@ -13354,6 +12960,24 @@ function setupNotificationHandlers(): void {
         mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_TASK, taskId);
       }
     }
+    void notificationService
+      ?.markRead(notificationId)
+      .then((notification) => {
+        if (
+          mainWin?.isDestroyed() === false &&
+          notification?.openTarget === "personal_app_record" &&
+          notification.workspaceId &&
+          notification.personalAppId &&
+          notification.personalAppRowId
+        ) {
+          mainWin.webContents.send(IPC_CHANNELS.NAVIGATE_TO_PERSONAL_APP_RECORD, {
+            workspaceId: notification.workspaceId,
+            appId: notification.personalAppId,
+            rowId: notification.personalAppRowId,
+          });
+        }
+      })
+      .catch((error) => console.warn("[Notifications] Could not open notification:", error));
   };
   nativeNotificationCenter.setOnClick(handleNotificationClick);
 
@@ -13362,9 +12986,12 @@ function setupNotificationHandlers(): void {
       // Import lazily to avoid a startup dependency cycle with tray initialization.
       // oxlint-disable-next-line typescript/no-require-imports
       const { trayManager } = require("../tray");
-      return trayManager.getSettings();
+      return trayManager.getSettings() as Pick<
+        TraySettings,
+        "showNotifications" | "notificationSound"
+      >;
     } catch {
-      return { showNotifications: true };
+      return { showNotifications: true, notificationSound: "default" as const };
     }
   };
 
@@ -13396,6 +13023,7 @@ function setupNotificationHandlers(): void {
           message: event.notification.message,
           type: event.notification.type,
           taskId: event.notification.taskId,
+          sound: settings.notificationSound,
         });
         return { desktopRequested: true };
       }
@@ -13476,10 +13104,15 @@ function setupNotificationHandlers(): void {
         suggestionId?: string;
         recommendedDelivery?: "briefing" | "inbox" | "nudge";
         companionStyle?: "email" | "note";
+        desktopAlert?: boolean;
       },
     ) => {
       if (!notificationService) return null;
-      return notificationService.add(data);
+      // Renderer input: only an explicit `false` may suppress the desktop alert.
+      const { desktopAlert, ...rest } = data;
+      return notificationService.add(
+        desktopAlert === false ? { ...rest, desktopAlert: false } : rest,
+      );
     },
   );
 }
@@ -13682,18 +13315,6 @@ async function setupHooksHandlers(agentDaemon: AgentDaemon): Promise<void> {
             },
           });
         }
-        // Forward events to renderer (with error handling for destroyed windows)
-        const windows = BrowserWindow.getAllWindows();
-        for (const win of windows) {
-          try {
-            if (win.webContents && !win.isDestroyed()) {
-              win.webContents.send(IPC_CHANNELS.HOOKS_EVENT, event);
-            }
-          } catch (err) {
-            // Window may have been destroyed between check and send
-            logger.warn("[Hooks] Failed to send event to window:", err);
-          }
-        }
       },
     });
 
@@ -13886,40 +13507,6 @@ async function setupHooksHandlers(agentDaemon: AgentDaemon): Promise<void> {
     logger.error("[Hooks] Auto-start failed:", err);
     // Non-fatal: user can still start it manually from Settings.
   }
-
-  // Add a hook mapping
-  ipcMain.handle(IPC_CHANNELS.HOOKS_ADD_MAPPING, async (_, mapping: HookMappingData) => {
-    checkRateLimit(IPC_CHANNELS.HOOKS_ADD_MAPPING, RATE_LIMIT_CONFIGS.limited);
-
-    // Validate the mapping input
-    const validated = validateInput(HookMappingSchema, mapping, "hook mapping");
-
-    const settings = HooksSettingsManager.addMapping(validated);
-
-    // Update the server config if running
-    if (hooksServer) {
-      hooksServer.setHooksConfig(settings);
-    }
-
-    return { ok: true };
-  });
-
-  // Remove a hook mapping
-  ipcMain.handle(IPC_CHANNELS.HOOKS_REMOVE_MAPPING, async (_, id: string) => {
-    checkRateLimit(IPC_CHANNELS.HOOKS_REMOVE_MAPPING, RATE_LIMIT_CONFIGS.limited);
-
-    // Validate the mapping ID
-    const validatedId = validateInput(StringIdSchema, id, "mapping ID");
-
-    const settings = HooksSettingsManager.removeMapping(validatedId);
-
-    // Update the server config if running
-    if (hooksServer) {
-      hooksServer.setHooksConfig(settings);
-    }
-
-    return { ok: true };
-  });
 
   // Configure Gmail hooks
   ipcMain.handle(IPC_CHANNELS.HOOKS_CONFIGURE_GMAIL, async (_, config: GmailHooksSettingsData) => {
@@ -14400,17 +13987,6 @@ function setupMemoryHandlers(
     },
   );
 
-  // Search memories
-  ipcMain.handle(IPC_CHANNELS.MEMORY_SEARCH, async (_, rawData: unknown) => {
-    try {
-      const data = validateInput(MemorySearchRequestSchema, rawData, "memory search");
-      return await MemoryService.searchAsync(data.workspaceId, data.query, data.limit);
-    } catch (error) {
-      logger.error("[Memory] Failed to search:", error);
-      return [];
-    }
-  });
-
   // Get timeline context (Layer 2)
   ipcMain.handle(IPC_CHANNELS.MEMORY_GET_TIMELINE, async (_, rawData: unknown) => {
     try {
@@ -14876,37 +14452,18 @@ function setupMemoryHandlers(
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.AWARENESS_GET_SNAPSHOT, async (_, workspaceId?: string) => {
-    try {
-      return getAwarenessService().getSnapshot(workspaceId);
-    } catch (error) {
-      logger.error("[Awareness] Failed to get snapshot:", error);
-      throw error;
-    }
-  });
-
-  ipcMain.handle(
-    IPC_CHANNELS.AWARENESS_LIST_EVENTS,
-    async (_, data?: { workspaceId?: string; limit?: number }) => {
-      try {
-        return getAwarenessService().listEvents(data || {});
-      } catch (error) {
-        logger.error("[Awareness] Failed to list events:", error);
-        return [];
-      }
-    },
-  );
-
   // ChatGPT Import handler
   let activeImportAbort: AbortController | null = null;
   ipcMain.handle(IPC_CHANNELS.MEMORY_IMPORT_CHATGPT, async (event, options: unknown) => {
     checkRateLimit(IPC_CHANNELS.MEMORY_IMPORT_CHATGPT, RATE_LIMIT_CONFIGS.limited);
     const validated = validateInput(ChatGPTImportSchema, options, "ChatGPT import");
+    if (activeImportAbort) {
+      throw new Error("An import is already in progress. Please wait for it to finish.");
+    }
+    const abort = new AbortController();
+    activeImportAbort = abort;
     try {
       const { ChatGPTImporter } = await import("../memory/ChatGPTImporter");
-
-      // Create an abort controller for cancellation
-      activeImportAbort = new AbortController();
 
       // Forward progress events to renderer
       const unsubscribe = ChatGPTImporter.onProgress((progress) => {
@@ -14919,16 +14476,17 @@ function setupMemoryHandlers(
       try {
         const result = await ChatGPTImporter.import({
           ...validated,
-          signal: activeImportAbort.signal,
+          signal: abort.signal,
         });
-        return result;
+        return { ...result, cancelled: !result.success && abort.signal.aborted };
       } finally {
         unsubscribe();
-        activeImportAbort = null;
       }
     } catch (error) {
       logger.error("[Memory] ChatGPT import failed:", error);
       throw error;
+    } finally {
+      activeImportAbort = null;
     }
   });
 
@@ -15108,32 +14666,6 @@ function setupMemoryHandlers(
       return { success: false, error: error.message };
     }
   });
-
-  // Get extension config
-  ipcMain.handle(IPC_CHANNELS.EXTENSIONS_GET_CONFIG, async (_, name: string) => {
-    try {
-      const registry = await ensurePluginRegistryInitialized();
-      return registry.getPluginConfig(name) || {};
-    } catch (error) {
-      logger.error("[Extensions] Failed to get config:", error);
-      return {};
-    }
-  });
-
-  // Set extension config
-  ipcMain.handle(
-    IPC_CHANNELS.EXTENSIONS_SET_CONFIG,
-    async (_, data: { name: string; config: Record<string, unknown> }) => {
-      try {
-        const registry = await ensurePluginRegistryInitialized();
-        await registry.setPluginConfig(data.name, data.config);
-        return { success: true };
-      } catch (error: Any) {
-        logger.error("[Extensions] Failed to set config:", error);
-        return { success: false, error: error.message };
-      }
-    },
-  );
 
   // Discover extensions (re-scan directories for new plugins)
   ipcMain.handle(IPC_CHANNELS.EXTENSIONS_DISCOVER, async () => {

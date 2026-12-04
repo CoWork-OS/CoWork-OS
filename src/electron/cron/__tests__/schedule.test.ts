@@ -313,3 +313,22 @@ describe("computeNextRunAtMs", () => {
     });
   });
 });
+
+describe("a repeating schedule's end date", () => {
+  const day = 24 * 60 * 60 * 1000;
+  it("stops an interval schedule after its end", () => {
+    const schedule: CronSchedule = { kind: "every", everyMs: day, anchorMs: 0, endAtMs: 2.5 * day };
+    expect(computeNextRunAtMs(schedule, 0.5 * day)).toBe(day);
+    expect(computeNextRunAtMs(schedule, 1.5 * day)).toBe(2 * day);
+    expect(computeNextRunAtMs(schedule, 2.2 * day)).toBeUndefined();
+  });
+
+  it("stops a cron schedule after its end, and runs on without one", () => {
+    const now = Date.UTC(2026, 11, 1, 8, 0, 0);
+    const daily: CronSchedule = { kind: "cron", expr: "0 9 * * *", tz: "UTC" };
+    const next = computeNextRunAtMs(daily, now);
+    expect(next).toBe(Date.UTC(2026, 11, 1, 9, 0, 0));
+    expect(computeNextRunAtMs({ ...daily, endAtMs: now + 30 * 60_000 }, now)).toBeUndefined();
+    expect(computeNextRunAtMs({ ...daily, endAtMs: next as number }, now)).toBe(next);
+  });
+});

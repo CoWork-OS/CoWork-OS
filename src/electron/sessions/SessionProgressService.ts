@@ -11,7 +11,8 @@ import {
   Task,
   TaskEvent,
 } from "../../shared/types";
-import { isTerminalTaskStatus } from "../../shared/task-status";
+import { sessionWaitReason } from "../../shared/attention";
+import { isIdleFork, isTerminalTaskStatus } from "../../shared/task-status";
 import {
   ApprovalStore,
   ArtifactStore,
@@ -22,6 +23,16 @@ import {
 
 const MAX_HEADLINE_LENGTH = 240;
 const MAX_WAITING_REASON_LENGTH = 300;
+const IDLE_FORK_HEADLINE = "Ready for your next message";
+
+/** A paused task that asked the user something and waits for the reply (pauseForUserInput). */
+function pausedForUserReply(task: Task): boolean {
+  return (
+    task.status === "paused" &&
+    Boolean(task.awaitingUserInputReasonCode || task.stopReasons?.includes("awaiting_user_input"))
+  );
+}
+
 const STRUCTURAL_EVENT_TYPES = new Set([
   "task_created",
   "task_completed",
@@ -101,10 +112,17 @@ function stepFromPayload(payload: Record<string, unknown>): SessionProgressStep 
 function extractEventHeadline(event: TaskEvent): string | undefined {
   const payload = payloadRecord(event);
   const type = eventType(event);
+  // Diagnostic logs ("[skill-routing] plan.create.start") and internal turns are not progress.
+  if (type === "log" || payload.internal === true) return undefined;
   const step = stepFromPayload(payload);
   if (type === "step_started" && step) return `Working on ${step.description}`;
   if (type === "step_completed" && step) return `Completed ${step.description}`;
   if (type === "step_failed" && step) return `Blocked on ${step.description}`;
+  // The timeline copies the raw provider error into `message`; the reply shown in the
+  // conversation is `userMessage`.
+  if (type === "follow_up_failed" && typeof payload.userMessage === "string") {
+    return boundedText(payload.userMessage);
+  }
   if (type === "approval_requested") {
     return boundedText(payload.description || payload.message, MAX_HEADLINE_LENGTH);
   }
@@ -203,7 +221,17 @@ export class SessionProgressService {
     if (row?.state_json) {
       try {
         const state = JSON.parse(row.state_json) as SessionProgressState;
-        if (state?.schemaVersion === 1 && state.taskId === taskId && state.status === task.status) {
+        // Forks saved before the "ready" phase existed were stored as "queued", and pauses that
+        // asked the user something as resumable; rebuild those.
+        const staleIdleFork = isIdleFork(task) && state?.phase !== "ready";
+        const staleReplyPause = pausedForUserReply(task) && state?.waiting?.kind === "paused";
+        if (
+          state?.schemaVersion === 1 &&
+          state.taskId === taskId &&
+          state.status === task.status &&
+          !staleIdleFork &&
+          !staleReplyPause
+        ) {
           return state;
         }
       } catch {
@@ -331,8 +359,14 @@ export class SessionProgressService {
     const latestSnapshot = this.eventRepo.findLatestConversationSnapshot(task.id);
     const lastEventId = latestEvent?.eventId || latestEvent?.id;
 
-    const statusPhase: SessionProgressState["phase"] =
-      task.status === "interrupted" ? "stale" : task.status === "pending" ? "queued" : task.status;
+    const idleFork = isIdleFork(task);
+    const statusPhase: SessionProgressState["phase"] = idleFork
+      ? "ready"
+      : task.status === "interrupted"
+        ? "stale"
+        : task.status === "pending"
+          ? "queued"
+          : task.status;
     const phase = waiting
       ? waiting.kind === "reconnect"
         ? "stale"
@@ -348,7 +382,10 @@ export class SessionProgressService {
       taskId: task.id,
       status: task.status,
       phase,
-      headline: boundedText(waiting?.reason || headline) || defaultHeadline(task),
+      // A new fork's copied events can end mid-run in the source session ("Starting DELIVER").
+      headline:
+        boundedText(waiting?.reason || (idleFork ? IDLE_FORK_HEADLINE : headline)) ||
+        defaultHeadline(task),
       ...(currentStep ? { currentStep } : {}),
       completedSteps,
       totalSteps: steps.length,
@@ -397,6 +434,14 @@ export class SessionProgressService {
       };
     }
     if (task.status === "paused") {
+      // A pause that asked the user something (pauseForUserInput) waits for a reply in the
+      // composer. Calling it resumable offered "Resume", which goes on without the answer.
+      if (pausedForUserReply(task)) {
+        return {
+          kind: "input",
+          reason: sessionWaitReason(task) || "It's waiting for your answer before it can go on.",
+        };
+      }
       return { kind: "paused", reason: "The session is paused and can be resumed." };
     }
     if (task.status === "blocked") {

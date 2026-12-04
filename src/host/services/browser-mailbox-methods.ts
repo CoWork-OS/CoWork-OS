@@ -41,6 +41,7 @@ const threadQuery = z
         "ops",
         "personal",
         "other",
+        "work",
         "all",
       ])
       .optional(),
@@ -59,6 +60,7 @@ const threadQuery = z
     hasAttachment: z.boolean().optional(),
     attachmentQuery: z.string().max(4000).optional(),
     sortBy: z.enum(["priority", "recent"]).optional(),
+    triageTab: z.enum(["primary", "later", "archived"]).optional(),
     limit,
   })
   .strict()
@@ -203,14 +205,14 @@ export function createBrowserMailboxDefinitions(
   add("getMailboxSyncStatus", noArgs, () => mailbox.getSyncStatus());
   add("getMailboxClientState", noArgs, () => mailbox.getMailboxClientState());
   add("listMailboxThreads", optional(threadQuery), ([query]) => mailbox.listThreads(query));
+  add(
+    "getMailboxTriageCounts",
+    optional(z.object({ accountId: id.optional() }).strict().optional()),
+    ([request]) => mailbox.getTriageCounts(request),
+  );
   add("getMailboxThread", oneId, ([threadId]) => mailbox.getThread(threadId));
   add("getMailboxDigest", optional(id.optional()), ([workspaceId]) =>
     mailbox.getMailboxDigest(workspaceId),
-  );
-  add(
-    "getMailboxTodayDigest",
-    optional(z.object({ limitPerBucket: limit }).strict().optional()),
-    ([request]) => mailbox.getMailboxTodayDigest(request),
   );
   add(
     "getMailboxSenderCleanupDigest",
@@ -224,9 +226,6 @@ export function createBrowserMailboxDefinitions(
     oneId,
     ([threadId]) => mailbox.getMailboxQuickReplySuggestions(threadId),
     true,
-  );
-  add("listThreadMailboxAutomations", oneId, ([threadId]) =>
-    mailbox.listThreadAutomations(threadId),
   );
   add(
     "listMailboxAutomations",
@@ -327,6 +326,7 @@ export function createBrowserMailboxDefinitions(
             "snooze",
             "waiting_on",
             "undo",
+            "restore_to_inbox",
             "discard_draft",
             "dismiss_proposal",
           ]),

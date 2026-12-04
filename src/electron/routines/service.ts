@@ -18,6 +18,7 @@ import { generateHookToken } from "../hooks/settings";
 import type { HookMappingConfig, HooksConfig } from "../hooks/types";
 import type { CronDeliveryConfig, CronEvent } from "../cron/types";
 import { CHANNEL_TYPES, type ChannelType } from "../gateway/channels/types";
+import { KEEP_FILE_CURRENT_SOURCE } from "../../shared/keep-file-current";
 import type {
   EventTrigger,
   TriggerCondition,
@@ -52,7 +53,7 @@ import { validateRoutineWorkflow } from "./workflow/validation";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
 import {
   getGoogleWorkspaceSettingsForAccount,
-  hasGoogleWorkspaceTokens,
+  normalizeGoogleAccountEmail,
 } from "../../shared/google-workspace";
 import { RoutineWorkflowSecretStore } from "./workflow/secret-store";
 import { createLogger } from "../utils/logger";
@@ -90,6 +91,7 @@ export class RoutineService {
       | "onHooksConfigChanged"
       | "onTriggerMutation"
       | "executeWorkflowAction"
+      | "assertWorkflowOwner"
     >;
 
   private readonly workflowRepository: RoutineWorkflowRepository;
@@ -227,14 +229,6 @@ export class RoutineService {
     return this.workflowRepository.listSteps(runId);
   }
 
-  listWorkflowEvents(routineId?: string, limit = DEFAULT_RUN_LIST_LIMIT) {
-    return this.workflowRepository.listEvents(routineId, limit);
-  }
-
-  listWorkflowEventSamples(source?: string, limit = 20) {
-    return this.workflowRepository.listEventSamples(source, limit);
-  }
-
   listWorkflowSecrets() {
     return this.workflowSecretStore.list();
   }
@@ -311,7 +305,12 @@ export class RoutineService {
     return event;
   }
 
+  getWorkflowRun(runId: string) {
+    return this.workflowRepository.getRun(runId);
+  }
+
   async respondToWorkflowApproval(request: RoutineWorkflowApprovalRequest) {
+    await this.deps.assertWorkflowOwner?.();
     const run = await this.workflowRepository.getRun(request.runId);
     if (!run) throw new Error(`Workflow run not found: ${request.runId}`);
     const routine = await this.get(run.routineId);
@@ -324,6 +323,7 @@ export class RoutineService {
       runId: run.id,
       stepId: request.stepId,
       approved: request.approved,
+      approvalId: request.approvalId,
       reviewDigest: request.reviewDigest,
     });
     await this.refreshRoutineRunFromWorkflow(updated.id);
@@ -331,29 +331,10 @@ export class RoutineService {
   }
 
   async cancelWorkflowRun(runId: string) {
+    await this.deps.assertWorkflowOwner?.();
     const run = await this.workflowEngine.cancel(runId);
     if (run) await this.refreshRoutineRunFromWorkflow(run.id);
     return run;
-  }
-
-  async retryWorkflowRun(runId: string) {
-    const previous = await this.workflowRepository.getRun(runId);
-    if (!previous) throw new Error(`Workflow run not found: ${runId}`);
-    const routine = await this.get(previous.routineId);
-    const version = await this.workflowRepository.getVersion(previous.workflowVersionId);
-    if (!routine || !version)
-      throw new Error("The workflow definition for this run is unavailable.");
-    const context = previous.context as Record<string, Any>;
-    return this.startDeterministicWorkflow(routine, version.definition, version.id, {
-      trigger: isPlainRecord(context.trigger) ? context.trigger : {},
-      idempotencyKey: `retry:${previous.id}:${this.deps.now()}`,
-      sourceSummary: `Retry of workflow run ${previous.id}`,
-      triggerId: previous.triggerNodeId,
-      triggerType: "manual",
-      ...(typeof context.accessProfileId === "string" && context.accessProfileId.trim()
-        ? { accessProfileId: context.accessProfileId.trim() as AccessProfileId }
-        : {}),
-    });
   }
 
   startWorkflowRuntime(): Promise<void> {
@@ -1045,7 +1026,17 @@ export class RoutineService {
       const previousTrigger = previousById.get(trigger.id);
       switch (trigger.type) {
         case "schedule":
-          syncedTriggers.push(await this.syncScheduleTrigger(routine, trigger));
+          // Workflow versions rederive the trigger, so the existing binding is
+          // authoritative even if the newly derived trigger has no job ID.
+          syncedTriggers.push(
+            await this.syncScheduleTrigger(routine, {
+              ...trigger,
+              managedCronJobId:
+                previousTrigger?.type === "schedule"
+                  ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
+                  : trigger.managedCronJobId,
+            }),
+          );
           break;
         case "api":
           syncedTriggers.push(await this.syncApiTrigger(routine, trigger));
@@ -1388,12 +1379,30 @@ export class RoutineService {
     requiredScopes: string[],
   ): void {
     if (requiredScopes.length === 0) return;
-    const accountEmail = workflow.accountBindings?.["google-workspace"];
-    const settings = getGoogleWorkspaceSettingsForAccount(
-      GoogleWorkspaceSettingsManager.loadSettings(),
-      accountEmail,
+    const accountEmail = normalizeGoogleAccountEmail(
+      workflow.accountBindings?.["google-workspace"],
     );
-    if (!settings.enabled || !hasGoogleWorkspaceTokens(settings)) {
+    const settingsData = GoogleWorkspaceSettingsManager.loadSettings();
+    if (
+      !accountEmail &&
+      flattenWorkflowNodes(workflow.nodes).some(
+        (node) => node.operation === "ai.recap_unread_emails",
+      )
+    ) {
+      throw new Error("Select a Google Workspace account before turning on the inbox brief.");
+    }
+    if (
+      accountEmail &&
+      !settingsData.accounts?.some(
+        (account) => normalizeGoogleAccountEmail(account.email) === accountEmail,
+      )
+    ) {
+      throw new Error(
+        "The selected Google Workspace account is unavailable. Reconnect it in Settings.",
+      );
+    }
+    const settings = getGoogleWorkspaceSettingsForAccount(settingsData, accountEmail);
+    if (!settings.enabled || (!settings.accessToken && !settings.refreshToken)) {
       throw new Error("Connect Google Workspace before turning on this flow.");
     }
     const granted = new Set((settings.scopes || []).map((scope) => scope.toLocaleLowerCase()));
@@ -2353,6 +2362,20 @@ function buildRoutinePrompt(
   triggerLabel: string,
   extraLines: string[] = [],
 ): string {
+  // A routine that keeps one file current runs as a follow-up the person reads in their own
+  // session, so it gets a short prompt: its instructions already say everything needed, and
+  // the routing fields in its context bindings are for the scheduler, not the agent.
+  if (
+    routine.contextBindings.metadata?.source === KEEP_FILE_CURRENT_SOURCE &&
+    routine.contextBindings.metadata.keepCurrentPath &&
+    (triggerLabel === "manual" || triggerLabel === "schedule")
+  ) {
+    return [
+      `${routine.name} (${triggerLabel === "manual" ? "update requested now" : "scheduled update"})`,
+      "",
+      routine.instructions,
+    ].join("\n");
+  }
   const sections = [
     "You are running a saved CoWork Routine.",
     `Routine: ${routine.name}`,
@@ -2762,10 +2785,6 @@ function summarizeWorkflowRun(
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 function flattenWorkflowNodes(

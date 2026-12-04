@@ -68,6 +68,7 @@ import {
   HeartPulse,
   Film,
   Download,
+  HardDrive,
   KeyRound,
 } from "lucide-react";
 import {
@@ -88,11 +89,17 @@ import {
   type LLMProviderFallbackConfig,
   type MoaModelSlot,
   type MoaPreset,
+  type RunningSendMode,
 } from "../../shared/types";
 import {
   CUSTOM_PROVIDER_MAP,
   GEMINI_DEFAULT_MODEL,
+  GEMINI_NEON_MODEL,
+  getBundledModelInfo,
+  QWEN4_MAX_MODEL,
   OPENROUTER_DEFAULT_MODEL_ID,
+  GPT_6_2_MODELS,
+  isGpt62Model,
 } from "../../shared/llm-provider-catalog";
 import { KIMI_DEFAULT_MODEL } from "../../shared/kimi-models";
 import {
@@ -102,7 +109,9 @@ import {
   MODEL_ACCESS_GROUP_ORDER,
 } from "../../shared/model-access";
 import { getLlmModelReasoningEfforts } from "../../shared/llm-model-selection";
+import { secretFieldInputType } from "../../shared/secret-references";
 import { getLLMProviderIcon } from "./llm-provider-icons";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
 import {
   buildClaudeCredentialInput,
@@ -219,6 +228,14 @@ const PulseSettingsPanel = lazySettingsPanel(
   () => import("./PulseSettingsPanel"),
   "PulseSettingsPanel",
 );
+const StorageSettingsPanel = lazySettingsPanel(
+  () => import("./StorageSettings/StorageSettingsPanel"),
+  "StorageSettingsPanel",
+);
+const SecretsSettingsPanel = lazySettingsPanel(
+  () => import("./SecretsSettings/SecretsSettingsPanel"),
+  "SecretsSettingsPanel",
+);
 const AgentImportPanel = lazySettingsPanel(
   () => import("./AgentImport/AgentImportPanel"),
   "AgentImportPanel",
@@ -242,6 +259,10 @@ const AdminPoliciesPanel = lazySettingsPanel(
 const AgentSecurityPanel = lazySettingsPanel(
   () => import("./AgentSecurityPanel"),
   "AgentSecurityPanel",
+);
+const LifecycleHooksPanel = lazySettingsPanel(
+  () => import("./LifecycleHooks/LifecycleHooksPanel"),
+  "LifecycleHooksPanel",
 );
 const EventTriggersPanel = lazySettingsPanel(
   () => import("./EventTriggersPanel"),
@@ -272,7 +293,7 @@ const TaskTraceDebuggerPanel = lazySettingsPanel(
   () => import("./TaskTraceDebuggerPanel"),
   "TaskTraceDebuggerPanel",
 );
-type SettingsTab =
+export type SettingsTab =
   | "appearance"
   | "personality"
   | "system"
@@ -319,7 +340,9 @@ type SettingsTab =
   | "access"
   | "webaccess"
   | "browser"
-  | "import";
+  | "import"
+  | "storage"
+  | "secrets";
 
 // A missing browser service should produce an explanation, never an endless loading panel.
 const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
@@ -341,6 +364,8 @@ const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
   mcp: ["getMCPSettings", "saveMCPSettings"],
   memory: ["getMemorySettings", "getMemoryFeaturesSettings", "getRecentMemories"],
   import: ["detectAgentImports", "applyAgentImport", "listWorkspaces"],
+  storage: ["getStorageBreakdown"],
+  secrets: ["listProtectedCredentials", "addProtectedCredential"],
   tools: ["getBuiltinToolsSettings", "saveBuiltinToolsSettings"],
   integrations: ["getConnectorSettings"],
   customize: ["listPluginPacks"],
@@ -396,12 +421,16 @@ interface SettingsProps {
   homeNextActionsEnabled: boolean;
   onHomeResearchVaultEnabledChange: (enabled: boolean) => void;
   onHomeNextActionsEnabledChange: (enabled: boolean) => void;
+  todayFeedEnabled: boolean;
+  onTodayFeedEnabledChange: (enabled: boolean) => void;
   costReceiptEnabled: boolean;
   onCostReceiptEnabledChange: (enabled: boolean) => void;
   subAgentStatsEnabled: boolean;
   onSubAgentStatsEnabledChange: (enabled: boolean) => void;
   autoOpenTurnOutput: boolean;
   onAutoOpenTurnOutputChange: (enabled: boolean) => void;
+  runningSendMode: RunningSendMode;
+  onRunningSendModeChange: (mode: RunningSendMode) => void;
   initialTab?: SettingsTab;
   /** A connector (registry id) to open on the Connectors tab, e.g. from a sidebar notice. */
   initialConnector?: string;
@@ -814,6 +843,12 @@ const sidebarItems: SidebarItem[] = [
     icon: <Download {...I} />,
   },
   {
+    tab: "storage",
+    label: "Storage",
+    group: "General",
+    icon: <HardDrive {...I} />,
+  },
+  {
     tab: "aimodels",
     label: "AI & Models",
     group: "AI & Models",
@@ -904,6 +939,12 @@ const sidebarItems: SidebarItem[] = [
     icon: <Monitor {...I} />,
   },
   {
+    tab: "secrets",
+    label: "Secrets",
+    group: "Advanced",
+    icon: <KeyRound {...I} />,
+  },
+  {
     tab: "browser",
     label: "Browser",
     group: "Advanced",
@@ -946,6 +987,20 @@ const sidebarItems: SidebarItem[] = [
     icon: <RefreshCw {...I} />,
   },
 ];
+
+/**
+ * The sidebar prints each group's header once, so every item has to sit with the rest of
+ * its group. Groups keep the order they first appear in; items keep their order inside one.
+ */
+export function groupSettingsSidebarItems<T extends { group: string }>(items: readonly T[]): T[] {
+  const groupOrder = new Map<string, number>();
+  for (const item of items) {
+    if (!groupOrder.has(item.group)) groupOrder.set(item.group, groupOrder.size);
+  }
+  return [...items].sort((a, b) => (groupOrder.get(a.group) ?? 0) - (groupOrder.get(b.group) ?? 0));
+}
+
+export const settingsSidebarItems: readonly SidebarItem[] = groupSettingsSidebarItems(sidebarItems);
 
 // Secondary channel configuration for "More Channels" tab
 const S = { size: 16, strokeWidth: 1.5 } as const;
@@ -1030,6 +1085,12 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "tray",
         "menu bar",
         "system settings",
+        "notifications",
+        "alerts",
+        "alert sound",
+        "keep awake",
+        "sleep",
+        "quit",
       ],
     },
   ],
@@ -1061,6 +1122,19 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "nanogpt",
         "bedrock",
         "pi",
+        "deepseek",
+        "mlx",
+        "omlx",
+        "rapid-mlx",
+        "rapid mlx",
+        "atomic chat",
+        "opencode",
+        "lm studio",
+        "lmstudio",
+        "openai-compatible",
+        "local model",
+        "api key",
+        "base url",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "llm" },
     },
@@ -1098,8 +1172,8 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "search engine",
         "tavily",
         "exa",
+        "keenable",
         "duckduckgo",
-        "google search",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "search" },
     },
@@ -1116,7 +1190,45 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
   memory: [{ terms: ["memory", "memories", "memory hub", "knowledge"] }],
   import: [
     {
-      terms: ["import", "hermes", "hermes agent", "openclaw", "migrate", "migration", "move from"],
+      terms: [
+        "import",
+        "hermes",
+        "hermes agent",
+        "openclaw",
+        "claude code",
+        "cursor",
+        "migrate",
+        "migration",
+        "move from",
+      ],
+    },
+  ],
+  secrets: [
+    {
+      terms: [
+        "secrets",
+        "secret",
+        "api key",
+        "api keys",
+        "token",
+        "tokens",
+        "credentials",
+        "vault",
+      ],
+    },
+  ],
+  storage: [
+    {
+      terms: [
+        "storage",
+        "disk",
+        "disk space",
+        "space",
+        "cache",
+        "clear cache",
+        "database",
+        "backups",
+      ],
     },
   ],
   automations: [
@@ -1125,7 +1237,15 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       target: { tab: "automations", automationsSubTab: "routines" },
     },
     {
-      terms: ["queue", "task queue", "queued tasks"],
+      terms: [
+        "queue",
+        "task queue",
+        "queued tasks",
+        "watchdog",
+        "progress watchdog",
+        "stalled tasks",
+        "stuck tasks",
+      ],
       target: { tab: "automations", automationsSubTab: "queue" },
     },
     {
@@ -1148,7 +1268,7 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       target: { tab: "automations", automationsSubTab: "hooks" },
     },
     {
-      terms: ["triggers", "event triggers", "events"],
+      terms: ["triggers", "event triggers", "events", "event gate", "event policies"],
       target: { tab: "automations", automationsSubTab: "triggers" },
     },
   ],
@@ -1240,6 +1360,12 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "import passwords",
         "browsing data",
         "cache and storage",
+        "camofox",
+        "firefox",
+        "fingerprint",
+        "proxy",
+        "cookies.txt",
+        "agent identity",
       ],
     },
   ],
@@ -1296,11 +1422,12 @@ const SettingsSidebar = memo(function SettingsSidebar({
   onSelect,
 }: SettingsSidebarProps) {
   const [sidebarSearch, setSidebarSearch] = useState("");
+  const sidebarSearchRef = useRef<HTMLInputElement>(null);
   const deferredSidebarSearch = useDeferredValue(sidebarSearch);
   const hasSidebarSearch = sidebarSearch.trim().length > 0;
 
   const filteredSidebarItems = useMemo(() => {
-    return sidebarItems
+    return settingsSidebarItems
       .filter((item) => !item.macOnly || isMacPlatform)
       .map((item) => {
         const entries: SidebarSearchEntry[] = [
@@ -1340,15 +1467,21 @@ const SettingsSidebar = memo(function SettingsSidebar({
           <path d="M21 21l-4.35-4.35" />
         </svg>
         <input
+          ref={sidebarSearchRef}
           type="text"
+          aria-label="Search settings"
           placeholder="Search settings..."
           value={sidebarSearch}
           onChange={(e) => setSidebarSearch(e.target.value)}
         />
         {hasSidebarSearch && (
           <button
+            type="button"
             className="settings-sidebar-search-clear"
-            onClick={() => setSidebarSearch("")}
+            onClick={() => {
+              setSidebarSearch("");
+              sidebarSearchRef.current?.focus();
+            }}
             aria-label="Clear search"
           >
             <svg
@@ -1453,12 +1586,16 @@ export function Settings({
   homeNextActionsEnabled,
   onHomeResearchVaultEnabledChange,
   onHomeNextActionsEnabledChange,
+  todayFeedEnabled,
+  onTodayFeedEnabledChange,
   costReceiptEnabled,
   onCostReceiptEnabledChange,
   subAgentStatsEnabled,
   onSubAgentStatsEnabledChange,
   autoOpenTurnOutput,
   onAutoOpenTurnOutputChange,
+  runningSendMode,
+  onRunningSendModeChange,
   initialTab = "appearance",
   initialConnector,
   memoryReviewRequest = 0,
@@ -1546,7 +1683,7 @@ export function Settings({
   );
   const settingsRef = useRef<LLMSettingsData>({
     providerType: "anthropic",
-    modelKey: "sonnet-4-5",
+    modelKey: "sonnet-5-5",
   });
   const [settings, setSettingsState] = useState<LLMSettingsData>(settingsRef.current);
   const setSettings = (value: SetStateAction<LLMSettingsData>) => {
@@ -2103,6 +2240,7 @@ export function Settings({
         apiKey ||
         model ||
         baseUrl ||
+        value.reasoningEffort ||
         (cachedModels && cachedModels.length > 0) ||
         strongModelKey ||
         cheapModelKey ||
@@ -2116,6 +2254,7 @@ export function Settings({
           ...(apiKey ? { apiKey } : {}),
           ...(model ? { model } : {}),
           ...(baseUrl ? { baseUrl } : {}),
+          ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}),
           ...(cachedModels && cachedModels.length > 0 ? { cachedModels } : {}),
           ...(strongModelKey ? { strongModelKey } : {}),
           ...(cheapModelKey ? { cheapModelKey } : {}),
@@ -2389,7 +2528,7 @@ export function Settings({
 
     switch (providerType) {
       case "anthropic":
-        return settings.modelKey || "sonnet-4-5";
+        return settings.modelKey || "sonnet-5-5";
       case "bedrock":
         return bedrockModel || settings.bedrock?.model || settings.modelKey || "";
       case "ollama":
@@ -3348,7 +3487,7 @@ export function Settings({
   const loadOpenAIModels = async (apiKey?: string) => {
     try {
       setLoadingOpenAIModels(true);
-      const models = await window.electronAPI.getOpenAIModels(apiKey || openaiApiKey);
+      const models = await window.electronAPI.getOpenAIModels(apiKey);
       setOpenaiModels(models || []);
       // If we got models and no model is selected yet, select the first one
       // (Don't override custom model IDs that may not be in the list.)
@@ -3473,11 +3612,16 @@ export function Settings({
     }
   };
 
-  const loadOpenAICompatibleModels = async (baseUrl?: string, apiKey?: string) => {
+  const loadOpenAICompatibleModels = async (
+    baseUrl?: string,
+    apiKey?: string,
+    options: { reportErrors?: boolean } = {},
+  ) => {
     try {
       setLoadingOpenAICompatModels(true);
       const resolvedBaseUrl = baseUrl || openaiCompatBaseUrl;
       if (!resolvedBaseUrl) return;
+      if (options.reportErrors) setTestResult(null);
       const models = await window.electronAPI.getOpenAICompatibleModels(
         resolvedBaseUrl,
         apiKey || openaiCompatApiKey || undefined,
@@ -3489,7 +3633,9 @@ export function Settings({
       onSettingsChanged?.();
     } catch (error) {
       console.error("Failed to load OpenAI-compatible models:", error);
-      setOpenaiCompatModels([]);
+      // Keep the list already shown: the request failed, the endpoint did not report no models.
+      // "Fetch Models" says why; the quiet load when the provider opens does not.
+      if (options.reportErrors) setTestResult({ success: false, error: ipcErrorMessage(error) });
     } finally {
       setLoadingOpenAICompatModels(false);
     }
@@ -4923,7 +5069,7 @@ export function Settings({
             <label htmlFor="jev-typesafe-api-key">TypeSafe API key</label>
             <input
               id="jev-typesafe-api-key"
-              type="password"
+              type={secretFieldInputType(jevTypesafeApiKey)}
               className="settings-input"
               placeholder={
                 jevTypesafeKeyConfigured
@@ -5117,7 +5263,16 @@ export function Settings({
   const selectedCustomConfig = selectedCustomProvider
     ? customProviders[resolvedProviderType] || {}
     : {};
-  const selectedCustomModels = selectedCustomConfig.cachedModels || [];
+  const bundledCustomModels = (selectedCustomProvider?.knownModels || [])
+    .map(getBundledModelInfo)
+    .filter((model) => model !== undefined);
+  const cachedCustomModels = selectedCustomConfig.cachedModels || [];
+  const selectedCustomModels = [
+    ...cachedCustomModels,
+    ...bundledCustomModels.filter(
+      ({ key }) => !cachedCustomModels.some((model) => model.key === key),
+    ),
+  ];
   const currentProviderLabel =
     providers.find((provider) => provider.type === currentProviderType)?.name ||
     currentProviderType;
@@ -5344,7 +5499,7 @@ export function Settings({
             <label className="settings-label">API Key (image-specific, optional)</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(imageOpenAIApiKey)}
               placeholder="Leave blank to use the OpenAI API key"
               value={imageOpenAIApiKey}
               onChange={(e) => setImageOpenAIApiKey(e.target.value)}
@@ -5380,7 +5535,7 @@ export function Settings({
             <label className="settings-label">API Key (image-specific, optional)</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(imageAzureApiKey)}
               placeholder="Leave blank to use the Azure chat API key"
               value={imageAzureApiKey}
               onChange={(e) => setImageAzureApiKey(e.target.value)}
@@ -5432,7 +5587,7 @@ export function Settings({
             <label className="settings-label">API Key (image-specific, optional)</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(imageGeminiApiKey)}
               placeholder="Leave blank to use the Gemini API key"
               value={imageGeminiApiKey}
               onChange={(e) => setImageGeminiApiKey(e.target.value)}
@@ -5462,7 +5617,7 @@ export function Settings({
             <label className="settings-label">API Key (image-specific, optional)</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(imageOpenRouterApiKey)}
               placeholder="Leave blank to use the OpenRouter API key"
               value={imageOpenRouterApiKey}
               onChange={(e) => setImageOpenRouterApiKey(e.target.value)}
@@ -5630,7 +5785,7 @@ export function Settings({
             <label className="settings-label">API Key</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(videoOpenAICompatApiKey)}
               placeholder="Enter the service's API key"
               value={videoOpenAICompatApiKey}
               onChange={(e) => setVideoOpenAICompatApiKey(e.target.value)}
@@ -5785,7 +5940,7 @@ export function Settings({
             </p>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(videoVertexAccessToken)}
               placeholder="ya29...."
               value={videoVertexAccessToken}
               onChange={(e) => setVideoVertexAccessToken(e.target.value)}
@@ -5823,7 +5978,7 @@ export function Settings({
             <label className="settings-label">API Key</label>
             <input
               className="settings-input"
-              type="password"
+              type={secretFieldInputType(videoKlingApiKey)}
               placeholder="Enter Kling API key"
               value={videoKlingApiKey}
               onChange={(e) => setVideoKlingApiKey(e.target.value)}
@@ -6180,7 +6335,7 @@ export function Settings({
                   </a>
                 </p>
                 <input
-                  type="password"
+                  type={secretFieldInputType(anthropicApiKey)}
                   className="settings-input"
                   placeholder="sk-ant-..."
                   value={anthropicApiKey}
@@ -6203,7 +6358,7 @@ export function Settings({
                   eligibility, limits, and billing terms before using this route.
                 </p>
                 <input
-                  type="password"
+                  type={secretFieldInputType(anthropicSubscriptionToken)}
                   className="settings-input"
                   placeholder="sk-ant-oat..."
                   value={anthropicSubscriptionToken}
@@ -6263,7 +6418,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(geminiApiKey)}
                   className="settings-input"
                   placeholder="AIza..."
                   value={geminiApiKey}
@@ -6285,26 +6440,22 @@ export function Settings({
                 Select a Gemini model. Enter your API key and click "Refresh Models" to load
                 available models.
               </p>
-              {geminiModels.length > 0 ? (
-                <SearchableSelect
-                  options={geminiModels.map((model) => ({
-                    value: model.name,
-                    label: model.displayName,
-                    description: model.description,
-                  }))}
-                  value={geminiModel}
-                  onChange={setGeminiModel}
-                  placeholder="Select a model..."
-                />
-              ) : (
-                <input
-                  type="text"
-                  className="settings-input"
-                  placeholder={GEMINI_DEFAULT_MODEL}
-                  value={geminiModel}
-                  onChange={(e) => setGeminiModel(e.target.value)}
-                />
-              )}
+              <SearchableSelect
+                options={[
+                  ...geminiModels,
+                  ...(geminiModels.some(({ name }) => name === GEMINI_NEON_MODEL.id)
+                    ? []
+                    : [{ ...GEMINI_NEON_MODEL, name: GEMINI_NEON_MODEL.id }]),
+                ].map((model) => ({
+                  value: model.name,
+                  label: model.displayName,
+                  description: model.description,
+                }))}
+                value={geminiModel}
+                onChange={setGeminiModel}
+                placeholder="Select a model..."
+                allowCustomValue
+              />
             </div>
           </>
         )}
@@ -6359,7 +6510,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(openrouterApiKey)}
                   className="settings-input"
                   placeholder="sk-or-..."
                   value={openrouterApiKey}
@@ -6395,27 +6546,30 @@ export function Settings({
                 Select a model from OpenRouter's catalog. Enter your API key and click "Refresh
                 Models" to load available models.
               </p>
-              {openrouterModels.length > 0 ? (
-                <SearchableSelect
-                  options={openrouterModels.map((model) => ({
-                    value: model.id,
-                    label: model.name,
-                    description: `${Math.round(model.context_length / 1000)}k context`,
-                  }))}
-                  value={openrouterModel}
-                  onChange={setOpenrouterModel}
-                  placeholder="Select a model..."
-                  allowCustomValue
-                />
-              ) : (
-                <input
-                  type="text"
-                  className="settings-input"
-                  placeholder={OPENROUTER_DEFAULT_MODEL_ID}
-                  value={openrouterModel}
-                  onChange={(e) => setOpenrouterModel(e.target.value)}
-                />
-              )}
+              <SearchableSelect
+                options={[
+                  ...openrouterModels,
+                  ...[
+                    { ...GEMINI_NEON_MODEL, id: GEMINI_NEON_MODEL.gatewayId },
+                    { ...QWEN4_MAX_MODEL, id: QWEN4_MAX_MODEL.openRouterId },
+                  ]
+                    .filter(({ id }) => !openrouterModels.some((model) => model.id === id))
+                    .map(({ id, displayName, contextLength }) => ({
+                      id,
+                      name: displayName,
+                      context_length: contextLength,
+                    })),
+                ].map((model) => ({
+                  value: model.id,
+                  label: model.name,
+                  description: `${Math.round(model.context_length / 1000)}k context`,
+                }))}
+                value={openrouterModel}
+                onChange={setOpenrouterModel}
+                placeholder="Select a model..."
+                allowCustomValue
+              />
+
               <p className="settings-hint">
                 OpenRouter provides access to many models from different providers (Claude, GPT-4,
                 Llama, etc.) through a unified API.
@@ -6742,7 +6896,7 @@ export function Settings({
                 </p>
                 <div className="settings-input-group">
                   <input
-                    type="password"
+                    type={secretFieldInputType(openaiApiKey)}
                     className="settings-input"
                     placeholder="sk-..."
                     value={openaiApiKey}
@@ -6775,6 +6929,11 @@ export function Settings({
                   <SearchableSelect
                     options={[
                       ...openaiModels,
+                      ...(openaiAuthMethod === "oauth" && openaiOAuthVariant === "siwc"
+                        ? []
+                        : GPT_6_2_MODELS.filter(
+                            ({ id }) => !openaiModels.some((model) => model.id === id),
+                          )),
                       ...(openaiModels.some((model) => model.id === "gpt-6.1-terra")
                         ? []
                         : [
@@ -6919,7 +7078,7 @@ export function Settings({
                     Enter the API key for your Azure OpenAI resource.
                   </p>
                   <input
-                    type="password"
+                    type={secretFieldInputType(azureApiKey)}
                     className="settings-input"
                     placeholder="Azure API key"
                     value={azureApiKey}
@@ -6930,13 +7089,13 @@ export function Settings({
                 <div className="settings-section">
                   <h3>Deployment Names</h3>
                   <p className="settings-description">
-                    Enter one or more deployment names (one per line). For GPT-6 Sol or Luna, use
-                    the names of deployments available in your Azure resource. These appear in the
-                    model selector.
+                    Enter the deployment names from your Azure resource, one per line. For GPT-6.2,
+                    use deployments named gpt-6.2-astra or gpt-6.2-sol to enable model-specific
+                    controls.
                   </p>
                   <textarea
                     className="settings-input"
-                    placeholder="gpt-6-sol\ngpt-6-luna"
+                    placeholder={"gpt-6.2-astra\ngpt-6.2-sol"}
                     rows={3}
                     value={azureDeploymentsText}
                     onChange={(e) => setAzureDeploymentsText(e.target.value)}
@@ -6985,7 +7144,9 @@ export function Settings({
                       setAzureReasoningEffort(e.target.value as AzureReasoningEffort)
                     }
                   >
-                    {AZURE_REASONING_EFFORT_OPTIONS.map((option) => (
+                    {AZURE_REASONING_EFFORT_OPTIONS.filter(
+                      (option) => option.value !== "none" || !isGpt62Model(azureDeployment),
+                    ).map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -7020,7 +7181,7 @@ export function Settings({
                     Enter the API key for your Azure OpenAI resource (same key as Azure OpenAI).
                   </p>
                   <input
-                    type="password"
+                    type={secretFieldInputType(azureAnthropicApiKey)}
                     className="settings-input"
                     placeholder="Azure API key"
                     value={azureAnthropicApiKey}
@@ -7036,7 +7197,7 @@ export function Settings({
                   </p>
                   <textarea
                     className="settings-input"
-                    placeholder="claude-opus-4-6\nclaude-sonnet-4-6"
+                    placeholder={"claude-opus-4-6\nclaude-fable-5-2"}
                     rows={3}
                     value={azureAnthropicDeploymentsText}
                     onChange={(e) => setAzureAnthropicDeploymentsText(e.target.value)}
@@ -7087,7 +7248,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(groqApiKey)}
                   className="settings-input"
                   placeholder="gsk_..."
                   value={groqApiKey}
@@ -7232,7 +7393,7 @@ export function Settings({
                 </p>
                 <div className="settings-input-group">
                   <input
-                    type="password"
+                    type={secretFieldInputType(xaiApiKey)}
                     className="settings-input"
                     placeholder="xai-..."
                     value={xaiApiKey}
@@ -7308,7 +7469,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(deepseekApiKey)}
                   className="settings-input"
                   placeholder="sk-..."
                   value={deepseekApiKey}
@@ -7379,7 +7540,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(kimiApiKey)}
                   className="settings-input"
                   placeholder="sk-..."
                   value={kimiApiKey}
@@ -7456,6 +7617,7 @@ export function Settings({
                 value={piProvider}
                 onChange={(e) => {
                   setPiProvider(e.target.value);
+                  setPiApiKey("");
                   setPiModels([]);
                   setPiModel("");
                   loadPiModels(e.target.value);
@@ -7492,7 +7654,7 @@ export function Settings({
               </p>
               <div className="settings-input-group">
                 <input
-                  type="password"
+                  type={secretFieldInputType(piApiKey)}
                   className="settings-input"
                   placeholder="Enter API key..."
                   value={piApiKey}
@@ -7553,7 +7715,9 @@ export function Settings({
                 />
                 <button
                   className="button-small button-secondary"
-                  onClick={() => loadOpenAICompatibleModels()}
+                  onClick={() =>
+                    void loadOpenAICompatibleModels(undefined, undefined, { reportErrors: true })
+                  }
                   disabled={loadingOpenAICompatModels || !openaiCompatBaseUrl}
                 >
                   {loadingOpenAICompatModels ? "Loading..." : "Fetch Models"}
@@ -7568,7 +7732,7 @@ export function Settings({
                 authentication.
               </p>
               <input
-                type="password"
+                type={secretFieldInputType(openaiCompatApiKey)}
                 className="settings-input"
                 placeholder="sk-..."
                 value={openaiCompatApiKey}
@@ -7891,7 +8055,7 @@ export function Settings({
                 <p className="settings-description">{selectedCustomProvider.description}</p>
               ) : null}
               <input
-                type="password"
+                type={secretFieldInputType(selectedCustomConfig.apiKey || "")}
                 className="settings-input"
                 placeholder={selectedCustomProvider.apiKeyPlaceholder || "sk-..."}
                 value={selectedCustomConfig.apiKey || ""}
@@ -7955,6 +8119,7 @@ export function Settings({
                   value={selectedCustomConfig.model || ""}
                   onChange={(value) => updateCustomProvider(resolvedProviderType, { model: value })}
                   placeholder="Select a model..."
+                  allowCustomValue={bundledCustomModels.length > 0}
                 />
               ) : (
                 <input
@@ -8758,7 +8923,7 @@ export function Settings({
                     onChange={(e) => setAwsAccessKeyId(e.target.value)}
                   />
                   <input
-                    type="password"
+                    type={secretFieldInputType(awsSecretAccessKey)}
                     className="settings-input"
                     placeholder="AWS Secret Access Key"
                     value={awsSecretAccessKey}
@@ -8871,7 +9036,7 @@ export function Settings({
                 Only needed if connecting to a remote Ollama server that requires authentication.
               </p>
               <input
-                type="password"
+                type={secretFieldInputType(ollamaApiKey)}
                 className="settings-input"
                 placeholder="Optional API key for remote servers"
                 value={ollamaApiKey}
@@ -9402,12 +9567,16 @@ export function Settings({
                   homeNextActionsEnabled={homeNextActionsEnabled}
                   onHomeResearchVaultEnabledChange={onHomeResearchVaultEnabledChange}
                   onHomeNextActionsEnabledChange={onHomeNextActionsEnabledChange}
+                  todayFeedEnabled={todayFeedEnabled}
+                  onTodayFeedEnabledChange={onTodayFeedEnabledChange}
                   costReceiptEnabled={costReceiptEnabled}
                   onCostReceiptEnabledChange={onCostReceiptEnabledChange}
                   subAgentStatsEnabled={subAgentStatsEnabled}
                   onSubAgentStatsEnabledChange={onSubAgentStatsEnabledChange}
                   autoOpenTurnOutput={autoOpenTurnOutput}
                   onAutoOpenTurnOutputChange={onAutoOpenTurnOutputChange}
+                  runningSendMode={runningSendMode}
+                  onRunningSendModeChange={onRunningSendModeChange}
                   onShowOnboarding={onShowOnboarding}
                   onboardingCompletedAt={onboardingCompletedAt}
                 />
@@ -9493,6 +9662,13 @@ export function Settings({
                     description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
                   >
                     <AgentSecurityPanel />
+                  </SystemSettingsSection>
+                  <SystemSettingsSection
+                    icon={<ShieldCheckIcon {...S} />}
+                    title="Lifecycle hooks"
+                    description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
+                  >
+                    <LifecycleHooksPanel />
                   </SystemSettingsSection>
                 </div>
               ) : activeTab === "voice" ? (
@@ -9844,7 +10020,11 @@ export function Settings({
                   onOpenSettingsTab={(tab: MemorySettingsLinkTab) => setActiveTab(tab)}
                 />
               ) : activeTab === "insights" ? (
-                <UsageInsightsPanel workspaceId={workspaceId} />
+                <UsageInsightsPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />
+              ) : activeTab === "storage" ? (
+                <StorageSettingsPanel />
+              ) : activeTab === "secrets" ? (
+                <SecretsSettingsPanel />
               ) : activeTab === "import" ? (
                 <AgentImportPanel workspaceId={workspaceId} />
               ) : activeTab === "pulse" ? (

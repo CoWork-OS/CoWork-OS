@@ -1,11 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { MemoryHubItemDetail, MemoryHubSource } from "../../../shared/memory-hub-types";
+import type {
+  MemoryHubItemDetail,
+  MemoryHubMutationResult,
+  MemoryHubSource,
+  MemoryHubWhy,
+} from "../../../shared/memory-hub-types";
 import {
   parseMemoryUsedRef,
   type MemoryUsedLane,
   type MemoryUsedReply,
 } from "../../../shared/memory-used";
-import { MEMORY_REPO_READ_LINES_MAX, type MemoryRepoLine } from "../../../shared/memory-repo-types";
+import {
+  MEMORY_REPO_READ_LINES_MAX,
+  type MemoryRepoEntryActionResult,
+  type MemoryRepoLine,
+} from "../../../shared/memory-repo-types";
 import { SOURCE_LABELS, sourceTone, type SourceTone } from "./memory-knowledge-model";
 import { requestMemoryHubFocus } from "./memory-hub-focus";
 import { getMemoryUsedStore, type MemoryUsedStore } from "./memory-used-store";
@@ -17,6 +26,8 @@ export interface MemoryUsedEntry {
   lane: MemoryUsedLane;
   /** The memory item id, for "Open in Memory Hub" (memory lane only). */
   itemId?: string;
+  /** A memory folder line's ref and content hash, to correct or remove it (repo lane only). */
+  repoLine?: { ref: string; hash: string; text: string; path: string; by: "user" | "agent" | null };
   text: string;
   badge: { label: string; tone: SourceTone };
   /** The fact was deleted or is not visible from this workspace any more. */
@@ -31,6 +42,50 @@ export interface MemoryUsedApi {
   }) => Promise<Array<{ id: string; content?: string; summary?: string }>>;
   /** Memory folder line text for `repo:` refs (`memoryRepo:readLines`). */
   readMemoryRepoLines?: (refs: string[]) => Promise<MemoryRepoLine[]>;
+}
+
+/** Acting on a remembered fact from the reply that used it. */
+export interface MemoryUsedActionsApi {
+  getMemoryItemWhy: (data: { workspaceId: string; id: string }) => Promise<MemoryHubWhy>;
+  updateMemoryItem: (data: {
+    workspaceId: string;
+    id: string;
+    content: string;
+  }) => Promise<MemoryHubMutationResult>;
+  deleteMemoryItem: (data: { workspaceId: string; id: string }) => Promise<MemoryHubMutationResult>;
+  /** Memory folder lines: changed or removed by ref and the hash of their text. */
+  updateMemoryRepoEntry?: (data: {
+    workspaceId: string;
+    ref: string;
+    hash: string;
+    text: string;
+  }) => Promise<MemoryRepoEntryActionResult>;
+  removeMemoryRepoEntry?: (data: {
+    workspaceId: string;
+    ref: string;
+    hash: string;
+  }) => Promise<MemoryRepoEntryActionResult>;
+}
+
+/** Where a memory folder line lives and who wrote it, for Why. */
+export function describeRepoLineWhy(line: NonNullable<MemoryUsedEntry["repoLine"]>): string {
+  const who = line.by === "agent" ? "Saved by the agent" : "Saved by you";
+  return `${who} in your memory folder, ${line.path}.`;
+}
+
+/** Each action's outcome: an error to show, or null when it worked. */
+export interface MemoryUsedEntryActions {
+  why: (entry: MemoryUsedEntry) => Promise<string>;
+  correct: (entry: MemoryUsedEntry, text: string) => Promise<string | null>;
+  remove: (entry: MemoryUsedEntry) => Promise<string | null>;
+}
+
+/** Why a fact was remembered, in a sentence or two. */
+export function describeMemoryWhy(why: MemoryHubWhy): string {
+  const parts = [why.summary.trim()];
+  if (why.task?.title) parts.push(`From the session "${why.task.title}".`);
+  if (why.reinforcedCount > 1) parts.push(`Confirmed ${why.reinforcedCount} times.`);
+  return parts.filter(Boolean).join(" ");
 }
 
 const LANE_BADGES: Record<
@@ -132,6 +187,17 @@ export async function resolveMemoryUsedEntries(
           ? `${text}${line?.by === "agent" ? " (saved by the agent)" : ""}`
           : `${repoRefLabel(ref.id)} in your memory folder.`,
         badge: LANE_BADGES.repo,
+        ...(line?.text && line.hash
+          ? {
+              repoLine: {
+                ref: ref.ref,
+                hash: line.hash,
+                text: line.text,
+                path: line.path,
+                by: line.by,
+              },
+            }
+          : {}),
       };
     }),
   );
@@ -146,6 +212,143 @@ export interface MemoryUsedViewProps {
   canOpenHub: boolean;
   onToggle: () => void;
   onOpen: (entry: MemoryUsedEntry) => void;
+  /** Why / Correct / Delete on a remembered fact; without it the list only opens the Hub. */
+  actions?: MemoryUsedEntryActions;
+}
+
+/** Why, Correct and Delete for one remembered fact, right where the reply used it. */
+function MemoryUsedEntryControls({
+  entry,
+  actions,
+}: {
+  entry: MemoryUsedEntry;
+  actions: MemoryUsedEntryActions;
+}) {
+  const [mode, setMode] = useState<"idle" | "why" | "correct" | "delete">("idle");
+  const [note, setNote] = useState<string | null>(null);
+  const original = entry.repoLine?.text ?? entry.text;
+  const [draft, setDraft] = useState(original);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (work: () => Promise<string | null>, after: "idle" | "why") => {
+    setBusy(true);
+    try {
+      const error = await work();
+      if (error) setNote(error);
+      else setMode(after);
+    } catch {
+      setNote("That didn't work. Try again in the Memory Hub.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="memory-used-controls">
+      {mode === "idle" && (
+        <div className="memory-used-actions">
+          <button
+            type="button"
+            className="memory-used-action"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                setNote(await actions.why(entry));
+                return null;
+              }, "why")
+            }
+          >
+            Why
+          </button>
+          <button
+            type="button"
+            className="memory-used-action"
+            onClick={() => {
+              setDraft(original);
+              setNote(null);
+              setMode("correct");
+            }}
+          >
+            Correct
+          </button>
+          <button
+            type="button"
+            className="memory-used-action"
+            onClick={() => {
+              setNote(null);
+              setMode("delete");
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+      {mode === "why" && note && (
+        <div className="memory-used-note">
+          {note}{" "}
+          <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
+            Close
+          </button>
+        </div>
+      )}
+      {mode === "correct" && (
+        <form
+          className="memory-used-correct"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const text = draft.trim();
+            if (!text || text === original) {
+              setMode("idle");
+              return;
+            }
+            void run(() => actions.correct(entry, text), "idle");
+          }}
+        >
+          <textarea
+            className="memory-used-correct-field"
+            aria-label="Corrected memory"
+            value={draft}
+            rows={2}
+            maxLength={2000}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="memory-used-actions">
+            <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="memory-used-action memory-used-action--primary"
+              disabled={busy}
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+      {mode === "delete" && (
+        <div className="memory-used-note">
+          CoWork forgets this for good.{" "}
+          <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
+            Keep it
+          </button>
+          <button
+            type="button"
+            className="memory-used-action memory-used-action--danger"
+            disabled={busy}
+            onClick={() => void run(() => actions.remove(entry), "idle")}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+      {mode !== "why" && note && (
+        <div className="memory-used-note" role="alert">
+          {note}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** "Memory used (N)" and, expanded, the list of what the reply used. */
@@ -192,6 +395,12 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
                         Open in Memory Hub
                       </button>
                     )}
+                  {!entry.unavailable &&
+                    props.actions &&
+                    ((entry.lane === "memory" && entry.itemId) ||
+                      (entry.lane === "repo" && entry.repoLine)) && (
+                      <MemoryUsedEntryControls entry={entry} actions={props.actions} />
+                    )}
                 </li>
               ))}
             </ul>
@@ -230,6 +439,7 @@ export interface MemoryUsedAffordanceProps {
   /** Injected in tests. */
   store?: MemoryUsedStore | null;
   api?: MemoryUsedApi;
+  actionApi?: MemoryUsedActionsApi;
 }
 
 /**
@@ -243,6 +453,7 @@ export function MemoryUsedAffordance({
   onOpenMemoryHub,
   store = getMemoryUsedStore(),
   api,
+  actionApi,
 }: MemoryUsedAffordanceProps) {
   const reply = useMemoryUsedReply(store, taskId, workspaceId, eventId);
   const [expanded, setExpanded] = useState(false);
@@ -277,8 +488,89 @@ export function MemoryUsedAffordance({
   }, [expanded, entries, reply, workspaceId, api]);
 
   if (!reply || reply.refs.length === 0) return null;
+  const actionsApi = (actionApi ?? (window.electronAPI as unknown)) as
+    | Partial<MemoryUsedActionsApi>
+    | undefined;
+  const canAct =
+    Boolean(workspaceId) &&
+    typeof actionsApi?.getMemoryItemWhy === "function" &&
+    typeof actionsApi?.updateMemoryItem === "function" &&
+    typeof actionsApi?.deleteMemoryItem === "function";
+  const replaceEntry = (ref: string, change: Partial<MemoryUsedEntry>) =>
+    setEntries((current) =>
+      current ? current.map((item) => (item.ref === ref ? { ...item, ...change } : item)) : current,
+    );
+  const actions: MemoryUsedEntryActions | undefined =
+    canAct && workspaceId
+      ? {
+          why: async (entry) =>
+            entry.repoLine
+              ? describeRepoLineWhy(entry.repoLine)
+              : describeMemoryWhy(
+                  await (actionsApi as MemoryUsedActionsApi).getMemoryItemWhy({
+                    workspaceId,
+                    id: entry.itemId as string,
+                  }),
+                ),
+          correct: async (entry, text) => {
+            if (entry.repoLine) {
+              if (typeof actionsApi?.updateMemoryRepoEntry !== "function") {
+                return "Change it in the Memory Hub.";
+              }
+              const result = await actionsApi.updateMemoryRepoEntry({
+                workspaceId,
+                ref: entry.repoLine.ref,
+                hash: entry.repoLine.hash,
+                text,
+              });
+              if (!result.ok) return result.error ?? "It changed since; open it in the Memory Hub.";
+              // Its hash is new now; further changes go through the Memory Hub.
+              replaceEntry(entry.ref, { text, repoLine: undefined });
+              return null;
+            }
+            const result = await (actionsApi as MemoryUsedActionsApi).updateMemoryItem({
+              workspaceId,
+              id: entry.itemId as string,
+              content: text,
+            });
+            if (!result.success) return result.error;
+            replaceEntry(entry.ref, { text });
+            return null;
+          },
+          remove: async (entry) => {
+            if (entry.repoLine) {
+              if (typeof actionsApi?.removeMemoryRepoEntry !== "function") {
+                return "Remove it in the Memory Hub.";
+              }
+              const result = await actionsApi.removeMemoryRepoEntry({
+                workspaceId,
+                ref: entry.repoLine.ref,
+                hash: entry.repoLine.hash,
+              });
+              if (!result.ok) return result.error ?? "It changed since; open it in the Memory Hub.";
+              replaceEntry(entry.ref, {
+                unavailable: true,
+                repoLine: undefined,
+                text: "Deleted. CoWork won't use it again.",
+              });
+              return null;
+            }
+            const result = await (actionsApi as MemoryUsedActionsApi).deleteMemoryItem({
+              workspaceId,
+              id: entry.itemId as string,
+            });
+            if (!result.success) return result.error;
+            replaceEntry(entry.ref, {
+              unavailable: true,
+              text: "Deleted. CoWork won't use it again.",
+            });
+            return null;
+          },
+        }
+      : undefined;
   return (
     <MemoryUsedView
+      actions={actions}
       count={reply.refs.length}
       expanded={expanded}
       loading={loading}

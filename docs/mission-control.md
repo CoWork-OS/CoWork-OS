@@ -84,7 +84,7 @@ The **Mission Board** remains workspace-scoped tracked work. A workspace can hav
 
 ## Work: the Mission Board
 
-The **Work** tab is a five-column board of the recent tasks in the selected workspace (every workspace under **All Workspaces**). Nothing is added to it by hand: a task started from the composer, by an agent's heartbeat, a team or the planner shows up on its own, in the column that matches its state. So the board has no **New task** or **Link existing** buttons; start work from the composer and it appears here. The board is separate from the live global runtime queue: runtime tasks can be running or waiting even when the board has no open work in the current view.
+The **Work** tab is a five-column board of recent tasks in the selected workspace, or across workspaces under **All Workspaces**. Tasks also appear when started in the composer, by a heartbeat, by a team or by the planner. The global runtime queue in **Brief** includes execution slots that may be outside the board's current scope.
 
 | Column             | What lands here                                                                                                   |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -101,7 +101,15 @@ Column headers show the count (red past the column's work-in-progress limit) and
 - **Presets**: **Active**, **Needs attention**, **All tasks**, plus **History** for finished work.
 - **Search** by title, label, owner or reason; filter by agent, label, priority, status and, under All Workspaces, workspace; sort by urgency, last update, due date or priority. **Show empty** keeps empty columns visible.
 - **Cards** show priority (P0 to P4), labels, title, status, last update, why the card needs attention, the owner, and due date, estimate or a stale marker. The icons on a card open its details, cycle its priority, wake its owner, or move it to the next stage.
-- **Drag** a card to another column to change its stage; click it (or press Enter or Space) to open its details.
+- Drag ordinary cards to change their stage. Workflows advance through the graph. Click a card or press Enter or Space to open its details.
+
+### Start work from the board
+
+On desktop, select **New work item**. Choose a saved local workspace, describe the deliverable and how to verify it, and select two distinct active agents for the work and review. You can choose one prerequisite task from the same workspace.
+
+**Create and start** saves the card and its execution graph together. A prerequisite must finish successfully before the worker can start. A failed, incomplete or unavailable prerequisite leaves the card in **Needs review**. Task approvals still follow the assigned agents' and workspace's access profiles.
+
+After a successful worker run, the reviewer receives its summary and workspace artifacts recorded during the run. The worker and reviewer use the selected workspace, and the reviewer uses read-only tools. A passing verdict moves the card to **Done**. An unmet or unverified result stays in **Needs review**. Open the card's **Workflow evidence** to inspect the handoff and report, open either session, or stop a workflow that is still active.
 
 ### Task details
 

@@ -38,7 +38,42 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 
 - [x] Memory folder: what CoWork knows about you and your workspaces as markdown notes in a local git repo (`~/CoWork Memory`), with daily Dreaming, review and undo, private git sync, read-only team memory, and four memory tools (`memory_recall`, `memory_remember`, `memory_forget`, `context_recall`)
 - [x] Bots page with responsibilities (trigger, sources, mode, review boundary, budget; saved paused) and a per-bot work view
-- [x] Icon-rail sidebar (Home, Inbox, Bots, Automations, More) with a session panel, Cmd/Ctrl+K search, and **Running** / **Needs you** filters
+- [x] Icon-rail sidebar (Home, Inbox, Bots, Automations, More) with a session panel, session search, and **Running** / **Needs you** filters
+- [x] Command menu (Cmd/Ctrl+K) over actions, loaded sessions, Settings sections and message text
+- [x] File search in the command menu: file names anywhere in the current workspace, opened in the file viewer
+- [x] Find in session (Cmd/Ctrl+F) and the open session's actions in the command menu
+- [x] Session diagnostics with copy and report issue; context meter in the composer; long pastes attached as a text file
+- [x] Dictation keeps a failed recording for Try again, with a setup checklist in Settings
+- [x] Connect card: sign in again to a signed-out MCP integration from inside a task (`connect_integration`)
+- [x] Click-to-edit in the web page viewer: pick an element, describe the change, send it to the task
+- [x] Build and preview for unbuilt React/Vite/Next projects; built Vite pages render (module scripts kept as modules)
+- [x] Keep a file current: a scheduled routine tied to one file, set up from its menu, with a mark on the file chip
+- [x] Security findings workbench: triage an audit's findings.json, one-click fix or validation requests, decisions kept by the app, copied to triage.json for the next audit
+- [x] Session housekeeping: sidebar sections, automatic archiving and old archived cleanup with preview, @-mention open browser pages, turn bookmarks
+- [x] Editing generated files: spreadsheet formatting bar, pointing at a slide element for a change, pinned image comments with versions
+- [x] Lifecycle hooks (.cowork/policy/hooks.json, approved by exact content, sandboxed), per-site browser permissions for CoWork (browse/act/download/upload), guided error diagnosis with next steps
+- [x] Worth doing next: review a turn's changes and put back one file or one change, retry a reply with a change (versions), rules for each connector, setup for new worktrees (files to copy + setup command), temporary sessions
+- [x] Pull request follow-up: chips for the PRs a session opened, live status through `gh` (checks, review, comments, merge blockers), Repair follow-ups
+- [x] Quick wins: speech-to-text vocabulary, Why/Correct/Delete on memories used, connector tools on/off + refresh, per-schedule notify level and end date, while-you-were-away banner, Mermaid toolbar, Ask to fix on broken interactive answers
+- [x] Connect card for built-in integrations: Google Workspace, Notion, Box, OneDrive, Dropbox and SharePoint, from a sign-in failure or a signed-out integration, reconnected from its Settings page
+- [x] Microphone picker: Settings > Voice > Microphone (also under the dictation and voice task checklists and in the meeting recorder), saved by name and used by every recording
+- [x] @-mention past sessions: Sessions in the @ menu, session chip and link, session_read limited to sessions the user mentioned in their own words
+- [x] Secrets: Settings > Secrets (add, change sites, delete), in-session "add a secret" card for the agent's request_protected_credential, saved secrets reused by site, values never reach the model
+- [x] Meeting recorder: microphone plus the computer's sound, written down in 5-minute parts while recording, saved as a local meeting transcript, Write notes session, recovery after a quit or crash
+- [x] Voice tasks (macOS): Control+Shift+Return from any app starts a background session from what you say, or steers a session of yours that is working; the words are shown for 3 seconds first, and spoken prompts never count as typed
+- [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
+- [x] File tabs in the side panel, with a prompt before leaving unsaved changes
+- [x] Dictate into any app on macOS (Control+Shift+Space, pasted where the cursor is; off by default)
+- [x] Storage settings: profile folder size by kind, clear cache, move backups to the Trash
+- [x] Import from Claude Code and Cursor (instructions, skills, MCP servers switched off, command rules, workspace memory and project rules)
+- [x] Chronicle timeline of the recent-screen buffer and apps it never captures (password managers by default)
+- [x] Always allowed apps for computer use (your sessions only; never list for password managers, terminals, settings)
+- [x] Undo a turn's file changes from its file line (file tools only; blocked when a file changed after the turn)
+- [x] Usage Insights split by kind of work (your sessions, sub-agents, automations, bots, API and hooks, background) and top sessions
+- [x] Sidebar Group by activity: Needs you first, then by day across projects, with each finished session's result line
+- [x] Cmd+Shift+2 attaches the window in front (picture, title, address, read text) to the message box on macOS
+- [x] Steer now or send after this run for messages sent while the agent works (Cmd/Ctrl+Enter sends the other way; default in Settings)
+- [x] Run a message in a new background session while the agent works (Cmd/Ctrl+Shift+Enter)
 - [x] Opt-in Calm visual style with Library and Build views
 - [x] Sandboxed `cowork-preview://` web previews and the `preview_web_page` tool
 - [x] Interactive answer components, a per-task Cost panel with a $10 default cap, an Automation Library, and **Settings > Add tools**
@@ -113,7 +148,7 @@ See [Release Notes 0.5.60](release-notes-0.5.60.md).
 - [x] Tavily (AI-optimized)
 - [x] Brave Search
 - [x] SerpAPI (Google results)
-- [x] Google Custom Search
+- [x] Keenable (opt-in, keyless or with an API key, #893)
 - [x] Primary + fallback provider support
 - [x] web_search tool always available (DuckDuckGo ensures zero-config search)
 - [x] Located: `src/electron/agent/search/`

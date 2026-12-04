@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   macOSToolchainProfileRules,
+  resolveActiveDeveloperDir,
   resolveMacOSToolchainAccess,
   sanitizeNpmrc,
   stripUrlCredentials,
@@ -232,7 +233,6 @@ describe("macOS toolchain access", () => {
         "registry=https://npm.example.com/",
         "@corp:registry=https://npm.example.com/",
         "ignore-scripts=true",
-        "; comment",
       ].join("\n"),
     );
     fs.writeFileSync(path.join(home, ".npmrc"), "//r/:_authToken=abc\nfund=false\n");
@@ -247,5 +247,117 @@ describe("macOS toolchain access", () => {
     expect(stripUrlCredentials("http://h:1")).toBe("http://h:1");
     expect(stripUrlCredentials("a:b@h:1")).toBeUndefined();
     expect(stripUrlCredentials("h:1")).toBe("h:1");
+  });
+
+  it("copies only safe npmrc fields and removes credential-bearing URL representations", () => {
+    const clean = sanitizeNpmrc(
+      [
+        'proxy="http://alice:p%40ss@proxy.example.com:3128"',
+        "@corp:registry='https://token@npm.example.com/path?token=hidden&region=eu#secret'",
+        "https-proxy=https://proxy.example.com:8443",
+        "registry=https://${NPM_TOKEN}@npm.example.com/",
+        "userconfig=/private/credentials",
+        "unknown-token=hidden",
+        "ignore-scripts=true",
+        "fund=false",
+      ].join("\n"),
+    );
+    expect(clean).toContain("proxy=http://proxy.example.com:3128/");
+    expect(clean).toContain("@corp:registry=https://npm.example.com/path?region=eu");
+    expect(clean).toContain("ignore-scripts=true");
+    expect(clean).not.toMatch(/alice|p%40ss|token@|hidden|secret|userconfig|NPM_TOKEN/);
+  });
+
+  it.each(["symlink", "hardlink"])("never overwrites an existing npmrc %s", (kind) => {
+    fs.writeFileSync(path.join(home, ".npmrc"), "fund=false\n");
+    const victim = path.join(base, "outside-canary");
+    fs.writeFileSync(victim, "preserve");
+    const scratch = path.join(base, "scratch");
+    fs.mkdirSync(scratch);
+    if (kind === "symlink") fs.symlinkSync(victim, path.join(scratch, "npmrc"));
+    else fs.linkSync(victim, path.join(scratch, "npmrc"));
+    expect(() => writeSanitizedNpmrc(home, {}, scratch)).toThrow();
+    expect(fs.readFileSync(victim, "utf8")).toBe("preserve");
+  });
+});
+
+describe("developer directory access (#611)", () => {
+  let base: string;
+  let home: string;
+  let workspace: string;
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-clt-")));
+    home = path.join(base, "home");
+    workspace = path.join(base, "workspace");
+    fs.mkdirSync(home, { recursive: true });
+    fs.mkdirSync(workspace, { recursive: true });
+    fs.mkdirSync(path.join(home, "Library/Developer/Xcode/DerivedData"), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  const resolve = (overrides: {
+    developerDir?: string;
+    allowWrites?: boolean;
+    env?: NodeJS.ProcessEnv;
+  }) =>
+    resolveMacOSToolchainAccess({
+      homeDir: home,
+      env: overrides.env ?? {},
+      workspacePath: workspace,
+      allowWrites: overrides.allowWrites ?? true,
+      developerDir: overrides.developerDir,
+    });
+
+  it("grants the resolved developer directory and the CLT root, never /Library as a whole", () => {
+    const clt = path.join(base, "CommandLineTools");
+    fs.mkdirSync(path.join(clt, "usr/lib"), { recursive: true });
+    const access = resolve({ developerDir: clt });
+    expect(access.readDirs).toContain(clt);
+    // The CLT default is granted only when the directory exists on this
+    // machine; never the enclosing roots.
+    if (fs.existsSync("/Library/Developer/CommandLineTools")) {
+      expect(access.readDirs).toContain("/Library/Developer/CommandLineTools");
+    }
+    for (const dir of access.readDirs) {
+      expect(
+        dir === "/Library/Developer/CommandLineTools" ||
+          dir.startsWith(clt) ||
+          !dir.startsWith("/Library"),
+      ).toBe(true);
+      expect(dir).not.toBe("/Library");
+      expect(dir).not.toBe("/Applications");
+    }
+    const rules = macOSToolchainProfileRules(access);
+    expect(rules).not.toMatch(/subpath "\/Library"/);
+    expect(rules).not.toMatch(/subpath "\/Applications"/);
+  });
+
+  it("grants Xcode build caches only when writes are allowed", () => {
+    const writable = resolve({ allowWrites: true, developerDir: undefined });
+    expect(
+      writable.writeDirs.some((dir) => dir.endsWith("Library/Developer/Xcode/DerivedData")),
+    ).toBe(true);
+
+    const readonly = resolve({ allowWrites: false, developerDir: undefined });
+    expect(readonly.writeDirs.some((dir) => dir.includes("DerivedData"))).toBe(false);
+  });
+
+  it("resolveActiveDeveloperDir prefers DEVELOPER_DIR when it exists", () => {
+    const fake = path.join(base, "FakeXcode.app");
+    fs.mkdirSync(fake, { recursive: true });
+    expect(resolveActiveDeveloperDir({ DEVELOPER_DIR: fake } as NodeJS.ProcessEnv)).toBe(
+      path.resolve(fake),
+    );
+    // A non-directory value is ignored rather than trusted: the fallback
+    // chain continues (xcode-select -p, then the CLT default when installed).
+    const fallback = resolveActiveDeveloperDir({
+      DEVELOPER_DIR: path.join(base, "missing"),
+    } as NodeJS.ProcessEnv);
+    expect(fallback).not.toBe(path.resolve(path.join(base, "missing")));
+    if (fallback !== undefined) expect(fs.statSync(fallback).isDirectory()).toBe(true);
   });
 });

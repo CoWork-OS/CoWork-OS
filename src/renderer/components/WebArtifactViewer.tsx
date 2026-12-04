@@ -8,6 +8,7 @@ import {
   Maximize2,
   Mic,
   Minimize2,
+  MousePointerClick,
   Plus,
   Square,
   X,
@@ -27,6 +28,10 @@ import { ModelDropdown } from "./MainContent";
 import type { SpreadsheetTurnContext } from "./SpreadsheetArtifactViewer";
 import { WebArtifactCard } from "./WebArtifactCard";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { WebElementEditPanel } from "./WebElementEditPanel";
+import { useWebElementPicker } from "../hooks/useWebElementPicker";
+import { buildElementEditMessage, workspaceRelativePath } from "../../shared/web-element-picker";
+import { buildWebAppBuildRequest, builtPageEditNote } from "../../shared/web-app-build-request";
 import "./artifact-viewers.css";
 import { AttachmentTile } from "./AttachmentTile";
 
@@ -48,7 +53,7 @@ type WebArtifactViewerProps = {
   onClose: () => void;
   onFullscreen: () => void;
   onExitFullscreen: () => void;
-  onSendMessage?: (message: string, images?: ImageAttachment[]) => Promise<void>;
+  onSendMessage?: (message: string, images?: ImageAttachment[]) => Promise<void | boolean>;
   selectedModelLabel?: string;
   selectedModel?: string;
   selectedProvider?: LLMProviderType;
@@ -128,6 +133,18 @@ export function WebArtifactViewer({
   const copyTimerRef = useRef<number | null>(null);
   const fileName = fileData?.fileName || getFileName(filePath);
   const preview = fileData?.webPreview;
+  // "Check again" re-reads the page (a build may have finished without a new turn).
+  const [reloadToken, setReloadToken] = useState(0);
+  const [buildRequested, setBuildRequested] = useState(false);
+  const [buildRequestError, setBuildRequestError] = useState("");
+  // The page the preview shows (a built page lives in dist/build/out, not at filePath).
+  const previewedPath = workspaceRelativePath(preview?.sourcePath || filePath, workspacePath);
+  const builtProjectPath = preview?.projectRoot
+    ? workspaceRelativePath(preview.projectRoot, workspacePath)
+    : "";
+  const isBuiltPage = Boolean(
+    preview?.framework && preview.framework !== "html" && preview.canPreview,
+  );
   const htmlContent = preview?.htmlContent || fileData?.htmlContent || "";
   const formatLabel = preview?.format.toUpperCase() || getWebPageFormatLabel(fileName);
   const fullscreenLabel =
@@ -145,8 +162,13 @@ export function WebArtifactViewer({
   });
 
   const cacheKey = useMemo(
-    () => getWebViewerCacheKey({ filePath, workspacePath, refreshKey }),
-    [filePath, workspacePath, refreshKey],
+    () =>
+      getWebViewerCacheKey({
+        filePath,
+        workspacePath,
+        refreshKey: reloadToken ? `${refreshKey ?? ""}#${reloadToken}` : refreshKey,
+      }),
+    [filePath, workspacePath, refreshKey, reloadToken],
   );
 
   useEffect(() => {
@@ -230,6 +252,60 @@ export function WebArtifactViewer({
     void window.electronAPI.openFile(filePath, workspacePath);
   };
 
+  // Click-to-edit: pick an element in the preview, say what should change, send it to the task.
+  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const picker = useWebElementPicker(previewFrameRef);
+  const [elementEditSending, setElementEditSending] = useState(false);
+  const [elementEditError, setElementEditError] = useState("");
+  const canEditElements = Boolean(onSendMessage && fileData?.webPreviewUrl && htmlContent);
+  const resetPicker = picker.reset;
+  useEffect(() => {
+    // Another file or a reload ends any pick in progress.
+    resetPicker();
+    setElementEditError("");
+  }, [fileData?.webPreviewUrl, resetPicker]);
+  // Ask the task to build the project; the agent runs the build under the session's approvals.
+  const handleBuildRequest = async () => {
+    if (!onSendMessage) return;
+    setBuildRequestError("");
+    try {
+      const accepted = await onSendMessage(
+        buildWebAppBuildRequest(preview?.framework, builtProjectPath),
+      );
+      if (accepted === false) throw new Error("rejected");
+      setBuildRequested(true);
+    } catch {
+      setBuildRequestError("Could not ask for the build. Please try again.");
+    }
+  };
+  useEffect(() => {
+    // A new file, or the preview becoming available, ends the "asked to build" note.
+    setBuildRequested(false);
+    setBuildRequestError("");
+  }, [filePath, preview?.canPreview]);
+
+  const handleElementEditSend = async (request: string) => {
+    if (!picker.element || !onSendMessage) return;
+    setElementEditSending(true);
+    setElementEditError("");
+    try {
+      const accepted = await onSendMessage(
+        buildElementEditMessage(
+          previewedPath,
+          picker.element,
+          request,
+          isBuiltPage ? builtPageEditNote(preview?.framework, builtProjectPath) : undefined,
+        ),
+      );
+      if (accepted === false) throw new Error("rejected");
+      picker.reset();
+    } catch {
+      setElementEditError("Could not send the change. Please try again.");
+    } finally {
+      setElementEditSending(false);
+    }
+  };
+
   const handleShowInFinder = () => {
     void window.electronAPI.showInFinder(filePath, workspacePath);
   };
@@ -292,18 +368,19 @@ export function WebArtifactViewer({
     const message = fullscreenMessage.trim();
     if ((!message && fullscreenAttachments.length === 0) || !onSendMessage || fullscreenSending)
       return;
-    const previousMessage = fullscreenMessage;
-    const previousAttachments = fullscreenAttachments;
+    const submittedDraft = fullscreenMessage;
+    const submittedAttachments = fullscreenAttachments;
     setFullscreenSending(true);
-    setFullscreenMessage("");
-    setFullscreenAttachments([]);
     try {
       setAttachmentError("");
       const payload = await buildMessageWithAttachments(message);
-      await onSendMessage(payload.message, payload.images);
+      const accepted = await onSendMessage(payload.message, payload.images);
+      if (accepted === false) throw new Error("Artifact follow-up was rejected");
+      setFullscreenMessage((current) => (current === submittedDraft ? "" : current));
+      setFullscreenAttachments((current) =>
+        current.filter((attachment) => !submittedAttachments.includes(attachment)),
+      );
     } catch {
-      setFullscreenMessage(previousMessage);
-      setFullscreenAttachments(previousAttachments);
       setAttachmentError("Failed to send message. Please try again.");
     } finally {
       setFullscreenSending(false);
@@ -314,6 +391,37 @@ export function WebArtifactViewer({
     if (loading && !htmlContent)
       return <div className="web-artifact-state">Loading web page...</div>;
     if (error) return <div className="web-artifact-state web-artifact-error">{error}</div>;
+    if (preview && !preview.canPreview && preview.needsBuild) {
+      return (
+        <div className="web-artifact-state web-artifact-needs-build">
+          <p>{preview.previewMessage}</p>
+          {buildRequested ? (
+            <p className="web-artifact-build-status" role="status">
+              Asked CoWork to build it. The preview appears here when the build finishes.
+            </p>
+          ) : null}
+          {buildRequestError && (
+            <p className="web-artifact-build-error" role="alert">
+              {buildRequestError}
+            </p>
+          )}
+          <div className="web-artifact-build-actions">
+            {onSendMessage && !buildRequested && (
+              <button
+                type="button"
+                className="web-artifact-build-primary"
+                onClick={() => void handleBuildRequest()}
+              >
+                Build and preview
+              </button>
+            )}
+            <button type="button" onClick={() => setReloadToken((token) => token + 1)}>
+              Check again
+            </button>
+          </div>
+        </div>
+      );
+    }
     if (preview && !preview.canPreview) {
       return (
         <div className="web-artifact-state">
@@ -324,6 +432,7 @@ export function WebArtifactViewer({
     if (!htmlContent) return <div className="web-artifact-state">No web preview available.</div>;
     return (
       <iframe
+        ref={previewFrameRef}
         className="web-artifact-frame"
         title={fileName}
         // Interactive previews load from cowork-preview://, which carries its own
@@ -369,6 +478,18 @@ export function WebArtifactViewer({
             <span>{preview.framework}</span>
           ) : null}
         </div>
+        {canEditElements && (
+          <button
+            type="button"
+            className={`web-artifact-viewer-tool-btn${picker.state !== "idle" ? " is-active" : ""}`}
+            onClick={() => (picker.state === "idle" ? picker.start() : picker.reset())}
+            aria-pressed={picker.state !== "idle"}
+            title="Click a part of the page and describe the change"
+          >
+            <MousePointerClick size={14} />
+            Edit
+          </button>
+        )}
         <button
           type="button"
           className="web-artifact-viewer-tool-btn"
@@ -400,7 +521,31 @@ export function WebArtifactViewer({
         {copyMessage && <div className="web-artifact-viewer-message">{copyMessage}</div>}
       </div>
 
-      <div className="web-artifact-viewer-content">{renderBody()}</div>
+      {picker.state === "picking" && (
+        <div className="web-element-pick-hint" role="status">
+          <span>Click the part of the page to change. Esc cancels.</span>
+          <button type="button" onClick={picker.reset}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <div className="web-artifact-viewer-content">
+        {renderBody()}
+        {picker.state === "picked" && picker.element && (
+          <WebElementEditPanel
+            fileName={previewedPath}
+            builtPageNote={
+              isBuiltPage ? builtPageEditNote(preview?.framework, builtProjectPath) : undefined
+            }
+            element={picker.element}
+            sending={elementEditSending}
+            error={elementEditError}
+            onSend={(request) => void handleElementEditSend(request)}
+            onPickAgain={picker.start}
+            onCancel={picker.reset}
+          />
+        )}
+      </div>
 
       {mode === "fullscreen" && onSendMessage && (
         <div className="spreadsheet-viewer-fullscreen-controls">
@@ -484,6 +629,7 @@ export function WebArtifactViewer({
                     className="input-field input-textarea"
                     placeholder="Ask for follow-up changes"
                     value={fullscreenMessage}
+                    readOnly={fullscreenSending}
                     rows={1}
                     onChange={(event) => setFullscreenMessage(event.target.value)}
                     onKeyDown={(event) => {

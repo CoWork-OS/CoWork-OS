@@ -1,5 +1,6 @@
 import { ClickableFilePath } from "../MainContent/timeline-event-rendering";
 import type { FileChangeKind, FileChangeSummary } from "./file-change-row";
+import { TruncatedText } from "../TruncatedText";
 
 const VERBS: Record<FileChangeKind, { done: string; pending: string }> = {
   created: { done: "Created", pending: "Creating" },
@@ -29,9 +30,12 @@ export function FileChangeTitle({
     <span className={`file-change-title kind-${change.kind} ${pending ? "pending" : ""}`}>
       <span className="file-change-verb">{verb}</span>
       {change.kind === "deleted" ? (
-        <span className="file-change-name" title={change.path}>
-          {fileName}
-        </span>
+        <TruncatedText
+          className="file-change-name"
+          mode="middle"
+          text={fileName}
+          title={change.path}
+        />
       ) : (
         <ClickableFilePath
           path={change.path}

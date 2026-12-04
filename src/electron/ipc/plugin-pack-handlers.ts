@@ -1,3 +1,4 @@
+import * as path from "path";
 import { ipcMain } from "electron";
 import { CapabilitySecurityReport, IPC_CHANNELS } from "../../shared/types";
 import { PluginRegistry } from "../extensions/registry";
@@ -6,6 +7,15 @@ import { MCPSettingsManager } from "../mcp/settings";
 import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { isPackAllowed, isPackRequired, loadPoliciesStrict } from "../admin/policies";
 import { getPluginPackToggleService } from "../extensions/plugin-pack-toggle-service";
+import { getUserDataDir } from "../utils/user-data-dir";
+
+// Packs created in the Plugin Store or installed from a URL live in the user's extensions
+// folder; bundled and organization packs do not, and cannot be uninstalled.
+function isUserInstalledPackPath(packPath: string | undefined): boolean {
+  if (!packPath) return false;
+  const relative = path.relative(path.join(getUserDataDir(), "extensions"), packPath);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
 
 /**
  * Serializable pack data sent to the renderer
@@ -40,6 +50,8 @@ export interface PluginPackData {
   policyRequired: boolean;
   /** Security report for managed or unmanaged-local imported packs */
   securityReport?: CapabilitySecurityReport;
+  /** Created or installed by the user (in the extensions folder), so it can be uninstalled */
+  removable?: boolean;
 }
 
 /**
@@ -206,54 +218,9 @@ export function setupPluginPackHandlers(): void {
         policyBlocked: blocked,
         policyRequired: required,
         securityReport: p.securityReport,
+        removable: isUserInstalledPackPath(p.path),
       };
     });
-  });
-
-  // Get a single plugin pack by name
-  ipcMain.handle(IPC_CHANNELS.PLUGIN_PACK_GET, async (_, name: string) => {
-    await ensureRegistryInitialized();
-    if (!name || typeof name !== "string") {
-      throw new Error("Pack name is required");
-    }
-    const plugin = registry.getPlugin(name);
-    if (!plugin || plugin.manifest.type !== "pack") {
-      return null;
-    }
-    const policies = loadPoliciesStrict();
-    const m = plugin.manifest;
-    const blocked = !policies || !isPackAllowed(m.name, policies);
-    const required = !!policies && isPackRequired(m.name, policies);
-    return {
-      name: m.name,
-      displayName: m.displayName,
-      version: m.version,
-      description: m.description,
-      icon: m.icon,
-      category: m.category,
-      scope: m.scope,
-      personaTemplateId: m.personaTemplateId,
-      recommendedConnectors: m.recommendedConnectors,
-      tryAsking: m.tryAsking,
-      skills: listManifestSkills(m),
-      slashCommands: (m.slashCommands || []).map((c) => ({
-        name: c.name,
-        description: c.description,
-        skillId: c.skillId,
-      })),
-      agentRoles: (m.agentRoles || []).map((r) => ({
-        name: r.name,
-        displayName: r.displayName,
-        description: r.description,
-        icon: r.icon,
-        color: r.color,
-      })),
-      state: blocked ? "disabled" : plugin.state,
-      enabled: !blocked && (plugin.state === "registered" || plugin.state === "active"),
-      policyBlocked: blocked,
-      policyRequired: required,
-      securityReport: plugin.securityReport,
-    } satisfies PluginPackData;
   });
 
   // Toggle a plugin pack on/off
@@ -299,7 +266,8 @@ export function setupPluginPackHandlers(): void {
       const skillLoader = getCustomSkillLoader();
       await skillLoader.initialize();
       const allSkills = skillLoader.listTaskSkills();
-      for (const s of allSkills.slice(0, 50)) {
+      // All of them: the Workspace section shows the count of skills a conversation can apply.
+      for (const s of allSkills) {
         skills.push({
           id: s.id,
           name: s.name,

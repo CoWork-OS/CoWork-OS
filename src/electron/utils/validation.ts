@@ -1,3 +1,4 @@
+import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 /**
@@ -22,10 +23,6 @@ import {
   CoreFailureCategory,
   CoreFailureClusterStatus,
   CoreFailureRecordStatus,
-  CoreMemoryCandidateStatus,
-  CoreMemoryScopeKind,
-  CoreTraceKind,
-  CoreTraceStatus,
   LLM_PROVIDER_TYPES,
   MESSAGE_SURFACE_ORIGINS,
   isTempWorkspaceId,
@@ -309,6 +306,7 @@ export const AgentConfigSchema = z
     lifetimeMaxTurns: z.number().int().min(1).max(5000).optional(),
     maxTokens: z.number().int().min(1).max(1_000_000).optional(),
     retainMemory: z.boolean().optional(),
+    temporary: z.boolean().optional(),
     bypassQueue: z.boolean().optional(),
     allowUserInput: z.boolean().optional(),
     humanInputPolicy: z
@@ -393,6 +391,17 @@ export const AgentConfigSchema = z
       .object({
         objective: z.string().min(1).max(MAX_PROMPT_LENGTH),
         status: z.enum(["active", "paused", "completed", "cleared"]),
+        checks: z
+          .array(
+            z
+              .object({
+                type: z.enum(["command", "artifact", "readback"]),
+                target: z.string(),
+              })
+              .strict(),
+          )
+          .refine(validGoalCompletionChecks, "Invalid goal completion checks")
+          .optional(),
         createdAt: z.number().int().nonnegative(),
         updatedAt: z.number().int().nonnegative(),
         completedAt: z.number().int().nonnegative().optional(),
@@ -542,14 +551,25 @@ export const AgentRoleModelFieldsSchema = z.object({
   modelKey: z.union([z.string().trim().max(200), z.null()]).optional(),
 });
 
+/** One connector (a configured MCP server id) turned off or back on for one conversation. */
+export const TaskConnectorOffSchema = z
+  .object({
+    taskId: z.string().uuid(),
+    connectorId: z.string().trim().min(1).max(200),
+    off: z.boolean(),
+  })
+  .strict();
+
+const ProviderReasoningEffortSchema = z
+  .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
+  .optional();
+
 export const TaskModelSelectionSchema = z
   .object({
     taskId: z.string().uuid(),
     providerType: z.enum(LLM_PROVIDER_TYPES),
     modelKey: z.string().trim().min(1).max(200),
-    reasoningEffort: z
-      .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
-      .optional(),
+    reasoningEffort: ProviderReasoningEffortSchema,
   })
   .strict();
 
@@ -577,6 +597,7 @@ export const TaskMessageSchema = z
     message: z.string().min(1).max(MAX_PROMPT_LENGTH),
     interactionMode: InteractionModeSchema.optional(),
     deliveryMode: z.enum(["message", "follow_up"]).optional(),
+    waitForTurn: z.boolean().optional(),
     returnOnAccepted: z.boolean().optional(),
     messageId: z.string().trim().min(1).max(200).optional(),
     expectedTurnId: z.string().trim().min(1).max(200).optional(),
@@ -590,6 +611,7 @@ export const TaskMessageSchema = z
       })
       .optional(),
     surfaceOrigin: z.enum(MESSAGE_SURFACE_ORIGINS).optional(),
+    retryOfEventId: z.string().trim().min(1).max(200).optional(),
     permissionMode: PermissionModeSchema.optional(),
     shellAccess: z.boolean().optional(),
     accessProfileId: AccessProfileIdSchema.optional(),
@@ -653,9 +675,7 @@ export const TaskProposalStartSchema = z
         worktreeMode: z.enum(["local", "worktree"]).optional(),
         providerType: z.enum(LLM_PROVIDER_TYPES).optional(),
         modelKey: z.string().trim().min(1).max(200).optional(),
-        reasoningEffort: z
-          .enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "extra_high"])
-          .optional(),
+        reasoningEffort: ProviderReasoningEffortSchema,
         accessProfileId: AccessProfileIdSchema.optional(),
       })
       .strict()
@@ -708,8 +728,6 @@ export const DocumentEditorOpenSessionSchema = z.object({
     .max(MAX_PATH_LENGTH * 4)
     .optional(),
 });
-
-export const DocumentEditorListVersionsSchema = DocumentEditorOpenSessionSchema;
 
 export const DocumentEditRequestSchema = z.object({
   sessionId: z.string().uuid(),
@@ -852,6 +870,7 @@ export const AnthropicSettingsSchema = z
 
 export const BedrockSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     region: z.string().max(100).optional(),
     accessKeyId: z.string().max(500).optional(),
     secretAccessKey: z.string().max(500).optional(),
@@ -882,6 +901,7 @@ export const GeminiSettingsSchema = z
 
 export const OpenRouterSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     apiKey: z.string().max(500).optional(),
     model: z.string().max(200).optional(),
     baseUrl: z.string().max(500).optional(),
@@ -1012,9 +1032,20 @@ export const KimiSettingsSchema = z
 
 export const OpenAICompatibleSettingsSchema = z
   .object({
+    reasoningEffort: ProviderReasoningEffortSchema,
     apiKey: z.string().max(500).optional(),
     baseUrl: z.string().max(500).optional(),
     model: z.string().max(200).optional(),
+    ...ProviderRoutingSettingsSchema,
+  })
+  .optional();
+
+const PiSettingsSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(200).optional(),
+    apiKey: z.string().max(500).optional(),
+    model: z.string().max(200).optional(),
+    reasoningEffort: ProviderReasoningEffortSchema,
     ...ProviderRoutingSettingsSchema,
   })
   .optional();
@@ -1058,6 +1089,7 @@ export const CustomProviderConfigSchema = z.object({
   apiKey: z.string().max(500).optional(),
   model: z.string().max(200).optional(),
   baseUrl: z.string().max(500).optional(),
+  reasoningEffort: ProviderReasoningEffortSchema,
   cachedModels: z
     .array(
       z.object({
@@ -1184,6 +1216,7 @@ export const LLMSettingsSchema = z.object({
   groq: GroqSettingsSchema,
   xai: XAISettingsSchema,
   kimi: KimiSettingsSchema,
+  pi: PiSettingsSchema,
   openaiCompatible: OpenAICompatibleSettingsSchema,
   moa: MoaSettingsSchema,
   customProviders: CustomProvidersSchema,
@@ -1246,7 +1279,7 @@ export const LLMSettingsSchema = z.object({
 // ============ Search Settings Schemas ============
 
 export const SearchProviderTypeSchema = z
-  .enum(["tavily", "exa", "brave", "serpapi", "google", "searxng", "duckduckgo"])
+  .enum(["tavily", "exa", "brave", "serpapi", "searxng", "keenable", "duckduckgo"])
   .nullable();
 
 export const SearchSettingsSchema = z.object({
@@ -1272,16 +1305,16 @@ export const SearchSettingsSchema = z.object({
       apiKey: z.string().max(500).optional(),
     })
     .optional(),
-  google: z
-    .object({
-      apiKey: z.string().max(500).optional(),
-      searchEngineId: z.string().max(500).optional(),
-    })
-    .optional(),
   searxng: z
     .object({
       baseUrl: z.string().url().max(2048).optional(),
       allowPrivate: z.boolean().optional(),
+    })
+    .optional(),
+  keenable: z
+    .object({
+      enabled: z.boolean().optional(),
+      apiKey: z.string().max(500).optional(),
     })
     .optional(),
 });
@@ -1294,6 +1327,18 @@ export const CuaSpaceSettingsSchema = z
     url: z.string().max(2000).optional(),
     // null clears the stored token; omitted keeps it.
     token: z.string().max(4000).nullable().optional(),
+  })
+  .strict();
+
+export const CamofoxSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    serverUrl: z.string().max(200).optional(),
+    proxyPort: z.number().int().min(1024).max(65535).optional(),
+    persistentIdentity: z.boolean().optional(),
+    // null clears a stored key; omitted keeps it.
+    accessKey: z.string().max(512).nullable().optional(),
+    apiKey: z.string().max(512).nullable().optional(),
   })
   .strict();
 
@@ -2183,12 +2228,6 @@ export const ChannelSpecializationUpdateSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
-export const ChannelSpecializationResolveSchema = z.object({
-  channelId: z.string().uuid(),
-  chatId: z.string().trim().min(1).max(200).optional(),
-  threadId: z.string().trim().min(1).max(200).optional(),
-});
-
 export const GrantAccessSchema = z.object({
   channelId: z.string().uuid(),
   userId: z.string().min(1).max(100),
@@ -2214,192 +2253,8 @@ export const GeneratePairingSchema = z.object({
 export const UUIDSchema = z.string().uuid();
 export const StringIdSchema = z.string().min(1).max(100);
 export const TargetKeySchema = z.string().trim().min(1).max(1024);
-/** Workflow Intelligence run review decision from the renderer. */
-export const SubconsciousReviewStatusSchema = z.enum(["accepted", "dismissed"]);
 export const ProviderApiKeySchema = z.string().max(4000).optional();
 export const ProviderBaseUrlSchema = z.string().url().max(500).optional();
-const HEARTBEAT_PROFILE_VALUES = ["observer", "operator", "dispatcher"] as const;
-const CHANNEL_TYPE_VALUES = [
-  "telegram",
-  "discord",
-  "slack",
-  "whatsapp",
-  "imessage",
-  "signal",
-  "mattermost",
-  "matrix",
-  "line",
-  "bluebubbles",
-  "email",
-  "teams",
-  "googlechat",
-  "feishu",
-  "wecom",
-  "whatsapp_cloud",
-  "twilio_sms",
-] as const;
-export const HeartbeatProfileSchema = z.enum(HEARTBEAT_PROFILE_VALUES);
-export const ChannelTypeSchema = z.enum(CHANNEL_TYPE_VALUES);
-export const HeartbeatActiveHoursSchema = z
-  .object({
-    timezone: z.string().trim().min(1).max(100).optional(),
-    startHour: z.number().int().min(0).max(23),
-    endHour: z.number().int().min(0).max(23),
-    weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
-  })
-  .strict()
-  .superRefine((value, ctx) => {
-    if (value.weekdays) {
-      const unique = new Set(value.weekdays);
-      if (unique.size !== value.weekdays.length) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["weekdays"],
-          message: "weekdays must not contain duplicates",
-        });
-      }
-    }
-  });
-export const HeartbeatConfigSchema = z
-  .object({
-    heartbeatEnabled: z.boolean().optional(),
-    heartbeatIntervalMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    heartbeatStaggerOffset: z
-      .number()
-      .int()
-      .min(0)
-      .max(7 * 24 * 60)
-      .optional(),
-    pulseEveryMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    dispatchCooldownMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    maxDispatchesPerDay: z.number().int().min(1).max(96).optional(),
-    heartbeatProfile: HeartbeatProfileSchema.optional(),
-    activeHours: HeartbeatActiveHoursSchema.nullable().optional(),
-  })
-  .strict();
-export const AutomationProfileCreateRequestSchema = z
-  .object({
-    agentRoleId: UUIDSchema,
-    enabled: z.boolean().optional(),
-    cadenceMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    staggerOffsetMinutes: z
-      .number()
-      .int()
-      .min(0)
-      .max(7 * 24 * 60)
-      .optional(),
-    dispatchCooldownMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    maxDispatchesPerDay: z.number().int().min(1).max(96).optional(),
-    profile: HeartbeatProfileSchema.optional(),
-    activeHours: HeartbeatActiveHoursSchema.nullable().optional(),
-  })
-  .strict();
-export const AutomationProfileUpdateRequestSchema = z
-  .object({
-    id: UUIDSchema,
-    enabled: z.boolean().optional(),
-    cadenceMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    staggerOffsetMinutes: z
-      .number()
-      .int()
-      .min(0)
-      .max(7 * 24 * 60)
-      .optional(),
-    dispatchCooldownMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    maxDispatchesPerDay: z.number().int().min(1).max(96).optional(),
-    profile: HeartbeatProfileSchema.optional(),
-    activeHours: HeartbeatActiveHoursSchema.nullable().optional(),
-  })
-  .strict();
-export const AutomationProfileAttachRequestSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    cadenceMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    staggerOffsetMinutes: z
-      .number()
-      .int()
-      .min(0)
-      .max(7 * 24 * 60)
-      .optional(),
-    dispatchCooldownMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60)
-      .optional(),
-    maxDispatchesPerDay: z.number().int().min(1).max(96).optional(),
-    profile: HeartbeatProfileSchema.optional(),
-    activeHours: HeartbeatActiveHoursSchema.nullable().optional(),
-  })
-  .strict();
-export const CoreTraceKindSchema = z.enum([
-  "pulse_cycle",
-  "subconscious_cycle",
-  "memory_update",
-  "dream_distill",
-] as const satisfies readonly CoreTraceKind[]);
-export const CoreTraceStatusSchema = z.enum([
-  "running",
-  "completed",
-  "failed",
-  "skipped",
-] as const satisfies readonly CoreTraceStatus[]);
-export const CoreMemoryScopeKindSchema = z.enum([
-  "global",
-  "workspace",
-  "automation_profile",
-  "code_workspace",
-  "pull_request",
-] as const satisfies readonly CoreMemoryScopeKind[]);
-export const CoreMemoryCandidateStatusSchema = z.enum([
-  "proposed",
-  "accepted",
-  "rejected",
-  "merged",
-  "applied",
-  "skipped",
-  "dismissed",
-] as const satisfies readonly CoreMemoryCandidateStatus[]);
 export const CoreFailureCategorySchema = z.enum([
   "wake_timing",
   "dispatch_overreach",
@@ -2441,16 +2296,6 @@ export const CoreExperimentStatusSchema = z.enum([
   "promoted",
   "rejected",
 ] as const satisfies readonly CoreExperimentStatus[]);
-export const CoreTraceListRequestSchema = z
-  .object({
-    profileId: UUIDSchema.optional(),
-    workspaceId: UUIDSchema.optional(),
-    targetKey: TargetKeySchema.optional(),
-    traceKind: CoreTraceKindSchema.optional(),
-    status: CoreTraceStatusSchema.optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-  })
-  .strict();
 const TaskStatusSchema = z.enum([
   "pending",
   "queued",
@@ -2472,29 +2317,6 @@ export const TaskTraceListRequestSchema = z
   })
   .strict();
 export const TaskTraceGetRequestSchema = UUIDSchema;
-export const CoreMemoryCandidateListRequestSchema = z
-  .object({
-    profileId: UUIDSchema.optional(),
-    workspaceId: UUIDSchema.optional(),
-    traceId: StringIdSchema.optional(),
-    scopeKind: CoreMemoryScopeKindSchema.optional(),
-    status: CoreMemoryCandidateStatusSchema.optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-  })
-  .strict();
-export const CoreMemoryCandidateReviewSchema = z
-  .object({
-    id: StringIdSchema,
-    status: z.enum(["accepted", "rejected", "merged"]),
-    resolution: z.string().max(4000).optional(),
-  })
-  .strict();
-export const CoreMemoryDistillRunNowSchema = z
-  .object({
-    profileId: UUIDSchema,
-    workspaceId: UUIDSchema.optional(),
-  })
-  .strict();
 export const CoreFailureRecordListRequestSchema = z
   .object({
     profileId: UUIDSchema.optional(),
@@ -2514,13 +2336,6 @@ export const CoreFailureClusterListRequestSchema = z
     limit: z.number().int().min(1).max(500).optional(),
   })
   .strict();
-export const CoreFailureClusterReviewSchema = z
-  .object({
-    id: StringIdSchema,
-    status: z.enum(["stable", "resolved", "dismissed"]),
-    rootCauseSummary: z.string().max(4000).optional(),
-  })
-  .strict();
 export const CoreEvalCaseListRequestSchema = z
   .object({
     profileId: UUIDSchema.optional(),
@@ -2530,12 +2345,6 @@ export const CoreEvalCaseListRequestSchema = z
     limit: z.number().int().min(1).max(500).optional(),
   })
   .strict();
-export const CoreEvalCaseReviewSchema = z
-  .object({
-    id: StringIdSchema,
-    status: z.enum(["active", "archived", "failing"]),
-  })
-  .strict();
 export const CoreExperimentListRequestSchema = z
   .object({
     profileId: UUIDSchema.optional(),
@@ -2543,24 +2352,6 @@ export const CoreExperimentListRequestSchema = z
     clusterId: StringIdSchema.optional(),
     status: CoreExperimentStatusSchema.optional(),
     limit: z.number().int().min(1).max(500).optional(),
-  })
-  .strict();
-export const CoreExperimentRunSchema = z
-  .object({
-    experimentId: StringIdSchema.optional(),
-    clusterId: StringIdSchema.optional(),
-    profileId: UUIDSchema.optional(),
-    workspaceId: UUIDSchema.optional(),
-    autoPromote: z.boolean().optional(),
-  })
-  .strict()
-  .refine((value) => Boolean(value.experimentId || value.clusterId), {
-    message: "experimentId or clusterId is required",
-  });
-export const CoreExperimentReviewSchema = z
-  .object({
-    id: StringIdSchema,
-    action: z.enum(["promote", "reject"]),
   })
   .strict();
 export const CoreLearningsListRequestSchema = z
@@ -2657,40 +2448,6 @@ export const SubconsciousSettingsSchema = z
       .strict(),
   })
   .strict();
-export const ImprovementLoopSettingsSchema = z
-  .object({
-    enabled: z.boolean(),
-    autoRun: z.boolean(),
-    includeDevLogs: z.boolean(),
-    intervalMinutes: z
-      .number()
-      .int()
-      .min(15)
-      .max(7 * 24 * 60),
-    variantsPerCampaign: z.number().int().min(1).max(10),
-    maxConcurrentCampaigns: z.number().int().min(1).max(20),
-    maxConcurrentImprovementExecutors: z.number().int().min(1).max(20),
-    maxQueuedImprovementCampaigns: z.number().int().min(1).max(100),
-    maxOpenCandidatesPerWorkspace: z.number().int().min(1).max(500),
-    requireWorktree: z.boolean(),
-    requireRepoChecks: z.boolean(),
-    enforcePatchScope: z.boolean(),
-    maxPatchFiles: z.number().int().min(1).max(500),
-    reviewRequired: z.boolean(),
-    judgeRequired: z.boolean(),
-    promotionMode: z.enum(["merge", "github_pr"]),
-    evalWindowDays: z.number().int().min(1).max(365),
-    replaySetSize: z.number().int().min(1).max(100),
-    campaignTimeoutMinutes: z
-      .number()
-      .int()
-      .min(1)
-      .max(24 * 60),
-    campaignTokenBudget: z.number().int().min(1).max(5_000_000),
-    campaignCostBudget: z.number().min(0).max(10_000),
-    improvementProgramPath: z.string().max(MAX_PATH_LENGTH).optional(),
-  })
-  .strict();
 
 // ============ ChatGPT Import Schema ============
 
@@ -2773,6 +2530,18 @@ export const WorktreeSettingsSchema = z
     autoCleanOnMerge: z.boolean(),
     branchPrefix: z.string().trim().min(1).max(100),
     commitMessagePrefix: z.string().max(200),
+    setupRecipes: z
+      .record(
+        z.string().min(1).max(200),
+        z
+          .object({
+            copyFiles: z.array(z.string().max(300)).max(50).optional(),
+            setupCommand: z.string().max(2000).optional(),
+          })
+          .strict(),
+      )
+      .refine((recipes) => Object.keys(recipes).length <= 200, "Too many setup recipes")
+      .optional(),
   })
   .strict();
 
@@ -2861,6 +2630,8 @@ export const MCPServerConfigSchema = z.object({
   toolApprovals: z
     .record(z.string().min(1).max(200), z.enum(["auto", "prompt", "writes", "approve"]))
     .optional(),
+  disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
+  rules: z.string().max(4000).optional(),
 
   // Metadata
   version: z.string().max(100).optional(),
@@ -2874,7 +2645,14 @@ export const MCPServerUpdateSchema = MCPServerConfigSchema.partial()
   .omit({ id: true })
   // Create defaults must not silently re-enable a disabled server during an
   // unrelated update (including approval-policy edits).
-  .extend({ enabled: z.boolean().optional() });
+  .extend({
+    enabled: z.boolean().optional(),
+    reviewedReadOnlyTools: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+    expectedReadReviewVersion: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  });
 
 export const MCPSettingsSchema = z.object({
   servers: z.array(MCPServerConfigSchema).max(50),
@@ -2899,40 +2677,6 @@ export const MCPSettingsSchema = z.object({
 });
 
 // ============ Artifact Reputation Schemas ============
-
-const ReputationActionSchema = z.enum(["allow", "warn", "block"]);
-
-export const ReputationPolicySchema = z
-  .object({
-    clean: ReputationActionSchema.default("allow"),
-    unknown: ReputationActionSchema.default("warn"),
-    suspicious: ReputationActionSchema.default("warn"),
-    malicious: ReputationActionSchema.default("block"),
-    error: ReputationActionSchema.default("warn"),
-  })
-  .default({
-    clean: "allow",
-    unknown: "warn",
-    suspicious: "warn",
-    malicious: "block",
-    error: "warn",
-  });
-
-export const ReputationSettingsSchema = z.object({
-  enabled: z.boolean().default(false),
-  provider: z.enum(["virustotal"]).default("virustotal"),
-  apiKey: z.string().max(500).optional(),
-  allowUpload: z.boolean().default(false),
-  rescanIntervalHours: z
-    .number()
-    .int()
-    .min(1)
-    .max(24 * 30)
-    .default(24 * 7),
-  enforceOnMCPConnect: z.boolean().default(true),
-  disableMCPServerOnBlock: z.boolean().default(true),
-  policy: ReputationPolicySchema,
-});
 
 // MCP Registry schemas
 export const MCPRegistrySearchSchema = z.object({
@@ -3002,22 +2746,6 @@ export const AwarenessConfigSchema = z.object({
     .max(60 * 24 * 7)
     .optional(),
   sources: z.record(AwarenessSourceSchema, AwarenessSourcePolicySchema).optional(),
-});
-
-export const QAStartRunSchema = z.object({
-  taskId: z.string().min(1).max(200),
-  workspaceId: WorkspaceIdSchema,
-  config: z
-    .object({
-      targetUrl: z.string().url().max(500).optional(),
-      serverCommand: z.string().max(500).optional(),
-      serverCwd: z.string().max(MAX_PATH_LENGTH).optional(),
-      serverPort: z.number().int().min(1).max(65535).optional(),
-      headless: z.boolean().optional(),
-      autoFix: z.boolean().optional(),
-      enabledChecks: z.array(z.string().max(50)).max(20).optional(),
-    })
-    .optional(),
 });
 
 // ============ Personality V2 Schemas ============
@@ -3209,33 +2937,6 @@ export const AwarenessUpdateBeliefSchema = z.object({
 
 // ============ Hooks (Webhooks) Schemas ============
 
-export const HookMappingChannelSchema = z.enum([...CHANNEL_TYPE_VALUES, "last"]);
-
-export const HookMappingSchema = z.object({
-  id: z.string().max(100).optional(),
-  match: z
-    .object({
-      path: z.string().max(500).optional(),
-      source: z.string().max(100).optional(),
-      type: z.string().max(100).optional(),
-    })
-    .optional(),
-  token: z.string().max(200).optional(),
-  action: z.enum(["wake", "agent"]).optional(),
-  wakeMode: z.enum(["now", "next-heartbeat"]).optional(),
-  name: z.string().max(200).optional(),
-  sessionKey: z.string().max(100).optional(),
-  messageTemplate: z.string().max(10000).optional(),
-  textTemplate: z.string().max(10000).optional(),
-  deliver: z.boolean().optional(),
-  channel: HookMappingChannelSchema.optional(),
-  to: z.string().max(100).optional(),
-  workspaceId: z.string().max(200).optional(),
-  model: z.string().max(100).optional(),
-  thinking: z.string().max(50).optional(),
-  timeoutSeconds: z.number().int().min(1).max(3600).optional(),
-});
-
 // ============ Cron (Scheduled Tasks) Schemas ============
 
 const MAX_CRON_ID_LENGTH = 200;
@@ -3255,6 +2956,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("every"),
       everyMs: z.number().int().min(1000).max(MAX_CRON_EVERY_MS),
       anchorMs: CronTimestampMsSchema.optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
   z
@@ -3262,6 +2964,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
       kind: z.literal("cron"),
       expr: z.string().trim().min(1).max(120),
       tz: z.string().trim().max(100).optional(),
+      endAtMs: CronTimestampMsSchema.optional(),
     })
     .strict(),
 ]);
@@ -3303,6 +3006,7 @@ export const CronJobCreateSchema = z
     shellAccess: z.boolean().optional(),
     allowUserInput: z.boolean().optional(),
     deleteAfterRun: z.boolean().optional(),
+    notify: z.enum(["all", "attention", "none"]).optional(),
     schedule: CronScheduleSchema,
     workspaceId: WorkspaceIdSchema,
     taskPrompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
@@ -3387,3 +3091,106 @@ export function validateInput<T>(schema: z.ZodSchema<T>, input: unknown, context
   }
   return result.data;
 }
+
+// ============ Event trigger IPC ============
+// The Settings form sends these; the main process alone sets agentConfig, eventWait and
+// speculateFix on a trigger's action, so they are not accepted from the renderer.
+
+const TriggerConditionSchema = z
+  .object({
+    field: z.string().trim().min(1).max(100),
+    operator: z.enum([
+      "equals",
+      "not_equals",
+      "contains",
+      "not_contains",
+      "matches",
+      "starts_with",
+      "ends_with",
+      "gt",
+      "lt",
+    ]),
+    value: z.string().max(2000),
+  })
+  .strict();
+
+const TriggerActionSchema = z
+  .object({
+    type: z.enum(["create_task", "send_message", "wake_agent"]),
+    config: z
+      .object({
+        prompt: z.string().max(20_000).optional(),
+        title: z.string().max(500).optional(),
+        channelType: z.string().max(100).optional(),
+        channelId: z.string().max(500).optional(),
+        message: z.string().max(20_000).optional(),
+        agentRoleId: z.string().max(200).optional(),
+        workspaceId: z.string().max(500).optional(),
+        runMode: z.enum(["new_task", "thread_follow_up"]).optional(),
+        targetTaskId: z.string().max(200).optional(),
+        mcpEvent: z
+          .object({
+            serverId: z.string().min(1).max(200),
+            name: z.string().min(1).max(200),
+            arguments: z.record(z.string(), z.unknown()),
+            delivery: z.enum(["webhook", "poll"]),
+            callbackUrl: z.string().max(2000).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const EventTriggerCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().max(2000).optional(),
+    enabled: z.boolean(),
+    source: z.enum([
+      "channel_message",
+      "email",
+      "mailbox_event",
+      "webhook",
+      "connector_event",
+      "mcp_event",
+      "github_event",
+      "file_change",
+      "cron_event",
+    ]),
+    conditions: z.array(TriggerConditionSchema).max(50),
+    conditionLogic: z.enum(["all", "any"]).optional(),
+    action: TriggerActionSchema,
+    workspaceId: z.string().max(500),
+    cooldownMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(7 * 24 * 60 * 60 * 1000)
+      .optional(),
+  })
+  .strict();
+
+/**
+ * What the Settings list changes on an existing trigger. Not its action, source or
+ * workspace: an update replaces the whole action, which would let the renderer rewrite a
+ * trigger the main process made (a routine's, a wait_for_event resume, a speculate_fix).
+ */
+export const EventTriggerUpdateSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    updates: EventTriggerCreateSchema.pick({
+      name: true,
+      description: true,
+      enabled: true,
+      conditions: true,
+      conditionLogic: true,
+      cooldownMs: true,
+    })
+      .partial()
+      .strict(),
+  })
+  .strict();
+
+export const EventTriggerIdSchema = z.string().min(1).max(200);

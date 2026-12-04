@@ -1,5 +1,6 @@
 import type { LLMProviderType } from "./types";
 import { KIMI_CODE_MODEL_IDS, KIMI_CURRENT_MODEL_IDS, KIMI_DEFAULT_MODEL } from "./kimi-models";
+import { modelIdCandidates } from "./model-metadata";
 
 export type ProviderCompatibility = "openai" | "anthropic";
 
@@ -12,6 +13,59 @@ export const OPENROUTER_DEFAULT_MODEL_ID = "anthropic/claude-sonnet-4.6";
  * needs (tools, images, structured output), so a new account works without credits.
  */
 export const OPENROUTER_FREE_MODEL_ID = "openrouter/free";
+
+export const GEMINI_NEON_MODEL = {
+  id: "gemini-4-neon",
+  gatewayId: "google/gemini-4-neon",
+  displayName: "Gemini 4 Neon",
+  description: "Multimodal reasoning for coding and agent workflows",
+  contextLength: 1_048_576,
+  maxOutputTokens: 65_536,
+} as const;
+
+export function isGeminiNeonModel(model: string): boolean {
+  const id = model
+    .trim()
+    .toLowerCase()
+    .replace(/^models\//, "");
+  return id === GEMINI_NEON_MODEL.id || id === GEMINI_NEON_MODEL.gatewayId;
+}
+
+export const QWEN4_MAX_MODEL = {
+  id: "qwen4-max",
+  openRouterId: "qwen/qwen4-max",
+  vercelId: "alibaba/qwen4-max",
+  veniceId: "qwen-4-max",
+  displayName: "Qwen4-Max",
+  description: "Multimodal reasoning for coding and professional workflows",
+  contextLength: 1_000_000,
+} as const;
+
+export function isQwen4MaxModel(model: string): boolean {
+  const id = model.trim().toLowerCase();
+  return (
+    id === QWEN4_MAX_MODEL.id ||
+    id === QWEN4_MAX_MODEL.veniceId ||
+    id === QWEN4_MAX_MODEL.vercelId ||
+    id === QWEN4_MAX_MODEL.openRouterId ||
+    id === `${QWEN4_MAX_MODEL.openRouterId}:thinking`
+  );
+}
+
+export function getBundledModelInfo(key: string) {
+  const model = isGeminiNeonModel(key)
+    ? GEMINI_NEON_MODEL
+    : isQwen4MaxModel(key)
+      ? QWEN4_MAX_MODEL
+      : undefined;
+  if (!model) return undefined;
+  return {
+    key,
+    displayName: key.endsWith(":thinking") ? `${model.displayName} (Thinking)` : model.displayName,
+    description: model.description,
+    contextLength: model.contextLength,
+  };
+}
 
 /** Kimi Code overseas endpoint (https://www.kimi.com/code/docs/en/kimi-code/models.html). */
 export const KIMI_CODE_DEFAULT_BASE_URL = "https://api.kimi.ai/coding/v1";
@@ -44,6 +98,29 @@ const ZAI_KNOWN_MODELS = [
   "glm-4.5-air",
 ];
 
+export const GPT_6_2_MODELS = [
+  {
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    description: "Complex reasoning, coding, and professional work",
+  },
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    description: "Efficient coding and everyday agent workflows",
+  },
+] as const;
+
+export function isGpt62Model(model: string): boolean {
+  return modelIdCandidates(model).some((id) => GPT_6_2_MODELS.some((entry) => entry.id === id));
+}
+
+export const FABLE_5_2_MODEL = {
+  id: "claude-fable-5-2",
+  name: "Claude Fable 5.2",
+  description: "Demanding reasoning and long-running agent workflows",
+} as const;
+
 export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   {
     id: "opencode",
@@ -52,6 +129,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     baseUrl: "https://opencode.ai/zen/v1",
     defaultModel: "gpt-5.5",
     knownModels: [
+      ...GPT_6_2_MODELS.map(({ id }) => id),
       "gpt-6-astra",
       "gpt-6.1-terra",
       "gpt-5.6-sol",
@@ -63,6 +141,8 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "gpt-5.3-codex",
       "grok-4.6",
       "grok-4.5",
+      FABLE_5_2_MODEL.id,
+      GEMINI_NEON_MODEL.id,
       "claude-sonnet-4-6",
       "claude-opus-4-6",
       "qwen3.7-max",
@@ -100,6 +180,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "mimo-v2.5-pro",
       "minimax-m3",
       "minimax-m2.7",
+      QWEN4_MAX_MODEL.id,
       "qwen3.8-max",
       "qwen3.7-max",
       "qwen3.7-plus",
@@ -116,6 +197,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     name: "Google Vertex",
     compatibility: "openai",
     defaultModel: GEMINI_DEFAULT_MODEL,
+    knownModels: [GEMINI_NEON_MODEL.gatewayId],
     apiKeyLabel: "Access Token",
     apiKeyPlaceholder: "ya29...",
     requiresBaseUrl: true,
@@ -157,6 +239,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     compatibility: "anthropic",
     baseUrl: "https://ai-gateway.vercel.sh/v1",
     defaultModel: "claude-sonnet-4-6",
+    knownModels: [GEMINI_NEON_MODEL.gatewayId, QWEN4_MAX_MODEL.vercelId],
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "vgw_...",
     apiKeyUrl: "https://vercel.com/docs/ai-gateway",
@@ -197,6 +280,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     compatibility: "openai",
     defaultModel: "gpt-4o",
     apiKeyLabel: "GitHub Token",
+    knownModels: [GEMINI_NEON_MODEL.id],
     apiKeyPlaceholder: "ghp_...",
   },
   {
@@ -209,12 +293,26 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "minimax/minimax-m2.7",
       "openai/gpt-5.2",
       "google/gemini-3-pro-preview",
+      QWEN4_MAX_MODEL.openRouterId,
+      `${QWEN4_MAX_MODEL.openRouterId}:thinking`,
       "anthropic/claude-sonnet-4-5",
     ],
     apiKeyLabel: "NanoGPT API Key",
     apiKeyPlaceholder: "nanogpt-...",
     apiKeyUrl: "https://nano-gpt.com/api",
     description: "OpenAI-compatible NanoGPT endpoint with a prefilled base URL.",
+  },
+  {
+    id: "qwencloud",
+    name: "QwenCloud",
+    compatibility: "openai",
+    baseUrl: "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+    defaultModel: QWEN4_MAX_MODEL.id,
+    knownModels: [QWEN4_MAX_MODEL.id],
+    apiKeyLabel: "API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://docs.qwencloud.com/developer-guides/getting-started/latest-model",
+    description: "QwenCloud pay-as-you-go API. Use a base URL and API key from the same region.",
   },
   {
     id: "qwen-portal",
@@ -276,6 +374,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     compatibility: "openai",
     baseUrl: "https://api.venice.ai/api/v1",
     defaultModel: "llama-3.3-70b",
+    knownModels: [GEMINI_NEON_MODEL.id, QWEN4_MAX_MODEL.veniceId],
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "venice-...",
   },
@@ -287,6 +386,27 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     defaultModel: "hf:MiniMaxAI/MiniMax-M2.1",
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "syn_...",
+  },
+  {
+    id: "morse",
+    name: "Morse",
+    compatibility: "openai",
+    baseUrl: "https://inference.trymorse.ai/v1",
+    defaultModel: "z-ai/glm-5.3",
+    knownModels: [
+      "z-ai/glm-5.3",
+      "z-ai/glm-5.3-uncensored",
+      "z-ai/glm-5.3-flash-uncensored",
+      "deepseek-ai/deepseek-v4.1-flash-uncensored",
+      "qwen/qwen3.8-27b-uncensored",
+      "moonshotai/kimi-k3.1-pro-uncensored",
+      "deepseek/deepseek-v4.1-flash",
+    ],
+    apiKeyLabel: "Morse API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://console.trymorse.ai",
+    description:
+      "OpenAI-compatible Morse endpoint. The catalog includes uncensored open-weight models alongside standard ones.",
   },
   {
     id: "kimi-code",
@@ -345,6 +465,18 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyOptional: true,
     description:
       "Connect to an already-running oMLX server on Apple Silicon. Start oMLX, refresh models, and select a chat model. CoWork does not manage the oMLX server or model downloads.",
+  },
+  {
+    id: "rapid-mlx",
+    name: "Rapid-MLX",
+    compatibility: "openai",
+    baseUrl: "http://localhost:8000/v1",
+    defaultModel: "",
+    apiKeyLabel: "API Key (optional)",
+    apiKeyPlaceholder: "Enter RAPID_MLX_API_KEY if the server requires one",
+    apiKeyOptional: true,
+    description:
+      "Connect to an already-running Rapid-MLX server on Apple Silicon (brew install rapid-mlx, then rapid-mlx serve <model>). Refresh models and select a chat model. If port 8000 was busy, Rapid-MLX uses the next free port up to 8009; match the Base URL. CoWork does not manage the Rapid-MLX server or model downloads.",
   },
   {
     id: "mlx",

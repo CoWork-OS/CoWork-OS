@@ -195,11 +195,22 @@ export function assertSettingsCredentialDestinations(
   saved: LLMSettingsData,
   replacements: ReadonlySet<string> = new Set(),
 ): void {
+  // Pi chooses its destination by backend name. An omitted backend uses Anthropic.
+  const savedPiKey = saved.pi?.apiKey?.trim();
+  if (
+    savedPiKey &&
+    next.pi?.apiKey?.trim() === savedPiKey &&
+    (next.pi.provider?.trim() || "anthropic") !== (saved.pi?.provider?.trim() || "anthropic")
+  ) {
+    changedDestination("Pi backend");
+  }
   const previousBindings = settingsBindings(saved);
   for (const binding of settingsBindings(next)) {
     const path = JSON.stringify(binding.path);
     const credential = valueAt(next, binding.path);
-    if (replacements.has(path) || credential !== valueAt(saved, binding.path)) continue;
+    const savedCredential = valueAt(saved, binding.path);
+    // Desktop forms can echo a hydrated key. Only a different credential is a replacement.
+    if (!savedCredential || (replacements.has(path) && credential !== savedCredential)) continue;
     const allowed = previousBindings.some(
       (previous) =>
         JSON.stringify(previous.path) === path &&

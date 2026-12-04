@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { ImageLightbox } from "./ImageLightbox";
 import { formatFileSize } from "./MainContent/attachments";
 import "./attachment-tile.css";
+import { TruncatedText } from "./TruncatedText";
 
 export type AttachmentTileFile = {
   name: string;
@@ -85,9 +86,9 @@ const base64ToUint8Array = (base64: string): Uint8Array => {
 
 /** Renders the first page of a PDF to a small PNG data URL. */
 async function renderPdfFirstPage(dataBase64: string): Promise<string | null> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/legacy/build/pdf.worker.mjs",
+    "pdfjs-dist/build/pdf.worker.mjs",
     import.meta.url,
   ).toString();
   const loadingTask = pdfjs.getDocument({ data: base64ToUint8Array(dataBase64) });
@@ -200,7 +201,7 @@ export function AttachmentTile({ attachment, onRemove, disabled }: AttachmentTil
         )}
       </span>
       <span className="attachment-tile-text">
-        <span className="attachment-tile-name">{name}</span>
+        <TruncatedText className="attachment-tile-name" mode="middle" text={name} />
         <span className="attachment-tile-meta">
           {[typeLabel, sizeLabel].filter(Boolean).join(" · ")}
         </span>

@@ -25,7 +25,8 @@ function iso(value: unknown): string | undefined {
 
 export class WatchdogTools {
   constructor(
-    private readonly daemon: Pick<AgentDaemon, "getTask" | "getTaskEvents">,
+    private readonly daemon: Pick<AgentDaemon, "getTask" | "getTaskEvents"> &
+      Partial<Pick<AgentDaemon, "carryUntrustedSources">>,
     private readonly taskId: string,
   ) {}
 
@@ -67,6 +68,8 @@ export class WatchdogTools {
       if (!current || current.workspaceId !== task.workspaceId) {
         throw new Error("watchdog_status can only explain tasks in this task's workspace.");
       }
+      // The decisions quote that task's content: this run takes on what that run had read.
+      this.daemon.carryUntrustedSources?.(taskId, this.taskId);
     }
     const rawLimit = Number(input?.limit ?? DEFAULT_DECISION_LIMIT);
     const limit = Number.isFinite(rawLimit)

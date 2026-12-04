@@ -1,0 +1,165 @@
+import { execFile } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import {
+  GH_PR_VIEW_FIELDS,
+  summarizePullRequest,
+  type PullRequestRef,
+  type PullRequestStatusResult,
+} from "../../shared/pull-request-follow-up";
+import { secretCliEnv } from "../security/secret-references/secret-cli";
+
+/** A status younger than this is reused instead of asking GitHub again. */
+export const PULL_REQUEST_STATUS_FRESH_MS = 20_000;
+const GH_TIMEOUT_MS = 20_000;
+const MAX_CACHE_ENTRIES = 200;
+
+export type RunGh = (
+  args: string[],
+) => Promise<{ code: number | null; stdout: string; stderr: string; missing?: boolean }>;
+
+/**
+ * Where `gh` is looked for: the usual system and Homebrew install folders only. Never a folder
+ * in your home or the inherited PATH, where the agent could leave a program named `gh` for the
+ * app to run with your GitHub sign-in.
+ */
+export function ghCandidates(platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "win32") {
+    const programFiles = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(
+      (dir): dir is string => typeof dir === "string" && /^[A-Za-z]:\\/.test(dir),
+    );
+    const roots = programFiles.length ? programFiles : ["C:\\Program Files"];
+    return roots.map((root) => path.win32.join(root, "GitHub CLI", "gh.exe"));
+  }
+  const dirs =
+    platform === "darwin"
+      ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+      : ["/usr/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"];
+  return dirs.map((dir) => path.posix.join(dir, "gh"));
+}
+
+/** The first `gh` installed in one of {@link ghCandidates}, or null. */
+export function resolveGh(
+  platform: NodeJS.Platform = process.platform,
+  isFile: (file: string) => boolean = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  },
+): string | null {
+  return ghCandidates(platform).find(isFile) ?? null;
+}
+
+/** Runs `gh` with a minimal environment: system folders only on PATH, its sign-in, never a prompt. */
+export const runGh: RunGh = (args) =>
+  new Promise((resolve) => {
+    const gh = resolveGh();
+    if (!gh) {
+      resolve({ code: null, stdout: "", stderr: "", missing: true });
+      return;
+    }
+    const env = secretCliEnv(process.env, {
+      GH_PROMPT_DISABLED: "1",
+      GH_NO_UPDATE_NOTIFIER: "1",
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+      GH_HOST: process.env.GH_HOST,
+      GH_CONFIG_DIR: process.env.GH_CONFIG_DIR,
+    });
+    // gh may start `git` or the keychain helper; only from system folders.
+    env.PATH = [
+      path.dirname(gh),
+      ...(process.platform === "win32" ? [] : ["/usr/bin", "/bin"]),
+    ].join(path.delimiter);
+    execFile(
+      gh,
+      args,
+      { cwd: os.homedir(), timeout: GH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env },
+      (error, stdout, stderr) => {
+        const err = error as (NodeJS.ErrnoException & { code?: unknown }) | null;
+        resolve({
+          code: err ? (typeof err.code === "number" ? err.code : null) : 0,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+          missing: err?.code === "ENOENT",
+        });
+      },
+    );
+  });
+
+function failure(stderr: string): PullRequestStatusResult {
+  const text = stderr.toLowerCase();
+  if (/gh auth login|not logged in|authentication required|bad credentials|http 401/.test(text))
+    return {
+      ok: false,
+      reason: "gh_signed_out",
+      message: "Sign in to GitHub with `gh auth login` to see this pull request's status.",
+    };
+  if (/could not resolve|not found|http 404/.test(text))
+    return {
+      ok: false,
+      reason: "not_found",
+      message: "GitHub couldn't find this pull request, or your account can't see it.",
+    };
+  return { ok: false, reason: "failed", message: "Couldn't read this pull request's status." };
+}
+
+/** Reads pull request statuses from GitHub through `gh`, reusing fresh answers. */
+export class PullRequestStatusReader {
+  private readonly cache = new Map<string, { at: number; result: PullRequestStatusResult }>();
+  private readonly inFlight = new Map<string, Promise<PullRequestStatusResult>>();
+
+  constructor(
+    private readonly run: RunGh = runGh,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async read(
+    ref: PullRequestRef,
+    options: { force?: boolean } = {},
+  ): Promise<PullRequestStatusResult> {
+    const key = ref.url.toLowerCase();
+    const cached = this.cache.get(key);
+    if (!options.force && cached && this.now() - cached.at < PULL_REQUEST_STATUS_FRESH_MS)
+      return cached.result;
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+    const request = this.fetch(ref).finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, request);
+    return request;
+  }
+
+  private async fetch(ref: PullRequestRef): Promise<PullRequestStatusResult> {
+    const out = await this.run(["pr", "view", ref.url, "--json", GH_PR_VIEW_FIELDS]);
+    let result: PullRequestStatusResult;
+    if (out.missing) {
+      result = {
+        ok: false,
+        reason: "gh_missing",
+        message: "Install the GitHub CLI (`gh`) and sign in to see this pull request's status.",
+      };
+    } else if (out.code !== 0) {
+      result = failure(out.stderr);
+    } else {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(out.stdout);
+      } catch {
+        parsed = null;
+      }
+      const status = summarizePullRequest(parsed, ref, this.now());
+      result = status
+        ? { ok: true, status }
+        : { ok: false, reason: "failed", message: "Couldn't read this pull request's status." };
+    }
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    this.cache.set(ref.url.toLowerCase(), { at: this.now(), result });
+    return result;
+  }
+}

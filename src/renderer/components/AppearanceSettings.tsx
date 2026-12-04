@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TodayPrepSetting } from "./TodayPrepSetting";
 import { useComposerPredictionsEnabled } from "../hooks/useComposerPredictions";
 import {
   ThemeMode,
@@ -7,6 +8,7 @@ import {
   UiDensity,
   CommandOutputStyle,
   ACCENT_COLORS,
+  type RunningSendMode,
 } from "../../shared/types";
 import {
   SUPPORTED_LANGUAGES,
@@ -34,12 +36,16 @@ interface AppearanceSettingsProps {
   homeNextActionsEnabled: boolean;
   onHomeResearchVaultEnabledChange: (enabled: boolean) => void;
   onHomeNextActionsEnabledChange: (enabled: boolean) => void;
+  todayFeedEnabled: boolean;
+  onTodayFeedEnabledChange: (enabled: boolean) => void;
   costReceiptEnabled: boolean;
   onCostReceiptEnabledChange: (enabled: boolean) => void;
   subAgentStatsEnabled: boolean;
   onSubAgentStatsEnabledChange: (enabled: boolean) => void;
   autoOpenTurnOutput: boolean;
   onAutoOpenTurnOutputChange: (enabled: boolean) => void;
+  runningSendMode: RunningSendMode;
+  onRunningSendModeChange: (mode: RunningSendMode) => void;
   onShowOnboarding?: () => void;
   onboardingCompletedAt?: string;
 }
@@ -63,16 +69,21 @@ export function AppearanceSettings({
   homeNextActionsEnabled,
   onHomeResearchVaultEnabledChange,
   onHomeNextActionsEnabledChange,
+  todayFeedEnabled,
+  onTodayFeedEnabledChange,
   costReceiptEnabled,
   onCostReceiptEnabledChange,
   subAgentStatsEnabled,
   onSubAgentStatsEnabledChange,
   autoOpenTurnOutput,
   onAutoOpenTurnOutputChange,
+  runningSendMode,
+  onRunningSendModeChange,
   onShowOnboarding,
   onboardingCompletedAt,
 }: AppearanceSettingsProps) {
   const [predictionsEnabled, setPredictionsEnabled] = useComposerPredictionsEnabled();
+  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLanguage>("en");
   const isModernVisualTheme = visualTheme === "warm" || visualTheme === "oblivion";
   const formatCompletedDate = (isoString?: string) => {
@@ -137,6 +148,29 @@ export function AppearanceSettings({
           Suggest your next message after a response. Press Tab to accept, then review and send.
           Uses your selected LLM provider and consumes tokens, even when you do not accept a
           suggestion. Your provider's normal usage limits and charges apply.
+        </p>
+        <p className="settings-description">When you press Enter while the agent is working:</p>
+        <label className="settings-checkbox">
+          <input
+            type="radio"
+            name="running-send-mode"
+            checked={runningSendMode === "steer"}
+            onChange={() => onRunningSendModeChange("steer")}
+          />
+          <span>Steer now: the agent reads it at its next step</span>
+        </label>
+        <label className="settings-checkbox">
+          <input
+            type="radio"
+            name="running-send-mode"
+            checked={runningSendMode === "queue"}
+            onChange={() => onRunningSendModeChange("queue")}
+          />
+          <span>Send after this run: it starts a new turn once the agent finishes</span>
+        </label>
+        <p className="settings-description">
+          {isMac ? "⌘Enter" : "Ctrl+Enter"} does the other one. Queued messages can be edited until
+          they start.
         </p>
       </div>
       {/* Visual Style */}
@@ -464,6 +498,25 @@ export function AppearanceSettings({
           />
           <span>Show next actions</span>
         </label>
+      </div>
+
+      <div className="appearance-section">
+        <h4>Today (preview)</h4>
+        <p className="settings-description">
+          Changes to the Calm home's Today list. Off by default.
+        </p>
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            checked={todayFeedEnabled}
+            onChange={(event) => onTodayFeedEnabledChange(event.target.checked)}
+          />
+          <span>
+            Say what was checked, list everything waiting, start work without leaving Today, and
+            rate suggestions
+          </span>
+        </label>
+        <TodayPrepSetting disabled={!todayFeedEnabled} />
       </div>
 
       <div className="appearance-section">

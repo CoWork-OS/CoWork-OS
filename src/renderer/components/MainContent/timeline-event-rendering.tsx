@@ -1,6 +1,9 @@
 import React from "react";
+import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
+import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
+import type { ApprovalReceipt } from "../../utils/approval-receipts";
 import { isVerificationStepDescription } from "../../../shared/plan-utils";
 import { formatProviderErrorForDisplay } from "../../../shared/provider-error-format";
 import {
@@ -559,7 +562,7 @@ export function getAgentLifecycleRecapLine(event: TaskEvent): string | null {
   }
 
   const recipient = getAgentRecipientLabel(event);
-  const message = readPayloadText(payload, "message");
+  const message = approvalReplyDisplayText(readPayloadText(payload, "message"));
   const error = readPayloadText(payload, "error");
 
   if (effectiveType === "agent_message") {
@@ -586,6 +589,8 @@ export function renderEventTitle(
   agentCtx?: AgentContext,
   options?: {
     summaryMode?: boolean;
+    /** The answered approval this outcome row belongs to, so the row can name it. */
+    approvalReceipt?: ApprovalReceipt;
   },
 ): React.ReactNode {
   const summaryMode = options?.summaryMode === true;
@@ -772,7 +777,9 @@ export function renderEventTitle(
           ? `Follow-up: terminal output of ${command}`
           : `Follow-up: terminal output of \`${command}\``;
       }
-      return followUpMessage ? `Follow-up: ${followUpMessage}` : "Follow-up received";
+      return followUpMessage
+        ? `Follow-up: ${approvalReplyDisplayText(followUpMessage)}`
+        : "Follow-up received";
     }
     case "plan_created":
       return getMessage("planCreated", msgCtx);
@@ -979,6 +986,20 @@ export function renderEventTitle(
         </span>
       );
     }
+    case "turn_changes_undone": {
+      const undoneFiles: unknown[] = Array.isArray(event.payload?.files) ? event.payload.files : [];
+      const count = undoneFiles.length;
+      return (
+        <span>
+          Undid this turn's changes to{" "}
+          <span className="event-title-meta">
+            {count === 1 && typeof undoneFiles[0] === "string"
+              ? undoneFiles[0]
+              : `${count} ${count === 1 ? "file" : "files"}`}
+          </span>
+        </span>
+      );
+    }
     case "annotation_change_undone": {
       const anchor =
         typeof event.payload?.anchor === "string" && event.payload.anchor
@@ -1029,9 +1050,19 @@ export function renderEventTitle(
         : getMessage("approval", msgCtx);
     }
     case "approval_granted":
-      return "Approval granted";
-    case "approval_denied":
-      return "Approval denied";
+    case "approval_denied": {
+      const receipt = options?.approvalReceipt;
+      if (!receipt) {
+        return effectiveType === "approval_granted" ? "Approval granted" : "Approval denied";
+      }
+      // A node, not a string: string titles are parsed as markdown and a command is not.
+      return (
+        <span>
+          {receipt.label}
+          <span className="event-title-meta">· {receipt.subject}</span>
+        </span>
+      );
+    }
     case "pact_business_discovered":
       return `Found ${String(event.payload?.displayName ?? "business")}'s agent${event.payload?.supported === false ? " (not supported)" : ""}`;
     case "pact_authorization_requested":
@@ -1052,12 +1083,13 @@ export function renderEventTitle(
       return "Verified business receipt";
     case "pact_evidence_issue":
       return `Business evidence needs review: ${String(event.payload?.issue ?? event.payload?.reason ?? event.payload?.verification ?? "issue").replace(/_/g, " ")}`;
+    // Question and approval cards; "structured input" is the internal name.
     case "input_request_created":
-      return "Structured input requested";
+      return "Asked for your input";
     case "input_request_resolved":
-      return "Structured input submitted";
+      return "You answered";
     case "input_request_dismissed":
-      return "Structured input dismissed";
+      return "You dismissed the question";
     case "log": {
       const logMsg = event.payload?.message;
       return typeof logMsg === "string" ? humanizeTimelineMessage(logMsg) : "Log";
@@ -1111,6 +1143,10 @@ export function renderEventDetails(
     options?.task?.id === event.taskId
       ? options.task
       : (options?.childTasks?.find((t) => t.id === event.taskId) ?? options?.task);
+  // "Try again" under an error: only on this session's own errors while it isn't working.
+  const canRetryAfterError =
+    options?.task?.id === event.taskId &&
+    !["pending", "queued", "planning", "executing"].includes(options.task.status);
   const linkedAgentTaskId =
     typeof event.payload?.childTaskId === "string"
       ? event.payload.childTaskId
@@ -1301,7 +1337,16 @@ export function renderEventDetails(
         </div>
       );
     }
-    return <div className="event-details event-details-failure">{message || "Timeline error"}</div>;
+    return (
+      <div className="event-details event-details-failure">
+        {message || "Timeline error"}
+        <ErrorDiagnosisStrip
+          facts={{ message, ...errorFactsOf(event.payload) }}
+          taskId={event.taskId}
+          canRetry={canRetryAfterError}
+        />
+      </div>
+    );
   }
 
   if (effectiveType === "diagram_created") {
@@ -2048,9 +2093,34 @@ export function renderEventDetails(
             String(event.payload.error || event.payload.message || ""),
             { task: taskForEvent },
           )}
+          <ErrorDiagnosisStrip
+            facts={{
+              message: String(event.payload.error || event.payload.message || ""),
+              ...errorFactsOf(event.payload),
+              providerType: event.payload?.providerType ?? taskForEvent?.agentConfig?.providerType,
+            }}
+            taskId={event.taskId}
+            canRetry={canRetryAfterError}
+          />
         </div>
       );
     default:
       return null;
   }
+}
+
+/** The facts the main process attached to an error event, for its diagnosis. */
+function errorFactsOf(payload: unknown): {
+  failureClass?: unknown;
+  providerReason?: unknown;
+  providerStatus?: unknown;
+  providerType?: unknown;
+} {
+  const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  return {
+    failureClass: record.failureClass,
+    providerReason: record.providerReason,
+    providerStatus: record.providerStatus,
+    providerType: record.providerType,
+  };
 }

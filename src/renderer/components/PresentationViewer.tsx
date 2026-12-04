@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { useMemo, useState } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, ZoomIn } from "lucide-react";
 import type { FileViewerResult } from "../../electron/preload";
 import "./artifact-viewers.css";
+import {
+  describeSlideElement,
+  slideElementAtPoint,
+  type SlideElement,
+} from "../../shared/presentation-elements";
 
 export type PresentationPreview = NonNullable<
   NonNullable<FileViewerResult["data"]>["presentationPreview"]
@@ -17,7 +22,22 @@ type PresentationViewerProps = {
   showExternalActions?: boolean;
   extraActions?: ReactNode;
   className?: string;
+  /** Pointing at a part of the slide: on while `active`, `onPoint` gets the part clicked. */
+  pointing?: {
+    active: boolean;
+    selected?: { slideIndex: number; elementId: string };
+    onPoint: (slideIndex: number, element: SlideElement) => void;
+  };
 };
+
+function elementBoxStyle(element: SlideElement) {
+  return {
+    left: `${element.x * 100}%`,
+    top: `${element.y * 100}%`,
+    width: `${element.width * 100}%`,
+    height: `${element.height * 100}%`,
+  };
+}
 
 const ZOOM_LEVELS = [75, 100, 125, 150] as const;
 
@@ -30,30 +50,20 @@ export function PresentationViewer({
   showExternalActions = true,
   extraActions,
   className,
+  pointing,
 }: PresentationViewerProps) {
-  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+  const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
+  const [selectedSlideIndex, setActiveSlideIndex] = useState(0);
   const [zoom, setZoom] = useState<(typeof ZOOM_LEVELS)[number]>(100);
   const slides = preview.slides;
-  const activeSlide = slides[activeSlideIndex] || slides[0] || null;
+  const activeSlideIndex = Math.min(selectedSlideIndex, Math.max(0, slides.length - 1));
+  const activeSlide = slides[activeSlideIndex] ?? null;
   const renderedCount = useMemo(
     () => slides.filter((slide) => Boolean(slide.imageUrl || slide.imageDataUrl)).length,
     [slides],
   );
   const getSlideImageSource = (slide: PresentationPreview["slides"][number] | null | undefined) =>
     slide?.imageUrl || slide?.imageDataUrl || "";
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "ArrowLeft") {
-        setActiveSlideIndex((current) => Math.max(0, current - 1));
-      }
-      if (event.key === "ArrowRight") {
-        setActiveSlideIndex((current) => Math.min(slides.length - 1, current + 1));
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [slides.length]);
 
   const canGoBack = activeSlideIndex > 0;
   const canGoForward = activeSlideIndex < slides.length - 1;
@@ -69,13 +79,69 @@ export function PresentationViewer({
     .filter(Boolean)
     .join(" • ");
 
-  const goBack = () => setActiveSlideIndex((current) => Math.max(0, current - 1));
-  const goForward = () =>
-    setActiveSlideIndex((current) => Math.min(slides.length - 1, current + 1));
+  const goBack = () => setActiveSlideIndex(activeSlideIndex - 1);
+  const goForward = () => setActiveSlideIndex(activeSlideIndex + 1);
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest("input, select, textarea, [contenteditable]")
+    ) {
+      return;
+    }
+    if (event.key === "ArrowLeft" && canGoBack) {
+      event.preventDefault();
+      goBack();
+    } else if (event.key === "ArrowRight" && canGoForward) {
+      event.preventDefault();
+      goForward();
+    }
+  };
   const slideWidthPercent = zoom;
+  const slideElements = activeSlide?.elements;
+  const pointingActive = Boolean(pointing?.active && slideElements?.length);
+  const hoveredElement = hoveredElementId
+    ? slideElements?.find((element) => element.id === hoveredElementId)
+    : undefined;
+  const selectedElement =
+    pointing?.selected && activeSlide && pointing.selected.slideIndex === activeSlide.index
+      ? slideElements?.find((element) => element.id === pointing.selected?.elementId)
+      : undefined;
+  const elementUnderPointer = (event: MouseEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return undefined;
+    return slideElementAtPoint(
+      slideElements,
+      (event.clientX - box.left) / box.width,
+      (event.clientY - box.top) / box.height,
+    );
+  };
+  const handlePointerMove = (event: MouseEvent<HTMLDivElement>) => {
+    const id = elementUnderPointer(event)?.id ?? null;
+    if (id !== hoveredElementId) setHoveredElementId(id);
+  };
+  const handlePointerClick = (event: MouseEvent<HTMLDivElement>) => {
+    const element = elementUnderPointer(event);
+    if (element && activeSlide) pointing?.onPoint(activeSlide.index, element);
+  };
 
   return (
-    <div className={`presentation-viewer${className ? ` ${className}` : ""}`}>
+    <div
+      className={`presentation-viewer${className ? ` ${className}` : ""}`}
+      role="region"
+      aria-label="Slide preview"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+    >
       <aside className="presentation-viewer-sidebar" aria-label="Slides">
         <div className="presentation-viewer-file">
           <div className="presentation-viewer-file-name" title={fileName}>
@@ -91,6 +157,7 @@ export function PresentationViewer({
               className={`presentation-viewer-thumb ${index === activeSlideIndex ? "active" : ""}`}
               onClick={() => setActiveSlideIndex(index)}
               title={`Slide ${slide.index}`}
+              aria-current={index === activeSlideIndex ? "true" : undefined}
             >
               <span className="presentation-viewer-thumb-number">{slide.index}</span>
               {getSlideImageSource(slide) ? (
@@ -135,6 +202,7 @@ export function PresentationViewer({
             <label className="presentation-viewer-zoom" title="Zoom">
               <ZoomIn size={15} />
               <select
+                aria-label="Zoom"
                 value={zoom}
                 onChange={(event) =>
                   setZoom(Number(event.target.value) as (typeof ZOOM_LEVELS)[number])
@@ -173,12 +241,38 @@ export function PresentationViewer({
 
         <div className="presentation-viewer-slide-stage">
           {getSlideImageSource(activeSlide) ? (
-            <img
-              src={getSlideImageSource(activeSlide)}
-              alt={`Slide ${activeSlide.index}`}
-              className="presentation-viewer-slide-image"
+            <div
+              className={`presentation-viewer-slide-frame${pointingActive ? " pointing" : ""}`}
               style={{ width: `${slideWidthPercent}%` }}
-            />
+              onMouseMove={pointingActive ? handlePointerMove : undefined}
+              onMouseLeave={pointingActive ? () => setHoveredElementId(null) : undefined}
+              onClick={pointingActive ? handlePointerClick : undefined}
+            >
+              <img
+                src={getSlideImageSource(activeSlide)}
+                alt={`Slide ${activeSlide.index}`}
+                className="presentation-viewer-slide-image"
+                draggable={false}
+              />
+              {pointingActive && hoveredElement && hoveredElement.id !== selectedElement?.id && (
+                <div
+                  className="presentation-viewer-element-box hovered"
+                  style={elementBoxStyle(hoveredElement)}
+                  aria-hidden="true"
+                >
+                  <span className="presentation-viewer-element-label">
+                    {describeSlideElement(hoveredElement)}
+                  </span>
+                </div>
+              )}
+              {selectedElement && (
+                <div
+                  className="presentation-viewer-element-box selected"
+                  style={elementBoxStyle(selectedElement)}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
           ) : (
             <div
               className="presentation-viewer-slide-text"

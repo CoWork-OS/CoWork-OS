@@ -21,6 +21,8 @@ import {
 } from "./mcp-remote-oauth-form";
 import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
+import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
+import { ConnectorRulesField } from "./McpServerTools/ConnectorRulesField";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -69,6 +71,12 @@ interface MCPServerConfig {
   requestTimeout?: number;
   defaultToolsApprovalMode?: MCPToolApprovalMode;
   toolApprovals?: Record<string, MCPToolApprovalMode>;
+  reviewedReadOnlyTools?: string[];
+  readReviewVersion?: string;
+  /** Tools the person turned off (server tool names). */
+  disabledTools?: string[];
+  /** The person's own rules for this connector. */
+  rules?: string;
 }
 
 interface MCPTool {
@@ -91,6 +99,12 @@ interface MCPServerStatus {
   /** Admin policy blocks this connector; `error` carries the reason. */
   blockedByPolicy?: boolean;
 }
+
+type ServerToolsDialog = { server: Pick<MCPServerStatus, "id" | "name"> } & (
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; tools: MCPTool[] }
+);
 
 interface MCPSettingsData {
   servers: MCPServerConfig[];
@@ -218,8 +232,7 @@ export function MCPSettings({
   const [newTunnelReadOnly, setNewTunnelReadOnly] = useState(false);
 
   // Tools modal state
-  const [viewingToolsFor, setViewingToolsFor] = useState<string | null>(null);
-  const [serverTools, setServerTools] = useState<MCPTool[]>([]);
+  const [toolsDialog, setToolsDialog] = useState<ServerToolsDialog | null>(null);
 
   // Test result
   const [testingServer, setTestingServer] = useState<string | null>(null);
@@ -265,6 +278,11 @@ export function MCPSettings({
   const [editServerArgs, setEditServerArgs] = useState("");
   const [editServerEnv, setEditServerEnv] = useState("");
   const [editApprovalMode, setEditApprovalMode] = useState<MCPToolApprovalMode>("auto");
+  const [editReviewedReadOnlyTools, setEditReviewedReadOnlyTools] = useState("");
+  const [readReviewBaseline, setReadReviewBaseline] = useState({
+    text: "",
+    version: undefined as string | undefined,
+  });
   const [editServerPaths, setEditServerPaths] = useState<string[]>([]);
 
   useEffect(() => {
@@ -605,13 +623,83 @@ export function MCPSettings({
     }
   };
 
-  const handleViewTools = async (serverId: string) => {
+  const handleViewTools = async (server: Pick<MCPServerStatus, "id" | "name">) => {
+    const request = { server, status: "loading" } as const;
+    setToolsDialog(request);
+    let result: ServerToolsDialog;
     try {
-      const tools = await invokeMcpApi<MCPTool[]>("getMCPServerTools", serverId);
-      setServerTools(tools);
-      setViewingToolsFor(serverId);
+      const tools = await invokeMcpApi<MCPTool[]>("getMCPServerTools", server.id);
+      result = { server, status: "ready", tools };
     } catch (error) {
-      console.error("Failed to get server tools:", error);
+      result = {
+        server,
+        status: "error",
+        message: mcpErrorMessage(error, "Could not load tools for this server."),
+      };
+    }
+    setToolsDialog((current) => (current === request ? result : current));
+  };
+
+  const [toolToggleBusy, setToolToggleBusy] = useState<string | null>(null);
+  const [toolsNotice, setToolsNotice] = useState<string | null>(null);
+  // Asking the server again needs the desktop app; the browser host has no such route.
+  const canRefreshTools =
+    window.coworkBrowserHost !== true &&
+    typeof (window.electronAPI as unknown as Record<string, unknown>)?.refreshMCPServerTools ===
+      "function";
+
+  const handleToggleTool = async (serverId: string, toolName: string, offered: boolean) => {
+    const config = settings?.servers.find((server) => server.id === serverId);
+    if (!config) return;
+    const disabledTools = nextDisabledTools(config.disabledTools, toolName, offered);
+    setToolToggleBusy(toolName);
+    setToolsNotice(null);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { disabledTools });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, disabledTools } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not change that tool."));
+    } finally {
+      setToolToggleBusy(null);
+    }
+  };
+
+  const handleSaveRules = async (serverId: string, rules: string) => {
+    setToolsNotice(null);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { rules });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, rules } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not save the rules."));
+    }
+  };
+
+  const handleRefreshTools = async (server: Pick<MCPServerStatus, "id" | "name">) => {
+    setToolsNotice(null);
+    try {
+      const tools = await invokeMcpApi<MCPTool[]>("refreshMCPServerTools", server.id);
+      setToolsDialog({ server, status: "ready", tools });
+      setToolsNotice(`Asked ${server.name} again: ${tools.length} tools.`);
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not refresh the tools."));
     }
   };
 
@@ -678,6 +766,9 @@ export function MCPSettings({
       : "";
     setEditServerEnv(envString);
     setEditApprovalMode(config.defaultToolsApprovalMode || "auto");
+    const reviewedTools = config.reviewedReadOnlyTools?.join("\n") ?? "";
+    setEditReviewedReadOnlyTools(reviewedTools);
+    setReadReviewBaseline({ text: reviewedTools, version: config.readReviewVersion });
 
     setEditingServer(serverId);
   };
@@ -716,6 +807,15 @@ export function MCPSettings({
         args: args.length > 0 ? args : undefined,
         env: Object.keys(env).length > 0 ? env : undefined,
         defaultToolsApprovalMode: editApprovalMode,
+        ...(editReviewedReadOnlyTools !== readReviewBaseline.text
+          ? {
+              reviewedReadOnlyTools: editReviewedReadOnlyTools
+                .split("\n")
+                .map((tool) => tool.trim())
+                .filter(Boolean),
+              expectedReadReviewVersion: readReviewBaseline.version,
+            }
+          : {}),
       });
 
       setEditingServer(null);
@@ -1511,7 +1611,7 @@ export function MCPSettings({
 
                         <button
                           className="button-small button-secondary"
-                          onClick={() => handleViewTools(serverStatus.id)}
+                          onClick={() => void handleViewTools(serverStatus)}
                           disabled={serverStatus.status !== "connected"}
                         >
                           View Tools
@@ -1898,17 +1998,22 @@ export function MCPSettings({
       )}
 
       {/* Tools Modal */}
-      {viewingToolsFor && (
-        <div className="mcp-modal-overlay" onClick={() => setViewingToolsFor(null)}>
+      {toolsDialog && (
+        <div className="mcp-modal-overlay" onClick={() => setToolsDialog(null)}>
           <ModalDialog
-            onClose={() => setViewingToolsFor(null)}
-            aria-label="Available tools"
+            onClose={() => setToolsDialog(null)}
+            aria-labelledby="mcp-server-tools-title"
             className="mcp-modal"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mcp-modal-header">
-              <h3>Available Tools</h3>
-              <button className="mcp-modal-close" onClick={() => setViewingToolsFor(null)}>
+              <h3 id="mcp-server-tools-title">Tools from {toolsDialog.server.name}</h3>
+              <button
+                type="button"
+                className="mcp-modal-close"
+                aria-label="Close tools"
+                onClick={() => setToolsDialog(null)}
+              >
                 <svg
                   width="20"
                   height="20"
@@ -1922,24 +2027,62 @@ export function MCPSettings({
               </button>
             </div>
             <div className="mcp-modal-content">
-              {serverTools.length === 0 ? (
+              <ConnectorRulesField
+                serverName={toolsDialog.server.name}
+                rules={
+                  settings?.servers.find((server) => server.id === toolsDialog.server.id)?.rules ??
+                  ""
+                }
+                onSave={(rules) => void handleSaveRules(toolsDialog.server.id, rules)}
+              />
+              {toolsDialog.status === "loading" ? (
+                <p className="mcp-no-tools" role="status">
+                  Loading tools…
+                </p>
+              ) : toolsDialog.status === "error" ? (
+                <>
+                  <p className="settings-alert settings-alert-error" role="alert">
+                    {toolsDialog.message}
+                  </p>
+                  <button
+                    type="button"
+                    className="button-small button-secondary"
+                    onClick={() => void handleViewTools(toolsDialog.server)}
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : toolsDialog.tools.length === 0 ? (
                 <p className="mcp-no-tools">No tools available from this server.</p>
               ) : (
-                <div className="mcp-tools-list">
-                  {serverTools.map((tool) => (
-                    <div key={tool.name} className="mcp-tool-item">
-                      <div className="mcp-tool-name">{tool.name}</div>
-                      {tool.description && (
-                        <div className="mcp-tool-description">{tool.description}</div>
-                      )}
-                      {tool.inputSchema.properties && (
-                        <div className="mcp-tool-params">
-                          <span className="mcp-tool-params-label">Parameters: </span>
-                          {Object.keys(tool.inputSchema.properties).join(", ")}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                <McpServerToolsList
+                  tools={toolsDialog.tools}
+                  disabled={
+                    new Set(
+                      settings?.servers.find((server) => server.id === toolsDialog.server.id)
+                        ?.disabledTools ?? [],
+                    )
+                  }
+                  busyTool={toolToggleBusy}
+                  onToggle={(toolName, offered) =>
+                    void handleToggleTool(toolsDialog.server.id, toolName, offered)
+                  }
+                />
+              )}
+              {toolsDialog.status !== "loading" && canRefreshTools && (
+                <div className="mcp-tools-footer">
+                  {toolsNotice && (
+                    <span className="mcp-tools-notice" role="status">
+                      {toolsNotice}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="button-small button-secondary"
+                    onClick={() => void handleRefreshTools(toolsDialog.server)}
+                  >
+                    Refresh tools
+                  </button>
                 </div>
               )}
             </div>
@@ -1990,6 +2133,23 @@ export function MCPSettings({
                 <p className="settings-hint">
                   Automatic allows read-only tools and follows Full access for other calls.
                   Workspace rules and administrator restrictions still apply.
+                </p>
+              </div>
+              <div className="settings-field">
+                <label htmlFor="mcp-reviewed-read-only-tools">
+                  Reviewed tools for Plan and Analyze
+                </label>
+                <textarea
+                  id="mcp-reviewed-read-only-tools"
+                  className="settings-input"
+                  rows={3}
+                  value={editReviewedReadOnlyTools}
+                  onChange={(event) => setEditReviewedReadOnlyTools(event.target.value)}
+                />
+                <p className="settings-hint">
+                  Enter one exact server tool name per line after verifying that it only reads data.
+                  Existing tool approvals still apply. Changes to the server launch or destination
+                  clear this list, so review the tools again after saving those changes.
                 </p>
               </div>
               {/* Filesystem Server: Show Allowed Paths UI */}

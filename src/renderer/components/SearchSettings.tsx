@@ -1,5 +1,10 @@
 import { useState, useEffect } from "react";
 import { SearchProviderType, SearchConfigStatus } from "../../shared/types";
+import { SEARCH_SETTINGS_CHANGED } from "../hooks/useRetiredSearchSwitch";
+import {
+  resolvePrimarySearchProvider,
+  supportsSearchFallback,
+} from "../utils/search-provider-selection";
 
 interface SearchSettingsProps {
   onStatusChange?: (configured: boolean) => void;
@@ -25,10 +30,10 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
   const [exaApiKey, setExaApiKey] = useState("");
   const [braveApiKey, setBraveApiKey] = useState("");
   const [serpapiApiKey, setSerpapiApiKey] = useState("");
-  const [googleApiKey, setGoogleApiKey] = useState("");
-  const [googleSearchEngineId, setGoogleSearchEngineId] = useState("");
   const [searxngBaseUrl, setSearxngBaseUrl] = useState("");
   const [searxngAllowPrivate, setSearxngAllowPrivate] = useState(false);
+  const [keenableEnabled, setKeenableEnabled] = useState(false);
+  const [keenableApiKey, setKeenableApiKey] = useState("");
 
   // Track which provider is active in the tab view
   const [activeProvider, setActiveProvider] = useState<SearchProviderType | null>(null);
@@ -46,11 +51,17 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
       setFallbackProvider(status.fallbackProvider);
       setSearxngBaseUrl(status.searxng.baseUrl || "");
       setSearxngAllowPrivate(status.searxng.allowPrivate);
+      setKeenableEnabled(status.keenable?.enabled === true);
+      const providers = status.providers;
       setActiveProvider((prev) => {
-        if (prev && status.providers.some((provider) => provider.type === prev)) {
+        if (prev && providers.some((provider) => provider.type === prev)) {
           return prev;
         }
-        return status.primaryProvider ?? status.providers[0]?.type ?? null;
+        return (
+          providers.find((provider) => provider.type === status.primaryProvider)?.type ??
+          providers[0]?.type ??
+          null
+        );
       });
       onStatusChange?.(status.isConfigured);
     } catch (error) {
@@ -71,16 +82,13 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
         exa: exaApiKey ? { apiKey: exaApiKey } : undefined,
         brave: braveApiKey ? { apiKey: braveApiKey } : undefined,
         serpapi: serpapiApiKey ? { apiKey: serpapiApiKey } : undefined,
-        google:
-          googleApiKey || googleSearchEngineId
-            ? {
-                apiKey: googleApiKey || undefined,
-                searchEngineId: googleSearchEngineId || undefined,
-              }
-            : undefined,
         searxng: {
           baseUrl: searxngBaseUrl.trim() || undefined,
           allowPrivate: searxngAllowPrivate,
+        },
+        keenable: {
+          enabled: keenableEnabled,
+          apiKey: keenableApiKey.trim() || undefined,
         },
       });
       // Clear the input fields after saving
@@ -88,9 +96,9 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
       setExaApiKey("");
       setBraveApiKey("");
       setSerpapiApiKey("");
-      setGoogleApiKey("");
-      setGoogleSearchEngineId("");
+      setKeenableApiKey("");
       await loadConfig();
+      window.dispatchEvent(new Event(SEARCH_SETTINGS_CHANGED));
     } catch (error: Any) {
       console.error("Failed to save search settings:", error);
     } finally {
@@ -111,12 +119,14 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
     }
   };
 
-  // DuckDuckGo is used only when no configured provider exists or it is explicitly selected.
-  const configuredProviders =
-    configStatus?.providers.filter((p) => p.configured && p.type !== "duckduckgo") || [];
-  const hasMultipleProviders = configuredProviders.length > 1;
-  const activeProviderConfig =
-    configStatus?.providers.find((p) => p.type === activeProvider) || null;
+  const allProviders = configStatus?.providers || [];
+  const configuredProviders = allProviders.filter((provider) => provider.configured);
+  const selectedPrimary =
+    resolvePrimarySearchProvider(configuredProviders, primaryProvider)?.type ?? null;
+  const fallbackOptions = configuredProviders.filter(
+    (provider) => provider.type !== selectedPrimary && provider.type !== "duckduckgo",
+  );
+  const activeProviderConfig = allProviders.find((p) => p.type === activeProvider) || null;
 
   if (loading) {
     return <div className="settings-loading">Loading search settings...</div>;
@@ -132,7 +142,7 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
         </p>
 
         <div className="llm-provider-tabs">
-          {configStatus?.providers.map((provider) => (
+          {allProviders.map((provider) => (
             <button
               key={provider.type}
               className={`llm-provider-tab ${activeProvider === provider.type ? "active" : ""}`}
@@ -237,41 +247,6 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
                 </div>
               )}
 
-              {activeProviderConfig.type === "google" && (
-                <>
-                  <div className="settings-field">
-                    <label>Google API Key</label>
-                    <input
-                      type="password"
-                      className="settings-input"
-                      placeholder={activeProviderConfig.configured ? "••••••••••••••••" : "AIza..."}
-                      value={googleApiKey}
-                      onChange={(e) => setGoogleApiKey(e.target.value)}
-                    />
-                  </div>
-                  <div className="settings-field">
-                    <label>Search Engine ID</label>
-                    <input
-                      type="text"
-                      className="settings-input"
-                      placeholder="Enter Search Engine ID"
-                      value={googleSearchEngineId}
-                      onChange={(e) => setGoogleSearchEngineId(e.target.value)}
-                    />
-                    <p className="settings-hint">
-                      Get your credentials from{" "}
-                      <a
-                        href="https://developers.google.com/custom-search/v1/introduction"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Google Custom Search
-                      </a>
-                    </p>
-                  </div>
-                </>
-              )}
-
               {activeProviderConfig.type === "searxng" && (
                 <>
                   <div className="settings-field">
@@ -310,6 +285,43 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
                       Allow a private or local instance (for example localhost or a home/server LAN)
                     </span>
                   </label>
+                </>
+              )}
+
+              {activeProviderConfig.type === "keenable" && (
+                <>
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={keenableEnabled}
+                      onChange={(e) => setKeenableEnabled(e.target.checked)}
+                    />
+                    <span>Use Keenable for web search</span>
+                  </label>
+                  <div className="settings-field">
+                    <label>Keenable API Key (optional)</label>
+                    <input
+                      type="password"
+                      className="settings-input"
+                      placeholder={
+                        configStatus?.keenable?.hasApiKey ? "••••••••••••••••" : "keen_..."
+                      }
+                      value={keenableApiKey}
+                      onChange={(e) => setKeenableApiKey(e.target.value)}
+                    />
+                    <p className="settings-hint">
+                      Works without a key, limited to 1,000 searches an hour per IP address. A key
+                      removes that limit. Keenable logs and stores search queries for keyless use
+                      and on its default data policy.{" "}
+                      <a
+                        href="https://docs.keenable.ai/api-keys"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Get a Keenable API key
+                      </a>
+                    </p>
+                  </div>
                 </>
               )}
 
@@ -357,7 +369,7 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
         )}
       </div>
 
-      {configuredProviders.length > 0 && (
+      {configuredProviders.length > 1 && (
         <>
           <div className="settings-section">
             <h3>Primary Provider</h3>
@@ -367,16 +379,18 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
               {configuredProviders.map((provider) => (
                 <label
                   key={provider.type}
-                  className={`provider-option ${primaryProvider === provider.type ? "selected" : ""}`}
+                  className={`provider-option ${selectedPrimary === provider.type ? "selected" : ""}`}
                 >
                   <input
                     type="radio"
                     name="primaryProvider"
-                    checked={primaryProvider === provider.type}
+                    checked={selectedPrimary === provider.type}
                     onChange={() => {
                       setPrimaryProvider(provider.type);
-                      // Self-hosted SearXNG is an isolation boundary and never has a fallback.
-                      if (provider.type === "searxng" || fallbackProvider === provider.type) {
+                      if (
+                        !supportsSearchFallback(provider.type) ||
+                        fallbackProvider === provider.type
+                      ) {
                         setFallbackProvider(null);
                       }
                     }}
@@ -392,7 +406,7 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
             </div>
           </div>
 
-          {hasMultipleProviders && primaryProvider !== "searxng" && (
+          {fallbackOptions.length > 0 && supportsSearchFallback(selectedPrimary) && (
             <div className="settings-section">
               <h3>Fallback Provider</h3>
               <p className="settings-description">
@@ -415,27 +429,25 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
                   </div>
                 </label>
 
-                {configuredProviders
-                  .filter((p) => p.type !== primaryProvider)
-                  .map((provider) => (
-                    <label
-                      key={provider.type}
-                      className={`provider-option ${fallbackProvider === provider.type ? "selected" : ""}`}
-                    >
-                      <input
-                        type="radio"
-                        name="fallbackProvider"
-                        checked={fallbackProvider === provider.type}
-                        onChange={() => setFallbackProvider(provider.type)}
-                      />
-                      <div className="provider-option-content">
-                        <span className="provider-name">{provider.name}</span>
-                        <span className="provider-types">
-                          Supports: {provider.supportedTypes.join(", ")}
-                        </span>
-                      </div>
-                    </label>
-                  ))}
+                {fallbackOptions.map((provider) => (
+                  <label
+                    key={provider.type}
+                    className={`provider-option ${fallbackProvider === provider.type ? "selected" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="fallbackProvider"
+                      checked={fallbackProvider === provider.type}
+                      onChange={() => setFallbackProvider(provider.type)}
+                    />
+                    <div className="provider-option-content">
+                      <span className="provider-name">{provider.name}</span>
+                      <span className="provider-types">
+                        Supports: {provider.supportedTypes.join(", ")}
+                      </span>
+                    </div>
+                  </label>
+                ))}
               </div>
             </div>
           )}

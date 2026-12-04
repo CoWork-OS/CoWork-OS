@@ -19,12 +19,20 @@ function roleLabel(role: SessionHumanRole): string {
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-function presenceLabel(lastSeenAt?: number): string {
+function presenceLabel(lastSeenAt: number | undefined, isViewer: boolean): string {
+  // The person looking at this card is here, however long ago they last acted in the
+  // session: presence is only touched by recorded actions, so the owner read "Away".
+  if (isViewer) return "Active now";
   if (!lastSeenAt) return "Not seen yet";
   return Date.now() - lastSeenAt < 2 * 60 * 1000 ? "Active now" : "Away";
 }
 
 export function SessionMembersCard({ task, refreshKey }: SessionMembersCardProps) {
+  if (!task?.id || !hasHostMethod("getSessionMembers")) return null;
+  return <SessionMembers key={task.id} taskId={task.id} refreshKey={refreshKey} />;
+}
+
+function SessionMembers({ taskId, refreshKey }: { taskId: string; refreshKey?: string | number }) {
   const [snapshot, setSnapshot] = useState<SessionShareSnapshot>();
   const [inviteRole, setInviteRole] = useState<Exclude<SessionHumanRole, "owner">>("reviewer");
   const [inviteToken, setInviteToken] = useState<string | null>(null);
@@ -33,46 +41,36 @@ export function SessionMembersCard({ task, refreshKey }: SessionMembersCardProps
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [loadedTaskId, setLoadedTaskId] = useState<string>();
+  const [expanded, setExpanded] = useState<boolean>();
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    if (task?.id && loadedTaskId !== task.id) setLoadedTaskId(undefined);
-    if (!task?.id || !hasHostMethod("getSessionMembers")) {
-      setSnapshot(undefined);
-      return;
-    }
     setError(null);
     void window.electronAPI
-      .getSessionMembers({ taskId: task.id })
+      .getSessionMembers({ taskId })
       .then((next) => {
         if (!cancelled) {
           setSnapshot(next);
-          setLoadedTaskId(task.id);
+          setHasLoaded(true);
         }
       })
       .catch((cause) => {
         if (!cancelled) {
           setError(cause instanceof Error ? cause.message : "Unable to load members.");
-          setLoadedTaskId(task.id);
+          setHasLoaded(true);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [task?.id, refreshKey]);
+  }, [taskId, refreshKey]);
 
-  useEffect(() => {
-    setExpanded(false);
-  }, [task?.id]);
-
-  if (!task || !hasHostMethod("getSessionMembers")) return null;
-  if (loadedTaskId !== task.id) return null;
+  if (!hasLoaded) return null;
 
   const sharedSessionActive = snapshot ? hasSharedSessionActivity(snapshot) : false;
 
-  if (snapshot && !sharedSessionActive && !expanded) {
+  if (snapshot && !(expanded ?? sharedSessionActive)) {
     return (
       <button
         type="button"
@@ -81,7 +79,7 @@ export function SessionMembersCard({ task, refreshKey }: SessionMembersCardProps
         aria-expanded={false}
       >
         <Users size={13} aria-hidden="true" />
-        <span>Share session</span>
+        <span>{sharedSessionActive ? "Shared session" : "Share session"}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
     );
@@ -224,7 +222,9 @@ export function SessionMembersCard({ task, refreshKey }: SessionMembersCardProps
             <span className={`session-member-dot ${member.status}`} aria-hidden="true" />
             <span className="session-member-name">{member.displayName}</span>
             <span className="session-member-role">{roleLabel(member.role)}</span>
-            <span className="session-member-presence">{presenceLabel(member.lastSeenAt)}</span>
+            <span className="session-member-presence">
+              {presenceLabel(member.lastSeenAt, member.id === snapshot.actor.id)}
+            </span>
             {snapshot.actor.role === "owner" &&
             member.id !== snapshot.actor.id &&
             member.status === "active" ? (

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Box, Orbit, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, Box, CalendarClock, Orbit, Sparkles, X } from "lucide-react";
+import { useRetiredSearchSwitch } from "../../hooks/useRetiredSearchSwitch";
 import { useComposerPredictionAvailable } from "../../hooks/useComposerPredictions";
 import { UseCasesGallery } from "../UseCasesGallery";
-import { requestUseCasesGallery } from "../use-cases-events";
+import { requestUseCasesGallery, requestUseCasesGalleryWhenReady } from "../use-cases-events";
 import "./sidebar-notices.css";
 
 /**
@@ -24,16 +25,40 @@ export interface SidebarNotice {
   label: string;
   /** Runs when the notice body is clicked. */
   onActivate: (ctx: SidebarNoticeContext) => void;
-  isVisible?: (ctx: { composerPredictionAvailable: boolean }) => boolean;
+  isVisible?: (ctx: SidebarNoticeVisibilityContext) => boolean;
   /** A feature-discovery tooltip opens automatically only on its first display. */
   tip?: { title: string; description: string };
 }
 
+export interface SidebarNoticeVisibilityContext {
+  composerPredictionAvailable: boolean;
+  /** Web search was moved off a provider whose service shut down. */
+  searchMovedOffRetiredProvider: boolean;
+}
+
 export interface SidebarNoticeContext {
   openUseCasesFallback: () => void;
+  /** Opens a new session, whose welcome screen has a composer to fill. */
+  startNewSession?: () => void;
 }
 
 export const SIDEBAR_NOTICES: SidebarNotice[] = [
+  {
+    // Google shut down Custom Search on 1 January 2027 and the provider was removed;
+    // search is moved off it automatically (#914). Say so once.
+    id: "google-search-ended-v1",
+    icon: CalendarClock,
+    label: "Google search has ended",
+    tip: {
+      title: "Web search moved off Google",
+      description:
+        "Google shut down Custom Search on 1 January 2027, so web search now uses another provider you set up, or DuckDuckGo. Choose a different one in Settings → AI Models → Web Search.",
+    },
+    isVisible: ({ searchMovedOffRetiredProvider }) => searchMovedOffRetiredProvider,
+    onActivate: () => {
+      window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "search" } }));
+    },
+  },
   {
     id: "composer-predictions-v1",
     icon: Sparkles,
@@ -71,8 +96,18 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     icon: Orbit,
     label: "See how people use CoWork OS",
     onActivate: (ctx) => {
-      // Prefer the gallery centered over the visible composer; fall back to a window-level one.
-      if (!requestUseCasesGallery()) ctx.openUseCasesFallback();
+      // Prefer the gallery centered over the visible composer: a picked example fills it.
+      if (requestUseCasesGallery()) return;
+      // With a session open there is none, and the window-level gallery can only be browsed
+      // (its examples are disabled). Open a new session and ask its welcome screen instead.
+      if (!ctx.startNewSession) {
+        ctx.openUseCasesFallback();
+        return;
+      }
+      ctx.startNewSession();
+      void requestUseCasesGalleryWhenReady().then((opened) => {
+        if (!opened) ctx.openUseCasesFallback();
+      });
     },
   },
 ];
@@ -184,8 +219,9 @@ function SidebarNoticeTip({
   );
 }
 
-export function SidebarNotices() {
+export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () => void } = {}) {
   const composerPredictionAvailable = useComposerPredictionAvailable();
+  const searchMovedOffRetiredProvider = useRetiredSearchSwitch()?.from === "google";
   const [dismissed, setDismissed] = useState(() => readIds(DISMISSED_KEY));
   // Snapshot of notices seen before this mount, so only brand-new ones animate.
   const [seenAtMount] = useState(() => readIds(SEEN_KEY));
@@ -196,7 +232,12 @@ export function SidebarNotices() {
 
   const visible = SIDEBAR_NOTICES.filter(
     (notice) =>
-      !dismissed.has(notice.id) && (notice.isVisible?.({ composerPredictionAvailable }) ?? true),
+      !dismissed.has(notice.id) &&
+      (notice.isVisible?.({
+        composerPredictionAvailable,
+        searchMovedOffRetiredProvider,
+      }) ??
+        true),
   );
 
   useEffect(() => {
@@ -215,7 +256,10 @@ export function SidebarNotices() {
 
   const activate = (notice: SidebarNotice) => {
     setActiveTip(null);
-    notice.onActivate({ openUseCasesFallback: () => setGalleryOpen(true) });
+    notice.onActivate({
+      openUseCasesFallback: () => setGalleryOpen(true),
+      startNewSession: onStartNewSession,
+    });
   };
   const tipNotice = visible.find((notice) => notice.id === activeTip);
   const tipAnchor = tipNotice ? anchors.current.get(tipNotice.id) : undefined;

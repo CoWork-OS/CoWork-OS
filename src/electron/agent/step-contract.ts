@@ -55,10 +55,6 @@ const CANONICAL_ARTIFACT_EXTENSION_LIST = [
 ] as const;
 
 const CANONICAL_ARTIFACT_EXTENSION_SET = new Set<string>(CANONICAL_ARTIFACT_EXTENSION_LIST);
-export { CANONICAL_ARTIFACT_EXTENSION_SET as CANONICAL_ARTIFACT_EXTENSION_SET_EXPORT };
-const CANONICAL_EXTENSIONS_WITH_DOT = CANONICAL_ARTIFACT_EXTENSION_LIST.map(
-  (extension) => `.${extension}`,
-);
 const CANONICAL_EXTENSION_PATTERN = CANONICAL_ARTIFACT_EXTENSION_LIST.map((extension) =>
   extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
 ).join("|");
@@ -116,10 +112,6 @@ function normalizeWithLeadingDot(extension: string): string {
     .toLowerCase();
   if (!raw) return "";
   return raw.startsWith(".") ? raw : `.${raw}`;
-}
-
-export function getCanonicalArtifactExtensions(): string[] {
-  return [...CANONICAL_EXTENSIONS_WITH_DOT];
 }
 
 export function hasArtifactExtensionMention(text: string): boolean {
@@ -477,8 +469,9 @@ export function isReadOnlyConstraintOnlyStep(text: string): boolean {
   );
 }
 
+// "Count the lines in notes.txt" reads the file: counting never produces it.
 const READ_ONLY_VERB_REGEX =
-  /\b(read|search|fetch|retrieve|browse|visit|analy[sz]e|review|understand|examine|inspect|check|parse|extract|summarize|study|explore|investigate|look)\b/;
+  /\b(read|search|fetch|retrieve|browse|visit|analy[sz]e|review|understand|examine|inspect|check|parse|extract|summarize|study|explore|investigate|look|count|tally)\b/;
 
 export function descriptionHasReadOnlyIntent(text: string): boolean {
   const desc = String(text || "").toLowerCase();

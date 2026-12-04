@@ -16,6 +16,7 @@ import * as path from "path";
 import * as fs from "fs/promises";
 import { Workspace } from "../../../shared/types";
 import { normalizeBrowserUrl, redactBrowserText } from "../../browser/browser-session-manager";
+import { PAGE_PUBLICATION_LABEL_EXPRESSION } from "../../browser/browser-publication-label";
 import {
   createBrowserNetworkProxy,
   type BrowserNetworkProxy,
@@ -37,6 +38,25 @@ import {
 } from "./browser-timeouts";
 
 const log = createLogger("BrowserService");
+
+export function validateBrowserScrollInput(
+  direction: unknown,
+  amount: unknown,
+): {
+  direction: "up" | "down" | "top" | "bottom";
+  amount: number;
+} {
+  if (direction !== "up" && direction !== "down" && direction !== "top" && direction !== "bottom") {
+    throw new Error("Invalid browser scroll direction");
+  }
+  if (
+    amount !== undefined &&
+    (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
+  ) {
+    throw new Error("Browser scroll amount must be a finite non-negative number");
+  }
+  return { direction, amount: amount ?? 500 };
+}
 
 /**
  * Consent auto-dismissal only ever acts inside these consent-manager (CMP) containers, or inside
@@ -412,15 +432,6 @@ export interface ScreenshotResult {
   height: number;
 }
 
-export interface ElementInfo {
-  tag: string;
-  text: string;
-  href?: string;
-  src?: string;
-  value?: string;
-  placeholder?: string;
-}
-
 export interface PageContentOptions {
   /** Character offset into the page text (use nextOffset from a truncated read) */
   offset?: number;
@@ -442,6 +453,7 @@ export interface PageTextWindow {
 export interface PageContent extends PageTextWindow {
   url: string;
   title: string;
+  publicationLabel?: string | null;
   /** Whether text covers the whole page or only its main content region */
   textScope: "page" | "main";
   /** Length of the whole-page text when textScope is "main" */
@@ -499,8 +511,11 @@ const PAGE_CONTENT_SCRIPT = `
     const shown = (el) => el.getClientRects().length > 0;
     const orderedAnchors = anchors.filter(shown).concat(anchors.filter((el) => !shown(el)));
     return {
+      url: location.href,
+      title: document.title,
       bodyText: collapse(document.body ? document.body.innerText : ""),
       mainText: collapse(main ? main.innerText : ""),
+      publicationLabel: ${PAGE_PUBLICATION_LABEL_EXPRESSION},
       links: orderedAnchors.slice(0, 50).map((a) => ({
         text: (a.textContent || "").trim().slice(0, 100),
         href: a.href,
@@ -2044,15 +2059,18 @@ export class BrowserService {
     await this.ensurePage();
     this.assertPageUrlAllowed(this.page!.url());
 
-    const url = this.page!.url();
-    const title = await this.page!.title();
-
     const raw = ((await this.page!.evaluate(PAGE_CONTENT_SCRIPT)) || {}) as {
+      url?: string;
+      title?: string;
       bodyText?: string;
       mainText?: string;
+      publicationLabel?: string | null;
       links?: Array<{ text: string; href: string }>;
       forms?: Array<{ action: string; method: string; inputs: string[] }>;
     };
+    const url = raw.url ?? this.page!.url();
+    this.assertPageUrlAllowed(url);
+    const title = raw.title ?? (await this.page!.title());
     const bodyText = typeof raw.bodyText === "string" ? raw.bodyText : "";
     const mainText = typeof raw.mainText === "string" ? raw.mainText : "";
     // When the whole page does not fit in one default read, start from the main content
@@ -2075,6 +2093,7 @@ export class BrowserService {
       url,
       title,
       textScope: useMain ? "main" : "page",
+      publicationLabel: raw.publicationLabel ?? null,
       ...(useMain ? { pageTextChars: bodyText.length } : {}),
       ...textWindow,
       interactive,
@@ -2409,28 +2428,21 @@ export class BrowserService {
     direction: "up" | "down" | "top" | "bottom",
     amount?: number,
   ): Promise<{ success: boolean }> {
+    const scroll = validateBrowserScrollInput(direction, amount);
     await this.ensurePage();
 
     try {
-      const scrollAmount = amount || 500;
-      let script: string;
-
-      switch (direction) {
-        case "up":
-          script = `window.scrollBy(0, -${scrollAmount})`;
-          break;
-        case "down":
-          script = `window.scrollBy(0, ${scrollAmount})`;
-          break;
-        case "top":
-          script = `window.scrollTo(0, 0)`;
-          break;
-        case "bottom":
-          script = `window.scrollTo(0, document.body.scrollHeight)`;
-          break;
-      }
-
-      await this.page!.evaluate(script);
+      await this.page!.evaluate(({ direction, amount }) => {
+        const page = globalThis as unknown as {
+          scrollBy: (x: number, y: number) => void;
+          scrollTo: (x: number, y: number) => void;
+          document: { body: { scrollHeight: number } };
+        };
+        if (direction === "up") page.scrollBy(0, -amount);
+        else if (direction === "down") page.scrollBy(0, amount);
+        else if (direction === "top") page.scrollTo(0, 0);
+        else page.scrollTo(0, page.document.body.scrollHeight);
+      }, scroll);
       return { success: true };
     } catch {
       return { success: false };

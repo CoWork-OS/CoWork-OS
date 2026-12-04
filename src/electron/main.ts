@@ -78,6 +78,7 @@ import {
   webContents,
   WebContentsView,
   powerMonitor,
+  powerSaveBlocker,
   type BrowserWindowConstructorOptions,
 } from "electron";
 import mime from "mime-types";
@@ -115,6 +116,7 @@ import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { SLIDE_ELEMENT_KINDS } from "../shared/presentation-elements";
 import { PulseService } from "./telemetry/pulse-service";
 import {
   HeartbeatService,
@@ -133,6 +135,12 @@ import { AutomationOutcomeService } from "./automation/AutomationOutcomeService"
 import { RecurringApprovalService } from "./security/recurring-approval-repository-facades";
 import { ProactiveSuggestionsService } from "./agent/ProactiveSuggestionsService";
 import { AgentDaemon } from "./agent/daemon";
+import { setActiveTurnChangeJournal } from "./turn-changes/turn-change-journal";
+import { createSandbox } from "./agent/sandbox/sandbox-factory";
+import {
+  LifecycleHooksService,
+  setLifecycleHooksService,
+} from "./lifecycle-hooks/LifecycleHooksService";
 import { approvalPromptsDisabled } from "./agent/approval-policy";
 import { composerFollowUpProvenance } from "./agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "./agent/task-prompt-provenance";
@@ -181,6 +189,9 @@ import { PersonalityManager } from "./settings/personality-manager";
 import { MCPClientManager } from "./mcp/client/MCPClientManager";
 import { MCPEventService } from "./mcp/events/MCPEventService";
 import { trayManager } from "./tray";
+import { attachCompletionAlerts } from "./notifications/completion-alerts";
+import { KeepAwakeController, countWorkingTasks } from "./power/keep-awake";
+import { createQuitConfirmation, quitConfirmationText } from "./utils/quit-confirmation";
 import {
   CRON_ACTIVE_TASK_STATUSES,
   CronService,
@@ -189,6 +200,7 @@ import {
   type CronEvent,
 } from "./cron";
 import { resolveTaskResultText } from "./cron/result-text";
+import { shouldNotifyCronRun } from "./cron/run-notify";
 import {
   StrategicPlannerService,
   setStrategicPlannerService,
@@ -263,6 +275,7 @@ import {
   type BrowserAppAccess,
   type BrowserAppListener,
 } from "../host/services/browser-app-control";
+import { forgetStoredBrowserSessions } from "../host/services/browser-session-store";
 import {
   desktopBrowserAppDeployment,
   isDesktopBrowserAppEnabled,
@@ -284,7 +297,6 @@ import type { AccessProfileId } from "../shared/access-profiles";
 // Live Canvas feature
 import { registerCanvasScheme, registerCanvasProtocol, CanvasManager } from "./canvas";
 import { setupCanvasHandlers, cleanupCanvasHandlers } from "./ipc/canvas-handlers";
-import { setupQAHandlers } from "./ipc/qa-handlers";
 import { getBrowserWorkbenchService } from "./browser/browser-workbench-service";
 import { getLocalPreviewProcessService } from "./preview/LocalPreviewProcessService";
 import { getBrowserSessionManager } from "./browser/browser-session-manager";
@@ -339,6 +351,7 @@ import { setupSpeculativeRunHandlers } from "./ipc/speculative-run-handlers";
 import { setupRoutineHandlers } from "./ipc/routine-handlers";
 import { RoutineService } from "./routines/service";
 import { createRoutineWorkflowActionExecutor } from "./routines/workflow/action-executor";
+import { routineStepAgentConfig } from "./routines/workflow/step-agent-config";
 import { GoogleWorkspaceWorkflowStarterWatcher } from "./routines/workflow/google-starter-watcher";
 import { DailyBriefingService } from "./briefing/DailyBriefingService";
 import { syncDailyBriefingCronJob, DAILY_BRIEFING_MARKER } from "./briefing/briefing-scheduler";
@@ -349,7 +362,7 @@ import {
 import { setupBriefingHandlers } from "./ipc/briefing-handlers";
 import { setupMeetingArtifactHandlers } from "./ipc/meeting-artifacts-handlers";
 import { MeetingArtifactsService } from "./meetings/meeting-artifacts-service";
-import { setupImprovementHandlers, setupSubconsciousHandlers } from "./ipc/subconscious-handlers";
+import { setupSubconsciousHandlers } from "./ipc/subconscious-handlers";
 import { FileHubService } from "./file-hub/FileHubService";
 import { setupFileHubHandlers } from "./ipc/file-hub-handlers";
 import { HooksSettingsManager } from "./hooks/settings";
@@ -496,6 +509,8 @@ async function attachBrowserWebApplicationNow(webAccessServer?: WebAccessServer)
     // Turning the app off or changing where browsers reach it ends every browser sign-in.
     if (browserWebApplication && (!enabled || deploymentKey !== browserWebDeploymentKey)) {
       const previous = browserWebApplication;
+      // A sign-out, not a pause: closing alone keeps sign-ins stored for the next start.
+      previous.revokeSessions();
       browserWebApplication = null;
       browserWebDeploymentKey = null;
       if (controlPlane) await setListenerBrowserApp(controlPlane, null);
@@ -503,7 +518,12 @@ async function attachBrowserWebApplicationNow(webAccessServer?: WebAccessServer)
       await previous.close();
     }
     browserWebApplicationError = undefined;
-    if (!enabled) return;
+    if (!enabled) {
+      // Off means signed out, also when it was turned off while the app was not running.
+      // Only with the saved settings in hand: the defaults used before they load say "off".
+      if (webAccess) forgetStoredBrowserSessions("electron");
+      return;
+    }
 
     if (!browserWebApplication) {
       // Loaded only when browser web access is enabled; most desktop runs never need them.
@@ -579,6 +599,9 @@ let coreLearningPipelineService: CoreLearningPipelineService | null = null;
 let detachTaskLifecycleSync: (() => void) | null = null;
 /** Stops the watchdog control loop and detaches its powerMonitor sleep recovery. */
 let stopWatchdog: (() => void) | null = null;
+let keepAwake: KeepAwakeController | null = null;
+/** Set when the system is shutting down or restarting: nobody is asked about quitting. */
+let systemShutdownInProgress = false;
 let tempWorkspacePruneTimer: NodeJS.Timeout | null = null;
 let memoryRetentionService: MemoryRetentionService | null = null;
 /** Stops the memory engine's deferred jobs (lane migration, read-side syncs). */
@@ -609,6 +632,30 @@ const managedBriefingCleanupTimer = setInterval(
 const HEADLESS = isHeadlessMode();
 // Worker threads do not inherit argv; the env flag keeps their headless policy aligned.
 if (HEADLESS) process.env.COWORK_HEADLESS = "1";
+
+/** Asks before a quit would stop executing tasks (Settings > System & Security). */
+const quitConfirmation = createQuitConfirmation({
+  isEnabled: () => trayManager.getSettings().confirmQuitWhileRunning,
+  workingTaskCount: () => (agentDaemon ? countWorkingTasks(agentDaemon) : 0),
+  // A mock-keychain launch is a test harness: a blocking dialog would hang it.
+  isUnattended: () =>
+    HEADLESS || systemShutdownInProgress || app.commandLine.hasSwitch(MOCK_KEYCHAIN_SWITCH),
+  ask: (workingTaskCount) => {
+    const options = {
+      type: "question" as const,
+      buttons: ["Quit", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      ...quitConfirmationText(workingTaskCount),
+    };
+    const parent =
+      mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+    const choice = parent
+      ? dialog.showMessageBoxSync(parent, options)
+      : dialog.showMessageBoxSync(options);
+    return choice === 0;
+  },
+});
 const FORCE_ENABLE_CONTROL_PLANE = shouldEnableControlPlaneFromArgsOrEnv();
 const PRINT_CONTROL_PLANE_TOKEN = shouldPrintControlPlaneTokenFromArgsOrEnv();
 const IMPORT_ENV_SETTINGS = shouldImportEnvSettingsFromArgsOrEnv();
@@ -839,6 +886,27 @@ function prepareBrowserWorkbenchPartition(partition: string): Electron.Session {
   getBrowserDownloadManager().attach(browserSession);
   browserWorkbenchSessions.set(browserSession, partition);
   return browserSession;
+}
+
+let nativeThemeFollowsAppearance = false;
+
+/**
+ * Native materials follow the app's Light/Dark choice, not only the OS. The window's
+ * vibrancy shows through the transparent title bar, so a Dark app on a Light Mac had a light
+ * strip across the top (and light native controls).
+ */
+function syncNativeThemeWithAppearance(): void {
+  const apply = (mode: unknown) => {
+    nativeTheme.themeSource = mode === "light" || mode === "dark" ? mode : "system";
+  };
+  try {
+    apply(AppearanceManager.loadSettings().themeMode);
+  } catch {
+    // Settings are not readable yet: keep following the OS.
+  }
+  if (nativeThemeFollowsAppearance) return;
+  nativeThemeFollowsAppearance = true;
+  AppearanceManager.onChange((settings) => apply(settings.themeMode));
 }
 
 /** Guest handling for an in-app browser page: the same for a <webview> tab and a native tab view. */
@@ -1086,10 +1154,15 @@ function attachBrowserWorkbenchWindowInput(window: BrowserWindow): void {
     browserWorkbenchChromeFocused = false;
   };
   window.on("blur", releaseShortcuts);
-  window.webContents.on("did-start-navigation", (_event, _url, _inPlace, isMainFrame) => {
-    if (isMainFrame) releaseShortcuts();
+  window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (!isMainFrame) return;
+    releaseShortcuts();
+    if (!isSameDocument) browserTabViewHost?.detachAll();
   });
-  window.webContents.on("render-process-gone", releaseShortcuts);
+  window.webContents.on("render-process-gone", () => {
+    releaseShortcuts();
+    browserTabViewHost?.detachAll();
+  });
   window.webContents.on("before-input-event", (event, input) => {
     if (!browserWorkbenchChromeFocused || input.type !== "keyDown") return;
     const command = matchBrowserShortcut(
@@ -2098,6 +2171,7 @@ if (isMacSafeStorageMigrationWorker) {
     }
 
     function createWindow() {
+      syncNativeThemeWithAppearance();
       const isMac = process.platform === "darwin";
       const usesNativeWindowFrame = shouldUseNativeWindowFrame({
         platform: process.platform,
@@ -2142,7 +2216,8 @@ if (isMacSafeStorageMigrationWorker) {
           ? {
               vibrancy: "under-window" as const,
               visualEffectState: "active" as const,
-              transparent: true,
+              // Keep the web background clear for vibrancy. A fully transparent
+              // BrowserWindow can lose its rendered content on reload on macOS.
               backgroundColor: "#00000000",
             }
           : {
@@ -2221,6 +2296,13 @@ if (isMacSafeStorageMigrationWorker) {
 
       // Load the app
       loadMainWindowContent();
+
+      mainWindow.on("close", (event) => {
+        // Outside macOS, closing the last window quits the app unless the tray hides it.
+        // Ask here, while the window is still there to return to.
+        if (process.platform === "darwin" || trayManager.hidesWindowOnClose()) return;
+        if (!quitConfirmation.confirmClose()) event.preventDefault();
+      });
 
       mainWindow.on("closed", () => {
         // Native tab views live in this window; a new window starts without them.
@@ -2625,7 +2707,7 @@ if (isMacSafeStorageMigrationWorker) {
         const coreRegressionGateRepo = new CoreRegressionGateRepository(db);
         const coreLearningsRepo = new CoreLearningsRepository(db);
         const coreMemoryScopeResolver = new CoreMemoryScopeResolver();
-        coreTraceService = new CoreTraceService(coreTraceRepo, coreMemoryCandidateRepo);
+        coreTraceService = new CoreTraceService(coreTraceRepo);
         coreMemoryCandidateService = new CoreMemoryCandidateService(
           coreTraceRepo,
           coreMemoryCandidateRepo,
@@ -2792,6 +2874,7 @@ if (isMacSafeStorageMigrationWorker) {
             memoryRepoWorkspaces ? ((await memoryRepoWorkspaces.findById(id))?.name ?? null) : null,
           findTasksCreatedBetween: async (params) =>
             hostTaskRepository ? hostTaskRepository.findByCreatedAtRange(params) : [],
+          findTaskById: async (taskId) => hostTaskRepository?.findById(taskId) ?? null,
           findTaskEvents: async (taskId, types, maxEvents) =>
             hostTaskEventReplayRepository
               ? hostTaskEventReplayRepository.findByTaskIdAndTypes(taskId, types, maxEvents)
@@ -2874,6 +2957,28 @@ if (isMacSafeStorageMigrationWorker) {
       const numbatService = NumbatService.initialize(dbManager.getDatabase());
       recurringApprovalService = new RecurringApprovalService(dbManager.getDatabase());
       agentDaemon = new AgentDaemon(dbManager, { recurringApprovalService });
+      // File tools record what each turn changes, so the user can undo a turn.
+      setActiveTurnChangeJournal(agentDaemon.getTurnChangeJournal());
+      // Workspace lifecycle hooks (.cowork/policy/hooks.json): only hooks the person approved
+      // run, inside the OS sandbox.
+      setLifecycleHooksService(
+        new LifecycleHooksService({
+          loadApprovals: () =>
+            (SecureSettingsRepository.isInitialized()
+              ? SecureSettingsRepository.getInstance().load<{
+                  approvals?: Record<string, string[]>;
+                }>("lifecycle-hooks")?.approvals
+              : undefined) ?? {},
+          saveApprovals: (approvals) => {
+            if (!SecureSettingsRepository.isInitialized())
+              throw new Error("Settings storage isn't ready yet.");
+            SecureSettingsRepository.getInstance().save("lifecycle-hooks", { approvals });
+          },
+          createSandbox: (workspace) =>
+            createSandbox(workspace, workspace.permissions?.sandboxType || "auto"),
+          log: (message, error) => console.warn(`[LifecycleHooks] ${message}`, error),
+        }),
+      );
       automationRuntime.registerRecovery(
         new BotWorkControlRecovery(
           dbManager.getDatabase(),
@@ -2897,6 +3002,40 @@ if (isMacSafeStorageMigrationWorker) {
         db: dbManager.getDatabase(),
         log: (...args) => logger.warn(...args),
       });
+      // Desktop alert when a task the person started finishes (Settings > System & Security).
+      {
+        const alertDaemon = agentDaemon;
+        attachCompletionAlerts({
+          daemon: alertDaemon,
+          getSettings: () => trayManager.getSettings(),
+          isAppFocused: () =>
+            BrowserWindow.getAllWindows().some(
+              (window) => !window.isDestroyed() && window.isFocused(),
+            ),
+          isRoutedElsewhere: async (task) =>
+            task.assignedAgentRoleId && task.workspaceId
+              ? (
+                  await new BotNotificationService(dbManager.getDatabase()).get({
+                    workspaceId: task.workspaceId,
+                    agentRoleId: task.assignedAgentRoleId,
+                  })
+                ).enabled
+              : false,
+          notify: (notification) => getNotificationService()?.add(notification),
+          reportError: (error) => logger.warn("Could not raise a completion alert:", error),
+        });
+        // Keep the computer from idle-sleeping while a task executes (Settings > System & Security).
+        if (!HEADLESS) {
+          keepAwake = new KeepAwakeController({
+            isEnabled: () => trayManager.getSettings().preventSleepWhileRunning,
+            hasWorkingTask: () => countWorkingTasks(alertDaemon) > 0,
+            blocker: powerSaveBlocker,
+            log: (message) => logger.info(message),
+          });
+          keepAwake.start();
+        }
+      }
+
       // Watchdog control loop (off until enabled in Settings) and sleep recovery (always on).
       try {
         const watchdog = startAgentDaemonWatchdog(agentDaemon, {
@@ -3142,6 +3281,8 @@ if (isMacSafeStorageMigrationWorker) {
               try {
                 // Get job name for the notification
                 const job = cronService ? await cronService.get(evt.jobId) : null;
+                // The automation's own setting: every run, only one needing attention, or none.
+                if (!shouldNotifyCronRun(job?.notify, evt.status)) return;
                 const jobName = job?.name || "Scheduled Task";
                 const task = evt.taskId ? taskRepo.findById(evt.taskId) : null;
                 if (
@@ -3309,6 +3450,8 @@ if (isMacSafeStorageMigrationWorker) {
             });
             return { id: task.id };
           },
+          takeOnUntrustedSources: (taskId, sources) =>
+            agentDaemon.takeOnUntrustedSources(taskId, sources),
           sendTaskMessage: async (params) => {
             await automationRuntime.assertOwnership();
             const task = taskRepo.findById(params.taskId);
@@ -3619,7 +3762,6 @@ if (isMacSafeStorageMigrationWorker) {
       logStartupLane("blocking_startup", { event: "ipc_handlers_ready" });
       if (subconsciousLoopService) {
         setupSubconsciousHandlers(subconsciousLoopService);
-        setupImprovementHandlers(subconsciousLoopService);
       }
       void notifyKeychainIdentityMismatch();
       // Initialize heartbeat and Mission Control services
@@ -4163,7 +4305,6 @@ if (isMacSafeStorageMigrationWorker) {
         // Initialize Live Canvas handlers BEFORE async operations so IPC handlers
         // are registered before the renderer finishes loading and calls them
         setupCanvasHandlers(mainWindow, agentDaemon);
-        setupQAHandlers(mainWindow, agentDaemon);
         startupActionGate.open();
         CanvasManager.getInstance().setMainWindow(mainWindow);
 
@@ -4386,15 +4527,23 @@ if (isMacSafeStorageMigrationWorker) {
           workContextService: new WorkContextService(db),
         });
         const routineTaskRepo = new TaskStore(db);
+        const routineEvents = new TaskEventReplayRepository(db);
         const executeWorkflowAction = createRoutineWorkflowActionExecutor({
+          assertAutomationOwner: () => automationRuntime.assertOwnership(),
+          getTaskReply: async (taskId) =>
+            resolveTaskResultText({
+              events: await routineEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
+            }),
+          // Access profile, chat mode and the untrusted sources of the text the step quotes.
+          stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
           createAgentTask: async (params) => {
             const task = await agentDaemon.createTask({
               title: params.title,
               prompt: params.prompt,
               workspaceId: params.workspaceId,
               agentConfig: {
+                ...params.agentConfig,
                 backgroundSchedulerFence: automationRuntime.captureFence(),
-                ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
               },
               source: "api",
             });
@@ -4508,6 +4657,7 @@ if (isMacSafeStorageMigrationWorker) {
             }
           },
           onTriggerMutation: syncMcpTriggerSubscriptions,
+          assertWorkflowOwner: () => automationRuntime.assertOwnership(),
           executeWorkflowAction,
         });
         setupRoutineHandlers(routineService);
@@ -4704,11 +4854,7 @@ if (isMacSafeStorageMigrationWorker) {
           db,
         );
         const activeDailyBriefingService = dailyBriefingService;
-        setupBriefingHandlers(dailyBriefingService, {
-          onConfigSaved: async (workspaceId, config) => {
-            await syncDailyBriefingCronJob(cronService, workspaceId, config);
-          },
-        });
+        setupBriefingHandlers(dailyBriefingService);
         if (!startupQuietMode) {
           deferStartupTask("daily-briefing-schedule-sync", async () => {
             if (!cronService) return;
@@ -4756,6 +4902,13 @@ if (isMacSafeStorageMigrationWorker) {
                 return ws?.path || "";
               } catch {
                 return "";
+              }
+            },
+            findWorkspacePath: (wsId) => {
+              try {
+                return new WorkspaceStore(db).findById(wsId)?.path || null;
+              } catch {
+                return null;
               }
             },
             getArtifacts: ({ limit }) => fileHubArtifacts.findRecent(limit),
@@ -5129,6 +5282,10 @@ if (isMacSafeStorageMigrationWorker) {
       }
     }
 
+    powerMonitor.on("shutdown", () => {
+      systemShutdownInProgress = true;
+    });
+
     installGracefulShutdown(
       app,
       [
@@ -5271,6 +5428,13 @@ if (isMacSafeStorageMigrationWorker) {
             stopWatchdog = null;
           },
         },
+        {
+          name: "keep awake",
+          run: () => {
+            keepAwake?.stop();
+            keepAwake = null;
+          },
+        },
         { name: "agent daemon", run: () => agentDaemon?.shutdown() },
         {
           name: "task lifecycle sync",
@@ -5357,6 +5521,8 @@ if (isMacSafeStorageMigrationWorker) {
         },
       ],
       (name, error) => console.error(`[Main] Failed to stop ${name}:`, error),
+      undefined,
+      () => quitConfirmation.confirmQuit(),
     );
 
     // Window control handlers (used by custom title bar buttons on Windows)
@@ -5373,9 +5539,6 @@ if (isMacSafeStorageMigrationWorker) {
     });
     ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, () => {
       BrowserWindow.getFocusedWindow()?.close();
-    });
-    ipcMain.handle(IPC_CHANNELS.WINDOW_IS_MAXIMIZED, () => {
-      return BrowserWindow.getFocusedWindow()?.isMaximized() ?? false;
     });
 
     /** Set a workbench session's access policy from its task's effective access profile. */
@@ -5837,6 +6000,18 @@ if (isMacSafeStorageMigrationWorker) {
             : await dialog.showOpenDialog(options);
         return result.canceled ? null : (result.filePaths[0] ?? null);
       },
+      pickCookiesFile: async () => {
+        const options = {
+          title: "Choose a cookies.txt file",
+          properties: ["openFile" as const],
+          filters: [{ name: "cookies.txt", extensions: ["txt"] }],
+        };
+        const result =
+          mainWindow && !mainWindow.isDestroyed()
+            ? await dialog.showOpenDialog(mainWindow, options)
+            : await dialog.showOpenDialog(options);
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
       confirm: async ({ message, detail, confirmLabel }) => {
         const options = {
           type: "question" as const,
@@ -6067,6 +6242,21 @@ if (isMacSafeStorageMigrationWorker) {
       if (!data.targetRef || typeof data.targetRef !== "object") {
         throw new Error("Annotation targetRef is required");
       }
+      // The target goes into the agent's next prompt: keep it small, and the slide element
+      // fields to their own shapes.
+      if (JSON.stringify(data.targetRef).length > 32_000) {
+        throw new Error("Annotation targetRef is too large");
+      }
+      const targetRef = { ...data.targetRef };
+      if (targetRef.elementName !== undefined) {
+        targetRef.elementName =
+          typeof targetRef.elementName === "string"
+            ? targetRef.elementName.replace(/\p{Cc}|\p{Cf}/gu, " ").slice(0, 80)
+            : undefined;
+      }
+      if (targetRef.elementKind !== undefined && !SLIDE_ELEMENT_KINDS.has(targetRef.elementKind)) {
+        delete targetRef.elementKind;
+      }
 
       const annotation = await getAnnotationRepo().create({
         taskId,
@@ -6074,7 +6264,7 @@ if (isMacSafeStorageMigrationWorker) {
         surfaceType: surfaceType as Any,
         surfaceId: typeof data.surfaceId === "string" ? data.surfaceId : undefined,
         body,
-        targetRef: data.targetRef,
+        targetRef,
         stylePatch:
           data.stylePatch && typeof data.stylePatch === "object" ? data.stylePatch : undefined,
         artifactId: typeof data.artifactId === "string" ? data.artifactId : undefined,
@@ -6142,6 +6332,59 @@ if (isMacSafeStorageMigrationWorker) {
       if (!id) throw new Error("Annotation id is required");
       if (!undoToken) throw new Error("Undo token is required");
       return await agentDaemon.undoAnnotationChange(id, undoToken);
+    });
+
+    const turnChangeId = (value: unknown, label: string): string => {
+      const id = typeof value === "string" ? value.trim() : "";
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error(`A valid ${label} is required`);
+      return id;
+    };
+
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_LIST, async (_event, data: Any) => {
+      return await agentDaemon.listTurnChanges(turnChangeId(data?.taskId, "task id"));
+    });
+
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_UNDO, async (_event, data: Any) => {
+      return await agentDaemon.undoTurnChanges(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+      );
+    });
+
+    // One file of a turn: its two versions for review, and putting back the file or one change.
+    // The path must be one the turn itself changed; the journal refuses any other.
+    const turnChangePath = (value: unknown): string => {
+      if (typeof value !== "string" || !value || value.length > 4096 || !path.isAbsolute(value))
+        throw new Error("A valid file path is required");
+      return value;
+    };
+    const turnChangeHunk = (value: unknown): { index: number; key: string } | undefined => {
+      if (value === undefined || value === null) return undefined;
+      const hunk = value as { index?: unknown; key?: unknown };
+      if (
+        !Number.isInteger(hunk.index) ||
+        (hunk.index as number) < 0 ||
+        (hunk.index as number) > 100_000 ||
+        typeof hunk.key !== "string" ||
+        !/^[0-9a-f-]{1,100}$/.test(hunk.key)
+      )
+        throw new Error("A valid change is required");
+      return { index: hunk.index as number, key: hunk.key };
+    };
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_FILE_DIFF, async (_event, data: Any) => {
+      return await agentDaemon.turnFileDiff(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+      );
+    });
+    ipcMain.handle(IPC_CHANNELS.TURN_CHANGES_REVERT_FILE, async (_event, data: Any) => {
+      return await agentDaemon.revertTurnFile(
+        turnChangeId(data?.taskId, "task id"),
+        turnChangeId(data?.turnKey, "turn key"),
+        turnChangePath(data?.path),
+        turnChangeHunk(data?.hunk),
+      );
     });
 
     ipcMain.handle(IPC_CHANNELS.ANNOTATION_DISMISS, async (_event, data: Any) => {

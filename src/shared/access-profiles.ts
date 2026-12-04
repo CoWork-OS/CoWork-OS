@@ -93,7 +93,7 @@ export const BUILTIN_ACCESS_PROFILES: readonly AccessProfileDefinition[] = [
     id: BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     label: "Full access",
     description:
-      "Unrestricted local and network access without routine approval prompts; visual file analysis and reading your terminal tabs still ask for consent.",
+      "Local and network access without routine prompts. Actions that require explicit consent may be blocked. Visual file analysis and terminal reads can still ask for consent. Administrator and operating system rules apply.",
     sandbox: "danger-full-access",
     approval: "never",
     reviewer: "none",

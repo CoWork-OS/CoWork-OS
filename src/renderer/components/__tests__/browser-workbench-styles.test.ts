@@ -19,7 +19,7 @@ describe("Browser workbench styles", () => {
     const source = readFileSync(appStylesPath, "utf8");
 
     expect(source).toMatch(
-      /\.spreadsheet-resizable-sidebar\s*\{[^}]*min-width:\s*min\(420px,\s*max\(0px,\s*calc\(100% - 398px\)\)\);[^}]*max-width:\s*max\(0px,\s*calc\(100% - 398px\)\);/s,
+      /\.spreadsheet-resizable-sidebar\s*\{[^}]*min-width:\s*min\(420px,\s*max\(0px,\s*calc\(100% - 398px - var\(--workbench-reserved-right, 0px\)\)\)\);[^}]*max-width:\s*max\(0px,\s*calc\(100% - 398px - var\(--workbench-reserved-right, 0px\)\)\);/s,
     );
   });
 

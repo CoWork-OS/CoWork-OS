@@ -3,6 +3,7 @@ import { refreshGoogleWorkspaceAccessToken } from "../google-workspace-auth";
 import { isProvenOAuthRefresh } from "../../security/oauth-refresh-proof";
 
 const settingsManagerMock = vi.hoisted(() => ({
+  loadSettings: vi.fn(),
   saveSettings: vi.fn(),
   clearCache: vi.fn(),
 }));
@@ -41,6 +42,7 @@ describe("refreshGoogleWorkspaceAccessToken", () => {
       refreshToken: "old-refresh",
       tokenExpiresAt: originalExpiry,
     };
+    settingsManagerMock.loadSettings.mockReturnValue({ ...settings, timeoutMs: 48000 });
 
     await expect(
       Promise.all([
@@ -52,7 +54,9 @@ describe("refreshGoogleWorkspaceAccessToken", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(settingsManagerMock.saveSettings).toHaveBeenCalledTimes(1);
-    expect(settingsManagerMock.clearCache).toHaveBeenCalledTimes(1);
+    expect(settingsManagerMock.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: 48000 }),
+    );
     expect(
       isProvenOAuthRefresh(
         {
@@ -84,12 +88,14 @@ describe("refreshGoogleWorkspaceAccessToken", () => {
       statusText: "OK",
       text: vi.fn().mockResolvedValue(JSON.stringify({ access_token: "public-new-access" })),
     });
-    await refreshGoogleWorkspaceAccessToken({
+    const settings = {
       enabled: true,
       clientId: "public-client",
       accessToken: "public-old-access",
       refreshToken: "public-refresh",
-    });
+    };
+    settingsManagerMock.loadSettings.mockReturnValue(settings);
+    await refreshGoogleWorkspaceAccessToken(settings);
 
     expect(
       isProvenOAuthRefresh(
@@ -124,16 +130,16 @@ describe("refreshGoogleWorkspaceAccessToken", () => {
       ),
     });
 
-    await expect(
-      refreshGoogleWorkspaceAccessToken({
-        enabled: true,
-        clientId: "client",
-        clientSecret: "secret",
-        accessToken: "old-access",
-        refreshToken: "old-refresh",
-        tokenExpiresAt: Date.now() - 1000,
-      }),
-    ).rejects.toThrow(
+    const settings = {
+      enabled: true,
+      clientId: "client",
+      clientSecret: "secret",
+      accessToken: "old-access",
+      refreshToken: "old-refresh",
+      tokenExpiresAt: Date.now() - 1000,
+    };
+    settingsManagerMock.loadSettings.mockReturnValue(settings);
+    await expect(refreshGoogleWorkspaceAccessToken(settings)).rejects.toThrow(
       "Google Workspace token refresh failed: Token has been expired or revoked. Reconnect Google Workspace",
     );
 
@@ -148,5 +154,22 @@ describe("refreshGoogleWorkspaceAccessToken", () => {
       }),
     );
     expect(settingsManagerMock.clearCache).toHaveBeenCalled();
+  });
+
+  it("preserves a legacy mailbox disconnect while a refresh is in flight", async () => {
+    const original = {
+      enabled: true,
+      clientId: "legacy-client",
+      loginHint: "legacy@example.org",
+      accessToken: "expired",
+      refreshToken: "previous-grant",
+    };
+    settingsManagerMock.loadSettings.mockReturnValue(original);
+    fetchMock.mockImplementationOnce(async () => {
+      settingsManagerMock.loadSettings.mockReturnValue({ enabled: false });
+      return Response.json({ access_token: "unused" });
+    });
+    await expect(refreshGoogleWorkspaceAccessToken(original)).rejects.toThrow("account changed");
+    expect(settingsManagerMock.saveSettings).not.toHaveBeenCalled();
   });
 });

@@ -227,6 +227,18 @@ describe("WebFetchTools", () => {
     });
 
     describe("HTTP response handling", () => {
+      it("preserves rate-limit metadata without returning arbitrary headers", async () => {
+        mockFetch.mockResolvedValueOnce(
+          new Response("", {
+            status: 429,
+            headers: { "Retry-After": "9", "Set-Cookie": "opaque" },
+          }),
+        );
+        const result = await webFetchTools.webFetch({ url: "https://example.com/limited" });
+        expect(result).toMatchObject({ success: false, status: 429, retryAfterMs: 9_000 });
+        expect(JSON.stringify(result)).not.toContain("opaque");
+      });
+
       it("should handle HTTP errors", async () => {
         mockFetch.mockResolvedValueOnce({
           ok: false,

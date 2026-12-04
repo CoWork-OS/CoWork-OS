@@ -118,7 +118,7 @@ describe("MCBoardTab", () => {
     expect(markup).not.toContain("lucide-zap");
   });
 
-  it("offers no New task or Link existing actions in any lane", () => {
+  it("offers one board-level creation action and no lane-level placeholders", () => {
     const markup = renderBoard(
       makeDataWithTasks([
         makeTask({ id: "t-inbox", boardColumn: "backlog", assignedAgentRoleId: undefined }),
@@ -128,10 +128,9 @@ describe("MCBoardTab", () => {
       ]),
     );
 
-    expect(markup).not.toContain("New task");
+    expect(markup.match(/New work item/g)).toHaveLength(1);
     expect(markup).not.toContain("Link existing");
     expect(markup).not.toContain("mc-v2-column-footer");
-    expect(markup).not.toContain("lucide-plus");
     expect(markup).not.toContain("lucide-arrow-up-right");
     expect(markup).not.toContain("__new__");
     expect(markup).not.toContain("__link__");

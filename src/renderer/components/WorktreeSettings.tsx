@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import type { WorktreeSetupRecipe } from "../../shared/worktree-recipe";
+import { WorktreeSetupRecipeEditor } from "./WorktreeSetupRecipe/WorktreeSetupRecipeEditor";
 
 interface WorktreeSettingsData {
   enabled: boolean;
@@ -6,7 +8,11 @@ interface WorktreeSettingsData {
   autoCleanOnMerge: boolean;
   branchPrefix: string;
   commitMessagePrefix: string;
+  setupRecipes?: Record<string, WorktreeSetupRecipe>;
 }
+
+type ToggleField = "enabled" | "autoCommitOnComplete" | "autoCleanOnMerge";
+type TextField = "branchPrefix" | "commitMessagePrefix";
 
 const DEFAULT_SETTINGS: WorktreeSettingsData = {
   enabled: false,
@@ -46,12 +52,12 @@ export function WorktreeSettings() {
     }
   };
 
-  const toggleField = (field: keyof WorktreeSettingsData) => {
+  const toggleField = (field: ToggleField) => {
     const updated = { ...settings, [field]: !settings[field] };
     void handleSave(updated);
   };
 
-  const updateField = (field: keyof WorktreeSettingsData, value: string) => {
+  const updateField = (field: TextField, value: string) => {
     const updated = { ...settings, [field]: value };
     void handleSave(updated);
   };
@@ -150,6 +156,17 @@ export function WorktreeSettings() {
             placeholder="[cowork] "
           />
         </div>
+
+        <WorktreeSetupRecipeEditor
+          recipes={settings.setupRecipes ?? {}}
+          disabled={!settings.enabled}
+          onSave={(workspaceId, recipe) => {
+            const setupRecipes = { ...settings.setupRecipes };
+            if (recipe.copyFiles?.length || recipe.setupCommand) setupRecipes[workspaceId] = recipe;
+            else delete setupRecipes[workspaceId];
+            void handleSave({ ...settings, setupRecipes });
+          }}
+        />
       </div>
 
       {saved && <div className="settings-save-indicator">Settings saved</div>}

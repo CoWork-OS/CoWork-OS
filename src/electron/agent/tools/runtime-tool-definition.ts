@@ -18,6 +18,11 @@ import {
 
 const READ_PARALLEL_TOOLS = new Set([
   "local_photoshop_inspect",
+  // An earlier session the user mentioned, read only.
+  "session_read",
+  // Saved meeting transcripts, read only.
+  "meeting_artifacts_list",
+  "meeting_artifact_get",
   "native_application_inspect",
   "pact_discover",
   "pact_get_conversation",
@@ -224,6 +229,9 @@ const ALWAYS_EXPOSE_TOOLS = new Set([
   // Runtime policy still gates execution; deferring this tool makes delegation
   // silently unavailable when the prompt omits the exact tool name.
   "send_agent_message",
+  // Defined only while an integration the person set up is signed out; when it exists the
+  // agent must see it, since that integration's own tools are missing.
+  "connect_integration",
 ]);
 
 function inferCapabilityTags(toolName: string): RuntimeToolCapabilityTag[] {
@@ -422,12 +430,4 @@ export function withRuntimeToolMetadata(
 
 export function withRuntimeToolMetadataList(tools: LLMTool[]): LLMTool[] {
   return tools.map((tool) => withRuntimeToolMetadata(tool));
-}
-
-export function isRuntimeToolParallelEligible(tool: Pick<LLMTool, "name" | "runtime">): boolean {
-  const metadata = tool.runtime || getDefaultRuntimeToolMetadata(tool.name);
-  return (
-    metadata.concurrencyClass === "read_parallel" ||
-    metadata.concurrencyClass === "side_effect_parallel"
-  );
 }

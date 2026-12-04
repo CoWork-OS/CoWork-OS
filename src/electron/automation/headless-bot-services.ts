@@ -14,7 +14,8 @@ import {
   WorkingStateRepository,
 } from "../agents/agent-repository-facades";
 import { ActivityRepository } from "../activity/activity-repository-facades";
-import { TaskRepository } from "../database/repository-facades";
+import { TaskEventReplayRepository, TaskRepository } from "../database/repository-facades";
+import { resolveTaskResultText } from "../cron/result-text";
 import { EventTriggerService } from "../triggers/EventTriggerService";
 import {
   attachThreadSubscriptionCleanup,
@@ -24,6 +25,7 @@ import { channelMessageTriggerEvent } from "../triggers/gateway-message-event";
 import { RoutineService } from "../routines/service";
 import { HooksSettingsManager } from "../hooks/settings";
 import { createRoutineWorkflowActionExecutor } from "../routines/workflow/action-executor";
+import { routineStepAgentConfig } from "../routines/workflow/step-agent-config";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { loadPolicies } from "../admin/policies";
 import {
@@ -48,6 +50,7 @@ export function createHeadlessBotAutomation(input: {
 }) {
   const { db, agentDaemon, runtime } = input;
   const tasks = new TaskRepository(db);
+  const taskEvents = new TaskEventReplayRepository(db);
   const createTask = async (params: Parameters<AgentDaemon["createTask"]>[0]) => {
     const task = await agentDaemon.createTask({
       ...params,
@@ -208,15 +211,21 @@ export function createHeadlessBotAutomation(input: {
     sendTaskMessage,
     onTriggerMutation: syncSubscriptions,
     getTaskSnapshot: async (taskId) => (await tasks.findById(taskId)) ?? null,
+    assertWorkflowOwner: () => runtime.assertOwnership(),
     executeWorkflowAction: createRoutineWorkflowActionExecutor({
+      assertAutomationOwner: () => runtime.assertOwnership(),
+      getTaskReply: async (taskId) =>
+        resolveTaskResultText({
+          events: await taskEvents.findByTaskIdAndTypes(taskId, ["assistant_message"], 20),
+        }),
+      // Access profile, chat mode and the untrusted sources of the text the step quotes.
+      stepAgentConfig: (step) => routineStepAgentConfig(agentDaemon, step),
       createAgentTask: (params) =>
         createTask({
           title: params.title,
           prompt: params.prompt,
           workspaceId: params.workspaceId,
-          agentConfig: params.accessProfileId
-            ? { accessProfileId: params.accessProfileId }
-            : undefined,
+          agentConfig: params.agentConfig,
         }),
       getTaskSnapshot: async (taskId) => (await tasks.findById(taskId)) ?? null,
       cancelAgentTask: (taskId) => agentDaemon.cancelTask(taskId),

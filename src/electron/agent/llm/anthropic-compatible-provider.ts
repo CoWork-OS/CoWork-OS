@@ -1,4 +1,10 @@
 import {
+  GEMINI_NEON_MODEL,
+  isGeminiNeonModel,
+  isQwen4MaxModel,
+} from "../../../shared/llm-provider-catalog";
+import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
+import {
   LLMProvider,
   LLMProviderType,
   LLMProviderError,
@@ -20,7 +26,10 @@ import {
   normalizeSystemBlocks,
 } from "./prompt-cache";
 import { isOpenCodeGoBaseUrl, normalizeOpenCodeGoModelId } from "./opencode-go-routing";
+import { isFable52Model } from "../../../shared/anthropic-model-capabilities";
+import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
 import { ensureNoTrailingAssistantPrefill } from "./assistant-prefill";
+import { ANTHROPIC_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   anthropicReasoningFromResponse,
   classifyAnthropicThinkingRejection,
@@ -93,6 +102,7 @@ function extractProviderErrorMessage(errorData: Any): string {
 }
 
 export interface AnthropicCompatibleProviderOptions {
+  diagnosticFetch?: ProviderDiagnosticFetch;
   type: LLMProviderType;
   providerName: string;
   apiKey: string;
@@ -103,8 +113,12 @@ export interface AnthropicCompatibleProviderOptions {
    * for endpoints that serve Anthropic's own models (Azure Anthropic); thinking
    * blocks returned by any endpoint are replayed regardless.
    */
-  sendThinkingConfig?: boolean;
+  sendThinkingConfig?:
+    | boolean
+    | ((model: string, effort: LLMRequest["reasoningEffort"]) => boolean);
   reasoningEffort?: string;
+  /** Added to every request this provider sends (messages and /models). */
+  extraHeaders?: Record<string, string>;
 }
 
 interface ThinkingRequestOptions {
@@ -114,6 +128,7 @@ interface ThinkingRequestOptions {
 
 export class AnthropicCompatibleProvider implements LLMProvider {
   readonly type: LLMProviderType;
+  private diagnosticFetch?: ProviderDiagnosticFetch;
   private apiKey: string;
   private baseUrl: string;
   private messagesUrl: string;
@@ -122,22 +137,27 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   private promptCacheAutoSupported = true;
   private readonly promptCacheRejectedModels = new Set<string>();
   private managedPromptCacheSupported = true;
-  private readonly sendThinkingConfig: boolean;
+  private readonly sendThinkingConfig: NonNullable<
+    AnthropicCompatibleProviderOptions["sendThinkingConfig"]
+  >;
   private readonly reasoningEffort?: string;
+  private readonly extraHeaders?: Record<string, string>;
   /** Models whose endpoint rejected thinking/effort parameters (sticky per instance). */
   private readonly thinkingConfigRejectedModels = new Set<string>();
   private readonly turnContextRejectedModels = new Set<string>();
 
   constructor(options: AnthropicCompatibleProviderOptions) {
     this.type = options.type;
+    this.diagnosticFetch = options.diagnosticFetch;
     this.apiKey = options.apiKey;
     this.baseUrl = options.baseUrl;
     this.messagesUrl = resolveMessagesUrl(options.baseUrl);
     this.defaultModel = options.defaultModel;
     this.providerName = options.providerName;
     this.managedPromptCacheSupported = !isNanoGptBaseUrl(options.baseUrl);
-    this.sendThinkingConfig = options.sendThinkingConfig === true;
+    this.sendThinkingConfig = options.sendThinkingConfig ?? false;
     this.reasoningEffort = options.reasoningEffort;
+    this.extraHeaders = options.extraHeaders;
   }
 
   private normalizeModelForEndpoint(model: string): string {
@@ -149,6 +169,12 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, ANTHROPIC_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const tools = request.tools ? this.convertTools(request.tools) : undefined;
     const model = this.normalizeModelForEndpoint(request.model || this.defaultModel);
     const normalizedMessages = ensureNoTrailingAssistantPrefill(
@@ -170,7 +196,11 @@ export class AnthropicCompatibleProvider implements LLMProvider {
 
     const thinking: ThinkingRequestOptions = {
       replay: true,
-      sendConfig: this.sendThinkingConfig && !this.thinkingConfigRejectedModels.has(model),
+      sendConfig:
+        !this.thinkingConfigRejectedModels.has(model) &&
+        (typeof this.sendThinkingConfig === "function"
+          ? this.sendThinkingConfig(model, request.reasoningEffort)
+          : this.sendThinkingConfig),
     };
 
     try {
@@ -242,21 +272,12 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   async testConnection(): Promise<{ success: boolean; error?: string }> {
     try {
       const model = this.normalizeModelForEndpoint(this.defaultModel);
-      const response = await fetch(this.messagesUrl, {
+      const response = await (this.diagnosticFetch ?? fetch)(this.messagesUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "anthropic-version": ANTHROPIC_VERSION,
-          ...(this.apiKey
-            ? {
-                "x-api-key": this.apiKey,
-                Authorization: `Bearer ${this.apiKey}`,
-              }
-            : {}),
-        },
+        headers: this.getMessageHeaders(),
         body: JSON.stringify({
           model,
-          max_tokens: 10,
+          max_tokens: isGeminiNeonModel(model) || isQwen4MaxModel(model) ? 1_024 : 10,
           messages: [{ role: "user", content: "Hi" }],
         }),
       });
@@ -279,9 +300,27 @@ export class AnthropicCompatibleProvider implements LLMProvider {
     }
   }
 
+  private getMessageHeaders(usesTurnContext = false): Record<string, string> {
+    const isOpenRouter = this.type === "openrouter";
+    return {
+      ...this.extraHeaders,
+      "Content-Type": "application/json",
+      "anthropic-version": ANTHROPIC_VERSION,
+      ...(isOpenRouter ? getOpenRouterAttributionHeaders() : {}),
+      ...(usesTurnContext ? { "anthropic-beta": ANTHROPIC_TURN_CONTEXT_BETA } : {}),
+      ...(this.apiKey
+        ? {
+            ...(!isOpenRouter ? { "x-api-key": this.apiKey } : {}),
+            Authorization: `Bearer ${this.apiKey}`,
+          }
+        : {}),
+    };
+  }
+
   async getAvailableModels(): Promise<Array<{ id: string; name: string }>> {
     try {
       const headers: Record<string, string> = {
+        ...this.extraHeaders,
         "anthropic-version": ANTHROPIC_VERSION,
       };
       if (this.apiKey) {
@@ -289,7 +328,7 @@ export class AnthropicCompatibleProvider implements LLMProvider {
         headers.Authorization = `Bearer ${this.apiKey}`;
       }
 
-      const response = await fetch(resolveModelsUrl(this.baseUrl), {
+      const response = await (this.diagnosticFetch ?? fetch)(resolveModelsUrl(this.baseUrl), {
         headers,
       });
 
@@ -409,11 +448,18 @@ export class AnthropicCompatibleProvider implements LLMProvider {
           args.request.promptCache?.mode === "anthropic_explicit") &&
         !this.turnContextRejectedModels.has(args.model),
     });
+    const effort = args.request.reasoningEffort || this.reasoningEffort;
+    const foundryEffort =
+      this.type === "azure-anthropic" &&
+      isFable52Model(args.model) &&
+      (effort === "max" || effort === "ultra" || effort === "extra_high")
+        ? "xhigh"
+        : effort;
     let plan = args.thinking.sendConfig
       ? planAnthropicThinking({
           model: args.model,
           maxTokens: args.request.maxTokens,
-          effort: args.request.reasoningEffort || this.reasoningEffort,
+          effort: foundryEffort,
         })
       : { maxTokens: args.request.maxTokens };
     if (plan.thinking?.type === "enabled" && !trailingToolTurnStartsWithThinking(replay.messages)) {
@@ -425,25 +471,27 @@ export class AnthropicCompatibleProvider implements LLMProvider {
     }
     const usedThinking = replay.replayedBlocks > 0 || Boolean(plan.thinking || plan.outputConfig);
     const messages = this.buildMessagesPayload(replay.messages, args.promptCache);
+    const isOpenRouter = this.type === "openrouter";
     const response = await fetch(this.messagesUrl, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "anthropic-version": ANTHROPIC_VERSION,
-        ...(replay.usesTurnContext ? { "anthropic-beta": ANTHROPIC_TURN_CONTEXT_BETA } : {}),
-        ...(this.apiKey
-          ? {
-              "x-api-key": this.apiKey,
-              Authorization: `Bearer ${this.apiKey}`,
-            }
-          : {}),
-      },
+      headers: this.getMessageHeaders(replay.usesTurnContext),
       body: JSON.stringify({
         model: args.model,
-        max_tokens: plan.maxTokens,
+        max_tokens:
+          this.type === "vercel-ai-gateway" && isGeminiNeonModel(args.model)
+            ? Math.min(plan.maxTokens, GEMINI_NEON_MODEL.maxOutputTokens)
+            : plan.maxTokens,
         system: this.buildSystemPayload(replay.systemRequest, args.promptCache),
         messages,
         ...(args.tools && { tools: args.tools }),
+        ...(args.tools?.length &&
+        args.request.toolChoice === "none" &&
+        (isOpenRouter || isFable52Model(args.model))
+          ? { tool_choice: { type: "none" } }
+          : {}),
+        ...(isOpenRouter && args.promptCache?.cacheKey
+          ? { session_id: args.promptCache.cacheKey }
+          : {}),
         ...(plan.thinking && { thinking: plan.thinking }),
         ...(plan.outputConfig && { output_config: plan.outputConfig }),
         ...(args.promptCache?.mode === "anthropic_auto"

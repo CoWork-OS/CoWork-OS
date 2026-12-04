@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { openPreferredMicrophone } from "../../shared/microphone-choice";
 
 export type VoiceInputState = "idle" | "recording" | "processing";
 type VoiceProvider = "elevenlabs" | "openai" | "azure" | "local";
@@ -12,6 +13,7 @@ interface VoiceSettingsSnapshot {
   azureEndpoint?: string;
   azureSttDeploymentName?: string;
   language?: string;
+  microphoneLabel?: string;
 }
 
 interface BrowserSpeechRecognition {
@@ -410,13 +412,11 @@ export function useVoiceInput(options: UseVoiceInputOptions = {}): UseVoiceInput
 
       if (useLocalPreferred || useConfiguredLocalProvider) {
         // Warm up microphone permission explicitly so local recognition is less likely to fail with not-allowed.
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            sampleRate: 16000,
-          },
-        });
+        const stream = await openPreferredMicrophone(
+          navigator.mediaDevices,
+          { echoCancellation: true, noiseSuppression: true, sampleRate: 16000 },
+          settings.microphoneLabel,
+        );
         streamRef.current = stream;
 
         const audioContext = new AudioContext();
@@ -441,13 +441,11 @@ export function useVoiceInput(options: UseVoiceInputOptions = {}): UseVoiceInput
       }
 
       // Request microphone access
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          sampleRate: 16000,
-        },
-      });
+      const stream = await openPreferredMicrophone(
+        navigator.mediaDevices,
+        { echoCancellation: true, noiseSuppression: true, sampleRate: 16000 },
+        settings.microphoneLabel,
+      );
       streamRef.current = stream;
 
       // Set up audio analyser for visualization

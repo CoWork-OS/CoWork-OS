@@ -1,3 +1,4 @@
+import { browserProviderDiagnosticFetch } from "../../electron/agent/llm/provider-diagnostic-fetch";
 import { createHmac, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -32,7 +33,11 @@ import { GoogleWorkspaceSettingsManager } from "../../electron/settings/google-w
 import { RelationshipMemoryService } from "../../electron/memory/RelationshipMemoryService";
 import { UserProfileService } from "../../electron/memory/UserProfileService";
 import { isBlockedInternalHost, normalizeHostname } from "../../electron/security/address-classes";
-import { LLM_PROVIDER_TYPES, type LLMSettingsData } from "../../shared/types";
+import {
+  LLM_PROVIDER_TYPES,
+  CUSTOM_LLM_PROVIDER_TYPES,
+  type LLMSettingsData,
+} from "../../shared/types";
 import type { BrowserDesktopDefinitions } from "./browser-desktop-rpc";
 import { WebApplicationError } from "../web/WebApplication";
 
@@ -876,6 +881,14 @@ export function createBrowserSettingsDefinitions(
           enabled: settings.enabled === true,
           credentialsConfigured: Boolean(settings.accessToken || settings.refreshToken),
           scopes: Array.isArray(settings.scopes) ? settings.scopes.slice(0, 100) : null,
+          ...(settings.accounts?.length
+            ? {
+                accounts: settings.accounts
+                  .filter((account) => account.accessToken || account.refreshToken)
+                  .slice(0, 100)
+                  .map(({ email }) => ({ email })),
+              }
+            : {}),
         };
       },
       {
@@ -1174,7 +1187,10 @@ export function createBrowserSettingsDefinitions(
     getOllamaModels: define(
       async (args) => {
         const baseUrl = await validateBaseUrl(args[0], "Ollama", true);
-        const models = await LLMProviderFactory.getOllamaModels(baseUrl);
+        const models = await LLMProviderFactory.getOllamaModels(
+          baseUrl,
+          browserProviderDiagnosticFetch(true),
+        );
         cacheModels("ollama", models, (model) => ({
           key: stringField(model, "name"),
           displayName: stringField(model, "name"),
@@ -1220,6 +1236,7 @@ export function createBrowserSettingsDefinitions(
         const models = await LLMProviderFactory.getOpenRouterModels(
           args[0] as string | undefined,
           baseUrl,
+          browserProviderDiagnosticFetch(false),
         );
         cacheModels(
           "openrouter",
@@ -1248,6 +1265,7 @@ export function createBrowserSettingsDefinitions(
           await LLMProviderFactory.getOpenRouterImageModels(
             args[0] as string | undefined,
             await validateBaseUrl(args[1], "OpenRouter"),
+            browserProviderDiagnosticFetch(false),
           ),
           { apiKey: args[0] },
         ),
@@ -1287,6 +1305,7 @@ export function createBrowserSettingsDefinitions(
         const models = await LLMProviderFactory.getGroqModels(
           args[0] as string | undefined,
           await validateBaseUrl(args[1], "Groq"),
+          browserProviderDiagnosticFetch(false),
         );
         cacheModels(
           "groq",
@@ -1313,6 +1332,7 @@ export function createBrowserSettingsDefinitions(
         const models = await LLMProviderFactory.getXAIModels(
           args[0] as string | undefined,
           await validateBaseUrl(args[1], "xAI"),
+          browserProviderDiagnosticFetch(false),
         );
         cacheModels(
           "xai",
@@ -1339,6 +1359,7 @@ export function createBrowserSettingsDefinitions(
         const models = await LLMProviderFactory.getDeepSeekModels(
           args[0] as string | undefined,
           await validateBaseUrl(args[1], "DeepSeek"),
+          browserProviderDiagnosticFetch(false),
         );
         cacheModels(
           "deepseek",
@@ -1365,6 +1386,7 @@ export function createBrowserSettingsDefinitions(
         const models = await LLMProviderFactory.getKimiModels(
           args[0] as string | undefined,
           await validateBaseUrl(args[1], "Kimi"),
+          browserProviderDiagnosticFetch(false),
         );
         cacheModels(
           "kimi",
@@ -1413,28 +1435,42 @@ export function createBrowserSettingsDefinitions(
       async (args) => {
         const baseUrl = await validateBaseUrl(args[0], "OpenAI-compatible provider", true);
         if (!baseUrl) return invalid("A provider base URL is required.");
+        // An onboarding probe of another endpoint passes `cacheModels: false`.
+        const cache = (args[2] as { cacheModels?: boolean } | undefined)?.cacheModels !== false;
         const models = await LLMProviderFactory.getOpenAICompatibleModels(
           baseUrl,
           args[1] as string | undefined,
+          { cacheModels: cache, diagnosticFetch: browserProviderDiagnosticFetch(true) },
         );
-        cacheModels(
-          "openai-compatible",
-          models,
-          (model) => ({
-            key: stringField(model, "key"),
-            displayName: stringField(model, "displayName"),
-            description: stringField(model, "description"),
-          }),
-          { apiKey: args[1] },
-        );
+        if (cache) {
+          cacheModels(
+            "openai-compatible",
+            models,
+            (model) => ({
+              key: stringField(model, "key"),
+              displayName: stringField(model, "displayName"),
+              description: stringField(model, "description"),
+            }),
+            { apiKey: args[1] },
+          );
+        }
         return scrubResult(models, { apiKey: args[1] });
       },
       {
         capability: "providers.read",
         mutation: true,
         minArgs: 1,
-        maxArgs: 2,
-        validate: (args) => parsePositional([NonEmptyString, OptionalString], args, 1),
+        maxArgs: 3,
+        validate: (args) =>
+          parsePositional(
+            [
+              NonEmptyString,
+              OptionalString,
+              z.object({ cacheModels: z.boolean().optional() }).strict().optional(),
+            ],
+            args,
+            2,
+          ),
       },
     ),
     refreshCustomProviderModels: define(
@@ -1456,7 +1492,10 @@ export function createBrowserSettingsDefinitions(
             }
           : undefined;
         return scrubResult(
-          await LLMProviderFactory.getCustomProviderModels(providerType as never, validated),
+          await LLMProviderFactory.getCustomProviderModels(providerType as never, {
+            ...validated,
+            diagnosticFetch: browserProviderDiagnosticFetch(true),
+          }),
           validated,
         );
       },
@@ -1485,7 +1524,10 @@ export function createBrowserSettingsDefinitions(
           ? { ...overrides, baseUrl: await validateBaseUrl(overrides.baseUrl, "Atomic Chat", true) }
           : undefined;
         return scrubResult(
-          await LLMProviderFactory.getAtomicChatModelsDetailed(validated),
+          await LLMProviderFactory.getAtomicChatModelsDetailed({
+            ...validated,
+            diagnosticFetch: browserProviderDiagnosticFetch(true),
+          }),
           validated,
         );
       },
@@ -1584,7 +1626,13 @@ export function createBrowserSettingsDefinitions(
           providerBaseUrl: effective.customProviders?.[providerType]?.baseUrl,
         };
         return scrubResult(
-          await LLMProviderFactory.testProvider(providerConfig as never),
+          await LLMProviderFactory.testProvider({
+            ...providerConfig,
+            diagnosticFetch: browserProviderDiagnosticFetch(
+              ["ollama", "openai-compatible"].includes(providerType) ||
+                CUSTOM_LLM_PROVIDER_TYPES.includes(providerType as never),
+            ),
+          } as never),
           effective,
         );
       },
@@ -1741,11 +1789,6 @@ export function createBrowserSettingsDefinitions(
         },
       },
     ),
-    getPersonalityDefinitions: define(() => PersonalityManager.getDefinitions(), {
-      capability: "agents.manage",
-      minArgs: 0,
-      maxArgs: 0,
-    }),
     getPersonaDefinitions: define(() => PersonalityManager.getPersonaDefinitions(), {
       capability: "agents.manage",
       minArgs: 0,
@@ -1756,60 +1799,6 @@ export function createBrowserSettingsDefinitions(
       minArgs: 0,
       maxArgs: 0,
     }),
-    setActivePersonality: define(
-      (args) => {
-        PersonalityManager.setActivePersonality(args[0] as never);
-        return { success: true };
-      },
-      {
-        capability: "agents.manage",
-        mutation: true,
-        minArgs: 1,
-        maxArgs: 1,
-        validate: (args) =>
-          parseArgs(
-            z.enum([
-              "professional",
-              "friendly",
-              "concise",
-              "creative",
-              "technical",
-              "casual",
-              "custom",
-            ]),
-            args,
-          ),
-      },
-    ),
-    setActivePersona: define(
-      (args) => {
-        PersonalityManager.setActivePersona(args[0] as never);
-        return { success: true };
-      },
-      {
-        capability: "agents.manage",
-        mutation: true,
-        minArgs: 1,
-        maxArgs: 1,
-        validate: (args) =>
-          parseArgs(
-            z.enum([
-              "none",
-              "jarvis",
-              "friday",
-              "hal",
-              "computer",
-              "alfred",
-              "intern",
-              "sensei",
-              "pirate",
-              "noir",
-              "companion",
-            ]),
-            args,
-          ),
-      },
-    ),
   };
 
   return definitions;

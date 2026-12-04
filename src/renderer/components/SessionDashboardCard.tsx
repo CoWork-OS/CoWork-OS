@@ -1,4 +1,4 @@
-import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { hasHostMethods } from "../host/browser-capabilities";
 import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -16,7 +16,6 @@ import {
   Workflow,
 } from "lucide-react";
 import type {
-  ProtectedCredentialRequestSummary,
   SessionShareSnapshot,
   SessionProgressState,
   Task,
@@ -84,12 +83,6 @@ export function SessionDashboardCard({
   const [previewTemplateId, setPreviewTemplateId] = useState<LocalPreviewTemplateId>("npm-dev");
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [credentialRequests, setCredentialRequests] = useState<ProtectedCredentialRequestSummary[]>(
-    [],
-  );
-  const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
-  const [credentialBusyId, setCredentialBusyId] = useState<string | null>(null);
-  const [credentialError, setCredentialError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,51 +176,6 @@ export function SessionDashboardCard({
     setPreviewExpanded(false);
   }, [task?.id]);
 
-  const refreshCredentialRequests = async () => {
-    if (!task?.id || !hasHostMethod("listProtectedCredentialRequests")) return;
-    try {
-      const next = await window.electronAPI.listProtectedCredentialRequests({
-        taskId: task.id,
-        includeResolved: false,
-      });
-      setCredentialRequests(Array.isArray(next) ? next : []);
-      setCredentialError(null);
-    } catch (cause) {
-      setCredentialError(
-        cause instanceof Error ? cause.message : "Unable to load protected credential requests.",
-      );
-    }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!task?.id || !hasHostMethod("listProtectedCredentialRequests")) {
-      setCredentialRequests([]);
-      setCredentialError(null);
-      return;
-    }
-    void window.electronAPI
-      .listProtectedCredentialRequests({ taskId: task.id, includeResolved: false })
-      .then((next) => {
-        if (!cancelled) {
-          setCredentialRequests(Array.isArray(next) ? next : []);
-          setCredentialError(null);
-        }
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setCredentialError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load protected credential requests.",
-          );
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [task?.id, refreshKey]);
-
   const metrics = useMemo(
     () =>
       task && progress
@@ -295,44 +243,6 @@ export function SessionDashboardCard({
     }
   };
 
-  const fulfillCredential = async (request: ProtectedCredentialRequestSummary) => {
-    const value = credentialValues[request.id] || "";
-    if (!value || credentialBusyId) return;
-    setCredentialBusyId(request.id);
-    setCredentialError(null);
-    try {
-      await window.electronAPI.fulfillProtectedCredentialRequest(request.id, value);
-      setCredentialValues((current) => {
-        const next = { ...current };
-        delete next[request.id];
-        return next;
-      });
-      await refreshCredentialRequests();
-    } catch (cause) {
-      setCredentialError(
-        cause instanceof Error ? cause.message : "Unable to store the protected credential.",
-      );
-    } finally {
-      setCredentialBusyId(null);
-    }
-  };
-
-  const denyCredential = async (request: ProtectedCredentialRequestSummary) => {
-    if (credentialBusyId) return;
-    setCredentialBusyId(request.id);
-    setCredentialError(null);
-    try {
-      await window.electronAPI.denyProtectedCredentialRequest(request.id);
-      await refreshCredentialRequests();
-    } catch (cause) {
-      setCredentialError(
-        cause instanceof Error ? cause.message : "Unable to deny the credential request.",
-      );
-    } finally {
-      setCredentialBusyId(null);
-    }
-  };
-
   if (!task) return null;
   const branchLabel = task.branchLabel || (task.branchFromTaskId ? "Branch" : undefined);
   const hasPreviewCapability = Boolean(
@@ -340,8 +250,8 @@ export function SessionDashboardCard({
   );
   const showPreviewTrigger = hasPreviewCapability && !preview && !previewExpanded;
   const hasPreviewTools = Boolean(workspacePath && (preview || previewExpanded));
-  const hasCredentialTools = credentialRequests.length > 0 || Boolean(credentialError);
-  const hasSessionTools = hasPreviewTools || hasCredentialTools || Boolean(task.branchFromTaskId);
+  // Secrets a task asks for are answered on the card in the session, not here.
+  const hasSessionTools = hasPreviewTools || Boolean(task.branchFromTaskId);
 
   if (!showSummary && !hasSessionTools && !showPreviewTrigger) return null;
   if (showSummary && (!progress || !metrics) && !hasSessionTools) return null;
@@ -422,28 +332,18 @@ export function SessionDashboardCard({
       {showSummary && metrics && metrics.recentChanges.length > 0 ? (
         <div className="session-dashboard-changes">
           <span className="session-dashboard-section-label">Recent workspace changes</span>
-          {metrics.recentChanges.map((change, index) => {
-            const file = events
-              .filter((event) =>
-                ["file_created", "file_modified", "file_deleted", "artifact_created"].includes(
-                  String(event.legacyType || event.type),
-                ),
-              )
-              .map((event) => event.payload?.path)
-              .filter((path): path is string => typeof path === "string")
-              .find((path) => change.endsWith(String(path).split(/[\\/]/).pop() || path));
-            return (
-              <button
-                type="button"
-                className="session-dashboard-change"
-                key={`${change}-${index}`}
-                onClick={() => file && onOpenFile?.(file)}
-                disabled={!file}
-              >
-                {change}
-              </button>
-            );
-          })}
+          {metrics.recentChanges.map(({ id, label, path, deleted }) => (
+            <button
+              type="button"
+              className="session-dashboard-change"
+              key={id}
+              title={path}
+              onClick={() => path && onOpenFile?.(path)}
+              disabled={!path || deleted || !onOpenFile}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       ) : null}
       {task.branchFromTaskId && onSelectTask ? (
@@ -524,56 +424,6 @@ export function SessionDashboardCard({
           {previewError || preview?.lastError ? (
             <div className="session-dashboard-preview-error" role="alert">
               {previewError || preview?.lastError}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {credentialRequests.length > 0 || credentialError ? (
-        <div className="session-dashboard-credentials">
-          <div className="session-dashboard-section-label">Protected credentials</div>
-          <small className="session-dashboard-credential-help">
-            Secrets stay in the local protected vault and are only released to their allowlisted
-            hosts.
-          </small>
-          {credentialRequests.map((request) => (
-            <div className="session-dashboard-credential-request" key={request.id}>
-              <div className="session-dashboard-credential-copy">
-                <strong>{request.name}</strong>
-                <span>{request.destinationAllowlist.join(", ")}</span>
-              </div>
-              <input
-                type="password"
-                aria-label={`Credential value for ${request.name}`}
-                placeholder="Enter secret"
-                value={credentialValues[request.id] || ""}
-                onChange={(event) =>
-                  setCredentialValues((current) => ({
-                    ...current,
-                    [request.id]: event.target.value,
-                  }))
-                }
-                disabled={credentialBusyId !== null}
-                autoComplete="off"
-              />
-              <button
-                type="button"
-                onClick={() => void fulfillCredential(request)}
-                disabled={credentialBusyId !== null || !credentialValues[request.id]}
-              >
-                {credentialBusyId === request.id ? "Saving…" : "Store"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void denyCredential(request)}
-                disabled={credentialBusyId !== null}
-              >
-                Deny
-              </button>
-            </div>
-          ))}
-          {credentialError ? (
-            <div className="session-dashboard-preview-error" role="alert">
-              {credentialError}
             </div>
           ) : null}
         </div>

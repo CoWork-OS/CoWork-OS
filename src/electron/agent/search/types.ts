@@ -1,6 +1,6 @@
 /**
  * Search Provider abstraction types
- * Allows switching between Tavily, Exa, Brave Search, SerpAPI, and Google Custom Search
+ * Allows switching between Tavily, Exa, Brave Search, SerpAPI, SearXNG, Keenable and DuckDuckGo
  */
 import type { AccessDomainRule, AccessNetworkMode } from "../../../shared/access-profiles";
 
@@ -9,8 +9,8 @@ export type SearchProviderType =
   | "exa"
   | "brave"
   | "serpapi"
-  | "google"
   | "searxng"
+  | "keenable"
   | "duckduckgo";
 
 export type SearchType = "web" | "news" | "images";
@@ -25,12 +25,11 @@ export interface SearchProviderConfig {
   braveApiKey?: string;
   // SerpAPI-specific
   serpApiKey?: string;
-  // Google Custom Search-specific
-  googleApiKey?: string;
-  googleSearchEngineId?: string;
   // SearXNG-specific
   searxngBaseUrl?: string;
   searxngAllowPrivate?: boolean;
+  // Keenable-specific (optional: without a key the keyless endpoint is used)
+  keenableApiKey?: string;
 }
 
 export interface SearchQuery {
@@ -151,18 +150,18 @@ export const SEARCH_PROVIDER_INFO = {
     envVar: "SERPAPI_KEY",
     signupUrl: "https://serpapi.com/",
   },
-  google: {
-    displayName: "Google Custom Search",
-    description: "Official Google Search API",
-    supportedTypes: ["web", "images"] as SearchType[],
-    envVars: ["GOOGLE_API_KEY", "GOOGLE_SEARCH_ENGINE_ID"],
-    signupUrl: "https://developers.google.com/custom-search/v1/introduction",
-  },
   searxng: {
     displayName: "SearXNG",
     description: "Self-hosted metasearch with no commercial API key required",
     supportedTypes: ["web", "news", "images"] as SearchType[],
     signupUrl: "https://docs.searxng.org/admin/installation.html",
+  },
+  keenable: {
+    displayName: "Keenable",
+    description: "Web search on Keenable's own index; works without an API key",
+    supportedTypes: ["web"] as SearchType[],
+    envVar: "KEENABLE_API_KEY",
+    signupUrl: "https://docs.keenable.ai/api-keys",
   },
   duckduckgo: {
     displayName: "DuckDuckGo",

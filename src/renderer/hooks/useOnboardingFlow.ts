@@ -1,5 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import type { LLMProviderType, LLMSettingsData, PersonaId } from "../../shared/types";
+import {
+  AGENT_IMPORT_SOURCE_NAMES,
+  type LLMProviderType,
+  type LLMSettingsData,
+  type PersonaId,
+} from "../../shared/types";
 import { recommendChatGPTModelForPlan } from "../../shared/chatgpt-plan";
 import { GEMINI_DEFAULT_MODEL, OPENROUTER_FREE_MODEL_ID } from "../../shared/llm-provider-catalog";
 import { KIMI_DEFAULT_MODEL } from "../../shared/kimi-models";
@@ -7,6 +12,8 @@ import {
   deriveOnboardingPersonalityPreset,
   deriveOnboardingPersona,
   deriveResponseStylePreferences,
+  LM_STUDIO_BASE_URL,
+  pickLmStudioChatModel,
   type OnboardingAssistantTraitId,
   type OnboardingPriorityId,
   type OnboardingResponseStyleId,
@@ -111,7 +118,7 @@ const SCRIPT = {
     "Understood. I'll keep memory fully off with no memory storage for now. You can enable it later in Settings > Memory.",
   transition_setup: "Now connect the AI access you want to use.",
   import_offer: (names: string) =>
-    `I found ${names} on this Mac. Want to bring its persona, memory and skills along?`,
+    `I found ${names} on this Mac. Want to bring your instructions, memory and skills along?`,
   llm_intro: "Connect AI access to run your task.",
   llm_selected: (provider: string) => {
     const responses: Record<string, string> = {
@@ -119,6 +126,7 @@ const SCRIPT = {
       openai: "OpenAI. Classic and reliable.",
       gemini: "Gemini. Let's see what we can do together.",
       ollama: "Local with Ollama. I like the privacy.",
+      "openai-compatible": "Local with LM Studio. I like the privacy.",
       openrouter: "OpenRouter. Lots of options to explore.",
       bedrock: "AWS Bedrock. Enterprise-ready.",
       groq: "Groq. Speedy and efficient.",
@@ -173,6 +181,7 @@ interface OnboardingData {
   apiKey: string;
   ollamaUrl: string;
   detectedOllamaModel: string | null;
+  detectedLmStudioModel: string | null;
 }
 
 type RecapEditTarget =
@@ -215,6 +224,7 @@ const INITIAL_ONBOARDING_DATA: OnboardingData = {
   apiKey: "",
   ollamaUrl: "http://localhost:11434",
   detectedOllamaModel: null,
+  detectedLmStudioModel: null,
 };
 
 const ONBOARDING_RESUME_KEY = "cowork:onboarding:flow:v1";
@@ -454,7 +464,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const asyncMutationTokenRef = useRef(0);
   const pendingLlmSettingsRef = useRef<Record<string, unknown> | null>(null);
 
-  // Look for Hermes / OpenClaw homes once; the import step is offered only when one exists.
+  // Look for agent and coding-tool setups once; the import step is offered only when one exists.
   useEffect(() => {
     let cancelled = false;
     const detect = window.electronAPI?.detectAgentImports;
@@ -464,7 +474,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         if (cancelled) return;
         importSourcesRef.current = found
           .filter((entry) => entry.found)
-          .map((entry) => (entry.source === "hermes" ? "Hermes Agent" : "OpenClaw"));
+          .map((entry) => AGENT_IMPORT_SOURCE_NAMES[entry.source]);
       })
       .catch(() => undefined);
     return () => {
@@ -667,7 +677,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       case "transition_setup":
         if (!importOfferedRef.current && importSourcesRef.current.length > 0) {
           importOfferedRef.current = true;
-          const names = importSourcesRef.current.join(" and ");
+          const found = importSourcesRef.current;
+          const names =
+            found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found.at(-1)}` : found[0];
           timeoutRef.current = setTimeout(() => {
             setState("import_offer");
             setCurrentText(SCRIPT.import_offer(names));
@@ -703,6 +715,18 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
               .getOllamaModels()
               .then((m) => settle(m))
               .catch(() => settle(null));
+
+            // LM Studio is probed on its own, so a slow port 1234 never holds up Ollama. A probe
+            // must not replace the cached model list of a configured OpenAI-compatible endpoint.
+            window.electronAPI
+              .getOpenAICompatibleModels(LM_STUDIO_BASE_URL, undefined, { cacheModels: false })
+              .then(pickLmStudioChatModel)
+              .then((lmStudioModel) => {
+                if (lmStudioModel && isActiveAsyncMutation(mutationToken)) {
+                  setData((d) => ({ ...d, detectedLmStudioModel: lmStudioModel }));
+                }
+              })
+              .catch(() => undefined);
 
             // 3-second timeout fallback
             setTimeout(() => settle(null), 3000);
@@ -1123,13 +1147,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
     switch (state) {
       case "ask_name":
-        setShowInput(false);
-        setShowPersonaOptions(false);
-        setShowVoiceOptions(false);
-        setShowIntroContinue(false);
-        setState("greeting");
-        setGreetingIndex(SCRIPT.greeting.length - 1);
-        setCurrentText(SCRIPT.greeting[SCRIPT.greeting.length - 1]);
+        // "Personalize first" on the task picker opens this step, so Back returns there. The
+        // greeting it used to show had never been seen and had no Back of its own.
+        firstResultModeRef.current = true;
+        setFirstResultMode(true);
+        resetViewState();
+        setState("first_result");
+        setCurrentText("");
         return;
 
       case "ask_assistant_traits":
@@ -1236,6 +1260,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     clearStyleCountdownInterval,
     data.assistantName,
     invalidateAsyncMutations,
+    resetViewState,
     state,
   ]);
 
@@ -1710,6 +1735,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         return;
       }
       stageLlmSettings(settings);
+      // The state stayed llm_setup until now, so the required-UI effect showed the picker again
+      // after the click hid it; hide it as the step leaves llm_setup or it stays over the recap.
+      setShowProviders(false);
       setState("llm_confirmed");
       setCurrentText(SCRIPT.llm_success);
     }, 1500);
@@ -1718,6 +1746,60 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     buildSaveSettings,
     clearPendingTransition,
     data.detectedOllamaModel,
+    isActiveAsyncMutation,
+    loadExistingLlmSettings,
+    stageLlmSettings,
+  ]);
+
+  // Use the LM Studio chat model found by the provider-step probe
+  const acceptLmStudioDetection = useCallback(async () => {
+    if (!data.detectedLmStudioModel) return;
+    clearPendingTransition();
+    const mutationToken = beginAsyncMutation();
+    setShowProviders(false);
+    const modelName = data.detectedLmStudioModel;
+    setData((d) => ({ ...d, selectedProvider: "openai-compatible" }));
+    setCurrentText(SCRIPT.llm_selected("openai-compatible"));
+
+    timeoutRef.current = setTimeout(async () => {
+      if (!isActiveAsyncMutation(mutationToken)) {
+        return;
+      }
+      const existingSettings = await loadExistingLlmSettings();
+      if (!isActiveAsyncMutation(mutationToken)) {
+        return;
+      }
+      const settings = buildSaveSettings("openai-compatible", "", {
+        ...existingSettings,
+        providerType: "openai-compatible",
+        modelKey: modelName,
+      });
+      const existingCompatible = existingSettings?.openaiCompatible;
+      settings.openaiCompatible =
+        existingCompatible?.baseUrl === LM_STUDIO_BASE_URL
+          ? { ...existingCompatible, model: modelName }
+          : // Another endpoint's key must not follow to LM Studio; "" clears the saved one. Its
+            // routing model names (saving merges into the old entry) name models LM Studio
+            // doesn't have, so they point at the detected model or are cleared too.
+            {
+              baseUrl: LM_STUDIO_BASE_URL,
+              model: modelName,
+              apiKey: "",
+              strongModelKey: modelName,
+              cheapModelKey: modelName,
+              automatedTaskModelKey: "",
+            };
+      stageLlmSettings(settings);
+      // See acceptOllamaDetection: hide the picker again as the step leaves llm_setup.
+      setShowProviders(false);
+      setState("llm_confirmed");
+      setCurrentText(SCRIPT.llm_success);
+    }, 1500);
+  }, [
+    beginAsyncMutation,
+    buildSaveSettings,
+    clearPendingTransition,
+    data.detectedLmStudioModel,
     isActiveAsyncMutation,
     loadExistingLlmSettings,
     stageLlmSettings,
@@ -2037,6 +2119,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     signInWithAccount,
     skipLLMSetup,
     acceptOllamaDetection,
+    acceptLmStudioDetection,
 
     // Update functions
     setApiKey: (key: string) => setData((d) => ({ ...d, apiKey: key })),

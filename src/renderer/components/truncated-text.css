@@ -1,0 +1,41 @@
+/* TruncatedText: one line, cut at the end, middle or start (see TruncatedText.tsx).
+   The doubled class outranks the per-component rules these spans also carry, so
+   the cut works whatever display those rules set. */
+
+.truncated-text.truncated-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.truncated-text.truncated-text-end,
+.truncated-text.truncated-text-start {
+  text-overflow: ellipsis;
+}
+
+/* The box runs right to left so the ellipsis lands at the start; the <bdi>
+   keeps the text itself left to right. */
+.truncated-text.truncated-text-start {
+  direction: rtl;
+  text-align: left;
+}
+
+/* The head shrinks with an ellipsis; the tail (suffix and extension) never does. */
+.truncated-text.truncated-text-middle {
+  display: inline-flex;
+  max-width: 100%;
+  text-overflow: clip;
+}
+
+.truncated-text-middle > .truncated-text-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.truncated-text-middle > .truncated-text-tail {
+  flex: 0 0 auto;
+  white-space: pre;
+}

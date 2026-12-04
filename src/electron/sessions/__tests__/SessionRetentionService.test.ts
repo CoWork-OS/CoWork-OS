@@ -128,11 +128,122 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(taskRepo.findById(tasks[0].id)).toBeDefined();
   });
 
+  it("unarchives a session so the sidebar lists it again", () => {
+    const task = createTask("completed", "Restored task");
+    service.archiveSession(task.id);
+
+    const result = service.unarchiveSession(task.id);
+
+    expect(result.taskCount).toBe(1);
+    expect(result.metadata.archivedAt).toBeUndefined();
+    expect(
+      taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: false }).map((row) => row.id),
+    ).toEqual([task.id]);
+    expect(taskRepo.findSidebarSummaries(10, 0, { archivedSessionsOnly: true })).toEqual([]);
+  });
+
+  it("unarchives every task of a continued session and keeps its name", () => {
+    const first = createTask("completed", "First turn");
+    taskRepo.update(first.id, { sessionId: "session-continued" });
+    const second = createTask("completed", "Second turn");
+    taskRepo.update(second.id, { sessionId: "session-continued" });
+    service.renameSession("session-continued", "Kept name");
+    service.archiveSession("session-continued");
+
+    const result = service.unarchiveSession("session-continued");
+
+    expect(result.taskCount).toBe(2);
+    expect(result.metadata).toMatchObject({ sessionId: "session-continued", name: "Kept name" });
+    expect(
+      taskRepo
+        .findSidebarSummaries(10, 0, { includeArchivedSessions: false })
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual([first.id, second.id].sort());
+  });
+
+  it("refuses to unarchive a session that does not exist", () => {
+    expect(() => service.unarchiveSession("missing-session")).toThrow(
+      "Session not found: missing-session",
+    );
+  });
+
+  it("lists only top-level tasks of archived sessions, most recently archived first", () => {
+    const older = createTask("completed", "Archived first");
+    const newer = createTask("completed", "Archived second");
+    const visible = createTask("completed", "Still visible");
+    const child = taskRepo.create({
+      title: "Child",
+      prompt: "Child",
+      status: "completed",
+      workspaceId,
+      parentTaskId: newer.id,
+    });
+    metadataRepo.archive(older.id, 1_000);
+    metadataRepo.archive(newer.id, 2_000);
+
+    const archived = taskRepo.findSidebarSummaries(10, 0, {
+      archivedSessionsOnly: true,
+      prioritizeSidebar: true,
+    });
+
+    expect(archived.map((row) => row.id)).toEqual([newer.id, older.id]);
+    expect(archived.map((row) => row.sessionArchivedAt)).toEqual([2_000, 1_000]);
+    expect(archived.every((row) => row.sessionArchived === true)).toBe(true);
+    expect(archived.map((row) => row.id)).not.toContain(visible.id);
+    expect(archived.map((row) => row.id)).not.toContain(child.id);
+  });
+
   it("archives nothing for a workspace without unarchived sessions", () => {
     const task = createTask("completed", "Already archived");
     service.archiveSession(task.id);
 
-    expect(service.archiveWorkspaceSessions(workspaceId)).toEqual({ sessionCount: 0 });
+    expect(service.archiveWorkspaceSessions(workspaceId)).toEqual({
+      sessionCount: 0,
+      skippedRunning: 0,
+    });
+  });
+
+  it("refuses to archive a session that is still running", () => {
+    const running = createTask("executing", "Still working");
+    expect(() => service.archiveSession(running.id)).toThrow(/still running/);
+    expect(
+      taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: false }).map((r) => r.id),
+    ).toContain(running.id);
+
+    // A running subtask keeps its parent's session running too.
+    const parent = createTask("completed", "Parent");
+    const child = taskRepo.create({
+      title: "Child",
+      prompt: "Child",
+      status: "executing",
+      workspaceId,
+      parentTaskId: parent.id,
+    });
+    taskRepo.update(child.id, { sessionId: parent.id });
+    expect(() => service.archiveSession(parent.id)).toThrow(/still running/);
+  });
+
+  it("archives an idle fork, which waits pending for its next message", () => {
+    const source = createTask("completed", "Source");
+    const fork = taskRepo.create({ title: "Fork", prompt: "Fork", status: "pending", workspaceId });
+    taskRepo.update(fork.id, { branchFromTaskId: source.id });
+    expect(service.archiveSession(fork.id).taskCount).toBe(1);
+  });
+
+  it("leaves running sessions in place when archiving a workspace", () => {
+    const done = createTask("completed", "Done");
+    const running = createTask("executing", "Running");
+
+    expect(service.archiveWorkspaceSessions(workspaceId)).toEqual({
+      sessionCount: 1,
+      skippedRunning: 1,
+    });
+    const visibleIds = taskRepo
+      .findSidebarSummaries(10, 0, { includeArchivedSessions: false })
+      .map((row) => row.id);
+    expect(visibleIds).toContain(running.id);
+    expect(visibleIds).not.toContain(done.id);
   });
 
   it("prunes only terminal unpinned sessions matching the retention window", async () => {
@@ -149,6 +260,71 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(taskRepo.findById(oldCompleted.id)).toBeUndefined();
     expect(taskRepo.findById(oldActive.id)).toBeDefined();
     expect(taskRepo.findById(oldPinned.id)).toBeDefined();
+  });
+
+  it("archives sessions idle past the limit, never pinned or running ones, and counts first", () => {
+    const idle = createTask("completed", "Idle");
+    const running = createTask("executing", "Running");
+    const pinned = createTask("completed", "Pinned");
+    taskRepo.togglePin(pinned.id);
+    const recent = createTask("completed", "Recent");
+    const day = 24 * 60 * 60 * 1000;
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id != ?").run(
+      Date.now() - 40 * day,
+      recent.id,
+    );
+
+    const preview = service.archiveInactiveSessions({ olderThanMs: 30 * day, dryRun: true });
+    expect(preview.sessionIds).toEqual([idle.id]);
+    expect(taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: false })).toHaveLength(
+      4,
+    );
+
+    expect(service.archiveInactiveSessions({ olderThanMs: 30 * day }).sessionCount).toBe(1);
+    const visible = taskRepo
+      .findSidebarSummaries(10, 0, { includeArchivedSessions: false })
+      .map((task) => task.id);
+    expect(visible.sort()).toEqual([pinned.id, recent.id, running.id].sort());
+  });
+
+  it("deletes only sessions archived longer ago than the limit", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const oldArchived = createTask("completed", "Old archived");
+    const newArchived = createTask("completed", "New archived");
+    const notArchived = createTask("completed", "Not archived");
+    db.prepare("UPDATE tasks SET updated_at = ?").run(Date.now() - 200 * day);
+    service.archiveSession(oldArchived.id);
+    service.archiveSession(newArchived.id);
+    db.prepare("UPDATE task_session_metadata SET archived_at = ? WHERE session_id = ?").run(
+      Date.now() - 100 * day,
+      oldArchived.id,
+    );
+
+    const result = await service.pruneSessions({
+      includeArchived: true,
+      archivedOlderThanMs: 90 * day,
+    });
+    expect(result.deletedTaskIds).toEqual([oldArchived.id]);
+    expect(taskRepo.findById(newArchived.id)).toBeDefined();
+    expect(taskRepo.findById(notArchived.id)).toBeDefined();
+  });
+
+  it("keeps an archived session that was used again since it was archived", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const usedAgain = createTask("completed", "Used again");
+    service.archiveSession(usedAgain.id);
+    db.prepare("UPDATE task_session_metadata SET archived_at = ? WHERE session_id = ?").run(
+      Date.now() - 100 * day,
+      usedAgain.id,
+    );
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(Date.now() - day, usedAgain.id);
+
+    const result = await service.pruneSessions({
+      includeArchived: true,
+      archivedOlderThanMs: 90 * day,
+    });
+    expect(result.deletedTaskIds).toEqual([]);
+    expect(taskRepo.findById(usedAgain.id)).toBeDefined();
   });
 
   it("supports provider and token filters in dry-run previews", async () => {

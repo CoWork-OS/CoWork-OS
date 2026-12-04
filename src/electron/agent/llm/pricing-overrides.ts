@@ -27,17 +27,30 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
       cacheWritePer1M: 5,
     },
   },
-  "gpt-6.1-terra": {
-    inputPer1M: 1,
-    outputPer1M: 5,
-    cachedInputPer1M: 0.05,
-    cacheWritePer1M: 1.25,
+  "gpt-6.2-astra": {
+    inputPer1M: 8,
+    outputPer1M: 40,
+    cachedInputPer1M: 0.4,
+    cacheWritePer1M: 10,
     longContext: {
       thresholdTokens: 272_000,
-      inputPer1M: 2,
-      outputPer1M: 7.5,
-      cachedInputPer1M: 0.1,
-      cacheWritePer1M: 2.5,
+      inputPer1M: 16,
+      outputPer1M: 60,
+      cachedInputPer1M: 0.8,
+      cacheWritePer1M: 20,
+    },
+  },
+  "gpt-6.2-sol": {
+    inputPer1M: 2,
+    outputPer1M: 10,
+    cachedInputPer1M: 0.1,
+    cacheWritePer1M: 2.5,
+    longContext: {
+      thresholdTokens: 272_000,
+      inputPer1M: 4,
+      outputPer1M: 15,
+      cachedInputPer1M: 0.2,
+      cacheWritePer1M: 5,
     },
   },
   // Retired Anthropic models (list prices at retirement).
@@ -67,9 +80,11 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
 /** Overrides that intentionally shadow a catalogue price, with the reason. */
 export const INTENTIONAL_OVERRIDES: Record<string, string> = {
   "gpt-6.1-sol": "official launch pricing until the bundled catalogue includes this model",
+  "gpt-6.2-astra": "official standard and long-context pricing",
+  "gpt-6.2-sol": "official standard and long-context pricing",
   "gemini-2.5-flash-image": "billed per image by calculateImageCost()",
   "gemini-3-pro-image-preview": "billed per image by calculateImageCost()",
 };
 
 /** Providers that run on the user's machine and never bill per token. */
-export const LOCAL_PROVIDER_TYPES = new Set(["ollama", "mlx", "omlx", "atomic-chat"]);
+export const LOCAL_PROVIDER_TYPES = new Set(["ollama", "mlx", "omlx", "rapid-mlx", "atomic-chat"]);

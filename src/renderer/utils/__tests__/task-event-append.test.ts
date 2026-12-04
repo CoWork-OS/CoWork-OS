@@ -419,6 +419,26 @@ describe("capTaskEvents", () => {
     expect(timestamps).toEqual(timestamps.slice().sort((a, b) => a - b));
   });
 
+  it("also keeps the newest usage event that recorded the context size", () => {
+    const events: TaskEvent[] = [
+      makeEvent({
+        taskId: "task",
+        type: "llm_usage",
+        timestamp: 1,
+        payload: { context: { promptTokens: 80_000, windowTokens: 200_000 } },
+      }),
+      makeEvent({ taskId: "task", type: "llm_usage", timestamp: 2, payload: { totals: {} } }),
+      ...Array.from({ length: 8 }, (_, i) =>
+        makeEvent({ taskId: "task", type: "tool_call", timestamp: 10 + i }),
+      ),
+    ];
+
+    const usageIds = capTaskEvents(events, 5)
+      .filter((event) => event.type === "llm_usage")
+      .map((event) => event.id);
+    expect(usageIds).toEqual(["task:llm_usage:1", "task:llm_usage:2"]);
+  });
+
   it("keeps canonical usage events pinned when noise is evicted", () => {
     const canonicalUsage = makeEvent({
       taskId: "child-a",

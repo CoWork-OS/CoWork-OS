@@ -22,12 +22,15 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  MessageSquare,
   Terminal as TerminalIcon,
 } from "lucide-react";
+import type { ExtraProps } from "react-markdown";
 
 import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { replaceEmojisInChildren } from "../utils/emoji-replacer";
 import { CitationBadge } from "./CitationPanel";
+import { ClaimSources, type ClaimSource } from "./ClaimSources/ClaimSources";
 import { MarkdownImagePreview } from "./MarkdownImagePreview";
 import { useFileActionMenu } from "./FileActionMenu";
 import { LazyHighlightedCodeBlock } from "./lazy-renderers";
@@ -40,6 +43,7 @@ import {
   type OpenTerminalTabRequest,
 } from "../utils/code-block-runs";
 import { parseTerminalTabHref, terminalTabHref } from "../../shared/terminal-tab-links";
+import { parseSessionHref, requestOpenSession } from "../utils/session-links";
 
 type CodeBlockProps = HTMLAttributes<HTMLElement> & {
   children?: ReactNode;
@@ -49,6 +53,8 @@ type CodeBlockProps = HTMLAttributes<HTMLElement> & {
 
 type MarkdownComponentsOptions = {
   workspacePath?: string;
+  /** The session the markdown is shown in (images in it can take pinned comments). */
+  taskId?: string;
   onOpenViewer?: (path: string) => void;
   onOpenWebLinkInSidebar?: (url: string) => void;
   /** Show an inline thumbnail after links to local image files (default true). */
@@ -66,6 +72,8 @@ type MarkdownComponentsOptions = {
     domain: string;
     accessedAt: number;
     sourceTool: string;
+    /** The connector a source came from ("Google Calendar"); absent for web pages. */
+    sourceLabel?: string;
   }>;
 };
 
@@ -181,11 +189,114 @@ function sanitizeMermaidSvg(svgMarkup: string): SVGSVGElement | null {
   return root as unknown as SVGSVGElement;
 }
 
+/** Draws a rendered diagram's SVG onto a canvas at twice its size and returns it as a PNG. */
+async function mermaidSvgToPng(svgElement: SVGSVGElement): Promise<Blob | null> {
+  // While the source is shown the diagram is hidden and has no size on screen; use its viewBox.
+  const rect = svgElement.getBoundingClientRect();
+  const box = svgElement.viewBox?.baseVal;
+  const width = Math.max(1, Math.ceil(rect.width || box?.width || 0));
+  const height = Math.max(1, Math.ceil(rect.height || box?.height || 0));
+  const clone = svgElement.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute("width", String(width));
+  clone.setAttribute("height", String(height));
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const source = new XMLSerializer().serializeToString(clone);
+  const url = URL.createObjectURL(new Blob([source], { type: "image/svg+xml;charset=utf-8" }));
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("The diagram couldn't be drawn."));
+      image.src = url;
+    });
+    const scale = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    // The diagram's own panel colour, so light labels stay readable in the saved image.
+    const panel = svgElement.closest(".mermaid-diagram") ?? document.body;
+    const background = getComputedStyle(panel).backgroundColor;
+    context.fillStyle = background && background !== "rgba(0, 0, 0, 0)" ? background : "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.scale(scale, scale);
+    context.drawImage(image, 0, 0, width, height);
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Show the diagram's source, copy it, or save the diagram as a PNG. */
+function MermaidToolbar({
+  chart,
+  showSource,
+  onToggleSource,
+  getSvg,
+}: {
+  chart: string;
+  showSource: boolean;
+  onToggleSource: () => void;
+  getSvg: () => SVGSVGElement | null;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const flash = (text: string) => {
+    setNote(text);
+    window.setTimeout(() => setNote((current) => (current === text ? null : current)), 1800);
+  };
+  return (
+    <div className="mermaid-toolbar">
+      {note && (
+        <span className="mermaid-toolbar-note" role="status">
+          {note}
+        </span>
+      )}
+      <button type="button" className="mermaid-toolbar-button" onClick={onToggleSource}>
+        {showSource ? "Diagram" : "Source"}
+      </button>
+      <button
+        type="button"
+        className="mermaid-toolbar-button"
+        onClick={() =>
+          void navigator.clipboard
+            .writeText(chart)
+            .then(() => flash("Copied"))
+            .catch(() => flash("Couldn't copy"))
+        }
+      >
+        Copy source
+      </button>
+      <button
+        type="button"
+        className="mermaid-toolbar-button"
+        onClick={() => {
+          const svgElement = getSvg();
+          if (!svgElement) return;
+          void mermaidSvgToPng(svgElement)
+            .then((blob) => {
+              if (!blob) throw new Error("no image");
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = "diagram.png";
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+            })
+            .catch(() => flash("Couldn't save the image"));
+        }}
+      >
+        Save PNG
+      </button>
+    </div>
+  );
+}
+
 export function MermaidDiagram({ chart }: { chart: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const idRef = useRef(`mermaid-${Math.random().toString(36).slice(2)}`);
+  const [showSource, setShowSource] = useState(false);
   const [themeKey, setThemeKey] = useState(() =>
     document.documentElement.classList.contains("theme-light") ? "light" : "dark",
   );
@@ -242,12 +353,25 @@ export function MermaidDiagram({ chart }: { chart: string }) {
     return (
       <div className="mermaid-error">
         <span>Diagram error: {error}</span>
+        <pre className="mermaid-source">{chart}</pre>
       </div>
     );
   }
 
   return svg ? (
-    <div className="mermaid-diagram" ref={containerRef} />
+    <div className="mermaid-block">
+      <MermaidToolbar
+        chart={chart}
+        showSource={showSource}
+        onToggleSource={() => setShowSource((value) => !value)}
+        getSvg={() => containerRef.current?.querySelector("svg") ?? null}
+      />
+      {showSource && <pre className="mermaid-source">{chart}</pre>}
+      <div
+        className={`mermaid-diagram${showSource ? " mermaid-diagram--hidden" : ""}`}
+        ref={containerRef}
+      />
+    </div>
   ) : (
     <div className="mermaid-diagram">
       <span className="mermaid-loading">Rendering diagram...</span>
@@ -644,10 +768,36 @@ function resolveFileLinkTarget(href: string, linkText: string): string | null {
   return null;
 }
 
-const CITATION_REF_REGEX = /\[(\d+)\]/g;
+const CITATION_REF_REGEX = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
 /** Set inside a rendered link so inline `code` in its label is not turned into a second chip. */
 const InsideMarkdownLinkContext = createContext(false);
+/** Inside a list, whose sources row goes after the whole list, not after each item. */
+const InsideMarkdownListContext = createContext(false);
+
+/** The sources cited in prose, in first-cited order. Code and link labels have their own meaning. */
+function citedSourcesInBlock(
+  node: ExtraProps["node"],
+  citationMap: ReadonlyMap<number, ClaimSource>,
+): ClaimSource[] {
+  if (!node || citationMap.size === 0) return [];
+  const cited = new Set<ClaimSource>();
+  const visit = (element: NonNullable<ExtraProps["node"]>) => {
+    if (element.tagName === "a" || element.tagName === "code" || element.tagName === "pre") return;
+    for (const child of element.children) {
+      if (child.type === "element") visit(child);
+      if (child.type !== "text") continue;
+      for (const match of child.value.matchAll(CITATION_REF_REGEX)) {
+        for (const number of match[1].split(",")) {
+          const citation = citationMap.get(Number(number));
+          if (citation) cited.add(citation);
+        }
+      }
+    }
+  };
+  visit(node);
+  return [...cited];
+}
 
 /** `[title](#terminal/<tab id>)`: a chip that opens that tab of the task's terminal panel. */
 function MarkdownTerminalLink({ tabId, children }: { tabId: string; children?: ReactNode }) {
@@ -667,6 +817,30 @@ function MarkdownTerminalLink({ tabId, children }: { tabId: string; children?: R
     >
       <span className="terminal-tab-link-icon" aria-hidden="true">
         <TerminalIcon size={13} strokeWidth={2} />
+      </span>
+      <span className="terminal-tab-link-label">
+        <InsideMarkdownLinkContext.Provider value>{children}</InsideMarkdownLinkContext.Provider>
+      </span>
+    </a>
+  );
+}
+
+/** A link to an earlier session in this app (an @-mention): opens it here. */
+function MarkdownSessionLink({ taskId, children }: { taskId: string; children?: ReactNode }) {
+  const label = getTextContent(children).trim() || "session";
+  return (
+    <a
+      href={`cowork://tasks/${taskId}`}
+      className="terminal-tab-link session-link"
+      title={`Open the session “${label}”`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        requestOpenSession(taskId);
+      }}
+    >
+      <span className="terminal-tab-link-icon" aria-hidden="true">
+        <MessageSquare size={13} strokeWidth={2} />
       </span>
       <span className="terminal-tab-link-label">
         <InsideMarkdownLinkContext.Provider value>{children}</InsideMarkdownLinkContext.Provider>
@@ -785,6 +959,11 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
     const terminalTabId = parseTerminalTabHref(href);
     if (terminalTabId) {
       return <MarkdownTerminalLink tabId={terminalTabId}>{children}</MarkdownTerminalLink>;
+    }
+
+    const sessionId = parseSessionHref(href);
+    if (sessionId) {
+      return <MarkdownSessionLink taskId={sessionId}>{children}</MarkdownSessionLink>;
     }
 
     const linkText = getTextContent(children);
@@ -959,19 +1138,28 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
         const parts: ReactNode[] = [];
         let lastIndex = 0;
 
-        CITATION_REF_REGEX.lastIndex = 0;
-        let match: RegExpExecArray | null;
-        while ((match = CITATION_REF_REGEX.exec(child)) !== null) {
-          const idx = parseInt(match[1], 10);
-          const citation = citationMap.get(idx);
-          if (!citation) continue;
+        for (const match of child.matchAll(CITATION_REF_REGEX)) {
+          const indices = match[1].split(",").map(Number);
+          if (!indices.some((index) => citationMap.has(index))) continue;
 
           if (match.index > lastIndex) {
             parts.push(child.slice(lastIndex, match.index));
           }
-          parts.push(
-            <CitationBadge key={`cite-${idx}-${match.index}`} index={idx} citation={citation} />,
-          );
+          indices.forEach((index, position) => {
+            if (position) parts.push(", ");
+            const citation = citationMap.get(index);
+            parts.push(
+              citation ? (
+                <CitationBadge
+                  key={`cite-${match.index}-${position}`}
+                  index={index}
+                  citation={citation}
+                />
+              ) : (
+                `[${index}]`
+              ),
+            );
+          });
           lastIndex = match.index + match[0].length;
         }
 
@@ -989,6 +1177,42 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
       return child;
     });
   };
+
+  // The sources behind a claim go right under it: after a paragraph, or after a whole list.
+  const MarkdownParagraph = ({
+    children,
+    node,
+    ...props
+  }: HTMLAttributes<HTMLParagraphElement> & ExtraProps) => {
+    const insideList = useContext(InsideMarkdownListContext);
+    const paragraph = <p {...props}>{replaceCitationsInChildren(children)}</p>;
+    const sources = insideList ? [] : citedSourcesInBlock(node, citationMap);
+    if (sources.length === 0) return paragraph;
+    return (
+      <>
+        {paragraph}
+        <ClaimSources sources={sources} />
+      </>
+    );
+  };
+
+  const renderList = (Tag: "ul" | "ol") =>
+    function MarkdownList({ children, node, ...props }: HTMLAttributes<HTMLElement> & ExtraProps) {
+      const insideList = useContext(InsideMarkdownListContext);
+      const list = (
+        <InsideMarkdownListContext.Provider value>
+          <Tag {...(props as HTMLAttributes<HTMLUListElement & HTMLOListElement>)}>{children}</Tag>
+        </InsideMarkdownListContext.Provider>
+      );
+      const sources = insideList ? [] : citedSourcesInBlock(node, citationMap);
+      if (sources.length === 0) return list;
+      return (
+        <>
+          {list}
+          <ClaimSources sources={sources} />
+        </>
+      );
+    };
 
   const MarkdownCode = (props: CodeBlockProps) => {
     const insideLink = useContext(InsideMarkdownLinkContext);
@@ -1022,11 +1246,12 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
         alt={typeof alt === "string" ? alt : ""}
         title={typeof title === "string" ? title : undefined}
         workspacePath={workspacePath}
+        taskId={options.taskId}
       />
     ),
-    p: ({ children, ...props }: HTMLAttributes<HTMLParagraphElement>) => (
-      <p {...props}>{replaceCitationsInChildren(children)}</p>
-    ),
+    p: MarkdownParagraph,
+    ul: renderList("ul"),
+    ol: renderList("ol"),
     li: ({ children, ...props }: LiHTMLAttributes<HTMLLIElement>) => (
       <li {...props}>{replaceCitationsInChildren(children)}</li>
     ),

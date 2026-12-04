@@ -19,10 +19,13 @@ import {
   SessionChecklistState,
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
+import { InFlightSection } from "./InFlightSection";
+import { EMPTY_IN_FLIGHT, type InFlightModel } from "../utils/in-flight";
 import { useAgentContext } from "../hooks/useAgentContext";
 import { useThrottledValue } from "../hooks/useThrottledValue";
 import {
   deriveTaskOutputSummaryFromEvents,
+  getUndoneFilePaths,
   hasTaskOutputs,
   resolvePreferredTaskOutputSummary,
 } from "../utils/task-outputs";
@@ -102,6 +105,8 @@ import { AgentGlyph, type AgentGlyphState } from "./AgentGlyph";
 import { assignAgentGlyphs, getAgentGlyphForSeed } from "../utils/agent-glyphs";
 import { resolveAgentDisplayName } from "../utils/agent-lifecycle-rows";
 import { scrollBehavior } from "../utils/motion";
+import { buildWorkspaceScope, type WorkspaceScope } from "../../shared/workspace-scope";
+import { withConnectorOff } from "../../shared/connectors-off";
 import "./right-panel.css";
 
 /**
@@ -866,6 +871,7 @@ interface RightPanelProps {
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
   onOpenWebArtifact?: (path: string) => void;
+  onOpenSecurityFindings?: (path: string) => void;
   rendererPerfLoggingEnabled?: boolean;
   /** Opt-in Appearance setting; the Cost section is hidden by default. */
   costReceiptEnabled?: boolean;
@@ -876,6 +882,10 @@ interface RightPanelProps {
   onSubAgentsFocusConsumed?: () => void;
   highlightOutputPath?: string | null;
   onHighlightConsumed?: () => void;
+  /** Everything in flight across sessions, shown at the top of the panel. */
+  inFlight?: InFlightModel;
+  /** Strip pinned to the top of the card (the dock/float grip); pass a memoized node. */
+  header?: React.ReactNode;
 }
 
 function getRightPanelTaskSignature(task: Task | undefined): string {
@@ -930,6 +940,16 @@ function getActiveContextSignature(
   return [
     getConnectorsSignature(activeContext.connectors),
     activeContext.skills.map((skill) => `${skill.id}:${skill.name}:${skill.icon}`).join("|"),
+  ].join("::");
+}
+
+function getWorkspaceScopeSignature(scope: WorkspaceScope): string {
+  return [
+    scope.connectors
+      .map((c) => `${c.id}:${c.name}:${c.icon}:${c.used ? 1 : 0}:${c.off ? 1 : 0}`)
+      .join("|"),
+    scope.usedSkills.join("|"),
+    String(scope.otherSkillCount),
   ].join("::");
 }
 
@@ -1373,30 +1393,45 @@ const FolderSection = memo(
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
 
-const ActiveContextSection = memo(
-  function ActiveContextSection({
+/**
+ * What this conversation can reach, shown from the start: its folder, the connectors it may
+ * call and the skills it may apply. Ones it has used so far are marked "Used".
+ */
+function openConnectorSettings(): void {
+  window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "connectors" } }));
+}
+
+const WorkspaceSection = memo(
+  function WorkspaceSection({
     visible,
     expanded,
-    connectedActiveConnectors,
+    scope,
+    workspace,
     toggleSection,
+    onToggleConnector,
+    savingConnector,
+    connectorSaveFailed,
     rendererPerfLoggingEnabled,
   }: {
     visible: boolean;
     expanded: boolean;
-    connectedActiveConnectors: {
-      id: string;
-      name: string;
-      icon: string;
-      status: string;
-      tools: string[];
-    }[];
+    scope: WorkspaceScope;
+    workspace: Workspace | null;
     toggleSection: () => void;
+    /** Turns a connector off or back on for this conversation; absent where unsupported. */
+    onToggleConnector?: (connectorId: string) => void;
+    savingConnector: boolean;
+    connectorSaveFailed: boolean;
     rendererPerfLoggingEnabled: boolean;
   }) {
-    if (!visible || connectedActiveConnectors.length === 0) return null;
-    recordRendererRender("RightPanel.section", "activeContext", rendererPerfLoggingEnabled);
+    const folder = workspace?.path && !workspace.isTemp ? workspace : null;
+    const hasSkills = scope.usedSkills.length > 0 || scope.otherSkillCount > 0;
+    if (!visible || (!folder && scope.connectors.length === 0 && !hasSkills)) return null;
+    recordRendererRender("RightPanel.section", "workspace", rendererPerfLoggingEnabled);
+    const usedConnectorCount = scope.connectors.filter((connector) => connector.used).length;
+    const onCount = scope.connectors.filter((connector) => !connector.off).length;
     return (
-      <div className="right-panel-section cli-section">
+      <div className="right-panel-section cli-section workspace-scope-section">
         <button
           type="button"
           className="cli-section-header"
@@ -1405,10 +1440,17 @@ const ActiveContextSection = memo(
         >
           <span className="cli-section-prompt">&gt;</span>
           <span className="cli-section-title">
-            <span className="terminal-only">ACTIVE</span>
-            <span className="modern-only">Active Context</span>
+            <span className="terminal-only">WORKSPACE</span>
+            <span className="modern-only">Workspace</span>
           </span>
-          <span className="cli-active-context-badge">{connectedActiveConnectors.length}</span>
+          {scope.connectors.length > 0 && (
+            <span
+              className="cli-active-context-badge"
+              title={`${onCount} of ${scope.connectors.length} connectors on, ${usedConnectorCount} used`}
+            >
+              {onCount}
+            </span>
+          )}
           <span className="cli-section-toggle">
             <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
             <span className="modern-only cli-section-chevron">
@@ -1419,29 +1461,113 @@ const ActiveContextSection = memo(
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-context-list">
-              <div className="cli-context-group">
-                <div className="cli-context-label">
-                  <span className="terminal-only"># connectors:</span>
-                  <span className="modern-only">Connectors</span>
+              {folder && (
+                <div className="cli-context-group">
+                  <div className="cli-context-label">
+                    <span className="terminal-only"># folder:</span>
+                    <span className="modern-only">Folder</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="cli-context-item workspace-scope-folder workspace-scope-link"
+                    title={`${folder.path}\n\nShow in Finder`}
+                    onClick={() =>
+                      void window.electronAPI?.showInFinder?.(folder.path, folder.path)
+                    }
+                  >
+                    <span className="cli-active-context-icon">
+                      <FolderOpen size={14} />
+                    </span>
+                    <span className="cli-context-key">{folder.name}</span>
+                  </button>
                 </div>
-                <div className="cli-active-context-scroll">
-                  {connectedActiveConnectors.map((connector) => {
-                    const ConnectorIcon = resolveConnectorLucideIcon(
-                      connector.name,
-                      connector.icon,
-                    );
-                    return (
-                      <div key={connector.id} className="cli-context-item">
-                        <span className="cli-active-context-icon">
-                          <ConnectorIcon size={14} />
-                        </span>
-                        <span className="cli-context-key">{connector.name}</span>
-                        <span className="cli-active-context-status connected" />
-                      </div>
-                    );
-                  })}
+              )}
+              {scope.connectors.length > 0 && (
+                <div className="cli-context-group">
+                  <div className="cli-context-label">
+                    <span className="terminal-only"># connectors:</span>
+                    <span className="modern-only">Connectors</span>
+                  </div>
+                  {savingConnector ? (
+                    <div className="workspace-scope-more" role="status">
+                      Saving connector change…
+                    </div>
+                  ) : connectorSaveFailed ? (
+                    <div className="workspace-scope-error" role="status">
+                      Could not save the connector change.
+                    </div>
+                  ) : null}
+                  <div className="cli-active-context-scroll">
+                    {scope.connectors.map((connector) => {
+                      const ConnectorIcon = resolveConnectorLucideIcon(
+                        connector.name,
+                        connector.icon,
+                      );
+                      return (
+                        <div
+                          key={connector.id}
+                          className={`cli-context-item workspace-scope-item workspace-scope-connector${connector.used ? " is-used" : ""}${connector.off ? " is-off" : ""}`}
+                        >
+                          <span className="cli-active-context-icon">
+                            <ConnectorIcon size={14} />
+                          </span>
+                          <button
+                            type="button"
+                            className="cli-context-key workspace-scope-name"
+                            title={`Open ${connector.name} in Connectors settings`}
+                            onClick={openConnectorSettings}
+                          >
+                            {connector.name}
+                          </button>
+                          {connector.used && <span className="workspace-scope-used">Used</span>}
+                          {onToggleConnector && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={!connector.off}
+                              aria-disabled={savingConnector}
+                              aria-label={`${connector.name} in this conversation`}
+                              title={
+                                connector.off
+                                  ? `Turn ${connector.name} back on for this conversation`
+                                  : `Turn ${connector.name} off for this conversation`
+                              }
+                              className="workspace-scope-switch"
+                              onClick={() => onToggleConnector(connector.id)}
+                            >
+                              <span className="workspace-scope-switch-knob" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
+              {hasSkills && (
+                <div className="cli-context-group">
+                  <div className="cli-context-label">
+                    <span className="terminal-only"># skills:</span>
+                    <span className="modern-only">Skills</span>
+                  </div>
+                  {scope.usedSkills.map((skill, index) => (
+                    <div
+                      key={`${skill}-${index}`}
+                      className="cli-context-item workspace-scope-item is-used"
+                    >
+                      <span className="cli-context-key">{skill}</span>
+                      <span className="workspace-scope-used">Used</span>
+                    </div>
+                  ))}
+                  {scope.otherSkillCount > 0 && (
+                    <div className="workspace-scope-more">
+                      {scope.usedSkills.length > 0
+                        ? `${scope.otherSkillCount} more available`
+                        : `${scope.otherSkillCount} ${scope.otherSkillCount === 1 ? "skill" : "skills"} available`}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1451,8 +1577,13 @@ const ActiveContextSection = memo(
   (prev, next) =>
     prev.visible === next.visible &&
     prev.expanded === next.expanded &&
-    getConnectorsSignature(prev.connectedActiveConnectors) ===
-      getConnectorsSignature(next.connectedActiveConnectors) &&
+    prev.workspace?.path === next.workspace?.path &&
+    prev.workspace?.name === next.workspace?.name &&
+    prev.workspace?.isTemp === next.workspace?.isTemp &&
+    getWorkspaceScopeSignature(prev.scope) === getWorkspaceScopeSignature(next.scope) &&
+    prev.onToggleConnector === next.onToggleConnector &&
+    prev.savingConnector === next.savingConnector &&
+    prev.connectorSaveFailed === next.connectorSaveFailed &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
 
@@ -1460,7 +1591,6 @@ const ContextSection = memo(
   function ContextSection({
     visible,
     expanded,
-    usedSkills,
     toolUsage,
     referencedFiles,
     workspace,
@@ -1471,7 +1601,6 @@ const ContextSection = memo(
   }: {
     visible: boolean;
     expanded: boolean;
-    usedSkills: string[];
     toolUsage: ToolUsage[];
     referencedFiles: string[];
     workspace: Workspace | null;
@@ -1505,19 +1634,6 @@ const ContextSection = memo(
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-context-list">
-              {usedSkills.length > 0 && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># skills_used:</span>
-                    <span className="modern-only">Skills used</span>
-                  </div>
-                  {usedSkills.map((skill, index) => (
-                    <div key={`${skill}-${index}`} className="cli-context-item">
-                      <span className="cli-context-key">{skill}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
               {toolUsage.length > 0 && (
                 <div className="cli-context-group">
                   <div className="cli-context-label">
@@ -1568,7 +1684,6 @@ const ContextSection = memo(
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     prev.contextTitleText === next.contextTitleText &&
-    getStringListSignature(prev.usedSkills) === getStringListSignature(next.usedSkills) &&
     getToolUsageSignature(prev.toolUsage) === getToolUsageSignature(next.toolUsage) &&
     getStringListSignature(prev.referencedFiles) === getStringListSignature(next.referencedFiles) &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
@@ -1820,6 +1935,7 @@ function RightPanelComponent({
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
   onOpenWebArtifact,
+  onOpenSecurityFindings,
   rendererPerfLoggingEnabled = false,
   costReceiptEnabled = false,
   subAgentStatsEnabled = false,
@@ -1827,6 +1943,8 @@ function RightPanelComponent({
   onSubAgentsFocusConsumed,
   highlightOutputPath = null,
   onHighlightConsumed,
+  inFlight = EMPTY_IN_FLIGHT,
+  header = null,
 }: RightPanelProps) {
   recordRendererRender(
     "RightPanel",
@@ -1857,7 +1975,7 @@ function RightPanelComponent({
     collaborativeAgents: true,
     cost: true,
     folder: true,
-    activeContext: true,
+    workspace: true,
     context: true,
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
@@ -1874,11 +1992,13 @@ function RightPanelComponent({
           spreadsheet: onOpenSpreadsheetArtifact,
           document: onOpenDocumentArtifact,
           presentation: onOpenPresentationArtifact,
+          "security-findings": onOpenSecurityFindings,
         },
         setViewerFilePath,
       );
     },
     [
+      onOpenSecurityFindings,
       onOpenDocumentArtifact,
       onOpenPresentationArtifact,
       onOpenSpreadsheetArtifact,
@@ -2041,8 +2161,20 @@ function RightPanelComponent({
       return normalized;
     };
 
+    // Files an undo put back drop out of the list, and the completion summary must not re-add them.
+    const undoneKeys = new Set<string>();
+
     events.forEach((event) => {
       const effectiveType = getEffectiveTaskEventType(event);
+      const undone = getUndoneFilePaths(event);
+      if (undone) {
+        for (const undonePath of undone.paths) {
+          const key = normalizePathKey(undonePath);
+          fileMap.delete(key);
+          undoneKeys.add(key);
+        }
+        return;
+      }
       if (effectiveType === "file_created" && event.payload.path) {
         if (event.payload.type === "directory") return;
         const key = normalizePathKey(event.payload.path);
@@ -2051,6 +2183,7 @@ function RightPanelComponent({
           action: "created",
           timestamp: event.timestamp,
         });
+        undoneKeys.delete(key);
       }
       if (
         effectiveType === "file_modified" &&
@@ -2066,6 +2199,7 @@ function RightPanelComponent({
           action: "modified",
           timestamp: event.timestamp,
         });
+        undoneKeys.delete(key);
       }
       if (effectiveType === "file_deleted" && event.payload.path) {
         const key = normalizePathKey(event.payload.path);
@@ -2101,7 +2235,7 @@ function RightPanelComponent({
           : completionOutputSummary.modifiedFallback || [];
       completionOutputPaths.forEach((outputPath, index) => {
         const key = normalizePathKey(outputPath);
-        if (fileMap.has(key)) return;
+        if (fileMap.has(key) || undoneKeys.has(key)) return;
         fileMap.set(key, {
           path: key,
           action: modifiedFallbackSet.has(outputPath) ? "modified" : "created",
@@ -2251,14 +2385,76 @@ function RightPanelComponent({
     });
     return names;
   }, [events, sharedTaskEventUi]);
-  const connectedActiveConnectors = useMemo(
+  const taskAllowedTools = task?.agentConfig?.allowedTools;
+  // Keep the optimistic switch tied to one save. Each response contains the entire saved list.
+  const [connectorsOffDraft, setConnectorsOffDraft] = useState<{
+    taskId: string;
+    base: string;
+    ids: string[];
+    status: "saving" | "saved" | "failed";
+  } | null>(null);
+  const connectorSaveInFlight = useRef(false);
+  const taskId = task?.id;
+  const persistedConnectorsOff = task?.agentConfig?.connectorsOff;
+  const persistedConnectorsKey = JSON.stringify(persistedConnectorsOff ?? []);
+  const connectorsOff = useMemo(
     () =>
-      activeContext?.connectors.filter(
-        (connector) =>
-          connector.status === "connected" &&
-          connector.tools.some((toolName) => usedToolNames.has(toolName)),
-      ) || [],
-    [activeContext, usedToolNames],
+      connectorsOffDraft &&
+      connectorsOffDraft.taskId === taskId &&
+      (connectorsOffDraft.status === "saving" || connectorsOffDraft.base === persistedConnectorsKey)
+        ? connectorsOffDraft.ids
+        : persistedConnectorsOff || [],
+    [connectorsOffDraft, taskId, persistedConnectorsKey, persistedConnectorsOff],
+  );
+  const connectorsOffRef = useRef(connectorsOff);
+  connectorsOffRef.current = connectorsOff;
+  const canToggleConnectors =
+    Boolean(taskId) && !task?.agentConfig?.botConversation && hasHostMethod("setTaskConnectorOff");
+  const toggleConnector = useCallback(
+    async (connectorId: string) => {
+      if (!taskId || connectorSaveInFlight.current) return;
+      const current = connectorsOffRef.current;
+      const off = !current.includes(connectorId);
+      const base = persistedConnectorsKey;
+      connectorSaveInFlight.current = true;
+      setConnectorsOffDraft({
+        taskId,
+        base,
+        ids: withConnectorOff(current, connectorId, off),
+        status: "saving",
+      });
+      try {
+        const updated = await window.electronAPI.setTaskConnectorOff?.({
+          taskId,
+          connectorId,
+          off,
+        });
+        if (!updated || updated.id !== taskId) throw new Error("Connector change was not saved");
+        setConnectorsOffDraft({
+          taskId,
+          base,
+          ids: updated.agentConfig?.connectorsOff ?? [],
+          status: "saved",
+        });
+      } catch {
+        setConnectorsOffDraft({ taskId, base, ids: current, status: "failed" });
+      } finally {
+        connectorSaveInFlight.current = false;
+      }
+    },
+    [taskId, persistedConnectorsKey],
+  );
+  const workspaceScope = useMemo(
+    () =>
+      buildWorkspaceScope({
+        connectors: activeContext?.connectors || [],
+        skills: activeContext?.skills || [],
+        usedToolNames,
+        usedSkills,
+        allowedTools: taskAllowedTools,
+        connectorsOff,
+      }),
+    [activeContext, usedToolNames, usedSkills, taskAllowedTools, connectorsOff],
   );
   const isLiveExecutionMode =
     task?.status === "executing" || (task?.status === "completed" && hasActiveChildren);
@@ -2274,26 +2470,20 @@ function RightPanelComponent({
     files,
     isLiveExecutionMode ? deferredFilesSignature : filesSignature,
   );
-  const connectorsSignature = useMemo(
-    () => getConnectorsSignature(connectedActiveConnectors),
-    [connectedActiveConnectors],
+  const workspaceScopeSignature = useMemo(
+    () => getWorkspaceScopeSignature(workspaceScope),
+    [workspaceScope],
   );
-  const deferredConnectorsSignature = useDeferredValue(connectorsSignature);
-  const stableConnectedActiveConnectors = useStableSnapshotBySignature(
-    connectedActiveConnectors,
-    isLiveExecutionMode ? deferredConnectorsSignature : connectorsSignature,
+  const deferredWorkspaceScopeSignature = useDeferredValue(workspaceScopeSignature);
+  const stableWorkspaceScope = useStableSnapshotBySignature(
+    workspaceScope,
+    isLiveExecutionMode ? deferredWorkspaceScopeSignature : workspaceScopeSignature,
   );
   const toolUsageSignature = useMemo(() => getToolUsageSignature(toolUsage), [toolUsage]);
   const deferredToolUsageSignature = useDeferredValue(toolUsageSignature);
   const stableToolUsage = useStableSnapshotBySignature(
     toolUsage,
     isLiveExecutionMode ? deferredToolUsageSignature : toolUsageSignature,
-  );
-  const usedSkillsSignature = useMemo(() => getStringListSignature(usedSkills), [usedSkills]);
-  const deferredUsedSkillsSignature = useDeferredValue(usedSkillsSignature);
-  const stableUsedSkills = useStableSnapshotBySignature(
-    usedSkills,
-    isLiveExecutionMode ? deferredUsedSkillsSignature : usedSkillsSignature,
   );
   const referencedFilesSignature = useMemo(
     () => getStringListSignature(referencedFiles),
@@ -2362,10 +2552,8 @@ function RightPanelComponent({
   const showCostSection =
     costReceiptEnabled && Boolean(task) && (taskCostSummary.hasUsage || taskCostEstimate !== null);
   const showFolderSection = stableFiles.length > 0;
-  const showActiveContextSection =
-    stableConnectedActiveConnectors.length > 0 && !isLiveExecutionMode;
-  const showContextSection =
-    stableUsedSkills.length > 0 || stableToolUsage.length > 0 || stableReferencedFiles.length > 0;
+  const showWorkspaceSection = Boolean(task);
+  const showContextSection = stableToolUsage.length > 0 || stableReferencedFiles.length > 0;
   const fallbackProgressText = useMemo(() => {
     const activeChecklistItem = stableChecklistState?.items.find(
       (item) => item.status === "in_progress",
@@ -2518,10 +2706,14 @@ function RightPanelComponent({
   };
 
   const preservedOutputsTooltip =
-    "Completed with preserved outputs. Cowork kept the files and summary it produced, even though some checks or steps did not fully finish.";
+    "Completed with preserved outputs. CoWork kept the files and summary it produced, even though some checks or steps did not fully finish.";
 
   return (
     <div className="right-panel cli-panel">
+      {header}
+      {onSelectTask ? (
+        <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
+      ) : null}
       {showSessionRecovery && task?.status !== "interrupted" ? (
         <SessionProgressCard
           task={task}
@@ -2605,18 +2797,23 @@ function RightPanelComponent({
         getFileActionSymbol={getFileActionSymbol}
       />
 
-      <ActiveContextSection
-        visible={showActiveContextSection}
-        expanded={expandedSections.activeContext}
-        connectedActiveConnectors={stableConnectedActiveConnectors}
-        toggleSection={() => toggleSection("activeContext")}
+      <WorkspaceSection
+        visible={showWorkspaceSection}
+        expanded={expandedSections.workspace}
+        scope={stableWorkspaceScope}
+        workspace={workspace}
+        toggleSection={() => toggleSection("workspace")}
+        onToggleConnector={canToggleConnectors ? toggleConnector : undefined}
+        savingConnector={connectorsOffDraft?.status === "saving"}
+        connectorSaveFailed={
+          connectorsOffDraft?.taskId === taskId && connectorsOffDraft?.status === "failed"
+        }
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
       />
 
       <ContextSection
         visible={showContextSection}
         expanded={expandedSections.context}
-        usedSkills={stableUsedSkills}
         toolUsage={stableToolUsage}
         referencedFiles={stableReferencedFiles}
         workspace={workspace}
@@ -2687,6 +2884,7 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.onOpenDocumentArtifact === next.onOpenDocumentArtifact &&
     prev.onOpenPresentationArtifact === next.onOpenPresentationArtifact &&
     prev.onOpenWebArtifact === next.onOpenWebArtifact &&
+    prev.onOpenSecurityFindings === next.onOpenSecurityFindings &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.costReceiptEnabled === next.costReceiptEnabled &&
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&
@@ -2695,7 +2893,9 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.highlightOutputPath === next.highlightOutputPath &&
     prev.onSelectTask === next.onSelectTask &&
     prev.onOpenAgent === next.onOpenAgent &&
-    prev.onHighlightConsumed === next.onHighlightConsumed
+    prev.onHighlightConsumed === next.onHighlightConsumed &&
+    prev.inFlight === next.inFlight &&
+    prev.header === next.header
   );
 }
 

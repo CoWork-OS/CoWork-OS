@@ -1,3 +1,10 @@
+/**
+ * OpenCode routes and prompt-caches inference by this header and rejects
+ * requests without it ("Request is missing x-opencode-session"). The value must
+ * stay the same for every request of one conversation.
+ */
+export const OPENCODE_SESSION_HEADER = "x-opencode-session";
+
 export function isOpenCodeGoBaseUrl(baseUrl: string): boolean {
   const trimmed = baseUrl.trim();
   try {
@@ -59,10 +66,6 @@ export function isOpenCodeAnthropicMessagesModel(model: string, product: OpenCod
     /^qwen3\.(?:8-max|7-max|7-plus|6-plus|5-plus)$/.test(withoutVariant) ||
     (product === "go" && /^minimax-m(?:3|2\.7|2\.5)$/.test(withoutVariant))
   );
-}
-
-export function isOpenCodeGoAnthropicMessagesModel(model: string): boolean {
-  return isOpenCodeAnthropicMessagesModel(model, "go");
 }
 
 export function isOpenCodeResponsesModel(model: string): boolean {

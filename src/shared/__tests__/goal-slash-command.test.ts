@@ -37,6 +37,7 @@ describe("goal slash command", () => {
     expect(config.goalMode).toEqual({
       objective: "publish docs",
       status: "active",
+      checks: [],
       createdAt: 123,
       updatedAt: 123,
     });
@@ -46,11 +47,40 @@ describe("goal slash command", () => {
     expect(config.lifetimeMaxTurns).toBe(1200);
   });
 
-  it("builds an execution prompt with completion markers", () => {
-    const prompt = buildPersistentGoalPrompt("finish migration");
+  it("keeps exact command spacing and separates checks from the objective", () => {
+    const parsed = parseLeadingGoalSlashCommand(
+      '/goal ship the report --max-continuations=0\nCheck command: npm test -- --grep "a  b"\nCheck artifact: reports/final.json\nCheck readback: documents.read',
+    );
+    expect(parsed.objective).toBe("ship the report");
+    expect(parsed.maxAutoContinuations).toBe(0);
+    expect(parsed.checks).toEqual([
+      { type: "command", target: 'npm test -- --grep "a  b"' },
+      { type: "artifact", target: "reports/final.json" },
+      { type: "readback", target: "documents.read" },
+    ]);
+    expect(buildPersistentGoalPrompt(parsed.objective!, undefined, parsed.checks)).toContain(
+      "Required completion checks",
+    );
+    expect(buildPersistentGoalAgentConfig(parsed, 123).goalMode?.checks).toEqual(parsed.checks);
+  });
 
-    expect(prompt).toContain("Goal: finish migration");
-    expect(prompt).toContain("GOAL COMPLETE:");
-    expect(prompt).toContain("GOAL BLOCKED:");
+  it.each([
+    "/goal deliver\nCheck artifact: ../outside",
+    "/goal deliver\nCheck artifact: /absolute",
+    "/goal deliver\nCheck artifact: C:\\outside",
+    "/goal deliver\nCheck command:",
+    "/goal deliver\nCheck commands: npm test",
+    "/goal deliver\nCheck command: npm test\nCheck command: npm test",
+    "/goal checks",
+    "/goal status\nCheck artifact: report.json",
+  ])("rejects invalid or misplaced check declarations (%s)", (input) => {
+    expect(parseLeadingGoalSlashCommand(input).error).toBeTruthy();
+  });
+
+  it("supports replacing checks for an existing goal", () => {
+    expect(parseLeadingGoalSlashCommand("/goal checks\nCheck artifact: new.json")).toMatchObject({
+      action: "checks",
+      checks: [{ type: "artifact", target: "new.json" }],
+    });
   });
 });

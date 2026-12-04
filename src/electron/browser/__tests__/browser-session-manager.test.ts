@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BrowserSessionManager,
   normalizeBrowserUrl,
@@ -12,6 +12,22 @@ import {
 import { el, FakePage } from "./fake-page";
 
 describe("BrowserSessionManager helpers", () => {
+  it("isolates agent preview grants by task and session and revokes them on policy changes", () => {
+    const manager = new BrowserSessionManager();
+    const policy = { networkEnabled: false };
+    const url = "http://127.0.0.1:4173";
+    manager.setAccessPolicy("a", policy, "one");
+    manager.setAccessPolicy("b", policy, "one");
+    manager.allowLocalPreviewUrl(url, "a", "one");
+    expect(() => manager.assertUrlAllowed("a", url, "one")).not.toThrow();
+    expect(() => manager.assertUrlAllowed("b", url, "one")).toThrow();
+    expect(() => manager.assertUrlAllowed("a", url, "two")).toThrow();
+    manager.setAccessPolicy("a", { networkEnabled: false, accessNetworkMode: "disabled" }, "one");
+    expect(() => manager.assertUrlAllowed("a", url, "one")).toThrow();
+    manager.allowLocalPreviewUrl(url, "a", "one");
+    manager.clearAccessPolicy("a", "one");
+    expect(() => manager.assertUrlAllowed("a", url, "one")).toThrow();
+  });
   it("normalizes bare localhost and domain URLs", () => {
     expect(normalizeBrowserUrl("localhost:5173/app")).toBe("http://localhost:5173/app");
     expect(normalizeBrowserUrl("example.com")).toBe("https://example.com");
@@ -55,7 +71,8 @@ describe("BrowserSessionManager helpers", () => {
 
   it("enforces disabled profile networking at the visible request boundary", () => {
     const manager = new BrowserSessionManager();
-    const isAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+    const rawIsAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+    const isAllowed = (policy: Any, url: string) => rawIsAllowed(policy, url, "owner:default");
 
     expect(
       isAllowed({ networkEnabled: true, accessNetworkMode: "disabled" }, "https://example.com"),
@@ -64,13 +81,14 @@ describe("BrowserSessionManager helpers", () => {
 
   it("allows a registered loopback preview without widening remote networking", () => {
     const manager = new BrowserSessionManager();
-    const isAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+    const rawIsAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+    const isAllowed = (policy: Any, url: string) => rawIsAllowed(policy, url, "owner:default");
     const previewUrl = "http://127.0.0.1:4173";
 
     expect(isAllowed({ networkEnabled: true, accessNetworkMode: "disabled" }, previewUrl)).toBe(
       false,
     );
-    manager.allowLocalPreviewUrl(previewUrl);
+    manager.allowLocalPreviewUrl(previewUrl, "owner");
     expect(isAllowed({ networkEnabled: true, accessNetworkMode: "disabled" }, previewUrl)).toBe(
       true,
     );
@@ -88,11 +106,12 @@ describe("BrowserSessionManager helpers", () => {
       fs.writeFileSync(outsidePath, "<p>secret</p>");
       const pageUrl = pathToFileURL(pagePath).href;
       const manager = new BrowserSessionManager();
-      const isAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+      const rawIsAllowed = (manager as Any).isUrlAllowedWithPolicy.bind(manager);
+      const isAllowed = (policy: Any, url: string) => rawIsAllowed(policy, url, "owner:default");
       const policy = { networkEnabled: false };
 
       expect(isAllowed(policy, pageUrl)).toBe(false);
-      manager.allowLocalPreviewUrl(pageUrl);
+      manager.allowLocalPreviewUrl(pageUrl, "owner");
       expect(isAllowed(policy, pageUrl)).toBe(true);
       expect(isAllowed(policy, pathToFileURL(outsidePath).href)).toBe(false);
 
@@ -325,6 +344,37 @@ describe("BrowserSessionManager ref actions", () => {
 });
 
 describe("BrowserSessionManager snapshot limits", () => {
+  it("reads a byline split across AX levels in document order and skips linked descendants", async () => {
+    const { page, manager } = refSetup();
+    const node = (nodeId: string, role: string, name: string, childIds: string[] = []) => ({
+      nodeId,
+      role: { value: role },
+      name: { value: name },
+      childIds,
+    });
+    const tree = vi.spyOn(page as Any, "axTree");
+    tree.mockReturnValue([
+      node("root", "RootWebArea", "Article", ["byline", "paragraph"]),
+      node("byline", "paragraph", "", ["label", "time"]),
+      node("paragraph", "paragraph", "", ["body"]),
+      node("label", "StaticText", "Published"),
+      node("time", "time", "", ["date"]),
+      node("body", "StaticText", "The trial included forty participants."),
+      node("date", "StaticText", "November 18, 2026"),
+    ]);
+    expect((await manager.snapshot({ taskId: "t" }))?.publicationLabel).toBe(
+      "Published November 18, 2026",
+    );
+
+    tree.mockReturnValue([
+      node("root", "RootWebArea", "Index", ["heading"]),
+      node("heading", "heading", "Published November 18, 2026", ["link"]),
+      node("link", "link", "Published November 18, 2026", ["label"]),
+      node("label", "StaticText", "Published November 18, 2026"),
+    ]);
+    expect((await manager.snapshot({ taskId: "t" }))?.publicationLabel).toBeNull();
+  });
+
   function bigPage() {
     const links = Array.from({ length: 200 }, (_, index) =>
       el(

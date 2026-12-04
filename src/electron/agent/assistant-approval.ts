@@ -9,6 +9,10 @@ import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../shared/approval-draft-presentation";
+import {
+  actionCardButtonLabel,
+  approvalActionCardFromDetails,
+} from "../../shared/approval-action-card";
 
 // Shared so the needs-you queue can tell approval decisions from ordinary questions.
 export { ASSISTANT_APPROVAL_QUESTION_ID };
@@ -145,11 +149,43 @@ function getPermissionPrompt(details: unknown): Partial<PermissionPromptDetails>
  * when the permission engine produced a scope and suggested `allow_workspace`. The engine
  * withholds persistence for requests that must be decided one at a time.
  */
+/**
+ * The app a computer use card may "Always allow", when the main process marked the request
+ * (`AgentDaemon.computerUseAlwaysAllowCandidate`). Tool details never carry this mark.
+ */
+export function getAlwaysAllowApp(details: unknown): { bundleId: string; name: string } | null {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return null;
+  const app = (details as Record<string, unknown>).alwaysAllowApp;
+  if (!app || typeof app !== "object" || Array.isArray(app)) return null;
+  const { bundleId, name } = app as Record<string, unknown>;
+  if (typeof bundleId !== "string" || !bundleId || typeof name !== "string") return null;
+  return { bundleId, name: normalizeText(name, 120) || bundleId };
+}
+
 export function canOfferAssistantAlwaysAllow(details: unknown): boolean {
+  if (getAlwaysAllowApp(details)) return true;
   const prompt = getPermissionPrompt(details);
   if (!prompt?.scope || !Array.isArray(prompt.suggestedActions)) return false;
   return prompt.suggestedActions.some((option) => option?.action === "allow_workspace");
 }
+
+/** "Continue this <noun> only once": the approval type in words, not its code. */
+const APPROVAL_OPERATION_NOUNS: Record<string, string> = {
+  delete_file: "deletion",
+  delete_multiple: "deletion",
+  bulk_rename: "rename",
+  workspace_write: "file change",
+  network_access: "network request",
+  external_file_access: "file access outside the workspace",
+  data_export: "data export",
+  external_service: "action",
+  location_access: "location request",
+  run_command: "command",
+  risk_gate: "step",
+  computer_use: "computer use",
+  browser: "browser action",
+  protected_credential: "use of a saved credential",
+};
 
 export function buildAssistantApprovalRequest(
   approvalType: string,
@@ -201,7 +237,14 @@ export function buildAssistantApprovalRequest(
   const permissionsText =
     reviewPermissions.length > 0 ? ` Permissions: ${reviewPermissions.join("; ")}.` : "";
   const preview = buildApprovalPreview(detailsRecord);
-  const operation = normalizeText(approvalType, 80) || "operation";
+  // An exact-write review keeps its own review gate; every other approval for a known calendar
+  // change is drawn as the event.
+  const actionCard = requiresExactWriteReview
+    ? undefined
+    : approvalActionCardFromDetails(detailsRecord);
+  const operation =
+    APPROVAL_OPERATION_NOUNS[approvalType] ??
+    (normalizeText(approvalType, 80).replace(/_/g, " ") || "operation");
   // Deny is first so an accidental Enter/keyboard submission fails closed. The user
   // explicitly chooses an allow option; the one-time allow stays last as the primary action.
   const options = [
@@ -210,8 +253,16 @@ export function buildAssistantApprovalRequest(
       description: "Stop this operation and return control to the task.",
     },
   ];
+  const alwaysAllowApp = getAlwaysAllowApp(details);
+  if (alwaysAllowApp && !requiresExactWriteReview) {
+    options.push({
+      label: ALWAYS_ALLOW_LABEL,
+      // The bundle id, not only the name an app reports for itself, says which app this is.
+      description: `Continue and let CoWork control ${alwaysAllowApp.name} (${alwaysAllowApp.bundleId}) without asking in sessions you start. Remove it in Settings > Built-in Tools > Computer use.`,
+    });
+  }
   // Task consent already covers the task, and an exact-write review approves one write only.
-  if (!taskConsent && !requiresExactWriteReview && canOfferAssistantAlwaysAllow(details)) {
+  else if (!taskConsent && !requiresExactWriteReview && canOfferAssistantAlwaysAllow(details)) {
     options.push({
       label: ALWAYS_ALLOW_LABEL,
       description: scopePreview
@@ -241,6 +292,7 @@ export function buildAssistantApprovalRequest(
             : ""
         } Do you want CoWork to continue?`,
         ...(preview ? { preview } : {}),
+        ...(actionCard ? { actionCard } : {}),
         options,
       },
     ],
@@ -258,7 +310,12 @@ export function buildAssistantApprovalMessage(
   details?: unknown,
 ): string {
   const request = buildAssistantApprovalRequest(approvalType, description, details);
-  const labels = request.questions[0].options.map((option) => `**${option.label}**`);
+  const { actionCard, options } = request.questions[0];
+  // Name the buttons as the card draws them ("Send invite", not "Allow once").
+  const labels = options.map(
+    (option) =>
+      `**${actionCard ? actionCardButtonLabel(actionCard, option.label) : option.label}**`,
+  );
   const choices =
     labels.length > 2
       ? `${labels.slice(0, -1).join(", ")}, or ${labels[labels.length - 1]}`

@@ -16,14 +16,15 @@ import {
   type AccessProfileDefinition,
   type AccessProfileId,
 } from "../../shared/access-profiles";
+import { endOfLocalDay, formatLocalDateInput } from "../utils/schedule-end-date";
 
 const logger = createRendererLogger("ScheduledTasks");
 
 // Types from preload (duplicated for renderer use)
 type CronSchedule =
   | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number }
-  | { kind: "cron"; expr: string; tz?: string };
+  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
+  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
 
 interface CronDeliveryConfig {
   enabled: boolean;
@@ -96,6 +97,7 @@ interface CronJob {
   shellAccess?: boolean;
   allowUserInput?: boolean;
   deleteAfterRun?: boolean;
+  notify?: "all" | "attention" | "none";
   createdAtMs: number;
   updatedAtMs: number;
   schedule: CronSchedule;
@@ -443,6 +445,11 @@ function formatScheduledTime(ms: number, timeZone: string): string {
 
 function getLocalTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function formatLocalDateTimeInput(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  return new Date(timestampMs - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 function schedulerStateLabel(state?: CronSchedulerObservation["state"]): string {
@@ -902,16 +909,18 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
   );
   const [historyLoadingJobId, setHistoryLoadingJobId] = useState<string | null>(null);
   const appliedFocusJobId = useRef<string | null>(null);
+  const loadRequestId = useRef(0);
 
   const loadData = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     try {
-      setLoading(true);
       setError(null);
       const [statusResult, jobsResult, workspacesResult] = await Promise.all([
         window.electronAPI.getCronStatus(),
         window.electronAPI.listCronJobs({ includeDisabled: true }),
         window.electronAPI.listWorkspaces(),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setStatus(statusResult);
       setJobs(jobsResult);
       setWorkspaces(workspacesResult);
@@ -930,9 +939,11 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
         return next;
       });
     } catch (err: Any) {
-      setError(err.message || "Failed to load scheduled tasks");
+      if (requestId === loadRequestId.current) {
+        setError(err.message || "Failed to load scheduled tasks");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
   }, []);
 
@@ -989,7 +1000,10 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
       loadData();
     });
 
-    return unsubscribe;
+    return () => {
+      loadRequestId.current++;
+      unsubscribe();
+    };
   }, [loadData]);
 
   const handleToggleJob = async (job: CronJob, e: React.MouseEvent) => {
@@ -1873,10 +1887,10 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
             setShowCreateModal(false);
             setEditingJob(null);
           }}
-          onSave={async () => {
-            await loadData();
+          onSave={() => {
             setShowCreateModal(false);
             setEditingJob(null);
+            void loadData();
           }}
         />
       )}
@@ -1907,6 +1921,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
   const [accessProfiles, setAccessProfiles] = useState<AccessProfileDefinition[]>([]);
   const [allowUserInput, setAllowUserInput] = useState(job?.allowUserInput ?? false);
   const [deleteAfterRun, setDeleteAfterRun] = useState(job?.deleteAfterRun ?? false);
+  const [notify, setNotify] = useState<"all" | "attention" | "none">(job?.notify ?? "all");
 
   // Delivery config
   const [deliveryEnabled, setDeliveryEnabled] = useState(job?.delivery?.enabled ?? false);
@@ -1990,11 +2005,29 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
   const [cronExpr, setCronExpr] = useState(
     job?.schedule.kind === "cron" ? job.schedule.expr : "0 9 * * *",
   );
-  const [atDateTime, setAtDateTime] = useState(
-    job?.schedule.kind === "at" ? new Date(job.schedule.atMs).toISOString().slice(0, 16) : "",
-  );
+  const previousSchedule = job?.schedule;
+  const initialAtDateTime =
+    previousSchedule?.kind === "at" ? formatLocalDateTimeInput(previousSchedule.atMs) : "";
+  const [atDateTime, setAtDateTime] = useState(initialAtDateTime);
+  // A repeating schedule's optional last day, as yyyy-mm-dd in local time.
+  const initialEndDate =
+    previousSchedule && previousSchedule.kind !== "at" && previousSchedule.endAtMs
+      ? formatLocalDateInput(previousSchedule.endAtMs)
+      : "";
+  const [endDate, setEndDate] = useState(initialEndDate);
 
   const [saving, setSaving] = useState(false);
+
+  // The dialog covers the page; Escape closes it like a click on the backdrop.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || saving) return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, saving]);
   const [error, setError] = useState<string | null>(null);
 
   const handleSave = async () => {
@@ -2024,9 +2057,21 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
 
     let schedule: CronSchedule;
     if (scheduleType === "every") {
-      schedule = { kind: "every", everyMs, anchorMs: Date.now() };
+      schedule =
+        previousSchedule?.kind === "every" && previousSchedule.everyMs === everyMs
+          ? previousSchedule
+          : { kind: "every", everyMs, anchorMs: Date.now() };
     } else if (scheduleType === "cron") {
-      schedule = { kind: "cron", expr: cronExpr };
+      if (previousSchedule?.kind === "cron") {
+        schedule =
+          previousSchedule.expr === cronExpr
+            ? previousSchedule
+            : { ...previousSchedule, expr: cronExpr };
+      } else {
+        schedule = { kind: "cron", expr: cronExpr };
+      }
+    } else if (previousSchedule?.kind === "at" && atDateTime === initialAtDateTime) {
+      schedule = previousSchedule;
     } else {
       const atMs = new Date(atDateTime).getTime();
       if (isNaN(atMs) || atMs < Date.now()) {
@@ -2034,6 +2079,16 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
         return;
       }
       schedule = { kind: "at", atMs };
+    }
+    // The end date applies to repeating schedules: no run starts after that day ends.
+    if (schedule.kind !== "at" && endDate !== initialEndDate) {
+      const endAtMs = endOfLocalDay(endDate);
+      if (endDate && (endAtMs === null || endAtMs < Date.now())) {
+        setError("Please choose an end date that hasn't passed");
+        return;
+      }
+      const { endAtMs: _previousEnd, ...rest } = schedule;
+      schedule = endAtMs === null ? rest : { ...rest, endAtMs };
     }
 
     const delivery = deliveryEnabled
@@ -2066,7 +2121,9 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             : { accessProfileId: accessProfileSelection }),
           allowUserInput,
           deleteAfterRun,
-          schedule,
+          notify,
+          // Sending an unchanged schedule would recalculate the next run.
+          ...(schedule !== previousSchedule ? { schedule } : {}),
           delivery,
         });
         if (!result.ok) {
@@ -2086,6 +2143,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             : { accessProfileId: accessProfileSelection }),
           allowUserInput,
           deleteAfterRun,
+          notify,
           schedule,
           delivery,
         });
@@ -2254,10 +2312,15 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     <div
       style={modalStyles.overlay}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div style={modalStyles.content}>
+      <div
+        style={modalStyles.content}
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditing ? "Edit Scheduled Task" : "New Scheduled Task"}
+      >
         <div style={modalStyles.title}>
           {Icons.clock}
           {isEditing ? "Edit Scheduled Task" : "New Scheduled Task"}
@@ -2414,14 +2477,44 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             </div>
           )}
 
+          {scheduleType !== "at" && (
+            <label className="scheduled-task-end">
+              <span>Ends on</span>
+              <input
+                type="date"
+                aria-label="Last day this schedule runs"
+                value={endDate}
+                min={formatLocalDateInput(Date.now())}
+                onChange={(e) => setEndDate(e.target.value)}
+              />
+              {endDate ? (
+                <button
+                  type="button"
+                  className="scheduled-task-end-clear"
+                  onClick={() => setEndDate("")}
+                >
+                  Never
+                </button>
+              ) : (
+                <span className="scheduled-task-end-hint">Never (optional)</span>
+              )}
+            </label>
+          )}
+
           {/* One-time Schedule */}
           {scheduleType === "at" && (
-            <input
-              type="datetime-local"
-              value={atDateTime}
-              onChange={(e) => setAtDateTime(e.target.value)}
-              style={modalStyles.input}
-            />
+            <>
+              <input
+                type="datetime-local"
+                aria-label="One-time run date and time"
+                value={atDateTime}
+                onChange={(e) => setAtDateTime(e.target.value)}
+                style={modalStyles.input}
+              />
+              <p style={{ ...modalStyles.hint, marginTop: "6px" }}>
+                Local time · {getLocalTimeZone()}
+              </p>
+            </>
           )}
         </div>
 
@@ -2468,6 +2561,18 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               onChange={(e) => setAllowUserInput(e.target.checked)}
             />
             Allow interactive pauses when the task needs extra approvals or input
+          </label>
+          <label className="scheduled-task-notify">
+            <span>Notify me</span>
+            <select
+              className="settings-select"
+              value={notify}
+              onChange={(e) => setNotify(e.target.value as "all" | "attention" | "none")}
+            >
+              <option value="all">After every run</option>
+              <option value="attention">Only when a run needs attention</option>
+              <option value="none">Never</option>
+            </select>
           </label>
           {scheduleType === "at" && (
             <label style={{ ...modalStyles.checkbox, marginTop: "8px" }}>

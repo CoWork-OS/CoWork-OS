@@ -123,12 +123,15 @@ export function buildJevOutputGuardrailRequest(
           .slice(0, 12)
           .map((item) => bounded(item, 300)),
         evidence: {
-          toolSuccesses: Math.max(0, Math.min(100, Math.floor(input.evidence?.toolSuccesses || 0))),
+          toolSuccesses: Math.max(
+            0,
+            Math.min(Number.MAX_SAFE_INTEGER, Math.floor(input.evidence?.toolSuccesses || 0)),
+          ),
           artifactReferences: Math.max(
             0,
             Math.min(100, Math.floor(input.evidence?.artifactReferences || 0)),
           ),
-          verificationPassed: input.evidence?.verificationPassed === true,
+          verificationPassed: input.evidence?.verificationPassed ?? null,
           unresolvedQuestions: (input.evidence?.unresolvedQuestions || [])
             .slice(0, 8)
             .map((item) => bounded(item, 240)),

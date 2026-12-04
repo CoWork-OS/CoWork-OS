@@ -171,6 +171,7 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   switch_workspace: "app",
   task_events: "app",
   task_get: "app",
+  session_read: "app",
   task_history: "app",
   text_metrics: "app",
   // This task's own shortened tool results, kept by CoWork.
@@ -179,6 +180,8 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   thread_subscribe: "app",
   thread_unsubscribe: "app",
   tool_search: "app",
+  // Shows the person a card to sign in to an integration they set up; no data leaves.
+  connect_integration: "app",
   update_lore: "app",
   visual_open_annotator: "app",
   visual_update_annotator: "app",

@@ -119,7 +119,76 @@ describe("web page preview extraction", () => {
     const preview = await buildWebPagePreviewFromPath(project, workspace);
 
     expect(preview.canPreview).toBe(false);
+    expect(preview.needsBuild).toBe(true);
     expect(preview.framework).toBe("react");
-    expect(preview.previewMessage).toContain("no built index.html");
+    expect(preview.previewMessage).toContain("hasn't been built yet");
+  });
+
+  it("shows a Vite project's built page, not its dev entry page, and asks for a build when there is none", async () => {
+    const workspace = path.join(tempRoot, "workspace");
+    const project = path.join(workspace, "vite-app");
+    await fs.mkdir(path.join(project, "src"), { recursive: true });
+    await fs.writeFile(
+      path.join(project, "package.json"),
+      JSON.stringify({ devDependencies: { vite: "^5.0.0" }, dependencies: { react: "^18.0.0" } }),
+    );
+    const devEntry = path.join(project, "index.html");
+    await fs.writeFile(
+      devEntry,
+      '<!doctype html><html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+    );
+
+    const unbuilt = await buildWebPagePreviewFromPath(devEntry, workspace);
+    expect(unbuilt).toMatchObject({ canPreview: false, needsBuild: true, framework: "vite" });
+    expect(unbuilt.previewMessage).toContain("Vite project");
+
+    await fs.mkdir(path.join(project, "dist", "assets"), { recursive: true });
+    await fs.writeFile(path.join(project, "dist", "assets", "index.js"), "window.BUILT = 1;");
+    await fs.writeFile(
+      path.join(project, "dist", "index.html"),
+      '<!doctype html><html><head><script type="module" crossorigin src="/assets/index.js"></script></head><body><div id="root"></div></body></html>',
+    );
+    const built = await buildWebPagePreviewFromPath(devEntry, workspace);
+    expect(built.canPreview).toBe(true);
+    expect(built.sourcePath).toBe(path.join(project, "dist", "index.html"));
+    expect(built.htmlContent).toContain(
+      '<script type="module" data-cowork-inline-asset="/assets/index.js">',
+    );
+    expect(built.htmlContent).toContain("window.BUILT = 1;");
+  });
+
+  it("finds the Vite project when the file is resolved and the workspace is a symlink", async () => {
+    const realWorkspace = path.join(tempRoot, "real");
+    const project = path.join(realWorkspace, "site");
+    await fs.mkdir(path.join(project, "src"), { recursive: true });
+    await fs.writeFile(
+      path.join(project, "package.json"),
+      JSON.stringify({ devDependencies: { vite: "^7.0.0" } }),
+    );
+    const devEntry = path.join(project, "index.html");
+    await fs.writeFile(
+      devEntry,
+      '<!doctype html><html><body><script type="module" src="/src/main.js"></script></body></html>',
+    );
+    const linkedWorkspace = path.join(tempRoot, "linked");
+    await fs.symlink(realWorkspace, linkedWorkspace);
+
+    const preview = await buildWebPagePreviewFromPath(await fs.realpath(devEntry), linkedWorkspace);
+    expect(preview).toMatchObject({ canPreview: false, needsBuild: true, framework: "vite" });
+  });
+
+  it("previews an ordinary HTML page inside a React project as itself", async () => {
+    const workspace = path.join(tempRoot, "workspace");
+    const project = path.join(workspace, "app2");
+    await fs.mkdir(path.join(project, "public"), { recursive: true });
+    await fs.writeFile(
+      path.join(project, "package.json"),
+      JSON.stringify({ dependencies: { react: "^18.0.0" } }),
+    );
+    const page = path.join(project, "public", "about.html");
+    await fs.writeFile(page, "<html><body><h1>About</h1></body></html>");
+    const preview = await buildWebPagePreviewFromPath(page, workspace);
+    expect(preview.canPreview).toBe(true);
+    expect(preview.sourcePath).toBe(page);
   });
 });

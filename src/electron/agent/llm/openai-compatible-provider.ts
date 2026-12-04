@@ -1,6 +1,13 @@
+import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { LLMProvider, LLMProviderType, LLMRequest, LLMResponse, LLMProviderError } from "./types";
+import {
+  GEMINI_NEON_MODEL,
+  isGeminiNeonModel,
+  isQwen4MaxModel,
+} from "../../../shared/llm-provider-catalog";
 import { getProviderImageCaps } from "./image-utils";
 import { reasoningFromChatCompletionMessage } from "./reasoning-replay";
+import { unreachableEndpointMessage } from "./unreachable-endpoint-message";
 import {
   getDiscontinuedKimiModel,
   kimiBareModelId,
@@ -15,6 +22,7 @@ import {
   type OpenAICompatibleToolOptions,
 } from "./openai-compatible";
 import { buildOpenAIPromptCacheFields, isPromptCacheRequestUnsupportedError } from "./prompt-cache";
+import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   applyTextToolCallFallback,
   recordTextToolProtocolActivation,
@@ -158,11 +166,14 @@ function normalizeBaseUrl(baseUrl: string, providerType?: LLMProviderType): stri
     normalizedBase = trimmedBase.slice(0, -"/models".length);
   }
 
-  // MLX-LM, hf-agents, and oMLX expose the OpenAI-compatible API below /v1. Keep
+  // MLX-LM, hf-agents, oMLX and Rapid-MLX expose the OpenAI-compatible API below /v1. Keep
   // accepting the legacy localhost:8080 value so existing saved settings do
   // not silently call the wrong endpoint.
   if (
-    (providerType === "mlx" || providerType === "hf-agents" || providerType === "omlx") &&
+    (providerType === "mlx" ||
+      providerType === "hf-agents" ||
+      providerType === "omlx" ||
+      providerType === "rapid-mlx") &&
     !normalizedBase.toLowerCase().endsWith("/v1")
   ) {
     return joinUrl(normalizedBase, "/v1");
@@ -179,6 +190,7 @@ function resolveModelsUrl(baseUrl: string, providerType?: LLMProviderType): stri
 }
 
 export interface OpenAICompatibleProviderOptions {
+  diagnosticFetch?: ProviderDiagnosticFetch;
   type: LLMProviderType;
   providerName: string;
   apiKey: string;
@@ -199,6 +211,7 @@ export interface OpenAICompatibleProviderOptions {
 
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly type: LLMProviderType;
+  private diagnosticFetch?: ProviderDiagnosticFetch;
   private apiKey: string;
   private chatCompletionsUrl: string;
   private modelsUrl: string;
@@ -212,6 +225,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   constructor(options: OpenAICompatibleProviderOptions) {
     this.type = options.type;
+    this.diagnosticFetch = options.diagnosticFetch;
     this.apiKey = options.apiKey;
     this.normalizedBaseUrl = normalizeBaseUrl(options.baseUrl, options.type);
     this.chatCompletionsUrl = resolveChatCompletionsUrl(options.baseUrl, options.type);
@@ -460,6 +474,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.createMessageWithSafeToolNames(safeRequest),
+    );
+  }
+
+  private async createMessageWithSafeToolNames(request: LLMRequest): Promise<LLMResponse> {
     const offeredTools = request.tools && request.tools.length > 0 ? request.tools : undefined;
 
     const deadline = createRequestDeadline(
@@ -474,8 +494,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
         request.model || this.defaultModel,
         deadline.signal,
       );
+      const isNeon = isGeminiNeonModel(model);
+      const isVertexNeon = this.type === "google-vertex" && isNeon;
+      const isQwenCloudMax = this.type === "qwencloud" && isQwen4MaxModel(model);
+      const effort = request.reasoningEffort;
       const supportsImages = getProviderImageCaps(this.type, model).supportsImages;
-      const replaysReasoningContent = this.replaysReasoningContent(model);
+      const replaysReasoningContent = isQwenCloudMax || this.replaysReasoningContent(model);
       const toolSupportKey = nativeToolSupportKey(this.type, this.normalizedBaseUrl, model);
       const useTextProtocol =
         this.textToolCallFallback && areNativeToolsUnsupported(toolSupportKey);
@@ -484,6 +508,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         : toOpenAICompatibleMessages(request.messages, request.system, {
             supportsImages,
             systemBlocks: request.systemBlocks,
+            replayVertexThoughtSignatures: isVertexNeon,
             ...(replaysReasoningContent ? { replayReasoningContentForModel: model } : {}),
           });
       const tools =
@@ -491,7 +516,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
           ? toOpenAICompatibleTools(request.tools, this.getToolOptions(model))
           : undefined;
       const outputTokenField = this.getOutputTokenField(model);
-      const maxOutputTokens = this.getMaxOutputTokens(model, request.maxTokens);
+      const maxOutputTokens = isNeon
+        ? Math.min(request.maxTokens, GEMINI_NEON_MODEL.maxOutputTokens)
+        : this.getMaxOutputTokens(model, request.maxTokens);
       console.log(`[${this.providerName}] Calling API with model: ${model}`);
 
       const headers: Record<string, string> = {
@@ -508,6 +535,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
           messages,
           [outputTokenField]: maxOutputTokens,
           ...(this.isAtomicChatProvider() ? { stream: false } : {}),
+          ...(isQwenCloudMax && effort === "none" ? { enable_thinking: false } : {}),
+          ...(isQwenCloudMax && effort && effort !== "none"
+            ? { reasoning_effort: effort === "ultra" || effort === "max" ? "xhigh" : effort }
+            : {}),
           ...(tools && tools.length > 0
             ? {
                 tools,
@@ -594,7 +625,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
         this.observeResponse(model, request, data);
       }
 
-      const result = fromOpenAICompatibleResponse(data);
+      const result = fromOpenAICompatibleResponse(data, {
+        captureVertexThoughtSignatures: isVertexNeon,
+      });
       if (replaysReasoningContent) {
         const reasoning = reasoningFromChatCompletionMessage(data?.choices?.[0]?.message, model);
         if (reasoning.length > 0) result.reasoning = reasoning;
@@ -609,7 +642,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (error instanceof NativeToolsUnsupportedRetry) {
         // The model is now marked, so this request goes out once more with the
         // tools described in the prompt instead of the tools field.
-        return await this.createMessage(request);
+        return await this.createMessageWithSafeToolNames(request);
       }
       if (
         request.promptCache &&
@@ -621,7 +654,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         console.warn(
           `[${this.providerName}] Prompt cache controls rejected; retrying without cache controls`,
         );
-        return await this.createMessage({ ...request, promptCache: undefined });
+        return await this.createMessageWithSafeToolNames({ ...request, promptCache: undefined });
       }
 
       if (error instanceof AtomicChatProviderError) {
@@ -690,13 +723,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
       };
       this.addAuthHeaders(headers);
 
-      const response = await fetch(this.chatCompletionsUrl, {
+      const response = await (this.diagnosticFetch ?? fetch)(this.chatCompletionsUrl, {
         method: "POST",
         headers,
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: "Hi" }],
-          [outputTokenField]: 10,
+          [outputTokenField]: isGeminiNeonModel(model) || isQwen4MaxModel(model) ? 1_024 : 10,
+          ...(this.type === "qwencloud" && isQwen4MaxModel(model)
+            ? { enable_thinking: false }
+            : {}),
           ...(this.isAtomicChatProvider() ? { stream: false } : {}),
         }),
         ...(deadline.signal ? { signal: deadline.signal } : {}),
@@ -746,7 +782,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
       }
       return {
         success: false,
-        error: error.message || `Failed to connect to ${this.providerName} API`,
+        error:
+          unreachableEndpointMessage(error, this.chatCompletionsUrl) ||
+          error.message ||
+          `Failed to connect to ${this.providerName} API`,
       };
     } finally {
       deadline.cleanup();
@@ -775,7 +814,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       const headers: Record<string, string> = { ...this.extraHeaders };
       this.addAuthHeaders(headers);
 
-      const response = await fetch(this.modelsUrl, {
+      const response = await (this.diagnosticFetch ?? fetch)(this.modelsUrl, {
         headers,
         ...(deadline.signal ? { signal: deadline.signal } : {}),
       });
@@ -783,7 +822,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         const errorMessage = this.getErrorMessage(errorData) || `HTTP ${response.status}`;
-        if (this.isAtomicChatProvider() || this.type === "omlx") {
+        if (this.isAtomicChatProvider() || this.type === "omlx" || this.type === "rapid-mlx") {
           const status: AtomicChatDiscoveryStatus =
             response.status === 401 || response.status === 403
               ? "authentication_rejected"
@@ -839,7 +878,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         ...(models.length === 0 ? { error: "No loaded models were reported." } : {}),
       };
     } catch (error: Any) {
-      if (this.isAtomicChatProvider() || this.type === "omlx") {
+      if (this.isAtomicChatProvider() || this.type === "omlx" || this.type === "rapid-mlx") {
         const status: AtomicChatDiscoveryStatus =
           error instanceof AtomicChatProviderError && error.code === "cancelled"
             ? "cancelled"
@@ -866,7 +905,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         status: "unreachable",
         models: [],
         durationMs: Date.now() - startedAt,
-        error: error?.message || `Failed to fetch models from ${this.providerName}.`,
+        error:
+          unreachableEndpointMessage(error, this.modelsUrl) ||
+          error?.message ||
+          `Failed to fetch models from ${this.providerName}.`,
       };
     } finally {
       deadline.cleanup();

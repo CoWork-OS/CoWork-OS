@@ -26,6 +26,12 @@ describe("reasoning replay", () => {
       { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "enc" },
     ]);
     expect(responsesReplayItems(message, "gpt-6-luna")).toEqual([]);
+    const azureHistory = {
+      ...message,
+      reasoning: reasoning.map((item) => ({ ...item, replayHash: "azure-binding" })),
+    };
+    expect(responsesReplayItems(azureHistory, "gpt-6-sol")).toEqual([]);
+    expect(responsesReplayItems(azureHistory, "gpt-6-sol", true)).toHaveLength(1);
   });
 
   it("keeps pi-ai thinking blocks with the metadata pi-ai needs to accept them", () => {

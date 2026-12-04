@@ -44,10 +44,15 @@ interface TaskStatusStripProps {
   leading?: ReactNode;
   /** Controls shown at the strip's right edge; kept outside the toggle button. */
   actions?: ReactNode;
+  /** Shown under a failure: what happened in plain words and the next steps. */
+  failureDiagnosis?: ReactNode;
   /** The running task's plan, listed above the strip until the task ends. */
   livePlan?: LivePlanModel | null;
   /** Identifies the task, so a plan only folds away within the task that ran it. */
   livePlanScopeKey?: string;
+  /** Sub-agents working right now; the live plan lists them under the current step. */
+  workingSubAgents?: number;
+  onViewSubAgents?: () => void;
 }
 
 function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
@@ -102,6 +107,9 @@ export function TaskStatusStrip({
   actions,
   livePlan = null,
   livePlanScopeKey = "",
+  workingSubAgents = 0,
+  onViewSubAgents,
+  failureDiagnosis,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -185,6 +193,8 @@ export function TaskStatusStrip({
         markdownComponents={markdownComponents}
         getItemTarget={getLivePlanTarget}
         onSelectTarget={scrollToLivePlanTarget}
+        workingSubAgents={workingSubAgents}
+        onViewSubAgents={onViewSubAgents}
       />
       {model.state === "failed" && model.failureLabel && (
         <div className="task-status-blocking task-status-failure" role="alert">
@@ -192,6 +202,7 @@ export function TaskStatusStrip({
           <span>{model.failureLabel}</span>
         </div>
       )}
+      {model.state === "failed" && failureDiagnosis}
       {open && (
         <div id="task-status-drawer" className="task-status-drawer">
           <div className="task-status-drawer-header">

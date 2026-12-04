@@ -8,6 +8,11 @@ import { ONBOARDING_COMMAND_OPTIONS } from "../../shared/onboarding";
 
 export const MESSAGE_SHORTCUTS_UPDATED_EVENT = "cowork:message-shortcuts-updated";
 
+/** Tells open composers to reload their "/" commands after skills or packs change. */
+export function announceMessageShortcutsChanged(): void {
+  window.dispatchEvent(new Event(MESSAGE_SHORTCUTS_UPDATED_EVENT));
+}
+
 export type PluginSlashCommandAlias = {
   name: string;
   description?: string;
@@ -90,6 +95,7 @@ export function buildMessageSlashOptions(params: {
   customSkills: CustomSkill[];
   pluginSlashCommands: PluginSlashCommandAlias[];
   includeOnboarding: boolean;
+  includePersonalApps?: boolean;
   limit?: number;
 }): SlashCommandOption[] {
   const query = params.query.trim().toLowerCase();
@@ -97,6 +103,7 @@ export function buildMessageSlashOptions(params: {
   const skillById = new Map(params.customSkills.map((skill) => [skill.id, skill]));
 
   const appOptions: SlashCommandOption[] = MESSAGE_APP_SHORTCUTS.filter((shortcut) => {
+    if (shortcut.name === "app" && !params.includePersonalApps) return false;
     if (!query) return true;
     return `${shortcut.name} ${shortcut.description}`.toLowerCase().includes(query);
   }).map((shortcut) => ({

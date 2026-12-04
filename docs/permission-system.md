@@ -365,6 +365,33 @@ The current flow is:
 - gateway and channel attachments are recorded as `channel_attachment`
 - reads from those files prepend an explicit untrusted-content banner
 - the task runtime tracks recent sensitive or untrusted sources read during the session
+- each untrusted read is also stored with the task record at the moment of the read (up to 12
+  sources per task; later writes to the task can add to the list but never remove from it)
+- a task derived from another (a sub-agent, a document edit, a started suggestion, a fork, a
+  task an agent scheduled) starts with the untrusted sources stored with its parent, also when
+  the parent has finished or the app has restarted; they hold while the new task is queued and
+  after a restart
+- whenever text written by one run is delivered into another, the receiving run takes on the
+  sender's untrusted sources as they stand at that moment, in its run and in its task record
+  (so a receiver that is not running is marked when it next runs, whichever copy of the task
+  its run is built from). This covers a sub-agent's result returned or pushed to its parent,
+  messages between agents in either direction, a team lane's result kept for the team,
+  earlier output quoted into a new task's prompt (graph nodes, routine workflow steps), notes
+  shared with a swarm, and tools that read another session's messages or summary. A message
+  typed by the person carries nothing. Text that reaches a run through the workspace's memory
+  (recalled memory items, the playbook, shared signals) does not carry sources
+- a routine workflow step's task is also marked for the non-agent text its prompt quotes: one
+  source per kind of earlier step whose output it substitutes (a connector, MCP or webhook
+  step) and one for the trigger's payload, each named for the kind of step only
+- a session started from an imported handoff package is always marked with the package
+  itself; it also takes on what the source session had read when that session is a task of
+  the same workspace on this installation
+- a remote agent's reply has no session here to carry from: it is recorded on the run it is
+  returned or pushed to as an untrusted source of its own, named for the remote endpoint's
+  host
+- a prompt an agent schedules can follow up only in a session of the same workspace that is
+  not a contained bot's; the session it is sent to is marked when the schedule is saved and
+  again when it runs
 - export approvals surface the destination plus the direct source and recent-read hints when available
 
 This keeps rich features intact, but makes it much harder for hidden instructions in imported

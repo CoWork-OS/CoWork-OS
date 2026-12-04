@@ -1,5 +1,9 @@
 import * as path from "path";
-import type { PermissionRule, PermissionRuleScope } from "../../shared/types";
+import type {
+  PermissionEffectClass,
+  PermissionRule,
+  PermissionRuleScope,
+} from "../../shared/types";
 
 export function normalizePermissionPath(input: string): string {
   const trimmed = String(input || "").trim();
@@ -11,6 +15,25 @@ export function normalizeCommandPrefix(input: string): string {
   return String(input || "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Whether a shell command falls under a `command_prefix` rule. The command must be the
+ * rule itself, or the rule followed by a space and more arguments that chain, pipe or
+ * redirect nothing: a rule for `git status` covers `git status --short`, but not
+ * `git statusx`, `git status; rm -rf x` or `git status | sh`. An exact match is always
+ * covered, so a rule saved from one full command still matches that command.
+ *
+ * Security: this was a plain `startsWith`, which let a rule ride along with a chained
+ * command and match longer program names. Rules imported from other tools
+ * (agent-import) made broad prefixes common, so matching is word- and operator-aware.
+ */
+export function commandMatchesPrefix(command: string, prefix: string): boolean {
+  if (!command || !prefix) return false;
+  if (command === prefix) return true;
+  if (!command.startsWith(`${prefix} `)) return false;
+  const rest = command.slice(prefix.length);
+  return !/[;&|`<>\n\r]|\$\(/.test(rest);
 }
 
 export function normalizeServerName(input: string): string {
@@ -105,13 +128,28 @@ export function permissionRuleFingerprint(rule: Pick<PermissionRule, "effect" | 
   return `${rule.effect}:${permissionScopeFingerprint(rule.scope)}`;
 }
 
+// The approval card and "stop asking" option show this summary, so the effect class reads
+// as words. "ordinary" adds nothing a person needs to know.
+const EFFECT_CLASS_LABELS: Record<PermissionEffectClass, string> = {
+  ordinary: "",
+  network_read: "reads from the network",
+  data_export: "sends data out",
+  protected_credential: "uses a protected credential",
+};
+
 export function summarizePermissionScope(scope: PermissionRuleScope): string {
   const target = summarizePermissionScopeTarget(scope);
   if (!scope.effectClass) return target;
-  const context = scope.http
-    ? `, ${scope.http.method}${scope.http.hasBody ? " with body" : " without body"}${scope.http.hasCustomHeaders ? ", custom headers" : ""}${scope.http.credentialId ? `, credential ${scope.http.credentialId}` : ""}`
-    : "";
-  return `${target} (${scope.effectClass}${context})`;
+  const details = [EFFECT_CLASS_LABELS[scope.effectClass] ?? scope.effectClass];
+  if (scope.http) {
+    details.push(
+      `${scope.http.method}${scope.http.hasBody ? " with body" : " without body"}`,
+      scope.http.hasCustomHeaders ? "custom headers" : "",
+      scope.http.credentialId ? `credential ${scope.http.credentialId}` : "",
+    );
+  }
+  const context = details.filter(Boolean).join(", ");
+  return context ? `${target} (${context})` : target;
 }
 
 function summarizePermissionScopeTarget(scope: PermissionRuleScope): string {

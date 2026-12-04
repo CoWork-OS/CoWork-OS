@@ -60,7 +60,8 @@ export const ROUTINE_WORKFLOW_TEMPLATES: RoutineWorkflowTemplate[] = [
   {
     id: "daily-unread-email-recap",
     name: "Daily unread email recap",
-    description: "Summarize unread Gmail messages and send the recap to Chat.",
+    description:
+      "Summarize unread Gmail messages each weekday. Review the recap before it is sent to Google Chat.",
     category: "Email boosters",
     promptHints: [
       "daily email summary",
@@ -83,17 +84,17 @@ export const ROUTINE_WORKFLOW_TEMPLATES: RoutineWorkflowTemplate[] = [
           { input: "is:unread" },
           1,
         ),
-        node(
-          "notify",
-          "action",
-          "chat.notify",
-          "Send recap to Chat",
-          {
-            spaceName: "",
-            text: { $ref: "recap.text" },
-          },
-          2,
-        ),
+        {
+          ...node(
+            "notify",
+            "action",
+            "chat.notify",
+            "Send recap to Chat",
+            { spaceName: "", text: { $ref: "recap.text" } },
+            2,
+          ),
+          approvalMode: "always_confirm",
+        },
       ],
       [edge("starter", "recap"), edge("recap", "notify")],
     ),
@@ -356,8 +357,3 @@ export const ROUTINE_WORKFLOW_TEMPLATES: RoutineWorkflowTemplate[] = [
     ),
   },
 ];
-
-export function cloneWorkflowTemplate(templateId: string): RoutineWorkflowDefinition | null {
-  const template = ROUTINE_WORKFLOW_TEMPLATES.find((candidate) => candidate.id === templateId);
-  return template ? structuredClone(template.workflow) : null;
-}

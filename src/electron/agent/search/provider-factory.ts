@@ -4,18 +4,18 @@ import {
   SearchProvider,
   SearchProviderConfig,
   SearchProviderType,
-  SearchType,
   SearchQuery,
   SearchResponse,
   SEARCH_PROVIDER_INFO,
 } from "./types";
+import type { RetiredSearchProviderSwitch, SearchProviderInfo } from "../../../shared/types";
 import { TavilyProvider } from "./tavily-provider";
 import { ExaProvider } from "./exa-provider";
 import { BraveProvider } from "./brave-provider";
 import { SerpApiProvider } from "./serpapi-provider";
-import { GoogleProvider } from "./google-provider";
 import { SearXngProvider } from "./searxng-provider";
 import { DuckDuckGoProvider } from "./duckduckgo-provider";
+import { KeenableProvider } from "./keenable-provider";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { getUserDataDir } from "../../utils/user-data-dir";
 
@@ -39,15 +39,27 @@ export interface SearchSettings {
   serpapi?: {
     apiKey?: string;
   };
-  google?: {
-    apiKey?: string;
-    searchEngineId?: string;
-  };
   searxng?: {
     baseUrl?: string;
     allowPrivate?: boolean;
   };
+  /** Keenable is opt-in; the key is optional and only lifts the keyless rate limit. */
+  keenable?: {
+    enabled?: boolean;
+    apiKey?: string;
+  };
+  /** Set when search was moved off a provider whose service shut down (#914). */
+  retiredProviderSwitch?: RetiredSearchProviderSwitch;
 }
+
+/**
+ * Providers that were removed after their service shut down. Saved settings may still name
+ * them, so loading moves search off them (#914).
+ */
+const REMOVED_PROVIDERS: Record<string, { displayName: string; settingsKey: string }> = {
+  // Google closed the Custom Search JSON API on 1 January 2027.
+  google: { displayName: "Google Custom Search", settingsKey: "google" },
+};
 
 const DEFAULT_SETTINGS: SearchSettings = {
   primaryProvider: null,
@@ -68,6 +80,53 @@ export class SearchProviderFactory {
       failureClass: "provider_quota" | "provider_rate_limit";
     }
   > = new Map();
+
+  private static isRemoved(provider: string | null): boolean {
+    return !!provider && Object.prototype.hasOwnProperty.call(REMOVED_PROVIDERS, provider);
+  }
+
+  /**
+   * Move a primary or fallback that still names a removed provider to the fallback, the next
+   * configured provider or DuckDuckGo, and drop the removed provider's saved credentials.
+   * Returns true when the settings changed.
+   */
+  private static migrateRemovedProviders(settings: SearchSettings): boolean {
+    const stored = settings as SearchSettings & Record<string, unknown>;
+    const primary = settings.primaryProvider as string | null;
+    const fallback = settings.fallbackProvider as string | null;
+    const staleKeys = Object.values(REMOVED_PROVIDERS)
+      .map((removed) => removed.settingsKey)
+      .filter((key) => key in stored);
+    if (!this.isRemoved(primary) && !this.isRemoved(fallback) && staleKeys.length === 0) {
+      return false;
+    }
+
+    for (const key of staleKeys) delete stored[key];
+    if (this.isRemoved(fallback)) {
+      console.log(`[SearchProviderFactory] ${fallback} was removed; fallback cleared`);
+      settings.fallbackProvider = null;
+    }
+    if (this.isRemoved(primary)) {
+      const usable = this.getConfiguredProvidersFromSettings(settings);
+      const currentFallback = settings.fallbackProvider;
+      const to: SearchProviderType =
+        currentFallback && usable.includes(currentFallback)
+          ? currentFallback
+          : usable[0] || "duckduckgo";
+      settings.primaryProvider = to;
+      if (settings.fallbackProvider === to) settings.fallbackProvider = null;
+      settings.retiredProviderSwitch = {
+        from: primary as string,
+        fromName: REMOVED_PROVIDERS[primary as string].displayName,
+        to,
+        toName: SEARCH_PROVIDER_INFO[to].displayName,
+        at: new Date().toISOString(),
+      };
+      console.log(`[SearchProviderFactory] ${primary} was removed; primary provider is now ${to}`);
+    }
+    if (settings.primaryProvider === "searxng") settings.fallbackProvider = null;
+    return true;
+  }
 
   private static async sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -320,6 +379,9 @@ export class SearchProviderFactory {
         const stored = repository.load<SearchSettings>("search");
         if (stored) {
           settings = { ...DEFAULT_SETTINGS, ...stored };
+          if (this.migrateRemovedProviders(settings)) {
+            repository.save("search", settings);
+          }
         }
       }
     } catch (error) {
@@ -369,12 +431,11 @@ export class SearchProviderFactory {
     if (settings.serpapi?.apiKey) {
       configured.push("serpapi");
     }
-    // Check Google (requires both API key and Search Engine ID)
-    if (settings.google?.apiKey && settings.google?.searchEngineId) {
-      configured.push("google");
-    }
     if (settings.searxng?.baseUrl) {
       configured.push("searxng");
+    }
+    if (settings.keenable?.enabled === true) {
+      configured.push("keenable");
     }
 
     return configured;
@@ -406,15 +467,18 @@ export class SearchProviderFactory {
         exa: settings.exa?.apiKey ? settings.exa : existingSettings.exa,
         brave: settings.brave?.apiKey ? settings.brave : existingSettings.brave,
         serpapi: settings.serpapi?.apiKey ? settings.serpapi : existingSettings.serpapi,
-        google:
-          settings.google?.apiKey || settings.google?.searchEngineId
-            ? { ...existingSettings.google, ...settings.google }
-            : existingSettings.google,
         searxng: Object.prototype.hasOwnProperty.call(settings, "searxng")
           ? settings.searxng?.baseUrl
             ? { ...settings.searxng, baseUrl: settings.searxng.baseUrl.trim() }
             : undefined
           : existingSettings.searxng,
+        keenable: Object.prototype.hasOwnProperty.call(settings, "keenable")
+          ? {
+              enabled: settings.keenable?.enabled === true,
+              apiKey: settings.keenable?.apiKey?.trim() || existingSettings.keenable?.apiKey,
+            }
+          : existingSettings.keenable,
+        retiredProviderSwitch: existingSettings.retiredProviderSwitch,
       };
 
       const configuredProviders = this.getConfiguredProvidersFromSettings(settingsToSave);
@@ -466,10 +530,9 @@ export class SearchProviderFactory {
       exaApiKey: settings.exa?.apiKey,
       braveApiKey: settings.brave?.apiKey,
       serpApiKey: settings.serpapi?.apiKey,
-      googleApiKey: settings.google?.apiKey,
-      googleSearchEngineId: settings.google?.searchEngineId,
       searxngBaseUrl: settings.searxng?.baseUrl,
       searxngAllowPrivate: settings.searxng?.allowPrivate,
+      keenableApiKey: settings.keenable?.apiKey,
     };
   }
 
@@ -501,10 +564,10 @@ export class SearchProviderFactory {
         return new BraveProvider(config);
       case "serpapi":
         return new SerpApiProvider(config);
-      case "google":
-        return new GoogleProvider(config);
       case "searxng":
         return new SearXngProvider(config);
+      case "keenable":
+        return new KeenableProvider(config);
       case "duckduckgo":
         return new DuckDuckGoProvider(config);
       default:
@@ -629,15 +692,9 @@ export class SearchProviderFactory {
    * Get available providers based on saved configuration
    * Note: Environment variables are no longer checked for security reasons.
    */
-  static getAvailableProviders(): Array<{
-    type: SearchProviderType;
-    name: string;
-    description: string;
-    configured: boolean;
-    supportedTypes: SearchType[];
-  }> {
+  static getAvailableProviders(): SearchProviderInfo[] {
     const settings = this.loadSettings();
-    return [
+    const providers: SearchProviderInfo[] = [
       {
         type: "tavily",
         name: SEARCH_PROVIDER_INFO.tavily.displayName,
@@ -667,18 +724,18 @@ export class SearchProviderFactory {
         supportedTypes: [...SEARCH_PROVIDER_INFO.serpapi.supportedTypes],
       },
       {
-        type: "google",
-        name: SEARCH_PROVIDER_INFO.google.displayName,
-        description: SEARCH_PROVIDER_INFO.google.description,
-        configured: !!(settings.google?.apiKey && settings.google?.searchEngineId),
-        supportedTypes: [...SEARCH_PROVIDER_INFO.google.supportedTypes],
-      },
-      {
         type: "searxng",
         name: SEARCH_PROVIDER_INFO.searxng.displayName,
         description: SEARCH_PROVIDER_INFO.searxng.description,
         configured: !!settings.searxng?.baseUrl,
         supportedTypes: [...SEARCH_PROVIDER_INFO.searxng.supportedTypes],
+      },
+      {
+        type: "keenable",
+        name: SEARCH_PROVIDER_INFO.keenable.displayName,
+        description: SEARCH_PROVIDER_INFO.keenable.description,
+        configured: settings.keenable?.enabled === true,
+        supportedTypes: [...SEARCH_PROVIDER_INFO.keenable.supportedTypes],
       },
       {
         type: "duckduckgo",
@@ -688,6 +745,7 @@ export class SearchProviderFactory {
         supportedTypes: [...SEARCH_PROVIDER_INFO.duckduckgo.supportedTypes],
       },
     ];
+    return providers;
   }
 
   /**
@@ -737,15 +795,11 @@ export class SearchProviderFactory {
   static getConfigStatus(): {
     primaryProvider: SearchProviderType | null;
     fallbackProvider: SearchProviderType | null;
-    providers: Array<{
-      type: SearchProviderType;
-      name: string;
-      description: string;
-      configured: boolean;
-      supportedTypes: SearchType[];
-    }>;
+    providers: SearchProviderInfo[];
     isConfigured: boolean;
+    retiredProviderSwitch?: RetiredSearchProviderSwitch;
     searxng: { baseUrl?: string; allowPrivate: boolean };
+    keenable: { enabled: boolean; hasApiKey: boolean };
   } {
     const settings = this.loadSettings();
     return {
@@ -753,9 +807,16 @@ export class SearchProviderFactory {
       fallbackProvider: settings.fallbackProvider,
       providers: this.getAvailableProviders(),
       isConfigured: this.isAnyProviderConfigured(),
+      ...(settings.retiredProviderSwitch
+        ? { retiredProviderSwitch: { ...settings.retiredProviderSwitch } }
+        : {}),
       searxng: {
         baseUrl: settings.searxng?.baseUrl,
         allowPrivate: settings.searxng?.allowPrivate === true,
+      },
+      keenable: {
+        enabled: settings.keenable?.enabled === true,
+        hasApiKey: !!settings.keenable?.apiKey,
       },
     };
   }

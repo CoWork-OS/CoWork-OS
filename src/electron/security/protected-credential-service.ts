@@ -53,7 +53,9 @@ export interface ProtectedCredentialStoreLike {
 
 function normalizeDestination(value: string): string {
   const raw = value.trim();
-  if (!raw || raw === "*") throw new Error("Credential destinations must name a specific host.");
+  if (!raw || raw.includes("*")) {
+    throw new Error("Credential destinations must name a specific host.");
+  }
   const candidate = raw.includes("://") ? raw : `https://${raw}`;
   let parsed: URL;
   try {
@@ -65,6 +67,11 @@ function normalizeDestination(value: string): string {
     throw new Error(`Credential destination must be an HTTP(S) host: ${raw}`);
   }
   return parsed.hostname.toLowerCase();
+}
+
+/** Hosts as the vault keeps them: lowercase, no scheme or path, sorted, 1 to 20. */
+export function normalizeCredentialHosts(values: string[]): string[] {
+  return normalizeAllowlist(values);
 }
 
 function normalizeAllowlist(values: string[]): string[] {
@@ -215,6 +222,96 @@ export class ProtectedCredentialService {
 
   listCredentials(): ProtectedCredentialSummary[] {
     return this.loadVault().credentials.map((credential) => this.toSummary(credential));
+  }
+
+  /** A secret the person added themselves (Settings > Secrets), for the hosts they named. */
+  addCredential(
+    input: { name: string; value: string; destinationAllowlist: string[] },
+    now = Date.now(),
+  ): ProtectedCredentialSummary {
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!name || name.length > 200) throw new Error("Credential name must be 1 to 200 characters.");
+    const value = input.value;
+    if (typeof value !== "string" || value.length === 0 || value.length > MAX_SECRET_LENGTH) {
+      throw new Error(`Credential value must be 1 to ${MAX_SECRET_LENGTH} characters.`);
+    }
+    const credential: ProtectedCredentialRecord = {
+      id: uuidv4(),
+      name,
+      value,
+      destinationAllowlist: normalizeAllowlist(input.destinationAllowlist),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const applied = this.updateVault((vault) => ({
+      version: 1,
+      credentials: [...vault.credentials, credential],
+    }));
+    if (!applied) throw new Error("The secret couldn't be saved.");
+    this.recordAudit({ credentialId: credential.id, action: "added" }, now);
+    return this.toSummary(credential);
+  }
+
+  /** Change which hosts a secret may be sent to. The value is unchanged. */
+  updateCredentialDestinations(
+    credentialId: string,
+    destinationAllowlist: string[],
+    now = Date.now(),
+  ): ProtectedCredentialSummary {
+    const allowlist = normalizeAllowlist(destinationAllowlist);
+    let updated: ProtectedCredentialRecord | null = null;
+    this.updateVault((vault) => {
+      updated = null;
+      const credential = vault.credentials.find((item) => item.id === credentialId);
+      if (!credential || credential.revokedAt) return undefined;
+      credential.destinationAllowlist = allowlist;
+      credential.updatedAt = now;
+      updated = credential;
+      return vault;
+    });
+    if (!updated) throw new Error("That secret no longer exists.");
+    this.recordAudit({ credentialId, action: "destinations_changed" }, now);
+    return this.toSummary(updated);
+  }
+
+  /** Remove a secret and its value from the vault for good. */
+  deleteCredential(credentialId: string, now = Date.now()): boolean {
+    let deleted = false;
+    this.updateVault((vault) => {
+      deleted = vault.credentials.some((item) => item.id === credentialId);
+      if (!deleted) return undefined;
+      return {
+        version: 1,
+        credentials: vault.credentials.filter((item) => item.id !== credentialId),
+      };
+    });
+    if (deleted) this.recordAudit({ credentialId, action: "deleted" }, now);
+    return deleted;
+  }
+
+  /**
+   * The saved secret to use for these hosts: one that may go to every one of them, named like
+   * `name` when there is one, otherwise the one used most recently. At most one, so a request
+   * never learns about every secret saved for a site. Its value is never returned.
+   */
+  findCredentialsFor(destinations: string[], name?: string): ProtectedCredentialSummary[] {
+    const hosts = normalizeAllowlist(destinations);
+    const wanted = name?.trim().toLowerCase();
+    const covering = this.loadVault().credentials.filter(
+      (credential) =>
+        !credential.revokedAt &&
+        hosts.every((host) => credential.destinationAllowlist.includes(host)),
+    );
+    const named = covering.filter((credential) => credential.name.toLowerCase() === wanted);
+    const pick = (named.length > 0 ? named : covering).sort(
+      (a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt),
+    )[0];
+    return pick ? [this.toSummary(pick)] : [];
+  }
+
+  /** A credential request's current state, for the task card waiting on it. */
+  getRequestSummary(requestId: string, now = Date.now()): ProtectedCredentialRequestSummary | null {
+    return this.getRequest(requestId, now);
   }
 
   /** Revoke under a revision check; throws when the write is refused (never a silent true). */

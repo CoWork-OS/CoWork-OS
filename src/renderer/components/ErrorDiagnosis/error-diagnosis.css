@@ -1,0 +1,56 @@
+/* Under an error in the conversation: what happened and what to do (ErrorDiagnosisStrip). */
+.error-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-secondary);
+  font-family: var(--font-ui);
+}
+
+.error-diagnosis-title {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.error-diagnosis-detail {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.error-diagnosis-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.error-diagnosis-step {
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.error-diagnosis-step.primary {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.error-diagnosis-step:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.error-diagnosis-step:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

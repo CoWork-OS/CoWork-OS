@@ -35,7 +35,7 @@ export function TurnHeader({ turn, onToggle }: TurnHeaderProps) {
     return (
       <div className="turn-header">
         <span className="turn-header-label">
-          <span>{label}</span>
+          <span className={isWorking ? "work-sweep" : undefined}>{label}</span>
           {receipt}
         </span>
       </div>
@@ -50,7 +50,7 @@ export function TurnHeader({ turn, onToggle }: TurnHeaderProps) {
         aria-expanded={turn.expanded}
         title={turn.expanded ? "Hide the work for this turn" : "Show the work for this turn"}
       >
-        <span>{label}</span>
+        <span className={isWorking ? "work-sweep" : undefined}>{label}</span>
         {receipt}
         <ChevronRight
           className="turn-header-chevron"

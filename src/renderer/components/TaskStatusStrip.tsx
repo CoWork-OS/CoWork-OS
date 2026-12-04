@@ -316,7 +316,11 @@ export function TaskStatusStrip({
       >
         {leading}
         <StatusIcon model={model} />
-        <strong className="task-status-strip-primary">{model.primaryLabel}</strong>
+        <strong
+          className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
+        >
+          {model.primaryLabel}
+        </strong>
         {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
           <span
             className="task-status-strip-unread"

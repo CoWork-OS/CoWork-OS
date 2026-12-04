@@ -5,6 +5,22 @@
      button's icon side looking wider. Icon+label buttons take this much off
      the padding on their icon side to balance them optically. */
   --optical-icon-trim: 2px;
+  /* Work sweep: the one cue for text that is live (a running session title, the
+     step running now). A violet-to-blue band crosses the text left to right in
+     its own ink, then the text rests. The band rides a fixed 600px tile, so it
+     moves at one speed whatever the text's width. currentColor resolves where
+     the image is used, so the ink follows every theme and selection state. */
+  --work-sweep-violet: #b98aff;
+  --work-sweep-blue: #7ea6ff;
+  --work-sweep-image: linear-gradient(
+    90deg,
+    currentColor 0,
+    currentColor 240px,
+    var(--work-sweep-violet) 300px,
+    var(--work-sweep-blue) 340px,
+    currentColor 400px,
+    currentColor 600px
+  );
   --layer-shell: 100;
   --layer-popover: 1000;
   --layer-modal: 2000;
@@ -4119,35 +4135,50 @@ a,
   );
 }
 
-/* A running session shows no spinner: a soft light band sweeps left to right
-   through its title, then the title rests dark for a moment (3s loop). The band
-   rides a fixed 450px tile, so it moves at one speed whatever the title's width.
-   The text fill goes transparent while `color` stays the title's own ink, so
-   currentColor follows every theme and selection state. It keeps moving under
-   reduced motion: like the spinner it replaces, it is the only running cue. */
-.cli-task-item.task-item-running .cli-task-title {
-  background-image: linear-gradient(
-    90deg,
-    currentColor 0,
-    currentColor 250px,
-    color-mix(in srgb, currentColor 25%, transparent) 300px,
-    color-mix(in srgb, currentColor 25%, transparent) 366px,
-    currentColor 450px
-  );
-  background-size: 450px 100%;
+.theme-light {
+  --work-sweep-violet: #9b51f0;
+  --work-sweep-blue: #3f72ec;
+}
+
+/* Live text: a running session's title, the transcript's current step, the
+   live plan's current step and any "Working" label (`.work-sweep`) all share
+   the work sweep (tokens above). */
+.work-sweep,
+.cli-task-item.task-item-running .cli-task-title,
+.action-block-minimal-label.current,
+.live-plan-item.is-active .task-status-plan-step-description {
+  background-image: var(--work-sweep-image);
+  background-size: 600px 100%;
   background-repeat: repeat-x;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: sidebar-title-running 3s linear infinite;
+  animation: work-sweep 3.2s linear infinite;
 }
 
-@keyframes sidebar-title-running {
+/* Inline code keeps its own chip, so it keeps solid ink inside swept text. */
+.live-plan-item.is-active .task-status-plan-step-description code {
+  -webkit-text-fill-color: currentColor;
+}
+
+@keyframes work-sweep {
   from {
     background-position-x: 0;
   }
   to {
-    background-position-x: 450px;
+    background-position-x: 600px;
+  }
+}
+
+/* A running session shows no spinner, so its title keeps sweeping under reduced
+   motion: it is the only running cue. Everywhere else a glyph or spinner also
+   marks the work, so the sweep stops (the transcript label stops in main-content.css). */
+@media (prefers-reduced-motion: reduce) {
+  .work-sweep,
+  .live-plan-item.is-active .task-status-plan-step-description {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    animation: none;
   }
 }
 

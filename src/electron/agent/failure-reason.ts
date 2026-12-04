@@ -60,13 +60,22 @@ function classifyStatus(status: unknown): StepFailureReason | undefined {
   return undefined;
 }
 
-function readStructured(error: unknown): StepFailureReason | undefined {
-  let entry = asRecord(error);
-  for (let depth = 0; entry && depth < 8; depth += 1) {
+type StructuredReason = {
+  reason: StepFailureReason;
+  source: "code" | "status";
+};
+
+function readStructured(error: unknown): StructuredReason | undefined {
+  const pending = [error];
+  let statusReason: ReturnType<typeof classifyStatus>;
+  for (let index = 0; index < pending.length && index < 8; index += 1) {
+    const entry = asRecord(pending[index]);
+    if (!entry) continue;
+
     for (const rawCode of [entry.reasonCode, entry.code]) {
       if (typeof rawCode !== "string") continue;
-      const coded = classifyCode(rawCode.trim().toUpperCase());
-      if (coded) return coded;
+      const reason = classifyCode(rawCode.trim().toUpperCase());
+      if (reason) return { reason, source: "code" };
     }
     const errno = entry.errno;
     if (
@@ -76,7 +85,7 @@ function readStructured(error: unknown): StepFailureReason | undefined {
       errno >= -2147483648 &&
       LOCAL_IO_CODES.has(getSystemErrorName(errno))
     ) {
-      return "local_io";
+      return { reason: "local_io", source: "code" };
     }
     for (const status of [
       entry.status,
@@ -84,12 +93,16 @@ function readStructured(error: unknown): StepFailureReason | undefined {
       asRecord(entry.response)?.status,
       asRecord(entry.$metadata)?.httpStatusCode,
     ]) {
-      const coded = classifyStatus(status);
-      if (coded) return coded;
+      const reason = classifyStatus(status);
+      if (reason === "quota_exhausted" || !statusReason) statusReason = reason;
     }
-    entry = asRecord(entry.cause ?? entry.error);
+    // A provider can put the code in its error body or in a wrapped cause.
+    // HTTP metadata is provisional until those more specific fields are checked.
+    for (const child of [asRecord(entry.cause), asRecord(entry.error)]) {
+      if (child && !pending.includes(child)) pending.push(child);
+    }
   }
-  return undefined;
+  return statusReason ? { reason: statusReason, source: "status" } : undefined;
 }
 
 /** Classify tool/step failures for both user pauses and automatic recovery. */
@@ -120,16 +133,26 @@ export function classifyStepFailure(
     return "system_permission_required";
   }
 
-  const structured = readStructured(error);
-  if (structured) return structured;
-
-  // Recognizable SDK/OS codes survive translation. Status numbers need HTTP
-  // context, so a line number or filename containing 429 is not a rate limit.
+  // Recognizable SDK/OS codes survive translation. An explicit quota signal
+  // disambiguates a generic 429 without overriding a typed access or I/O error.
   const markers = lower.match(/\b[a-z][a-z0-9_]+\b/g) ?? [];
+  const explicitQuota =
+    /\b(quota (?:exceeded|exhausted|limit reached)|insufficient quota|exceeded (?:your )?(?:current )?quota|usage limit|upgrade your plan|billing (?:error|required|hard limit)|payment required|resource exhausted)\b/.test(
+      lower,
+    ) || markers.some((marker) => QUOTA_CODES.has(marker.toUpperCase()));
+  const structured = readStructured(error);
+  if (structured) {
+    return structured.source === "status" && structured.reason === "rate_limited" && explicitQuota
+      ? "quota_exhausted"
+      : structured.reason;
+  }
+
   for (const marker of markers) {
     const coded = classifyCode(marker.toUpperCase());
-    if (coded) return coded;
+    if (coded) return coded === "rate_limited" && explicitQuota ? "quota_exhausted" : coded;
   }
+  if (explicitQuota) return "quota_exhausted";
+  // A line number or filename containing 429 is not a rate limit.
   const status =
     /\b(?:http(?: status)?|status(?: code)?|upstream returned)[_ :]*([0-9]{3})\b(?!\.\d)/.exec(
       lower,
@@ -137,13 +160,6 @@ export function classifyStepFailure(
   if (status) {
     const coded = classifyStatus(Number(status[1]));
     if (coded) return coded;
-  }
-  if (
-    /\b(quota (?:exceeded|exhausted|limit reached)|insufficient quota|exceeded (?:your )?(?:current )?quota|usage limit|upgrade your plan|billing (?:error|required|hard limit)|payment required|resource exhausted)\b/.test(
-      lower,
-    )
-  ) {
-    return "quota_exhausted";
   }
   if (/\b(rate[ -]limit(?:ed|ing)?|too many requests)\b/.test(lower)) return "rate_limited";
   if (

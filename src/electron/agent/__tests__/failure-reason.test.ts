@@ -14,6 +14,15 @@ describe("step failure reason", () => {
     [{ $metadata: { httpStatusCode: 429 } }, "rate_limited", false],
     [{ statusCode: 402 }, "quota_exhausted", false],
     [{ status: 429, code: "insufficient_quota" }, "quota_exhausted", false],
+    [{ status: 429, error: { code: "insufficient_quota" } }, "quota_exhausted", false],
+    [{ status: 429, cause: { code: "insufficient_quota" } }, "quota_exhausted", false],
+    [
+      { status: 429, cause: { code: "UNKNOWN" }, error: { code: "insufficient_quota" } },
+      "quota_exhausted",
+      false,
+    ],
+    [{ status: 429, cause: { code: "EACCES" } }, "local_io", false],
+    [{ status: 429, cause: { code: "ACCESS_PROFILE_DENIED" } }, "access_profile_denied", true],
     [{ errno: -constants.errno.EINPROGRESS }, "untyped", false],
     [{ status: 403 }, "untyped", false],
   ] as const)(
@@ -33,6 +42,8 @@ describe("step failure reason", () => {
     ["HTTP 429 Too Many Requests", "rate_limited"],
     ["Rate limit exceeded, user approval required before retry", "rate_limited"],
     ["You exceeded your current quota", "quota_exhausted"],
+    ["HTTP status 429: You exceeded your current quota", "quota_exhausted"],
+    ["HTTP 429 RATE_LIMITED: INSUFFICIENT_QUOTA", "quota_exhausted"],
     ["Tool read_file failed: EACCES: permission denied", "local_io"],
     ["Accessibility permission denied", "system_permission_required"],
     ["Full Disk Access permission denied", "system_permission_required"],
@@ -50,6 +61,17 @@ describe("step failure reason", () => {
   ] as const)("classifies %s with bounded text fallback", (message, code) => {
     expect(classifyStepFailure(message)).toBe(code);
   });
+
+  it.each([
+    [{ status: 429 }, "quota_exhausted"],
+    [{ status: 429, code: "EACCES" }, "local_io"],
+    [{ status: 429, code: "ACCESS_PROFILE_DENIED" }, "access_profile_denied"],
+  ] as const)(
+    "uses quota wording to refine generic status without overriding typed %j",
+    (error, code) => {
+      expect(classifyStepFailure("You exceeded your current quota", { error })).toBe(code);
+    },
+  );
 
   it("keeps a macOS privacy denial actionable with generic EACCES metadata", () => {
     expect(

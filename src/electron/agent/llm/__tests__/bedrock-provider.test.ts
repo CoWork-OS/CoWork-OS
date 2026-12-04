@@ -1,3 +1,4 @@
+import type { ContentBlock } from "@aws-sdk/client-bedrock-runtime";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { LLMProviderConfig, LLMRequest } from "../types";
 import { BedrockProvider } from "../bedrock-provider";
@@ -638,6 +639,169 @@ describe("BedrockProvider usage", () => {
       outputTokens: 50,
       cachedTokens: 9_000,
       cacheWriteTokens: 500,
+    });
+  });
+
+  describe("extended thinking", () => {
+    const budgetModel = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    const request: LLMRequest = {
+      model: budgetModel,
+      maxTokens: 1_024,
+      system: "system",
+      messages: [{ role: "user", content: "Check the fixture" }],
+    };
+    const awsError = (message: string, status = 400) =>
+      Object.assign(new Error(message), { $metadata: { httpStatusCode: status } });
+
+    it("uses saved effort for the Converse thinking budget and honors an explicit opt-out", async () => {
+      const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "medium" });
+      await provider.createMessage(request);
+      expect(capturedConverseInput).toMatchObject({
+        additionalModelRequestFields: { thinking: { type: "enabled", budget_tokens: 8_192 } },
+        inferenceConfig: { maxTokens: 9_216 },
+      });
+      await provider.createMessage({ ...request, reasoningEffort: "none" });
+      expect(capturedConverseInput.additionalModelRequestFields).toBeUndefined();
+      expect(capturedConverseInput.inferenceConfig.maxTokens).toBe(1_024);
+    });
+
+    it("uses the saved Anthropic extra_high alias with the Converse budget shape", async () => {
+      const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "extra_high" });
+      await provider.createMessage(request);
+      expect(capturedConverseInput).toMatchObject({
+        additionalModelRequestFields: { thinking: { type: "enabled", budget_tokens: 32_768 } },
+        inferenceConfig: { maxTokens: 33_792 },
+      });
+    });
+
+    it("sends no thinking fields for non-Claude Bedrock models with saved effort", async () => {
+      const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "high" });
+      await provider.createMessage({ ...request, model: "us.amazon.nova-pro-v1" });
+      expect(capturedConverseInput.additionalModelRequestFields).toBeUndefined();
+      expect(capturedConverseInput.inferenceConfig.maxTokens).toBe(1_024);
+    });
+
+    it("round-trips signed and redacted SDK reasoning blocks through a merged user and tool turn", async () => {
+      const provider = new BedrockProvider(config);
+      const send = (await (provider as Any).getRuntime()).client.send;
+      const signed = { reasoningContent: { reasoningText: { text: "plan", signature: "sig-1" } } };
+      const redacted = { reasoningContent: { redactedContent: Uint8Array.of(0, 128, 255) } };
+      const toolUse = { toolUse: { toolUseId: "tool_1", name: "lookup", input: {} } };
+      const content = [signed, redacted, toolUse] satisfies ContentBlock[];
+      send.mockResolvedValueOnce({ output: { message: { content } }, stopReason: "tool_use" });
+      const firstRequest: LLMRequest = {
+        ...request,
+        reasoningEffort: "low",
+        messages: [{ role: "user", content: "Pinned context" }, ...request.messages],
+        tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+      };
+      const first = await provider.createMessage(firstRequest);
+      expect(first.reasoning).toHaveLength(2);
+      expect(first.content).toEqual([
+        { type: "tool_use", id: "tool_1", name: "lookup", input: {} },
+      ]);
+      const continuation: LLMRequest = {
+        ...firstRequest,
+        messages: [
+          ...firstRequest.messages,
+          { role: "assistant", content: first.content, reasoning: first.reasoning },
+          {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "tool_1", content: "ok" }],
+          },
+        ],
+      };
+      await provider.createMessage(continuation);
+      expect(capturedConverseInput.messages[1].content).toEqual(content);
+      expect(capturedConverseInput.additionalModelRequestFields).toEqual({
+        thinking: { type: "enabled", budget_tokens: 4_096 },
+      });
+      await provider.createMessage({ ...continuation, system: "Changed instructions" });
+      expect(capturedConverseInput.messages[1].content).toEqual([toolUse]);
+      expect(capturedConverseInput.additionalModelRequestFields).toBeUndefined();
+      expect(capturedConverseInput.inferenceConfig.maxTokens).toBe(1_024);
+    });
+
+    it("retries a rejected signature without replay and keeps adaptive thinking enabled", async () => {
+      const provider = new BedrockProvider(config);
+      const send = (await (provider as Any).getRuntime()).client.send;
+      const signed = { reasoningContent: { reasoningText: { text: "plan", signature: "sig-1" } } };
+      send.mockResolvedValueOnce({
+        output: { message: { content: [signed, { text: "first" }] satisfies ContentBlock[] } },
+        stopReason: "end_turn",
+      });
+      const firstRequest: LLMRequest = { ...request, model: config.model, reasoningEffort: "high" };
+      const first = await provider.createMessage(firstRequest);
+      const continuation: LLMRequest = {
+        ...firstRequest,
+        messages: [
+          ...firstRequest.messages,
+          { role: "assistant", content: first.content, reasoning: first.reasoning },
+          { role: "user", content: "Continue" },
+        ],
+      };
+      send.mockRejectedValueOnce(awsError("Invalid signature in the thinking block"));
+      await provider.createMessage(continuation);
+      expect(send.mock.calls[1][0].input.messages[1].content[0]).toEqual(signed);
+      expect(capturedConverseInput.messages[1].content).toEqual([{ text: "first" }]);
+      expect(capturedConverseInput.additionalModelRequestFields.thinking).toEqual({
+        type: "adaptive",
+      });
+      await provider.createMessage(firstRequest);
+      expect(capturedConverseInput.additionalModelRequestFields.thinking).toEqual({
+        type: "adaptive",
+      });
+    });
+
+    it("retries a rejected thinking configuration and remembers it only for that model", async () => {
+      const provider = new BedrockProvider({ ...config, anthropicReasoningEffort: "high" });
+      const send = (await (provider as Any).getRuntime()).client.send;
+      send.mockRejectedValueOnce(
+        awsError("Unexpected field 'thinking' in additionalModelRequestFields"),
+      );
+      await provider.createMessage(request);
+      expect(send.mock.calls[0][0].input.additionalModelRequestFields.thinking).toMatchObject({
+        type: "enabled",
+      });
+      expect(capturedConverseInput.additionalModelRequestFields).toBeUndefined();
+      await provider.createMessage(request);
+      expect(capturedConverseInput.additionalModelRequestFields).toBeUndefined();
+      await provider.createMessage({ ...request, model: config.model });
+      expect(capturedConverseInput.additionalModelRequestFields.thinking).toEqual({
+        type: "adaptive",
+      });
+      expect(send).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      ["ValidationException: invalid tool schema", 400],
+      ["Unauthorized to invoke thinking", 403],
+    ])("does not retry unrelated Bedrock errors (%s)", async (message, status) => {
+      const provider = new BedrockProvider(config);
+      const send = (await (provider as Any).getRuntime()).client.send;
+      const error = awsError(message, status);
+      send.mockRejectedValueOnce(error);
+      const withThinking: LLMRequest = { ...request, reasoningEffort: "medium" };
+      await expect(provider.createMessage(withThinking)).rejects.toBe(error);
+      expect(send).toHaveBeenCalledTimes(1);
+      await provider.createMessage(withThinking);
+      expect(capturedConverseInput.additionalModelRequestFields.thinking.type).toBe("enabled");
+    });
+
+    it("handles an abort during a thinking retry through the normal error path", async () => {
+      const provider = new BedrockProvider(config);
+      const send = (await (provider as Any).getRuntime()).client.send;
+      send
+        .mockRejectedValueOnce(awsError("Unsupported thinking configuration"))
+        .mockRejectedValueOnce(Object.assign(new Error("request aborted"), { name: "AbortError" }));
+      const signal = new AbortController().signal;
+      await expect(
+        provider.createMessage({ ...request, reasoningEffort: "low", signal }),
+      ).rejects.toThrow("Request cancelled");
+      expect(send.mock.calls.map((call: Any) => call[1])).toEqual([
+        { abortSignal: signal },
+        { abortSignal: signal },
+      ]);
     });
   });
 });

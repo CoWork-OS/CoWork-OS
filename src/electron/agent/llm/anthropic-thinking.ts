@@ -309,12 +309,11 @@ export function anthropicReasoningFromResponse(opts: {
  */
 export function trailingToolTurnStartsWithThinking(
   messages: ReadonlyArray<{ role: string; content: Any }>,
+  isToolResultBlock: (block: Any) => boolean = (block) => block?.type === "tool_result",
 ): boolean {
   const last = messages[messages.length - 1];
   const lastIsToolResults =
-    last?.role === "user" &&
-    Array.isArray(last.content) &&
-    last.content.some((block: Any) => block?.type === "tool_result");
+    last?.role === "user" && Array.isArray(last.content) && last.content.some(isToolResultBlock);
   if (!lastIsToolResults) return true;
   const assistant = messages[messages.length - 2];
   if (assistant?.role !== "assistant" || !Array.isArray(assistant.content)) return true;
@@ -332,7 +331,7 @@ export function classifyAnthropicThinkingRejection(
 ): "replay" | "config" | null {
   if (status !== 400) return null;
   const text = String(message || "");
-  if (/signature|redacted_thinking|thinking` block|different conversation/i.test(text)) {
+  if (/signature|redacted_thinking|thinking["'`]? block|different conversation/i.test(text)) {
     return "replay";
   }
   if (/thinking|budget_tokens|output_config|effort/i.test(text)) return "config";

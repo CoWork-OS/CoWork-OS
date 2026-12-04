@@ -1,6 +1,7 @@
 import type {
   BedrockRuntimeClient,
   ContentBlock,
+  ConverseCommandInput,
   Message,
   SystemContentBlock,
   ToolConfiguration,
@@ -15,7 +16,9 @@ import {
   anthropicReasoningFromResponse,
   anthropicThinkingPrefixSeed,
   applyAnthropicThinkingReplay,
+  classifyAnthropicThinkingRejection,
   planAnthropicThinking,
+  trailingToolTurnStartsWithThinking,
 } from "./anthropic-thinking";
 import {
   LLMProvider,
@@ -38,6 +41,11 @@ import { lazyClient, loadAwsIniCredentialProvider, loadBedrockRuntimeSdk } from 
 
 type BedrockRuntimeSdk = Awaited<ReturnType<typeof loadBedrockRuntimeSdk>>;
 
+type BedrockRequestOptions = {
+  fallbackModelId?: string;
+  thinking?: "without-replay" | "disabled";
+};
+
 /**
  * AWS Bedrock provider implementation
  * Uses the Converse API for AI models
@@ -54,6 +62,8 @@ export class BedrockProvider implements LLMProvider {
   private region: string;
   private resolvedModelCache = new Map<string, string>();
   private readonly promptCacheRejectedModels = new Set<string>();
+  private readonly thinkingConfigRejectedModels = new Set<string>();
+  private readonly reasoningEffort?: string;
   private inferenceProfileCache?: { fetchedAt: number; profiles: InferenceProfileCandidate[] };
   private static readonly CONTINUE_PLACEHOLDER_TEXT = "I understand. Let me continue.";
 
@@ -63,6 +73,7 @@ export class BedrockProvider implements LLMProvider {
 
     // Store the model for use in testConnection
     this.model = config.model || "anthropic.claude-sonnet-4-6";
+    this.reasoningEffort = config.reasoningEffort ?? config.anthropicReasoningEffort;
 
     // Use explicit credentials if provided
     const explicitCredentials =
@@ -99,8 +110,9 @@ export class BedrockProvider implements LLMProvider {
 
   private async createMessageWithSafeToolNames(
     request: LLMRequest,
-    fallbackModelId?: string,
+    options: BedrockRequestOptions = {},
   ): Promise<LLMResponse> {
+    const { fallbackModelId, thinking } = options;
     const requestedCache = this.promptCacheRejectedModels.has(request.model)
       ? undefined
       : request.promptCache;
@@ -111,11 +123,11 @@ export class BedrockProvider implements LLMProvider {
     const preparedMessages = this.prepareMessagesForConverse(request.messages);
     const resolvedModelId = fallbackModelId ?? (await this.resolveModelId(request.model));
     const isFable52 = isFable52Model(resolvedModelId);
-    const supportsAdaptive =
-      getAnthropicModelCapabilities(resolvedModelId)?.thinkingMode === "adaptive";
+    const thinkingMode = getAnthropicModelCapabilities(resolvedModelId)?.thinkingMode;
+    const supportsThinking = thinkingMode === "adaptive" || thinkingMode === "budget";
     const convertedMessages = this.convertMessages(
       preparedMessages,
-      supportsAdaptive ? undefined : promptCache,
+      supportsThinking ? undefined : promptCache,
     );
     const system = this.convertSystem(request.system, request.systemBlocks, promptCache);
     const toolConfig =
@@ -125,7 +137,7 @@ export class BedrockProvider implements LLMProvider {
 
     // Hash the same prefix that Claude saw, leaving cache markers out of the hash.
     // The shared replay code binds each signed block to its provider, model and prefix.
-    const replay = supportsAdaptive
+    const replay = supportsThinking
       ? applyAnthropicThinkingReplay({
           messages: preparedMessages,
           converted: convertedMessages,
@@ -135,23 +147,44 @@ export class BedrockProvider implements LLMProvider {
             normalizeSystemBlocks(request.system, request.systemBlocks).map(({ text }) => text),
             toolConfig?.tools?.filter((tool) => tool.toolSpec !== undefined),
           ),
-          replay: true,
+          replay: thinking === undefined && !this.thinkingConfigRejectedModels.has(resolvedModelId),
         })
       : undefined;
     const messages = replay ? this.toConverseThinkingMessages(replay.messages) : convertedMessages;
     if (replay) this.addMessageCachePoint(messages, promptCache);
-    const plan =
-      supportsAdaptive && (isFable52 || request.reasoningEffort)
-        ? planAnthropicThinking({
-            model: resolvedModelId,
-            effort: request.reasoningEffort,
-            maxTokens: request.maxTokens,
-          })
-        : undefined;
-    const clampedMaxTokens = this.clampToKnownOutputLimit(
-      resolvedModelId,
-      plan?.maxTokens ?? request.maxTokens,
-    );
+    const effort = request.reasoningEffort ?? this.reasoningEffort;
+    let plan =
+      supportsThinking &&
+      (isFable52 || effort) &&
+      thinking !== "disabled" &&
+      !this.thinkingConfigRejectedModels.has(resolvedModelId)
+        ? planAnthropicThinking({ model: resolvedModelId, effort, maxTokens: request.maxTokens })
+        : { maxTokens: request.maxTokens };
+    if (
+      plan.thinking?.type === "enabled" &&
+      replay &&
+      !trailingToolTurnStartsWithThinking(
+        replay.messages,
+        (block) => block.toolResult !== undefined,
+      )
+    ) {
+      plan = { outputConfig: plan.outputConfig, maxTokens: request.maxTokens };
+    }
+    const clampedMaxTokens = this.clampToKnownOutputLimit(resolvedModelId, plan.maxTokens);
+    // Serialize the Anthropic plan as the JSON document Converse expects.
+    const additionalModelRequestFields: NonNullable<
+      ConverseCommandInput["additionalModelRequestFields"]
+    > = {};
+    if (plan.thinking?.type === "enabled") {
+      additionalModelRequestFields.thinking = {
+        type: "enabled",
+        budget_tokens: plan.thinking.budget_tokens,
+      };
+    } else if (plan.thinking?.type === "adaptive") {
+      additionalModelRequestFields.thinking = { type: "adaptive" };
+    }
+    if (plan.outputConfig) additionalModelRequestFields.output_config = plan.outputConfig;
+    const usesThinkingConfig = Object.keys(additionalModelRequestFields).length > 0;
     const { sdk, client } = await this.getRuntime();
     const command = new sdk.ConverseCommand({
       modelId: resolvedModelId,
@@ -160,12 +193,7 @@ export class BedrockProvider implements LLMProvider {
       inferenceConfig: {
         maxTokens: clampedMaxTokens,
       },
-      ...((plan?.thinking || plan?.outputConfig) && {
-        additionalModelRequestFields: {
-          ...(plan.thinking && { thinking: { type: "adaptive" } }),
-          ...(plan.outputConfig && { output_config: plan.outputConfig }),
-        },
-      }),
+      ...(usesThinkingConfig && { additionalModelRequestFields }),
       ...(toolConfig && { toolConfig }),
     });
 
@@ -206,7 +234,10 @@ export class BedrockProvider implements LLMProvider {
         if (fallback && fallback !== resolvedModelId) {
           console.log(`${logTag} Retrying with inference profile: ${fallback}`);
           // Rebuild the request and its signed replay state for the actual destination.
-          const retryResponse = await this.createMessageWithSafeToolNames(request, fallback);
+          const retryResponse = await this.createMessageWithSafeToolNames(request, {
+            ...options,
+            fallbackModelId: fallback,
+          });
           this.resolvedModelCache.set(request.model, fallback);
           return retryResponse;
         }
@@ -223,7 +254,24 @@ export class BedrockProvider implements LLMProvider {
       ) {
         this.promptCacheRejectedModels.add(request.model);
         console.warn(`${logTag} Prompt cache unsupported; retrying without cache controls`);
-        return this.createMessageWithSafeToolNames({ ...request, promptCache: undefined });
+        return this.createMessageWithSafeToolNames({ ...request, promptCache: undefined }, options);
+      }
+
+      const thinkingRejection = classifyAnthropicThinkingRejection(
+        error?.$metadata?.httpStatusCode,
+        rawMessage,
+      );
+      if (thinkingRejection === "replay" && replay?.replayedBlocks) {
+        console.warn(`${logTag} Thinking replay rejected; retrying without signed blocks`);
+        return this.createMessageWithSafeToolNames(request, {
+          ...options,
+          thinking: "without-replay",
+        });
+      }
+      if (thinkingRejection === "config" && usesThinkingConfig) {
+        this.thinkingConfigRejectedModels.add(resolvedModelId);
+        console.warn(`${logTag} Thinking configuration rejected; retrying without it`);
+        return this.createMessageWithSafeToolNames(request, { ...options, thinking: "disabled" });
       }
 
       console.error(`${logTag} API error:`, {

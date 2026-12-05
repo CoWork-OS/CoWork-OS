@@ -8903,6 +8903,11 @@ export const IPC_CHANNELS = {
   TASTE_DESCRIBE: "taste:describe",
   TASTE_CHANGED: "taste:changed", // Event sent to UI when the profile changes
 
+  // Bot reference examples: finished work a bot's tasks should match
+  BOT_EXAMPLES_GET: "botExamples:get",
+  BOT_EXAMPLES_SAVE: "botExamples:save",
+  BOT_EXAMPLES_IMPORT: "botExamples:import",
+
   // Task Queue
   QUEUE_GET_STATUS: "queue:getStatus",
   QUEUE_GET_SETTINGS: "queue:getSettings",

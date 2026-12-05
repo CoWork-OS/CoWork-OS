@@ -551,6 +551,9 @@ import {
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
+import { pickBotExampleFile, setupBotExamplesHandlers } from "./bot-examples-handlers";
+import { getBotExamplesStore } from "../agents/bot-examples-store";
+import { defaultBotExampleExtractors, importBotExampleFile } from "../agents/bot-example-import";
 import { getTasteManager } from "../settings/taste-manager";
 import { describeAndStoreTaste } from "../settings/taste-describe";
 import { createTaskReadHandler } from "./task-read-authorization";
@@ -10227,6 +10230,11 @@ export async function setupIpcHandlers(
     if (!success) {
       throw new Error("Agent role not found or cannot be deleted");
     }
+    try {
+      getBotExamplesStore().remove(validated);
+    } catch (error) {
+      console.warn("[AgentRoles] Could not remove the deleted bot's examples:", error);
+    }
     return true;
   });
 
@@ -11905,6 +11913,21 @@ export async function setupIpcHandlers(
       const mainWindow = getMainWindow();
       if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
         throw new Error("The taste profile is restricted to the main app window");
+      }
+    },
+  });
+
+  // Bot reference examples: finished work a bot's tasks should match.
+  setupBotExamplesHandlers({
+    store: getBotExamplesStore(),
+    roleExists: async (roleId) => Boolean(await agentRoleRepo.findById(roleId)),
+    pickFile: pickBotExampleFile,
+    importFile: (filePath) => importBotExampleFile(filePath, defaultBotExampleExtractors),
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("Bot examples are restricted to the main app window");
       }
     },
   });

@@ -15,6 +15,8 @@ import {
 } from "../../shared/bot-mascots";
 import { BotMascot } from "./bot-mascot/BotMascot";
 import { BotFormDialog, describeDesktopHostError, type BotFormValues } from "./BotFormDialog";
+import { savableBotExamples } from "./BotExamplesField";
+import type { BotExampleDraft } from "../../shared/bot-examples";
 import "./bot-roster.css";
 import type { MascotExpression } from "./bot-mascot/mascot-eyes";
 import { BOT_PROFILE_UPDATED_EVENT, BotProfileDialog } from "./BotProfileDialog";
@@ -530,6 +532,7 @@ export function CreateBotDialog({
     fileAccess: "own_folder",
     desktopNetwork: "internet",
   }));
+  const [examples, setExamples] = useState<BotExampleDraft[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -602,6 +605,15 @@ export function CreateBotDialog({
           if (!taken || attempt >= 49) throw cause;
         }
       }
+      const toSave = savableBotExamples(examples);
+      if (toSave.length > 0 && api.saveBotExamples) {
+        try {
+          await api.saveBotExamples(created.id, toSave);
+        } catch (cause) {
+          // The bot exists; the examples can be added again from Edit bot.
+          console.warn("[Bots] Could not save the new bot's examples:", cause);
+        }
+      }
       await onCreated(created);
       // Other bot surfaces (the roster, the Bots page) reload their list.
       window.dispatchEvent(new CustomEvent(BOT_PROFILE_UPDATED_EVENT, { detail: created }));
@@ -627,6 +639,8 @@ export function CreateBotDialog({
       footnote="You can change all of this later."
       busy={isCreating}
       error={error}
+      examples={examples}
+      onExamplesChange={setExamples}
     />
   );
 }

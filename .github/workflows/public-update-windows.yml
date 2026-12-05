@@ -1,0 +1,70 @@
+name: Public 0.5.64 automatic update verification (Windows)
+on:
+  push:
+    branches:
+      - cowork-os/verify-public-0-5-64-windows
+permissions:
+  contents: read
+jobs:
+  public-update:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      RC_SOURCE: 2cab177538bedd99903418b4db97c3e3db573fb1
+      RC_VERSION: 0.5.64
+      RC_BASELINE: 0.5.63
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - name: Checkout validation harness
+        uses: actions/checkout@v7
+        with:
+          path: harness
+          sparse-checkout: .github/rc-qa
+          persist-credentials: false
+      - name: Checkout exact stable source and dependency lock
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RC_SOURCE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Prepare disposable updater automation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RC_SOURCE"
+          test "$(git ls-remote origin "refs/tags/v${RC_VERSION}^{}" | cut -f1)" = "$RC_SOURCE"
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          npm ci --no-audit --no-fund --ignore-scripts
+      - name: Reach public latest and install only the released baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ..\harness\.github\rc-qa\windows-public-prepare.ps1
+      - name: Use installed CoWork's real GitHub updater
+        shell: pwsh
+        run: node ..\harness\.github\rc-qa\windows-public-update.mjs
+      - name: Verify the new installation in the original profile
+        if: success()
+        shell: pwsh
+        run: |
+          Stop-Process -Name 'CoWork OS' -Force -ErrorAction SilentlyContinue
+          node ..\harness\.github\rc-qa\windows-profile.mjs verify
+      - name: Save synthetic-profile results and public metadata
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-windows-public-updater-0.5.64-evidence
+          path: |
+            ${{ runner.temp }}/rc-evidence/*.json
+            ${{ runner.temp }}/rc-evidence/*.png
+            ${{ runner.temp }}/rc-evidence/*.log
+            ${{ runner.temp }}/rc-evidence/latest.yml
+          if-no-files-found: warn

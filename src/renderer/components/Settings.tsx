@@ -70,6 +70,7 @@ import {
   Download,
   HardDrive,
   KeyRound,
+  Trash2,
 } from "lucide-react";
 import {
   LLMSettingsData,
@@ -247,6 +248,10 @@ const ProfileSettings = lazySettingsPanel(() => import("./ProfileSettings"), "Pr
 const SpaceSandboxSettings = lazySettingsPanel(
   () => import("./SpaceSandboxSettings"),
   "SpaceSandboxSettings",
+);
+const WorkspaceFileDeletionSettings = lazySettingsPanel(
+  () => import("./WorkspaceFileDeletionSettings"),
+  "WorkspaceFileDeletionSettings",
 );
 const PasswordManagersSettings = lazySettingsPanel(
   () => import("./PasswordManagersSettings"),
@@ -9631,6 +9636,13 @@ export function Settings({
                     description="Tune the default approval experience and manage profile or workspace-specific rules."
                   >
                     <PermissionSettingsPanel workspaceId={workspaceId} />
+                  </SystemSettingsSection>
+                  <SystemSettingsSection
+                    icon={<Trash2 {...S} />}
+                    title="File deletion"
+                    description="Choose whether the agent may delete, move, and replace files in this workspace."
+                  >
+                    <WorkspaceFileDeletionSettings workspaceId={workspaceId} />
                   </SystemSettingsSection>
                   <SystemSettingsSection
                     className="system-security-section--password-managers"

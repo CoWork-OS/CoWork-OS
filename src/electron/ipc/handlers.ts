@@ -1573,6 +1573,26 @@ export function respondToApprovalWithDisplayedRevision(
   );
 }
 
+/**
+ * WORKSPACE_UPDATE_PERMISSIONS: validate the renderer's patch and save it through
+ * the daemon, which persists it and refreshes running executors for the workspace.
+ */
+export async function updateWorkspacePermissionsFromIpc(
+  workspaceRepo: Pick<WorkspaceRepository, "findById">,
+  agentDaemon: Pick<AgentDaemon, "updateWorkspacePermissions">,
+  id: string,
+  permissions: unknown,
+) {
+  const workspace = await workspaceRepo.findById(id);
+  if (!workspace) {
+    throw new Error(`Workspace not found: ${id}`);
+  }
+  return agentDaemon.updateWorkspacePermissions(
+    id,
+    validateInput(WorkspacePermissionsUpdateSchema, permissions, "workspace permissions"),
+  );
+}
+
 export async function setupIpcHandlers(
   dbManager: DatabaseManager,
   agentDaemon: AgentDaemon,
@@ -4754,14 +4774,7 @@ export async function setupIpcHandlers(
         delete?: boolean;
       },
     ) => {
-      const workspace = await workspaceRepo.findById(id);
-      if (!workspace) {
-        throw new Error(`Workspace not found: ${id}`);
-      }
-      return agentDaemon.updateWorkspacePermissions(
-        id,
-        validateInput(WorkspacePermissionsUpdateSchema, permissions, "workspace permissions"),
-      );
+      return updateWorkspacePermissionsFromIpc(workspaceRepo, agentDaemon, id, permissions);
     },
   );
 

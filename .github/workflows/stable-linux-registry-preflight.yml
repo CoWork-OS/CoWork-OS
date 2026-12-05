@@ -1,0 +1,153 @@
+name: Unpublished stable 0.5.64 Linux and registry validation
+
+on:
+  push:
+    branches:
+      - cowork-os/0.5.64-linux-registry-preflight
+
+permissions:
+  contents: read
+
+env:
+  STABLE_SOURCE: 2cab177538bedd99903418b4db97c3e3db573fb1
+  STABLE_VERSION: "0.5.64"
+
+jobs:
+  release-hardening:
+    name: Stable release hardening preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact stable source
+        uses: actions/checkout@v7
+        with:
+          ref: 2cab177538bedd99903418b4db97c3e3db573fb1
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Verify source and release policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$STABLE_SOURCE"
+          test "$(node -p "require('./package.json').version")" = "$STABLE_VERSION"
+          npm run qa:docs-versions
+          node --test scripts/release/*.test.mjs
+      - name: Install dependencies and sqlite CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
+          npm rebuild better-sqlite3 --ignore-scripts=false --no-audit --no-fund
+      - name: Run deterministic release harness
+        run: npm run qa:harness
+      - name: Run disposable battery fixtures
+        run: node scripts/qa/run_battery.cjs --fixtures-only
+
+  linux-server:
+    name: Linux x64 server build and smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact stable source
+        uses: actions/checkout@v7
+        with:
+          ref: 2cab177538bedd99903418b4db97c3e3db573fb1
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Verify exact source and install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$STABLE_SOURCE"
+          test "$(node -p "require('./package.json').version")" = "$STABLE_VERSION"
+          test "$(uname -m)" = "x86_64"
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          npm ci --no-audit --no-fund
+      - name: Package Linux server tarball
+        run: npm run package:linux:server
+      - name: Smoke test installed Linux server tarball
+        run: npm run package:linux:server:smoke
+      - name: Verify Linux tarball checksum and record provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          archive="cowork-os-server-linux-x64-v${STABLE_VERSION}.tar.gz"
+          test -f "$archive"
+          test -f "$archive.sha256"
+          sha256sum --check "$archive.sha256"
+          {
+            printf 'Source SHA: %s\nPackaged version: %s\n' "$STABLE_SOURCE" "$STABLE_VERSION"
+            cat "$archive.sha256"
+          } | tee stable-linux-provenance.txt
+      - name: Retain verified Linux package as a QA artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-linux-server-x64-v0.5.64-preflight
+          path: |
+            release/cowork-os-server-linux-x64-v0.5.64.tar.gz
+            release/cowork-os-server-linux-x64-v0.5.64.tar.gz.sha256
+            release/stable-linux-provenance.txt
+          if-no-files-found: error
+
+  registry:
+    name: npm and GitHub Packages local tarball validation
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      RELEASE_TAG: v0.5.64
+      RELEASE_BUNDLE_DIR: registry-bundle
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - name: Checkout validation harness
+        uses: actions/checkout@v7
+        with:
+          path: harness
+          sparse-checkout: .github/stable-preflight
+          persist-credentials: false
+      - name: Checkout exact stable source
+        uses: actions/checkout@v7
+        with:
+          ref: 2cab177538bedd99903418b4db97c3e3db573fb1
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Verify exact source and install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$STABLE_SOURCE"
+          test "$(node -p "require('./package.json').version")" = "$STABLE_VERSION"
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          npm ci --no-audit --no-fund
+      - name: Build registry package content
+        run: npm run build
+      - name: Prepare and validate both exact-version npm tarballs offline
+        run: node ../harness/.github/stable-preflight/registry.mjs
+      - name: Smoke both local tarball installs with release tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_SHA="$STABLE_SOURCE" node scripts/release/smoke-bundle.mjs
+          cat "$RELEASE_BUNDLE_DIR/manifest.json"
+      - name: Retain smoke-tested registry tarballs in CI
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-registry-tarballs-v0.5.64-preflight
+          path: candidate/registry-bundle
+          if-no-files-found: error

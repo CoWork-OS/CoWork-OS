@@ -8,7 +8,7 @@ permissions:
 jobs:
   public-update:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     env:
       RC_SOURCE: 2cab177538bedd99903418b4db97c3e3db573fb1
       RC_VERSION: 0.5.64
@@ -57,6 +57,32 @@ jobs:
         run: |
           Stop-Process -Name 'CoWork OS' -Force -ErrorAction SilentlyContinue
           node ..\harness\.github\rc-qa\windows-profile.mjs verify
+      - name: Exercise Personal Apps migration in the public-updated profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:COWORK_QA_DESKTOP_EXECUTABLE = $env:RC_EXECUTABLE
+          $env:COWORK_RC_QA_PROFILE = $env:RC_PROFILE
+          $env:TMP = $env:TEMP = Join-Path $env:RC_EVIDENCE personal-apps
+          New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+          # Use the example definitions from the public binary. The smoke itself is from the exact tag checkout.
+          @'
+          import { mkdirSync, writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          import { extractFile } from '@electron/asar';
+          const installedAsar = path.join(path.dirname(process.env.RC_EXECUTABLE), 'resources', 'app.asar');
+          const examplePath = 'dist/electron/shared/personal-app-examples.js';
+          mkdirSync(path.dirname(examplePath), { recursive: true });
+          writeFileSync(examplePath, extractFile(installedAsar, examplePath.split('/').join(path.sep)));
+          '@ | node --input-type=module
+          $smoke = Get-Content -Raw scripts\qa\personal-apps-smoke.mjs
+          $line = 'const profile = path.join(output, "profile");'
+          if (-not $smoke.Contains($line)) { throw 'Failed to locate the exact migration smoke profile setup.' }
+          $smoke.Replace($line, 'const profile = process.env.COWORK_RC_QA_PROFILE ?? path.join(output, "profile");') |
+            Set-Content -Encoding utf8 scripts\qa\.rc-schema-smoke.mjs
+          node scripts\qa\.rc-schema-smoke.mjs --schema-migration
+          node ..\harness\.github\rc-qa\windows-profile.mjs verify-after-migration
       - name: Save synthetic-profile results and public metadata
         if: always()
         uses: actions/upload-artifact@v6
@@ -67,4 +93,8 @@ jobs:
             ${{ runner.temp }}/rc-evidence/*.png
             ${{ runner.temp }}/rc-evidence/*.log
             ${{ runner.temp }}/rc-evidence/latest.yml
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.json
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.png
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.log
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/failure.txt
           if-no-files-found: warn

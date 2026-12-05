@@ -156,8 +156,8 @@ hero:
       text: LLM Wiki
       link: /llm-wiki
     - theme: alt
-      text: Release Notes 0.5.63
-      link: /release-notes-0.5.63
+      text: Release Notes 0.5.64
+      link: /release-notes-0.5.64
     - theme: alt
       text: Heartbeat v3
       link: /heartbeat-v3

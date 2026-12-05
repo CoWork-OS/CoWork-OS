@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.64]
+
+See [Release Notes 0.5.64](docs/release-notes-0.5.64.md) for highlights and upgrade notes.
+
 ### Added
 
 - Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](docs/personal-apps.md)
@@ -17,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calculate numeric fields, chart grouped counts and totals, and attach local files to personal app records. The Work estimates starter demonstrates all three. [Charts and formulas](docs/personal-apps.md#calculate-values-and-chart-records)
 - Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
 - Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
+
+### Changed
+
+- Review session file changes and revert a single change, follow pull requests from their sessions, and switch between work with session tabs. See [Getting Started](docs/getting-started.md).
+- Edit generated spreadsheets, presentations, and images from the workbench. See [Spreadsheet Artifacts](docs/spreadsheet-artifacts.md) and [Presentation Artifacts](docs/pptx-generation-and-preview.md).
+
+### Fixed
+
+- AWS Bedrock Claude tool-turn reasoning, MCP Events delivery-ID handling, and automatic recovery for typed step failures. (#861, #976, #859)
+- Model pricing and context limits, including saved legacy OpenAI model identifiers. (#971)
 
 ## [0.5.63] - 2026-11-15
 

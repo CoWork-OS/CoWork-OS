@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.64]
+
+See [Release Notes 0.5.64](release-notes-0.5.64.md) for highlights and upgrade notes.
+
 ### Added
 
 - **Format spreadsheet cells**: a formatting bar in the spreadsheet viewer sets bold, italic, text and fill colour, alignment and number formats for the selected cells, saved into the workbook. See [Spreadsheet Artifacts](spreadsheet-artifacts.md#spreadsheet-interaction).

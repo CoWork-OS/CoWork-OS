@@ -1,0 +1,103 @@
+name: Unpublished 0.5.64 QA (Windows)
+on:
+  push:
+    branches:
+      - cowork-os/stable-qa-0-5-64-windows
+permissions:
+  contents: read
+jobs:
+  package-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RC_SOURCE: 2cab177538bedd99903418b4db97c3e3db573fb1
+      RC_VERSION: 0.5.64
+      RC_BASELINE: 0.5.63
+      NODE_OPTIONS: --max-old-space-size=4096
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - name: Checkout validation harness
+        uses: actions/checkout@v7
+        with:
+          path: harness
+          sparse-checkout: .github/rc-qa
+          persist-credentials: false
+      - name: Checkout exact release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RC_SOURCE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Build exact stable version from committed manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RC_SOURCE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          node -e 'const expected=process.env.RC_VERSION, p=require("./package.json"), l=require("./package-lock.json"); if([p.version,l.version,l.packages[""].version].some(v=>v!==expected)) throw new Error("Committed manifests do not all match stable version "+expected);'
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          npm ci --no-audit --no-fund
+          npm run build:with-numbat
+      - name: Package stable Windows NSIS installer privately
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=no)"
+          node scripts/run_electron_builder.mjs --win --x64 --publish never
+          node scripts/release-artifact-names.mjs
+          node scripts/release-artifact-names.mjs --check
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test -f "release/CoWork-OS-Setup-${RC_VERSION}.exe"
+          test -f release/latest.yml
+          printf 'Source SHA: %s\nPackaged version: %s\nRunner OS: %s\nManifest overlay: none\n' "$RC_SOURCE" "$RC_VERSION" "$RUNNER_OS" > release/candidate-provenance.txt
+          sha256sum "release/CoWork-OS-Setup-${RC_VERSION}.exe" >> release/candidate-provenance.txt
+      - name: Save unpublished Windows installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-windows-x64-0.5.64-unpublished
+          path: |
+            candidate/release/CoWork-OS-Setup-0.5.64.exe
+            candidate/release/CoWork-OS-Setup-0.5.64.exe.blockmap
+            candidate/release/latest.yml
+            candidate/release/candidate-provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+      - name: Download published baseline and verify the release manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP baseline
+          gh release download "v$env:RC_BASELINE" --repo $env:GITHUB_REPOSITORY --pattern "CoWork-OS-Setup-$env:RC_BASELINE.exe" --pattern latest.yml --dir $target
+          $baseline = Join-Path $target "CoWork-OS-Setup-$env:RC_BASELINE.exe"
+          $hash = (Get-FileHash -Algorithm SHA512 $baseline).Hash
+          $expected = [Convert]::ToBase64String([Convert]::FromHexString($hash))
+          if (-not (Select-String -Quiet -SimpleMatch -Path (Join-Path $target latest.yml) -Pattern $expected)) {
+            throw 'The downloaded baseline installer does not match the SHA-512 in its release manifest.'
+          }
+          Write-Host "Published baseline verified: $expected"
+      - name: Run real clean install, upgrade, and Personal Apps migration
+        shell: pwsh
+        run: ..\harness\.github\rc-qa\windows.ps1
+      - name: Save results and sanitized QA evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-windows-stable-0.5.64-qa-evidence
+          path: |
+            ${{ runner.temp }}/rc-evidence/*.json
+            ${{ runner.temp }}/rc-evidence/*.png
+            ${{ runner.temp }}/rc-evidence/*.log
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.json
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.png
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/*.log
+            ${{ runner.temp }}/rc-evidence/personal-apps/*/failure.txt
+          if-no-files-found: warn

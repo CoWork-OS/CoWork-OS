@@ -28,7 +28,7 @@ try {
 
   if (Test-Path -LiteralPath $installDir) { throw 'The Windows runner is not a clean install surface.' }
   $env:RC_PROFILE = Join-Path $env:RUNNER_TEMP rc-clean-profile
-  Invoke-QuietInstaller $rc[0].FullName 'clean candidate install'
+  Invoke-QuietInstaller $rc[0].FullName "clean $env:RC_VERSION install"
   Assert-Installed
   node ..\harness\.github\rc-qa\windows-profile.mjs clean
 
@@ -44,7 +44,7 @@ try {
   Invoke-QuietInstaller $old 'released v0.5.63 install'
   Assert-Installed
   node ..\harness\.github\rc-qa\windows-profile.mjs seed
-  Invoke-QuietInstaller $rc[0].FullName 'in-place Windows upgrade to 0.5.64-rc.1'
+  Invoke-QuietInstaller $rc[0].FullName "in-place Windows upgrade to $env:RC_VERSION"
   Assert-Installed
   node ..\harness\.github\rc-qa\windows-profile.mjs verify
 

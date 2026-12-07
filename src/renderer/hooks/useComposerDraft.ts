@@ -4,6 +4,7 @@ import {
   buildComposerDraftKey,
   type ComposerDraft,
   type ComposerDraftKeyInput,
+  type ComposerDraftPatch,
 } from "../../shared/composer-drafts";
 import { composerDraftStore, type ComposerDraftStore } from "../state/composer-draft-store";
 
@@ -60,16 +61,10 @@ export function useComposerDraft(options: UseComposerDraftOptions) {
   }, [draftKey, enabled, store]);
 
   const update = useCallback(
-    (
-      patch: Partial<
-        Pick<
-          ComposerDraft,
-          "text" | "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments"
-        >
-      >,
-    ) => store.update(input, patch),
+    (patch: ComposerDraftPatch) => store.update(input, patch),
     [input, store],
   );
+  const readForSubmission = useCallback(() => store.readForSubmission(input), [input, store]);
   const flush = useCallback(() => store.flush(draftKey), [draftKey, store]);
   const clearAfterAccepted = useCallback(
     (submittedRevision: number) => store.clearAfterAccepted(input, submittedRevision),
@@ -81,5 +76,13 @@ export function useComposerDraft(options: UseComposerDraftOptions) {
     [store],
   );
 
-  return { draft, draftKey, update, flush, clearAfterAccepted, clearAfterAcceptedDraft };
+  return {
+    draft,
+    draftKey,
+    update,
+    readForSubmission,
+    flush,
+    clearAfterAccepted,
+    clearAfterAcceptedDraft,
+  };
 }

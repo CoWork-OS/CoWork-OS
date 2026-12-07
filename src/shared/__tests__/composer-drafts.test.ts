@@ -6,8 +6,38 @@ import {
   createEmptyComposerDraft,
   normalizeComposerDraft,
 } from "../composer-drafts";
+import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "../connectors-off";
 
 describe("composer draft bounds", () => {
+  it("persists normalized connector choices only for a local new-task composer", () => {
+    const owner = { scope: "local" as const, workspaceId: "workspace" };
+    const base = createEmptyComposerDraft(owner);
+    expect(normalizeComposerDraft(base)).not.toHaveProperty("connectorsOff");
+    const connectorsOff = [" calendar ", "calendar", "mail"];
+    expect(normalizeComposerDraft({ ...base, connectorsOff })?.connectorsOff).toEqual([
+      "calendar",
+      "mail",
+    ]);
+    for (const other of [
+      { ...owner, surface: "side-chat" as const },
+      { ...owner, scope: "remote" as const, remoteDeviceId: "phone" },
+      { ...owner, taskId: "existing" },
+    ]) {
+      expect(
+        normalizeComposerDraft({ ...createEmptyComposerDraft(other), connectorsOff }),
+      ).not.toHaveProperty("connectorsOff");
+    }
+    for (const invalid of [
+      "mail",
+      [42],
+      [" "],
+      ["x".repeat(MAX_CONNECTOR_ID_LENGTH + 1)],
+      Array(MAX_CONNECTORS_OFF + 1).fill("mail"),
+    ]) {
+      expect(normalizeComposerDraft({ ...base, connectorsOff: invalid })).toBeNull();
+    }
+  });
+
   it("preserves valid work modes and discards invalid mode data", () => {
     const base = createEmptyComposerDraft({ scope: "local", workspaceId: "workspace" });
     for (const interactionMode of [

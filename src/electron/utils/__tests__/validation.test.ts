@@ -26,6 +26,7 @@ import {
 } from "../validation";
 import { z } from "zod";
 import { DEFAULT_GUARDRAIL_SETTINGS } from "../../../shared/guardrail-defaults";
+import { MAX_CONNECTORS_OFF, MAX_CONNECTOR_ID_LENGTH } from "../../../shared/connectors-off";
 
 describe("SPACE workspace configuration", () => {
   it("preserves explicit file selection and strips legacy shell switches", () => {
@@ -209,6 +210,26 @@ describe("WorkspaceCreateSchema", () => {
 });
 
 describe("TaskCreateSchema", () => {
+  it("preserves first-turn connector exclusions and rejects malformed or oversized lists", () => {
+    const task = { title: "Test", prompt: "Review notes", workspaceId: "__temp_workspace__" };
+    const parse = (connectorsOff: unknown) =>
+      TaskCreateSchema.safeParse({ ...task, agentConfig: { connectorsOff } });
+    const result = parse([" server-a ", "server-b", "server-a"]);
+    expect(result.success && result.data.agentConfig?.connectorsOff).toEqual([
+      "server-a",
+      "server-b",
+    ]);
+    expect(parse([]).success).toBe(true);
+    for (const invalid of [
+      [""],
+      [1],
+      ["x".repeat(MAX_CONNECTOR_ID_LENGTH + 1)],
+      Array.from({ length: MAX_CONNECTORS_OFF + 1 }, (_, index) => String(index)),
+    ]) {
+      expect(parse(invalid).success).toBe(false);
+    }
+  });
+
   it("preserves the Build composer origin through task creation validation", () => {
     const result = TaskCreateSchema.parse({
       title: "Build tracker",

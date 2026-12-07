@@ -178,7 +178,11 @@ import {
   type RightPanelMode,
   wantsAttentionAlert,
 } from "../shared/types";
-import type { ComposerDraft, DraftAttachmentRef } from "../shared/composer-drafts";
+import type {
+  ComposerDraft,
+  ComposerDraftPatch,
+  DraftAttachmentRef,
+} from "../shared/composer-drafts";
 import { getTaskEventStatus } from "../shared/task-event-status-map";
 import { getEffectiveTaskEventType } from "./utils/task-event-compat";
 import {
@@ -944,11 +948,8 @@ type SelectedTaskWorkspaceViewProps = {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot: ComposerDraft | null;
-  onDraftPatch: (
-    patch: Partial<
-      Pick<ComposerDraft, "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments">
-    >,
-  ) => ComposerDraft | void;
+  onReadDraftForSubmission: () => Promise<ComposerDraft | null>;
+  onDraftPatch: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment: (attachment: {
     name: string;
     size: number;
@@ -1157,6 +1158,7 @@ const SelectedTaskWorkspaceView = memo(
     onDraftValueChange,
     onDraftAccepted,
     draftSnapshot,
+    onReadDraftForSubmission,
     onDraftPatch,
     onStageDraftAttachment,
     onResolveDraftAttachment,
@@ -2087,6 +2089,7 @@ const SelectedTaskWorkspaceView = memo(
                 onDraftValueChange={onDraftValueChange}
                 onDraftAccepted={onDraftAccepted}
                 draftSnapshot={draftSnapshot}
+                onReadDraftForSubmission={onReadDraftForSubmission}
                 onDraftPatch={onDraftPatch}
                 onStageDraftAttachment={onStageDraftAttachment}
                 onResolveDraftAttachment={onResolveDraftAttachment}
@@ -2352,6 +2355,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftPatch === next.onDraftPatch &&
     prev.onStageDraftAttachment === next.onStageDraftAttachment &&
     prev.onResolveDraftAttachment === next.onResolveDraftAttachment &&
@@ -3107,14 +3111,7 @@ export function App() {
     [composerDraft.clearAfterAccepted, composerDraft.clearAfterAcceptedDraft, composerDraftReady],
   );
   const handleComposerDraftPatch = useCallback(
-    (
-      patch: Partial<
-        Pick<
-          ComposerDraft,
-          "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments"
-        >
-      >,
-    ): ComposerDraft | undefined => {
+    (patch: Omit<ComposerDraftPatch, "text">): ComposerDraft | undefined => {
       if (!composerDraftReady) return undefined;
       return composerDraft.update(patch);
     },
@@ -6667,12 +6664,19 @@ export function App() {
       // reappear in the old (often scratch) workspace, e.g. on next launch.
       const previousWorkspaceId = (currentWorkspaceRef.current ?? currentWorkspace)?.id;
       if (!selectedTaskId && !remoteTaskView && previousWorkspaceId) {
-        await composerDraftStore
-          .carry(
+        try {
+          await composerDraftStore.carry(
             { scope: "local", workspaceId: previousWorkspaceId, taskId: null, surface: "main" },
             { scope: "local", workspaceId: workspace.id, taskId: null, surface: "main" },
-          )
-          .catch(() => false);
+          );
+        } catch {
+          addToast({
+            type: "error",
+            title: "Couldn't move the draft",
+            message: "Your draft is still in this workspace. Try choosing the folder again.",
+          });
+          return;
+        }
       }
 
       // Restoring a folder's last task is for app startup. Choosing a folder
@@ -9873,6 +9877,7 @@ export function App() {
                   onDraftValueChange={handleComposerDraftValueChange}
                   onDraftAccepted={handleComposerDraftAccepted}
                   draftSnapshot={composerDraft.draft}
+                  onReadDraftForSubmission={composerDraft.readForSubmission}
                   onDraftPatch={handleComposerDraftPatch}
                   onStageDraftAttachment={handleStageDraftAttachment}
                   onResolveDraftAttachment={handleResolveDraftAttachment}

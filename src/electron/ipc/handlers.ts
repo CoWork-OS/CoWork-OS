@@ -58,6 +58,7 @@ import {
   BotMessageRepository,
   TaskEventReplayRepository,
   TaskRepository,
+  WorkspaceProjectRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
@@ -556,6 +557,8 @@ import {
 } from "../../shared/google-workspace";
 import { FileHubService } from "../file-hub/FileHubService";
 import { setupFileHubHandlers } from "./file-hub-handlers";
+import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
+import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
@@ -11537,6 +11540,24 @@ export async function setupIpcHandlers(
       throw new Error("Mission Board workflows require the main desktop window.");
     }
   };
+  setupWorkspaceProjectHandlers({
+    service: new WorkspaceProjectService(new WorkspaceProjectRepository(db), {
+      adoptWorkspaceProjectRun: (runId, created) =>
+        agentDaemon.adoptWorkspaceProjectRun(runId, created),
+      cancelTask: (taskId) => agentDaemon.cancelTask(taskId),
+    }),
+    requireLocalWindow: (event) => {
+      const mainWindow = getMainWindow();
+      if (
+        !mainWindow ||
+        BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      ) {
+        throw new Error("Projects require the main desktop window.");
+      }
+    },
+  });
   ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
     checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
     requireLocalMissionBoard(event);

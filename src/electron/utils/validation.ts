@@ -730,6 +730,7 @@ export const FileImportDataSchema = z.object({
 });
 
 export const DocumentEditorOpenSessionSchema = z.object({
+  artifactId: z.string().trim().min(1).max(256).optional(),
   filePath: z
     .string()
     .min(1)

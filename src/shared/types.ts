@@ -9483,6 +9483,7 @@ export const IPC_CHANNELS = {
 
   // File Hub
   FILEHUB_LIST: "filehub:list",
+  FILEHUB_ARTIFACTS: "filehub:artifacts",
   FILEHUB_SEARCH: "filehub:search",
   FILEHUB_SEARCH_WORKSPACE: "filehub:search-workspace",
   FILEHUB_RECENT: "filehub:recent",

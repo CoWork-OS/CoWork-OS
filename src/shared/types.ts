@@ -8927,6 +8927,7 @@ export const IPC_CHANNELS = {
   MCP_CONNECT_SERVER: "mcp:connectServer",
   MCP_DISCONNECT_SERVER: "mcp:disconnectServer",
   MCP_GET_STATUS: "mcp:getStatus",
+  MCP_GET_CONNECTOR_CHOICES: "mcp:getConnectorChoices",
   MCP_GET_SERVER_STATUS: "mcp:getServerStatus",
   MCP_GET_SERVER_TOOLS: "mcp:getServerTools",
   MCP_REFRESH_SERVER_TOOLS: "mcp:refreshServerTools",

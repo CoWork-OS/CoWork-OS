@@ -1,5 +1,10 @@
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
+import {
+  MAX_CONNECTORS_OFF,
+  MAX_CONNECTOR_ID_LENGTH,
+  mergeConnectorsOff,
+} from "../../shared/connectors-off";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
@@ -286,6 +291,11 @@ export const AgentConfigSchema = z
     gatewayContext: z.enum(["private", "group", "public"]).optional(),
     toolRestrictions: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowedTools: z.array(z.string().min(1).max(200)).max(120).optional(),
+    connectorsOff: z
+      .array(z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH))
+      .max(MAX_CONNECTORS_OFF)
+      .transform((ids) => mergeConnectorsOff(ids))
+      .optional(),
     integrationMentions: z
       .array(
         z
@@ -556,7 +566,7 @@ export const AgentRoleModelFieldsSchema = z.object({
 export const TaskConnectorOffSchema = z
   .object({
     taskId: z.string().uuid(),
-    connectorId: z.string().trim().min(1).max(200),
+    connectorId: z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH),
     off: z.boolean(),
   })
   .strict();

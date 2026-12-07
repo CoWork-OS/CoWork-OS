@@ -12392,6 +12392,10 @@ function setupMCPHandlers(): void {
     return MCPClientManager.getInstance().getStatus();
   });
 
+  ipcMain.handle(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES, () =>
+    MCPClientManager.getInstance().getConnectorChoices(),
+  );
+
   // Get status of a single server
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_STATUS, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");

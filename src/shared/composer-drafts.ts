@@ -1,5 +1,6 @@
 import type { IntegrationMentionSelection, QuotedAssistantMessage } from "./types";
 import type { InteractionModeSelection } from "./interaction-mode";
+import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "./connectors-off";
 
 export const COMPOSER_DRAFT_SCHEMA_VERSION = 1 as const;
 export const COMPOSER_DRAFT_DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -55,12 +56,43 @@ export interface ComposerDraft {
   remoteDeviceId?: string;
   text: string;
   interactionMode?: InteractionModeSelection;
+  /** MCP servers excluded from the task this local main draft will create. */
+  connectorsOff?: string[];
   mentions: ComposerDraftMentionSpan[];
   quotedAssistantMessage?: QuotedAssistantMessage;
   attachments: DraftAttachmentRef[];
   revision: number;
   updatedAt: number;
   expiresAt?: number;
+}
+
+export type ComposerDraftPatch = Partial<
+  Pick<
+    ComposerDraft,
+    | "text"
+    | "interactionMode"
+    | "mentions"
+    | "quotedAssistantMessage"
+    | "attachments"
+    | "connectorsOff"
+  >
+>;
+
+export function isNewLocalMainDraft(input: ComposerDraftKeyInput): boolean {
+  return input.scope === "local" && !input.taskId && (input.surface ?? "main") === "main";
+}
+
+/** Returns null for invalid input so an oversized exclusion list cannot be partially applied. */
+export function normalizeDraftConnectorsOff(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_CONNECTORS_OFF) return null;
+  const ids = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== "string") return null;
+    const id = raw.trim();
+    if (!id || id.length > MAX_CONNECTOR_ID_LENGTH) return null;
+    ids.add(id);
+  }
+  return [...ids];
 }
 
 export interface ComposerDraftGetRequest {
@@ -311,6 +343,17 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
       : {}),
   };
 
+  if (
+    input.connectorsOff !== undefined &&
+    !draft.taskId &&
+    draft.surface === "main" &&
+    !draft.remoteDeviceId &&
+    draft.draftKey.startsWith("local:")
+  ) {
+    const ids = normalizeDraftConnectorsOff(input.connectorsOff);
+    if (!ids) return null;
+    if (ids.length) draft.connectorsOff = ids;
+  }
   if (utf8ByteLength(JSON.stringify(draft)) > COMPOSER_DRAFT_MAX_PAYLOAD_BYTES) return null;
   return draft;
 }

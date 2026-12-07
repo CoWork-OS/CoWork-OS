@@ -60,6 +60,7 @@ import {
   isCommandMenuShortcut,
   type CommandMenuAction,
   type CommandMenuActionSpec,
+  type CommandMenuMessageTarget,
   type CommandMenuScope,
 } from "./components/CommandMenu/command-menu-model";
 import {
@@ -213,6 +214,11 @@ import {
   type TaskUsageTotalsByTaskId,
 } from "./utils/task-usage-totals";
 import { TaskTimelineCache } from "./utils/task-timeline-cache";
+import {
+  loadMessageSearchContext,
+  selectMessageSearchTranscript,
+} from "./utils/load-message-search-context";
+import type { TranscriptSearchJump } from "./components/MainContent/transcript-search-jump";
 import {
   deriveBotConversationProjection,
   type BotConversationRosterProjection,
@@ -991,6 +997,10 @@ type SelectedTaskWorkspaceViewProps = {
   isLoadingTimelineHistory: boolean;
   timelineHistoryError: string | null;
   onLoadMoreTimelineHistory: (options?: { loadAll?: boolean }) => void | Promise<void>;
+  transcriptSearchJump: TranscriptSearchJump | null;
+  onReturnToLatestMessages?: () => void;
+  transcriptSearchEvents: TaskEvent[] | undefined;
+  onTranscriptSearchJumpResult: (requestId: number, found: boolean) => void;
   onLoadTaskEventDetail: (eventId: string, taskId: string) => void | Promise<void>;
   onReleaseTaskEventDetail: (eventId: string, taskId: string) => void;
   effectiveRightCollapsed: boolean;
@@ -1192,6 +1202,10 @@ const SelectedTaskWorkspaceView = memo(
     isLoadingTimelineHistory,
     timelineHistoryError,
     onLoadMoreTimelineHistory,
+    transcriptSearchJump,
+    onReturnToLatestMessages,
+    transcriptSearchEvents,
+    onTranscriptSearchJumpResult,
     onLoadTaskEventDetail,
     onReleaseTaskEventDetail,
     effectiveRightCollapsed,
@@ -1273,6 +1287,15 @@ const SelectedTaskWorkspaceView = memo(
     const [browserWorkbenchSlot, setBrowserWorkbenchSlot] = useState<HTMLDivElement | null>(null);
     const [artifactWorkbenchSlot, setArtifactWorkbenchSlot] = useState<HTMLDivElement | null>(null);
     const visibleBrowserWorkbench = canUseInteractiveBrowser ? browserWorkbench : null;
+    useEffect(() => {
+      if (!transcriptSearchJump) return;
+      setSpreadsheetArtifact((view) =>
+        view?.mode === "fullscreen" ? { ...view, mode: "sidebar" } : view,
+      );
+      setBrowserWorkbench((view) =>
+        view?.mode === "fullscreen" ? { ...view, mode: "sidebar" } : view,
+      );
+    }, [transcriptSearchJump]);
     const [spawnedAgentSidebar, setSpawnedAgentSidebar] = useState<{
       taskId: string;
     } | null>(null);
@@ -2081,8 +2104,10 @@ const SelectedTaskWorkspaceView = memo(
                 task={task}
                 selectedTaskId={selectedTaskId}
                 workspace={workspace}
-                events={replayControls.replayEvents}
-                sharedTaskEventUi={replayControls.isReplayMode ? null : sharedTaskEventUi}
+                events={transcriptSearchEvents ?? replayControls.replayEvents}
+                sharedTaskEventUi={
+                  replayControls.isReplayMode || transcriptSearchEvents ? null : sharedTaskEventUi
+                }
                 replayControls={replayControls}
                 botConversations={botConversations}
                 isLoadingBotConversations={isLoadingBotConversations}
@@ -2143,6 +2168,9 @@ const SelectedTaskWorkspaceView = memo(
                 isLoadingTimelineHistory={isLoadingTimelineHistory}
                 timelineHistoryError={timelineHistoryError}
                 onLoadMoreTimelineHistory={onLoadMoreTimelineHistory}
+                transcriptSearchJump={transcriptSearchJump}
+                onReturnToLatestMessages={onReturnToLatestMessages}
+                onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
                 onLoadTaskEventDetail={onLoadTaskEventDetail}
                 onReleaseTaskEventDetail={onReleaseTaskEventDetail}
                 remoteSession={
@@ -2345,6 +2373,9 @@ const SelectedTaskWorkspaceView = memo(
   (prev, next) =>
     getAppTaskSignature(prev.task) === getAppTaskSignature(next.task) &&
     prev.selectedTaskId === next.selectedTaskId &&
+    prev.transcriptSearchJump === next.transcriptSearchJump &&
+    prev.onReturnToLatestMessages === next.onReturnToLatestMessages &&
+    prev.transcriptSearchEvents === next.transcriptSearchEvents &&
     prev.workspace?.path === next.workspace?.path &&
     prev.replayControls === next.replayControls &&
     prev.sharedTaskEventUi === next.sharedTaskEventUi &&
@@ -2867,6 +2898,11 @@ export function App() {
     useState<CommandOutputStyle>(readCommandOutputStyle);
   const [devRunLoggingEnabled, setDevRunLoggingEnabled] = useState(false);
   const [selectedTaskSwitchId, setSelectedTaskSwitchId] = useState<string | null>(null);
+  const [messageSearchLocation, setMessageSearchLocation] = useState<{
+    workspaceId: string;
+    jump: TranscriptSearchJump;
+    events: TaskEvent[];
+  } | null>(null);
   const [selectedTaskTimelineHistory, setSelectedTaskTimelineHistory] = useState<{
     cursor: TaskTimelinePageCursor | null;
     hasMoreHistory: boolean;
@@ -3084,6 +3120,7 @@ export function App() {
     async (nextTaskId: string | null): Promise<void> => {
       const requestId = ++selectedTaskRequestSeqRef.current;
       requestedTaskIdRef.current = nextTaskId;
+      setMessageSearchLocation(null);
       await composerDraft.flush();
       if (selectedTaskRequestSeqRef.current !== requestId) return;
       setSelectedTaskId(nextTaskId);
@@ -4675,6 +4712,7 @@ export function App() {
   useEffect(() => {
     currentViewRef.current = currentView;
     if (currentView !== "main") {
+      setMessageSearchLocation(null);
       setTerminalTabsOpen(false);
     }
   }, [currentView]);
@@ -7266,6 +7304,48 @@ export function App() {
   );
 
   const replayControls = useReplayMode(events, selectedTask);
+  const activeSearchLocation =
+    messageSearchLocation &&
+    messageSearchLocation.workspaceId === currentWorkspace?.id &&
+    messageSearchLocation.jump.taskId === selectedTask?.id &&
+    !remoteTaskView &&
+    !replayControls.isReplayMode &&
+    currentView === "main"
+      ? messageSearchLocation
+      : null;
+  const searchTranscript = useMemo(
+    () =>
+      activeSearchLocation
+        ? selectMessageSearchTranscript(
+            events,
+            activeSearchLocation.events,
+            activeSearchLocation.jump.taskId,
+            activeSearchLocation.jump.eventId,
+          )
+        : null,
+    [activeSearchLocation, events],
+  );
+  const returnToLatestMessages = useCallback(() => {
+    selectedTaskRequestSeqRef.current++;
+    setMessageSearchLocation(null);
+  }, []);
+  useEffect(() => {
+    if (
+      messageSearchLocation &&
+      (replayControls.isReplayMode ||
+        remoteTaskView ||
+        messageSearchLocation.workspaceId !== currentWorkspace?.id ||
+        messageSearchLocation.jump.taskId !== selectedTaskId)
+    ) {
+      setMessageSearchLocation(null);
+    }
+  }, [
+    replayControls.isReplayMode,
+    remoteTaskView,
+    messageSearchLocation,
+    currentWorkspace?.id,
+    selectedTaskId,
+  ]);
   const deferredEvents = useDeferredValue(events);
   const selectedTaskUsesLiveProjection =
     !replayControls.isReplayMode && isTaskPossiblyRunning(selectedTask?.status);
@@ -7575,6 +7655,11 @@ export function App() {
           quotedAssistantMessage,
           nextOptions,
         );
+        if (messageSearchLocation) {
+          setMessageSearchLocation((current) =>
+            current === messageSearchLocation ? null : current,
+          );
+        }
       }
       return true;
     } catch (error: unknown) {
@@ -8593,6 +8678,84 @@ export function App() {
     [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
   );
   openTaskByIdRef.current = openTaskById;
+
+  const reportMissingSearchMessage = useCallback(() => {
+    addToastRef.current({
+      type: "info",
+      title: "Opened the conversation",
+      message: "The exact message location is unavailable for this search result.",
+    });
+  }, []);
+  const onTranscriptSearchJumpResult = useCallback(
+    (requestId: number, found: boolean) => {
+      if (found || requestId !== selectedTaskRequestSeqRef.current) return;
+      setMessageSearchLocation(null);
+      reportMissingSearchMessage();
+    },
+    [reportMissingSearchMessage],
+  );
+  const openMessageSearchHit = async (target: CommandMenuMessageTarget) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    const sourceView = currentViewRef.current;
+    const isCurrent = () =>
+      selectedTaskRequestSeqRef.current === requestId &&
+      currentWorkspaceRef.current?.id === target.workspaceId &&
+      currentViewRef.current === sourceView;
+    if (!isCurrent()) return;
+    try {
+      const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
+      if (!isCurrent()) return;
+      if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
+        addToast({
+          type: "info",
+          title: "Conversation unavailable",
+          message: "This conversation is no longer available in this workspace.",
+        });
+        return;
+      }
+      const eventId = target.eventId;
+      const [context] = await Promise.all([
+        eventId
+          ? loadMessageSearchContext(window.electronAPI, task.id, eventId, isCurrent).catch(
+              () => null,
+            )
+          : null,
+        composerDraft.flush(),
+      ]);
+      if (!isCurrent()) return;
+      requestedTaskIdRef.current = task.id;
+      clearRemoteTaskView();
+      replayControls.reset();
+      setTasks((prev) => upsertTaskPreservingIdentity(prev, task, { prependIfMissing: true }));
+      markTaskSwitchStart(task.id);
+      setSelectedTaskId(task.id);
+      setCurrentView("main");
+      setMessageSearchLocation(
+        context && eventId
+          ? {
+              workspaceId: target.workspaceId,
+              jump: {
+                requestId,
+                taskId: task.id,
+                eventId,
+                query: target.query,
+                snippet: target.snippet,
+              },
+              events: context,
+            }
+          : null,
+      );
+      if (!context) reportMissingSearchMessage();
+    } catch {
+      if (isCurrent()) {
+        addToast({
+          type: "error",
+          title: "Could not open conversation",
+          message: "Try opening the search result again.",
+        });
+      }
+    }
+  };
 
   // Library → Open source task: reopen the conversation that produced an output.
   const openLibrarySourceTask = async (taskId: string) => {
@@ -9961,10 +10124,22 @@ export function App() {
                   onWindowCaptureConsumed={handleWindowCaptureConsumed}
                   rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                   taskSwitchId={selectedTaskSwitchId}
-                  hasMoreTimelineHistory={selectedTaskTimelineHistory.hasMoreHistory}
-                  isLoadingTimelineHistory={selectedTaskTimelineHistory.isLoadingMore}
-                  timelineHistoryError={selectedTaskTimelineHistory.error}
+                  hasMoreTimelineHistory={
+                    !searchTranscript?.historical && selectedTaskTimelineHistory.hasMoreHistory
+                  }
+                  isLoadingTimelineHistory={
+                    !searchTranscript?.historical && selectedTaskTimelineHistory.isLoadingMore
+                  }
+                  timelineHistoryError={
+                    searchTranscript?.historical ? null : selectedTaskTimelineHistory.error
+                  }
                   onLoadMoreTimelineHistory={handleLoadMoreTaskTimelineHistory}
+                  transcriptSearchJump={activeSearchLocation?.jump ?? null}
+                  transcriptSearchEvents={searchTranscript?.events}
+                  onReturnToLatestMessages={
+                    searchTranscript?.historical ? returnToLatestMessages : undefined
+                  }
+                  onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
                   onLoadTaskEventDetail={handleLoadTaskEventDetail}
                   onReleaseTaskEventDetail={handleReleaseTaskEventDetail}
                   effectiveRightCollapsed={effectiveRightCollapsed}
@@ -10170,7 +10345,7 @@ export function App() {
             onClose={closeCommandMenu}
             onRunAction={handleCommandMenuAction}
             onOpenSession={handleSelectTaskFromShell}
-            onOpenMessageHit={(taskId) => void openTaskById(taskId)}
+            onOpenMessageHit={(target) => void openMessageSearchHit(target)}
             onOpenSettingsTab={handleCommandMenuOpenSettingsTab}
             onOpenFile={hasHostMethod("searchWorkspaceFiles") ? setCommandMenuFile : undefined}
           />

@@ -1191,6 +1191,9 @@ export const STORAGE_UNITS = {
   task_search: storeUnit((db: Database.Database) => new TaskStore(db), "search", {
     readonly: true,
   }),
+  task_findTitlesByIds: storeUnit((db: Database.Database) => new TaskStore(db), "findTitlesByIds", {
+    readonly: true,
+  }),
   task_findSidebarSummaries: storeUnit(
     (db: Database.Database) => new TaskStore(db),
     "findSidebarSummaries",

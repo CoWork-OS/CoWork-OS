@@ -41,6 +41,7 @@ import {
 import { SecureSettingsRepository } from "./SecureSettingsRepository";
 import { listRecentArtifacts } from "./artifact-library-sql";
 import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
+import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
 import { v4 as uuidv4 } from "uuid";
 import { buildImportedMemoryFilterSql } from "./fts-utils";
 import { LIKE_ESCAPE_CLAUSE, likeContainsPattern, likeTermHitsSql } from "./fts-query";
@@ -1458,6 +1459,11 @@ export class TaskStore {
       )
       .all(...args, limit, offset) as Any[];
     return rows.map((row) => this.mapRowToTask(row));
+  }
+
+  /** See message-search-sql.ts. */
+  findTitlesByIds(workspaceId: string, ids: string[]): Array<{ id: string; title: string }> {
+    return findTaskTitlesByIds(this.db, workspaceId, ids);
   }
 
   findSidebarSummaries(
@@ -3361,9 +3367,14 @@ export class TaskEventRepository {
 
   findTimelinePage(request: TaskTimelinePageRequest): TaskTimelinePageResult {
     const taskId = typeof request.taskId === "string" ? request.taskId.trim() : "";
-    if (!taskId) {
+    const seeking = request.aroundEventId !== undefined;
+    const anchor = request.aroundEventId
+      ? this.findEventCursorById(taskId, request.aroundEventId)
+      : null;
+    if (!taskId || (seeking && !anchor)) {
       return {
-        taskId: "",
+        taskId,
+        ...(seeking ? { resolvedAnchorId: null } : {}),
         events: [],
         hasMoreHistory: false,
         nextCursor: null,
@@ -3388,6 +3399,18 @@ export class TaskEventRepository {
       32 * 1024,
       TaskEventRepository.MAX_TIMELINE_PAGE_BYTE_LIMIT,
     );
+    if (anchor) {
+      const upper = findTimelineCursorAfter(this.db, taskId, anchor, Math.floor(safeLimit / 2));
+      const page = this.findTimelinePage({
+        taskId,
+        cursor: upper,
+        limit: safeLimit,
+        byteLimit,
+        singleEventByteLimit: request.singleEventByteLimit,
+        includePending: request.includePending,
+      });
+      return { ...page, resolvedAnchorId: anchor.id };
+    }
     const singleEventByteLimit = TaskEventRepository.normalizePositiveInteger(
       request.singleEventByteLimit,
       TaskEventRepository.DEFAULT_TIMELINE_SINGLE_EVENT_BYTE_LIMIT,
@@ -3433,7 +3456,9 @@ export class TaskEventRepository {
       "COALESCE((SELECT a.timestamp FROM task_events a WHERE a.id = ? AND a.task_id = ?), ?)";
     const cursorWhere =
       cursorOrder !== null && cursorTimestamp !== null && cursorId
-        ? `AND (COALESCE(seq, timestamp) < ${anchorOrder} OR (COALESCE(seq, timestamp) = ${anchorOrder} AND (timestamp < ${anchorTimestamp} OR (timestamp = ${anchorTimestamp} AND id < ?))))`
+        ? // The inclusive bound lets SQLite seek into the expression index before testing ties.
+          `AND (COALESCE(seq, timestamp) < ${anchorOrder} OR (COALESCE(seq, timestamp) = ${anchorOrder} AND (timestamp < ${anchorTimestamp} OR (timestamp = ${anchorTimestamp} AND id < ?))))
+           AND COALESCE(seq, timestamp) <= ${anchorOrder}`
         : cursorOrder !== null && cursorTimestamp !== null
           ? "AND (COALESCE(seq, timestamp) < ? OR (COALESCE(seq, timestamp) = ? AND timestamp < ?))"
           : "";
@@ -3447,6 +3472,7 @@ export class TaskEventRepository {
             ...anchoredTimestampArgs,
             ...anchoredTimestampArgs,
             cursorId,
+            ...anchoredOrderArgs,
           ]
         : cursorOrder !== null && cursorTimestamp !== null
           ? [cursorOrder, cursorOrder, cursorTimestamp]

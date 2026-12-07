@@ -196,6 +196,11 @@ import { shouldShowPersistentNeedsUserActionBanner } from "../../utils/task-comp
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { buildTaskTranscriptMarkdown } from "./task-transcript-markdown";
 import { announceSessionArchived } from "../../utils/session-archive-events";
+import {
+  findTranscriptSearchEvent,
+  isTranscriptOpeningPrompt,
+  type TranscriptSearchJump,
+} from "./transcript-search-jump";
 import { SESSION_FIND_PROMPT_KEY, requestSessionFind } from "../../utils/session-find";
 import { publishSessionCommands, type SessionCommand } from "../../utils/session-commands";
 import {
@@ -753,6 +758,9 @@ interface MainContentProps {
   onWindowCaptureConsumed?: (id: number) => void;
   rendererPerfLoggingEnabled?: boolean;
   taskSwitchId?: string | null;
+  transcriptSearchJump?: TranscriptSearchJump | null;
+  onReturnToLatestMessages?: () => void;
+  onTranscriptSearchJumpResult?: (requestId: number, found: boolean) => void;
   hasMoreTimelineHistory?: boolean;
   isLoadingTimelineHistory?: boolean;
   timelineHistoryError?: string | null;
@@ -1039,6 +1047,9 @@ function MainContentComponent({
   onWindowCaptureConsumed,
   rendererPerfLoggingEnabled = false,
   taskSwitchId = null,
+  transcriptSearchJump,
+  onReturnToLatestMessages,
+  onTranscriptSearchJumpResult,
   hasMoreTimelineHistory = false,
   isLoadingTimelineHistory = false,
   timelineHistoryError = null,
@@ -1079,13 +1090,34 @@ function MainContentComponent({
     });
   }, [markStartupOnce, selectedTaskId, task?.id]);
 
+  const [dismissedSearchRequest, setDismissedSearchRequest] = useState<number | null>(null);
+  const requestedSearchJump =
+    transcriptSearchJump?.taskId === task?.id &&
+    transcriptSearchJump?.requestId !== dismissedSearchRequest
+      ? (transcriptSearchJump ?? null)
+      : null;
+  const searchEvent = useMemo(
+    () =>
+      requestedSearchJump ? findTranscriptSearchEvent(rawEvents, requestedSearchJump) : undefined,
+    [requestedSearchJump, rawEvents],
+  );
+  const activeSearchJump = searchEvent ? requestedSearchJump : null;
+  useEffect(() => {
+    if (requestedSearchJump && !searchEvent)
+      onTranscriptSearchJumpResult?.(requestedSearchJump.requestId, false);
+  }, [requestedSearchJump, searchEvent, onTranscriptSearchJumpResult]);
+  const dismissSearchJump = useCallback(
+    () => setDismissedSearchRequest(requestedSearchJump?.requestId ?? null),
+    [requestedSearchJump],
+  );
   const [transcriptModeOverride, setTranscriptModeOverride] = useState<TranscriptMode | null>(null);
   useEffect(() => {
     setTranscriptModeOverride(null);
   }, [task?.id]);
   const isReplayMode = replayControls?.isReplayMode ?? false;
   const baseSharedTaskEventUi =
-    sharedTaskEventUi?.projectionMode === "live" && transcriptModeOverride === "inspect"
+    sharedTaskEventUi?.projectionMode === "live" &&
+    (activeSearchJump || onReturnToLatestMessages || transcriptModeOverride === "inspect")
       ? null
       : sharedTaskEventUi;
   const effectiveSharedTaskEventUi = useMemo(
@@ -2821,26 +2853,32 @@ function MainContentComponent({
       getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
     [attentionLabel, childTasks, isBotConversation, task],
   );
-  const defaultTranscriptMode = getDefaultTranscriptMode({
-    isTaskWorking,
-    isReplayMode,
-    verboseSteps,
-    isChatTask,
-    taskStatus: task?.status,
-  });
-  const transcriptMode = transcriptModeOverride ?? defaultTranscriptMode;
+  const defaultTranscriptMode = onReturnToLatestMessages
+    ? "inspect"
+    : getDefaultTranscriptMode({
+        isTaskWorking,
+        isReplayMode,
+        verboseSteps,
+        isChatTask,
+        taskStatus: task?.status,
+      });
+  const transcriptMode = activeSearchJump
+    ? "inspect"
+    : (transcriptModeOverride ?? defaultTranscriptMode);
   useEffect(() => {
     if (defaultTranscriptMode === "inspect" && transcriptModeOverride !== null) {
       setTranscriptModeOverride(null);
     }
   }, [defaultTranscriptMode, transcriptModeOverride]);
   const returnToDefaultTranscript = useCallback(() => {
+    dismissSearchJump();
     setTranscriptModeOverride(null);
-  }, []);
+  }, [dismissSearchJump]);
   const toggleCompletedTranscriptMode = useCallback(() => {
     if (defaultTranscriptMode !== "delivery") return;
-    setTranscriptModeOverride((current) => (current === "inspect" ? null : "inspect"));
-  }, [defaultTranscriptMode]);
+    dismissSearchJump();
+    setTranscriptModeOverride(transcriptMode === "inspect" ? null : "inspect");
+  }, [defaultTranscriptMode, transcriptMode, dismissSearchJump]);
   const canToggleCompletedTranscript = defaultTranscriptMode === "delivery";
   const initialTurnTiming = useMemo(
     () =>
@@ -4557,7 +4595,7 @@ function MainContentComponent({
 
   // Auto-scroll to bottom when visible transcript rows materially change.
   useEffect(() => {
-    if (!autoScroll || !mainBodyRef.current) return;
+    if (!autoScroll || !pinnedToLatestRef.current || !mainBodyRef.current) return;
     const container = mainBodyRef.current;
     if (
       !shouldScheduleAutoScrollWrite({
@@ -4575,6 +4613,7 @@ function MainContentComponent({
     }
     autoScrollFrameRef.current = window.requestAnimationFrame(() => {
       autoScrollFrameRef.current = null;
+      if (!pinnedToLatestRef.current) return;
       const nextTargetTop = getAutoScrollTargetTop(container.scrollHeight, container.clientHeight);
       const stillAtTarget = Math.abs(container.scrollTop - nextTargetTop) < 2;
       lastAutoScrollTargetRef.current = nextTargetTop;
@@ -4603,13 +4642,16 @@ function MainContentComponent({
     rendererPerfLoggingEnabled,
   ]);
 
-  // Reset auto-scroll when task changes
-  useEffect(() => {
-    setAutoScroll(true);
-    setPinnedToLatest(true);
+  // Opening a search hit releases the latest-message pin before the virtual list reveals it.
+  const scrollSearchRequestId =
+    transcriptSearchJump?.taskId === task?.id ? transcriptSearchJump?.requestId : undefined;
+  useLayoutEffect(() => {
+    const followLatest = scrollSearchRequestId === undefined;
+    setPinnedToLatest(followLatest);
+    setAutoScroll(followLatest);
     lastReaderScrollTopRef.current = 0;
     lastAutoScrollTargetRef.current = null;
-  }, [task?.id]);
+  }, [task?.id, scrollSearchRequestId, setPinnedToLatest]);
 
   // Opening a bot chat: the transcript renders hidden, lands on its newest message and only
   // then appears, so the reader never sees it scroll. Earlier messages load only after the
@@ -4649,6 +4691,10 @@ function MainContentComponent({
     const container = mainBodyRef.current;
     if (!isBotConversation || !task?.id || botRevealed || !container) return;
     const taskId = task.id;
+    if (activeSearchJump) {
+      setBotRevealedTaskId(taskId);
+      return;
+    }
     const reveal = () => {
       container.scrollTop = container.scrollHeight;
       setBotRevealedTaskId(taskId);
@@ -4662,7 +4708,7 @@ function MainContentComponent({
     // Never leave the chat hidden if something above stalls.
     const timer = window.setTimeout(reveal, 3000);
     return () => window.clearTimeout(timer);
-  }, [botReadyToReveal, botRevealed, isBotConversation, task?.id]);
+  }, [activeSearchJump, botReadyToReveal, botRevealed, isBotConversation, task?.id]);
   // Only the reader's own scroll-up gesture opens the older history.
   useEffect(() => {
     const container = mainBodyRef.current;
@@ -7777,8 +7823,14 @@ function MainContentComponent({
       return effectiveType !== "user_message" && effectiveType !== "assistant_message";
     });
   }, [events, isChatTask]);
+  const openingPromptInView = useMemo(
+    () =>
+      !onReturnToLatestMessages ||
+      rawEvents.some((event) => isTranscriptOpeningPrompt(event, trimmedPrompt)),
+    [onReturnToLatestMessages, rawEvents, trimmedPrompt],
+  );
   const initialPromptBubble = useMemo(() => {
-    if (!trimmedPrompt || isBotConversation) return null;
+    if (!trimmedPrompt || isBotConversation || !openingPromptInView) return null;
     const initialIntegrationMentions = task?.agentConfig?.integrationMentions;
     const nonImageAttachmentNames = getAttachmentNamesWithoutImagePreviews(
       promptAttachmentNames,
@@ -7832,6 +7884,7 @@ function MainContentComponent({
       </div>
     );
   }, [
+    openingPromptInView,
     isBotConversation,
     sessionTurnBookmarks.isBookmarked,
     sessionTurnBookmarks.toggle,
@@ -9362,6 +9415,10 @@ function MainContentComponent({
   const conversationFlow = (
     <SuggestedTasksContext.Provider value={suggestedTasksContextValue}>
       <TaskConversationFlow
+        searchJump={activeSearchJump}
+        searchEvent={searchEvent}
+        onSearchJumpResult={onTranscriptSearchJumpResult}
+        onDismissSearchJump={dismissSearchJump}
         suggestedTasksEnabled={taskProposals.available}
         agentContext={agentContext}
         codeBlockRunTarget={codeBlockRunTarget}
@@ -9373,8 +9430,8 @@ function MainContentComponent({
         commandOutputSessionsByInsertIndex={commandOutputSessionsByInsertIndex}
         currentStep={currentStep}
         lastAssistantMessage={lastAssistantMessage}
-        initialPromptEventId={initialPromptEventId}
-        trimmedPrompt={trimmedPrompt}
+        initialPromptEventId={openingPromptInView ? initialPromptEventId : null}
+        trimmedPrompt={openingPromptInView ? trimmedPrompt : ""}
         eventTitleMarkdownComponents={eventTitleMarkdownComponents}
         events={events}
         disclosureIntents={disclosureIntents}
@@ -10142,6 +10199,14 @@ function MainContentComponent({
         onOpenLink={handleSurfaceActionOpen}
         nextAction={nextActionScope}
       >
+        {onReturnToLatestMessages && (
+          <div className="message-search-context-banner">
+            <span>Showing messages around this result</span>
+            <button type="button" onClick={onReturnToLatestMessages}>
+              Return to latest
+            </button>
+          </div>
+        )}
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
@@ -10156,7 +10221,7 @@ function MainContentComponent({
             className={`task-content${botRevealed ? "" : " bot-transcript-pending"}`}
             ref={taskContentRef}
           >
-            {isBotConversation && task && !remoteSession && (
+            {isBotConversation && task && !remoteSession && !onReturnToLatestMessages && (
               <BotEarlierConversations
                 key={task.id}
                 currentTask={task}
@@ -11228,6 +11293,9 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.taskSwitchId === next.taskSwitchId &&
+    prev.transcriptSearchJump === next.transcriptSearchJump &&
+    prev.onReturnToLatestMessages === next.onReturnToLatestMessages &&
+    prev.onTranscriptSearchJumpResult === next.onTranscriptSearchJumpResult &&
     prev.hasMoreTimelineHistory === next.hasMoreTimelineHistory &&
     prev.isLoadingTimelineHistory === next.isLoadingTimelineHistory &&
     prev.timelineHistoryError === next.timelineHistoryError &&

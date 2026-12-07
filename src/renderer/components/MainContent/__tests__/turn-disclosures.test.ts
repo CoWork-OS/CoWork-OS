@@ -73,6 +73,17 @@ describe("applyTurnDisclosures", () => {
     eventRow("answer-2", 400, "assistant_message", { message: "Fixed." }),
   ];
 
+  it("reveals only the folded turn containing the selected search message", () => {
+    const { rows, turns } = applyTurnDisclosures([...firstTurn, ...secondTurn], {
+      isTaskWorking: false,
+      taskStartedAt: 100,
+      isTurnExpanded: () => false,
+      revealRowKey: "event:commentary-1",
+    });
+    expect(keysOf(rows)).toContain("event:commentary-1");
+    expect(turns.map((turn) => turn.expanded)).toEqual([true, false]);
+  });
+
   // Live 2026-11-09: "Show a sales dashboard in the canvas" finished with only "The dashboard is
   // in the canvas." The canvas card was folded behind "Worked for ..." with the tool rows.
   it("keeps a folded turn's latest canvas in view", () => {

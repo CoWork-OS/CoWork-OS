@@ -1,5 +1,7 @@
 import { createPortal } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
+import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
+import { projectTranscriptSearchRow, type TranscriptSearchJump } from "./transcript-search-jump";
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
@@ -105,6 +107,7 @@ import {
 } from "./task-event-presentation";
 import {
   cleanAssistantMessageForDisplay,
+  hasDisplayableAssistantText,
   normalizeTimelineTitleMarkdownForDisplay,
 } from "./markdown-normalization";
 import {
@@ -370,6 +373,10 @@ function getTaskFeedRowsSignature(rows: TaskFeedRow[]): string {
 
 const TaskConversationRenderedRows = memo(
   function TaskConversationRenderedRows({
+    searchJump,
+    searchRowKey,
+    onSearchJumpResult,
+    onDismissSearchJump,
     taskId,
     taskSwitchId,
     hasMoreTimelineHistory,
@@ -394,6 +401,10 @@ const TaskConversationRenderedRows = memo(
     newActivityCount = 0,
     onNewActivityCountChange,
   }: {
+    searchJump: TranscriptSearchJump | null;
+    searchRowKey: string | null;
+    onSearchJumpResult?: (requestId: number, found: boolean) => void;
+    onDismissSearchJump?: () => void;
     taskId: string | undefined;
     taskSwitchId?: string | null;
     hasMoreTimelineHistory?: boolean;
@@ -639,7 +650,8 @@ const TaskConversationRenderedRows = memo(
       overscan: 12,
       enabled: useVirtualizedFeed,
       scrollOffsetTop: conversationFlowOffsetTop,
-      suppressAutoScrollOnItemsChange: suppressVirtualAutoScroll,
+      suppressAutoScrollOnItemsChange: suppressVirtualAutoScroll || Boolean(searchJump),
+      scrollToLatestOnKeyChange: !searchJump,
       scrollAnchorKey: taskId ?? "new",
     });
     useEffect(() => {
@@ -696,11 +708,39 @@ const TaskConversationRenderedRows = memo(
       container.addEventListener("scroll", update, { passive: true });
       return () => container.removeEventListener("scroll", update);
     }, [mainBodyRef, renderableFeedRows.length, useVirtualizedFeed]);
+    const [readerHistoryRequest, setReaderHistoryRequest] = useState<number | null>(null);
+    useEffect(() => {
+      if (!searchJump) return;
+      const container = mainBodyRef.current;
+      if (!container) return;
+      const unlock = () => setReaderHistoryRequest(searchJump.requestId);
+      const onWheel = (event: WheelEvent) => {
+        if (event.deltaY < 0) unlock();
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (["ArrowUp", "PageUp", "Home"].includes(event.key)) unlock();
+      };
+      const onPointer = (event: PointerEvent) => {
+        if (event.clientX - container.getBoundingClientRect().left >= container.clientWidth)
+          unlock();
+      };
+      container.addEventListener("wheel", onWheel, { passive: true });
+      container.addEventListener("touchstart", unlock, { passive: true });
+      container.addEventListener("keydown", onKey);
+      container.addEventListener("pointerdown", onPointer);
+      return () => {
+        container.removeEventListener("wheel", onWheel);
+        container.removeEventListener("touchstart", unlock);
+        container.removeEventListener("keydown", onKey);
+        container.removeEventListener("pointerdown", onPointer);
+      };
+    }, [mainBodyRef, searchJump]);
     // Earlier pages load as the user reaches the top of the step feed in any mode that shows
     // steps; the summary-only delivery view has no older steps to show. A finished bot chat
     // is delivered as its full message thread, so its older messages still scroll in.
     useEffect(() => {
       if (
+        (searchJump && readerHistoryRequest !== searchJump.requestId) ||
         (transcriptMode === "delivery" && task?.agentConfig?.botConversation !== true) ||
         !hasMoreTimelineHistory ||
         isLoadingTimelineHistory ||
@@ -715,6 +755,8 @@ const TaskConversationRenderedRows = memo(
       handleLoadMoreTimelineHistory,
       hasMoreTimelineHistory,
       task?.agentConfig?.botConversation,
+      searchJump,
+      readerHistoryRequest,
       isAtBottom,
       isLoadingTimelineHistory,
       isNearFeedTop,
@@ -845,6 +887,7 @@ const TaskConversationRenderedRows = memo(
         if (offset === null) return false;
         const listTop =
           virtualList.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        readingAnchorRef.current = null;
         container.scrollTop += listTop + offset - container.clientHeight / 3;
         syncVirtualFeedScroll();
         return true;
@@ -857,6 +900,19 @@ const TaskConversationRenderedRows = memo(
         useVirtualizedFeed,
       ],
     );
+    useTranscriptSearchJump({
+      jump: searchJump,
+      rowKey: searchRowKey,
+      rowMounted:
+        searchRowKey === SESSION_FIND_PROMPT_KEY ||
+        (Boolean(searchRowKey) && renderedFeedRows.some((row) => row.key === searchRowKey)),
+      virtualized: useVirtualizedFeed,
+      containerRef: mainBodyRef,
+      revealRow: revealFindRow,
+      captureAnchor: captureReadingAnchor,
+      onResult: onSearchJumpResult,
+      onDismiss: onDismissSearchJump,
+    });
     const sessionFind = useSessionFind({
       taskId,
       rows: renderableFeedRows,
@@ -1088,6 +1144,10 @@ const TaskConversationRenderedRows = memo(
     );
   },
   (prev, next) =>
+    prev.searchJump === next.searchJump &&
+    prev.searchRowKey === next.searchRowKey &&
+    prev.onSearchJumpResult === next.onSearchJumpResult &&
+    prev.onDismissSearchJump === next.onDismissSearchJump &&
     prev.taskId === next.taskId &&
     prev.taskSwitchId === next.taskSwitchId &&
     prev.hasMoreTimelineHistory === next.hasMoreTimelineHistory &&
@@ -1115,6 +1175,10 @@ const TaskConversationRenderedRows = memo(
 );
 
 interface TaskConversationFlowProps {
+  searchJump?: TranscriptSearchJump | null;
+  searchEvent?: TaskEvent;
+  onSearchJumpResult?: (requestId: number, found: boolean) => void;
+  onDismissSearchJump?: () => void;
   rendererPerfLoggingEnabled?: boolean | undefined;
   taskSwitchId?: string | null | undefined;
   hasMoreTimelineHistory?: boolean | undefined;
@@ -1270,6 +1334,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     return typeof text === "string" ? cleanAssistantMessageForDisplay(text) : "";
   };
   const initialPromptEventId = props.initialPromptEventId;
+  const { searchEvent, searchJump = null, onSearchJumpResult, onDismissSearchJump } = props;
   const trimmedPrompt = props.trimmedPrompt;
   const markdownComponents = props.markdownComponents;
   const { answerMarkdownComponents, readAnswerSources } = props;
@@ -1839,10 +1904,20 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         : foldAdjacentAgentMessageRows(displayFeedRows),
     [displayFeedRows, isReplayMode, verboseSteps],
   );
+  const { rows: searchableFeedRows, key: searchRowKey } = useMemo(
+    () =>
+      projectTranscriptSearchRow(
+        foldedDisplayFeedRows,
+        searchEvent,
+        isBotConversation ? "" : trimmedPrompt,
+      ),
+    [foldedDisplayFeedRows, searchEvent, trimmedPrompt, isBotConversation],
+  );
   const turnProjectedFeedRows = useMemo(
     () =>
       turnDisclosuresEnabled
-        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(foldedDisplayFeedRows), {
+        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(searchableFeedRows), {
+            revealRowKey: searchRowKey,
             isTaskWorking,
             taskStartedAt: task?.createdAt ?? 0,
             statsByTurnId: turnWorkStats,
@@ -1852,10 +1927,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 isCurrent: false,
               }),
           }).rows
-        : foldedDisplayFeedRows,
+        : searchableFeedRows,
     [
       disclosureIntents,
-      foldedDisplayFeedRows,
+      searchableFeedRows,
+      searchRowKey,
       isTaskWorking,
       task?.createdAt,
       turnDisclosuresEnabled,
@@ -2718,6 +2794,23 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               const isUserMessage = effectiveType === "user_message";
               const isAssistantMessage = effectiveType === "assistant_message";
               const completionSummaryText = getCompletionSummaryText(event);
+              if (
+                row.key === searchRowKey &&
+                searchJump?.snippet &&
+                !completionSummaryText &&
+                (!(isUserMessage || isAssistantMessage) ||
+                  typeof event.payload?.message !== "string" ||
+                  (isAssistantMessage && !hasDisplayableAssistantText(event.payload.message)))
+              ) {
+                return (
+                  <div className="transcript-search-excerpt">
+                    <span>
+                      {effectiveType.replaceAll("_", " ")} · {formatTime(event.timestamp)}
+                    </span>
+                    <p>{searchJump.snippet}</p>
+                  </div>
+                );
+              }
               const isCompletionSummaryMessage = completionSummaryText.length > 0;
               const commandOutputsAfterEvent =
                 item.eventIndex === undefined
@@ -2770,6 +2863,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               if (isUserMessage) {
                 const isAgentInboundMessage = event.payload?.messageSource === "agent";
                 if (
+                  row.key !== searchRowKey &&
                   !isAgentInboundMessage &&
                   shouldSuppressInitialPromptUserEvent({
                     event,
@@ -3601,7 +3695,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
             };
 
             const getRenderedFeedRow = (row: TaskFeedRow) => {
-              const signature = getRowRenderSignature(row);
+              const signature =
+                row.key === searchRowKey
+                  ? `${getRowRenderSignature(row)}:search:${searchJump?.requestId}`
+                  : getRowRenderSignature(row);
               const cached = feedRowRenderCacheRef.current.get(row.key);
               if (cached && cached.signature === signature) {
                 return cached.node;
@@ -3615,6 +3712,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
 
             return (
               <TaskConversationRenderedRows
+                searchJump={searchJump}
+                searchRowKey={searchRowKey}
+                onSearchJumpResult={onSearchJumpResult}
+                onDismissSearchJump={onDismissSearchJump}
                 taskId={task?.id}
                 taskSwitchId={taskSwitchId}
                 hasMoreTimelineHistory={Boolean(hasMoreTimelineHistory)}
@@ -3648,6 +3749,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       </>
     ),
     [
+      searchRowKey,
+      searchJump,
+      onSearchJumpResult,
+      onDismissSearchJump,
       agentContext,
       activityGroupsById,
       approvalReceipts,
@@ -3733,6 +3838,10 @@ function areTaskConversationFlowPropsEqual(
   next: TaskConversationFlowProps,
 ): boolean {
   return (
+    prev.searchJump === next.searchJump &&
+    prev.searchEvent === next.searchEvent &&
+    prev.onSearchJumpResult === next.onSearchJumpResult &&
+    prev.onDismissSearchJump === next.onDismissSearchJump &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.taskSwitchId === next.taskSwitchId &&
     prev.hasMoreTimelineHistory === next.hasMoreTimelineHistory &&

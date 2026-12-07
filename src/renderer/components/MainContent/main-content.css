@@ -15823,3 +15823,39 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 .input-status-temporary.active {
   color: var(--color-warning);
 }
+
+.main-content .main-body [data-transcript-search-hit] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+[data-transcript-search-hit] .user-bubble {
+  max-height: none !important;
+}
+
+[data-transcript-search-hit] :is(.user-bubble-fade, .user-bubble-expand-btn) {
+  display: none;
+}
+
+::highlight(cowork-search-passage) {
+  color: #201807;
+  background-color: #ffd675;
+}
+
+.transcript-search-excerpt {
+  color: var(--color-text-primary);
+  padding: 8px 12px;
+}
+
+.transcript-search-excerpt > span {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.transcript-search-excerpt > p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

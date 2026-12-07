@@ -302,7 +302,7 @@ import type {
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallResponse,
-  UnifiedRecallSourceType,
+  UnifiedRecallQuery,
   ChronicleSettings,
   ChronicleCaptureStatus,
   ChronicleTimelineFrame,
@@ -5051,12 +5051,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   // Unified recall
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) =>
+  queryUnifiedRecall: (query: UnifiedRecallQuery) =>
     ipcRenderer.invoke(IPC_CHANNELS.UNIFIED_RECALL_QUERY, query) as Promise<UnifiedRecallResponse>,
 
   // LLM routing observability
@@ -6685,12 +6680,7 @@ export interface ElectronAPI {
     action: "retry" | "skip" | "stop" | "drift",
     message?: string,
   ) => Promise<void>;
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) => Promise<UnifiedRecallResponse>;
+  queryUnifiedRecall: (query: UnifiedRecallQuery) => Promise<UnifiedRecallResponse>;
   listTerminalTabs: (workspaceId: string, taskId?: string) => Promise<ShellSessionInfo[]>;
   createTerminalTab: (data: {
     workspaceId: string;

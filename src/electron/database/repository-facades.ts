@@ -740,6 +740,7 @@ const TASK_METHODS = [
   "findAll",
   "findBotConversations",
   "search",
+  "findTitlesByIds",
   "findSidebarSummaries",
   "findByStatus",
   "findByWorkspace",

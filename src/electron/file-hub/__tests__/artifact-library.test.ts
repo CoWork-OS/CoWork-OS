@@ -1,47 +1,82 @@
 import Database from "better-sqlite3";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ArtifactRepository } from "../../database/repository-facades";
 import { FileHubService } from "../FileHubService";
 
 describe("Library task artifacts", () => {
-  it("lists recent saved artifacts with their registered workspace roots", async () => {
-    const db = new Database(":memory:");
-    try {
-      db.exec(`
-        CREATE TABLE workspaces (id TEXT PRIMARY KEY, path TEXT NOT NULL);
-        CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
-        CREATE TABLE artifacts (
-          id TEXT PRIMARY KEY, task_id TEXT NOT NULL, path TEXT NOT NULL,
-          mime_type TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
-          created_at INTEGER NOT NULL
-        );
-        INSERT INTO workspaces VALUES ('w1', '/project');
-        INSERT INTO tasks VALUES ('t1', 'w1');
-        INSERT INTO artifacts VALUES ('a1', 't1', '/project/old.txt', 'text/plain', 'hash', 1, 10);
-        INSERT INTO artifacts VALUES ('a2', 't1', '/project/report.pdf', 'application/pdf', 'hash', 20, 20);
-      `);
-      const artifacts = new ArtifactRepository(db);
-      const service = new FileHubService({
-        getWorkspacePath: () => "/project",
-        getArtifacts: ({ limit }) => artifacts.findRecent(limit),
-        getConnectedSources: () => [],
-      });
+  let db: Database.Database;
+  let service: FileHubService;
 
-      const files = await service.listFiles({ source: "artifacts", limit: 1 });
-      expect(files).toEqual([
-        expect.objectContaining({
-          id: "artifact:a2",
-          name: "report.pdf",
-          path: "/project/report.pdf",
-          mimeType: "application/pdf",
-          modifiedAt: 20,
-          metadata: { taskId: "t1", workspacePath: "/project" },
-        }),
-      ]);
-      const results = await service.searchFiles("old.txt", ["artifacts"]);
-      expect(results.map((result) => result.file.name)).toEqual(["old.txt"]);
-    } finally {
-      db.close();
-    }
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.exec(`
+      CREATE TABLE workspaces (id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL);
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, title TEXT NOT NULL);
+      CREATE TABLE artifacts (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, path TEXT NOT NULL,
+        mime_type TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO workspaces VALUES ('w1', '/project', 'Sales'), ('w2', '/finance', 'Finance');
+      INSERT INTO tasks VALUES ('t1', 'w1', 'Annual planning'), ('t2', 'w2', 'Budget review');
+      INSERT INTO artifacts VALUES ('a1', 't1', '/project/FÖRECAST_%.pdf', 'application/pdf', 'hash', 20, 10);
+      INSERT INTO artifacts VALUES ('a2', 't2', '/finance/FÖRECAST_%.pdf', 'application/pdf', 'hash', 30, 10);
+    `);
+    const artifacts = new ArtifactRepository(db);
+    service = new FileHubService({
+      getWorkspacePath: () => "/project",
+      getArtifacts: ({ limit, ...filter }) => artifacts.findRecent(limit, filter),
+      getConnectedSources: () => [],
+    });
+  });
+  afterEach(() => db.close());
+
+  it("searches filenames before limiting and identifies both source tasks and workspaces", async () => {
+    const insert = db.prepare(
+      "INSERT INTO artifacts VALUES (?, 't1', ?, 'text/plain', 'hash', 1, 20)",
+    );
+    for (let i = 0; i < 201; i++) insert.run(`noise-${i}`, `/project/FÖRECAST_%/note-${i}.txt`);
+    const mixed = await service.searchFiles("förecast_%", ["artifacts"], "w1");
+    expect(mixed.map((hit) => hit.file.metadata)).toEqual([
+      {
+        artifactId: "a2",
+        taskId: "t2",
+        taskTitle: "Budget review",
+        workspaceId: "w2",
+        workspaceName: "Finance",
+        workspacePath: "/finance",
+      },
+      {
+        artifactId: "a1",
+        taskId: "t1",
+        taskTitle: "Annual planning",
+        workspaceId: "w1",
+        workspaceName: "Sales",
+        workspacePath: "/project",
+      },
+    ]);
+    const scoped = await service.listLibraryArtifacts({ workspaceId: "w1", query: "förecast_%" });
+    expect(scoped.files.map((file) => file.id)).toEqual(["artifact:a1"]);
+    expect(scoped.nextCursor).toBeNull();
+    expect((await service.listLibraryArtifacts({ workspaceId: "missing" })).files).toEqual([]);
+  });
+
+  it("pages same-timestamp rows without duplicating them after concurrent inserts", async () => {
+    const first = await service.listLibraryArtifacts({ limit: 1 });
+    expect(first.nextCursor).toEqual({ createdAt: 10, id: "a2" });
+    db.exec(
+      "INSERT INTO artifacts VALUES ('new', 't1', '/project/new.txt', 'text/plain', 'hash', 1, 30)",
+    );
+    const second = await service.listLibraryArtifacts({ limit: 1, cursor: first.nextCursor! });
+    expect(second.files.map((file) => file.id)).toEqual(["artifact:a1"]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it("limits both returned rows and cursor to the server-authorized tasks", async () => {
+    const single = await service.listLibraryArtifacts({ limit: 1 }, ["t1"]);
+    expect(single.files.map((file) => file.id)).toEqual(["artifact:a1"]);
+    expect(single.nextCursor).toBeNull();
+    expect(await service.listLibraryArtifacts({}, [])).toEqual({ files: [], nextCursor: null });
+    expect(await service.searchFiles("pdf", ["artifacts"], undefined, [])).toEqual([]);
   });
 });

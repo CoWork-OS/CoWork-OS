@@ -51,6 +51,17 @@ export class ComposerDraftStore {
     return this.drafts.get(key) ?? null;
   }
 
+  /** Install a confirmed host mutation unless the composer was edited while it was saving. */
+  acceptHostDraft(draft: ComposerDraft, previous: ComposerDraft | null): boolean {
+    const key = draft.draftKey;
+    if (this.get(key) !== previous || this.dirtyRevisions.has(key)) return false;
+    const normalized = normalizeComposerDraft(draft);
+    if (!normalized) throw new Error("Invalid saved composer draft.");
+    this.drafts.set(key, normalized);
+    this.emit(key, normalized);
+    return true;
+  }
+
   subscribe(key: string, listener: ComposerDraftListener): () => void {
     const listeners = this.listeners.get(key) ?? new Set<ComposerDraftListener>();
     listeners.add(listener);

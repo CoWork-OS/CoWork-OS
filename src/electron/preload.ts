@@ -1509,6 +1509,7 @@ interface UpdateChannelSpecializationData {
 }
 
 interface ReadFileForViewerOptions {
+  artifactId?: string;
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
@@ -1650,12 +1651,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES, defaultPath),
 
   // File APIs
-  openFile: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath),
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath, artifactId),
   openFileWithApp: (filePath: string, workspacePath: string | undefined, appName: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN_WITH_APP, filePath, workspacePath, appName),
-  showInFinder: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath),
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath, artifactId),
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -2358,7 +2359,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     workspaceId: string;
     files: Array<{ name: string; data: string; mimeType?: string }>;
   }) => ipcRenderer.invoke(IPC_CHANNELS.FILE_IMPORT_DATA_TO_WORKSPACE, data),
-  openDocumentEditorSession: (data: { filePath: string; workspacePath?: string }) =>
+  openDocumentEditorSession: (data: {
+    filePath: string;
+    workspacePath?: string;
+    artifactId?: string;
+  }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION,
       data,
@@ -5273,6 +5278,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // File Hub
   listHubFiles: (options: Any) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_LIST, options),
+  listLibraryArtifacts: (request: import("../shared/file-hub").LibraryArtifactRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, request),
   searchHubFiles: (query: string, sources?: string[], workspaceId?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query, sources, workspaceId }),
   searchWorkspaceFiles: (
@@ -5754,6 +5761,9 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  listLibraryArtifacts: (
+    request: import("../shared/file-hub").LibraryArtifactRequest,
+  ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
   personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
@@ -5796,13 +5806,13 @@ export interface ElectronAPI {
       thumbnailDataUrl?: string;
     }>
   >;
-  openFile: (filePath: string, workspacePath?: string) => Promise<string>;
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<string>;
   openFileWithApp: (
     filePath: string,
     workspacePath: string | undefined,
     appName: string,
   ) => Promise<string>;
-  showInFinder: (filePath: string, workspacePath?: string) => Promise<void>;
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<void>;
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -6244,6 +6254,7 @@ export interface ElectronAPI {
   openDocumentEditorSession: (data: {
     filePath: string;
     workspacePath?: string;
+    artifactId?: string;
   }) => Promise<DocumentEditorSession>;
   startDocumentEditTask: (data: DocumentEditRequest) => Promise<Any>;
   getMailboxSyncStatus: () => Promise<MailboxSyncStatus>;

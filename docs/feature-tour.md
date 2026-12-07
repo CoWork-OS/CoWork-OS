@@ -94,6 +94,8 @@ An optional **Calm** visual style (Settings > Appearance) next to Modern and Ter
   <br><em>Grouped notifications next to the session panel, and the Library of everything your tasks produced.</em>
 </p>
 
+In the desktop **Library → Artifacts**, search by filename in the current workspace or across your accessible local workspaces. Each result names the workspace and task that produced it. **Open source task** returns to the conversation. **Use in new task** attaches the saved output to an unsent draft and keeps any text or files already there.
+
 ### Agent Runtime
 
 Task-based execution with dynamic re-planning, Ask/Do/Plan interaction choices, separate autonomy and collaboration controls, `/multitask` lane fan-out, a shared turn kernel, metadata-driven tool scheduling, graph-backed delegation, typed worker roles, optional workflow-pipeline execution with per-phase model routing, agent teams with persistence, git worktree isolation, AI playbook, and performance reviews. [Work modes](interaction-modes.md) · [Learn more](features.md#agent-capabilities)

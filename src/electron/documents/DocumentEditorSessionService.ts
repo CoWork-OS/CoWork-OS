@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from "uuid";
 import { AgentDaemon } from "../agent/daemon";
 
 import type {
+  Artifact,
   DocumentEditorSession,
   DocumentEditRequest,
   DocumentEditSelection,
@@ -132,9 +133,14 @@ export class DocumentEditorSessionService {
     return workspaces.find((workspace) => workspace.id === workspaceId);
   }
 
-  async listVersions(filePath: string, workspacePath?: string): Promise<DocumentVersionEntry[]> {
+  async listVersions(
+    filePath: string,
+    workspacePath?: string,
+    sourceWorkspace?: Workspace,
+  ): Promise<DocumentVersionEntry[]> {
     const resolvedPath = this.resolvePath(filePath, workspacePath);
-    const workspace = await this.resolveWorkspaceForPath(resolvedPath, workspacePath);
+    const workspace =
+      sourceWorkspace ?? (await this.resolveWorkspaceForPath(resolvedPath, workspacePath));
     const visiblePath = (candidate: string): boolean => {
       try {
         this.assertDocumentPathAccess(workspace, candidate, "read");
@@ -411,22 +417,48 @@ export class DocumentEditorSessionService {
     }
   }
 
-  async openSession(filePath: string, workspacePath?: string): Promise<DocumentEditorSession> {
+  async openSession(
+    filePath: string,
+    workspacePath?: string,
+    source?: { artifact: Artifact; workspace: Workspace; includeRelatedVersions: boolean },
+  ): Promise<DocumentEditorSession> {
     const resolvedPath = this.resolvePath(filePath, workspacePath);
     const fileType = getFileType(resolvedPath);
     if (!fileType) {
       throw new Error("Only PDF and DOCX files are editable.");
     }
 
-    const workspace = await this.resolveWorkspaceForPath(resolvedPath, workspacePath);
-    const allVersions = await this.listVersions(resolvedPath, workspace.path);
+    const workspace =
+      source?.workspace ?? (await this.resolveWorkspaceForPath(resolvedPath, workspacePath));
+    const listRelated =
+      !source ||
+      (source.includeRelatedVersions &&
+        evaluateWorkspaceFilesystemAccess(workspace, path.dirname(resolvedPath), "read")
+          .decision === "allow");
+    const allVersions = listRelated
+      ? await this.listVersions(resolvedPath, workspace.path, workspace)
+      : [];
+    if (source) {
+      const selected: DocumentVersionEntry = {
+        path: resolvedPath,
+        fileName: path.basename(resolvedPath),
+        createdAt: source.artifact.createdAt,
+        taskId: source.artifact.taskId,
+        artifactId: source.artifact.id,
+      };
+      const index = allVersions.findIndex((version) => version.path === resolvedPath);
+      if (index >= 0) allVersions[index] = selected;
+      else allVersions.push(selected);
+    }
     const sourceArtifact =
-      (await this.artifactRepo.findLatestByPath(allVersions[allVersions.length - 1]?.path || "")) ||
+      source?.artifact ??
+      (await this.artifactRepo.findLatestByPath(allVersions[allVersions.length - 1]?.path || "")) ??
       (await this.artifactRepo.findLatestByPath(resolvedPath));
     const sourceTask = sourceArtifact?.taskId
       ? await this.taskRepo.findById(sourceArtifact.taskId)
       : undefined;
-    const effectiveWorkspace = this.getEffectiveWorkspace(workspace, sourceTask);
+    const effectiveWorkspace =
+      source?.workspace ?? this.getEffectiveWorkspace(workspace, sourceTask);
     this.assertDocumentPathAccess(effectiveWorkspace, resolvedPath, "read");
 
     const versions = allVersions
@@ -440,9 +472,9 @@ export class DocumentEditorSessionService {
       })
       .map((version, index, visibleVersions) => ({
         ...version,
-        isCurrent: index === visibleVersions.length - 1,
+        isCurrent: source ? version.path === resolvedPath : index === visibleVersions.length - 1,
       }));
-    const currentVersion = versions[versions.length - 1];
+    const currentVersion = versions.find((version) => version.isCurrent);
     const currentPath = currentVersion?.path || resolvedPath;
     this.assertDocumentPathAccess(effectiveWorkspace, currentPath, "read");
     const sessionId = uuidv4();

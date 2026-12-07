@@ -295,6 +295,9 @@ import {
 import { classifyLiveTaskEvent } from "./utils/live-task-event-policy";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
 import { shouldUseFreshTempWorkspaceForNewSession } from "./utils/new-session-workspace";
+import { prepareArtifactDraft } from "./utils/prepare-artifact-draft";
+import { ipcErrorMessage } from "./utils/ipc-error-message";
+import type { LibraryArtifactFile } from "../shared/file-hub";
 import {
   canRestoreSelectedTask,
   persistSelectedTaskId,
@@ -8553,12 +8556,18 @@ export function App() {
   }, [selectedTaskId, remoteTaskView, selectedTask]);
 
   const openTaskById = useCallback(
-    async (taskId: string) => {
+    async (taskId: string, loadedTask?: Task) => {
+      const requestId = ++selectedTaskRequestSeqRef.current;
       setCurrentView("main");
       clearRemoteTaskView();
 
-      const existingTask = tasksRef.current.find((task) => task.id === taskId);
+      const existingTask = loadedTask ?? tasksRef.current.find((task) => task.id === taskId);
       if (existingTask) {
+        if (loadedTask) {
+          setTasks((prev) =>
+            upsertTaskPreservingIdentity(prev, loadedTask, { prependIfMissing: true }),
+          );
+        }
         markTaskSwitchStart(taskId);
         void selectTaskAfterDraftFlush(taskId);
         return;
@@ -8568,7 +8577,7 @@ export function App() {
 
       try {
         const task = (await window.electronAPI.getTask(taskId)) as Task | null;
-        if (!task) return;
+        if (!task || requestId !== selectedTaskRequestSeqRef.current) return;
 
         setTasks((prev) => upsertTaskPreservingIdentity(prev, task, { prependIfMissing: true }));
         markTaskSwitchStart(task.id);
@@ -8580,6 +8589,49 @@ export function App() {
     [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
   );
   openTaskByIdRef.current = openTaskById;
+
+  // Library → Open source task: reopen the conversation that produced an output.
+  const openLibrarySourceTask = async (taskId: string) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    try {
+      const task = await window.electronAPI.getTask(taskId);
+      if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
+        return;
+      if (!task) throw new Error("The source task is no longer available.");
+      await openTaskById(taskId, task);
+    } catch (error) {
+      addToast({
+        type: "error",
+        title: "Could not open source task",
+        message: ipcErrorMessage(error) || "The source task is unavailable.",
+      });
+    }
+  };
+
+  // Library → Use in new task: stage the saved output in the new-task draft of the current
+  // workspace (or its source workspace when none is open) and show the composer.
+  const reuseLibraryArtifact = async (file: LibraryArtifactFile) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    let destination = currentWorkspace;
+    if (!destination) {
+      destination = await window.electronAPI.selectWorkspace(file.metadata.workspaceId);
+    } else if (selectedTaskId && shouldUseFreshTempWorkspaceForNewSession(destination)) {
+      destination = await window.electronAPI.getTempWorkspace({ createNew: true });
+    }
+    if (!destination) throw new Error("Choose a workspace for the new task.");
+    await composerDraft.flush();
+    await prepareArtifactDraft(destination.id, file.metadata.artifactId);
+    if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
+      return;
+    restoredSelectionWorkspaceRef.current = destination.id;
+    selectionRestorationSettledWorkspaceRef.current = destination.id;
+    requestedTaskIdRef.current = null;
+    clearRemoteTaskView();
+    setSelectedTaskId(null);
+    setEvents([]);
+    setCurrentWorkspace(destination);
+    setCurrentView("main");
+  };
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
   const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);
@@ -9783,7 +9835,12 @@ export function App() {
                   }}
                 />
               ) : currentView === "library" ? (
-                <LibraryPanel workspaceId={currentWorkspace?.id} />
+                <LibraryPanel
+                  workspaceId={currentWorkspace?.id}
+                  workspaceName={currentWorkspace?.name}
+                  onOpenSourceTask={openLibrarySourceTask}
+                  onUseArtifact={reuseLibraryArtifact}
+                />
               ) : currentView === "git" ? (
                 <GitChangesPanel workspace={currentWorkspace} />
               ) : currentView === "personalApps" ? (

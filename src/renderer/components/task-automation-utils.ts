@@ -21,6 +21,7 @@ export type TaskAutomationSchedule =
 export type TaskRoutineTriggerPreset = TaskAutomationSchedulePreset | "manual";
 
 export interface TaskRoutineCreatePayload {
+  expectedNextRunAtMs?: number;
   name: string;
   description: string;
   enabled: boolean;
@@ -117,12 +118,11 @@ export function buildTaskAutomationSchedule(
   preset: TaskAutomationSchedulePreset,
   customCron: string,
 ): TaskAutomationSchedule | null {
-  const anchorMs = Date.now();
   switch (preset) {
     case "every30m":
-      return { kind: "every", everyMs: 30 * 60 * 1000, anchorMs };
+      return { kind: "every", everyMs: 30 * 60 * 1000 };
     case "hourly":
-      return { kind: "every", everyMs: 60 * 60 * 1000, anchorMs };
+      return { kind: "every", everyMs: 60 * 60 * 1000 };
     case "daily":
       return { kind: "cron", expr: "0 9 * * *" };
     case "weekdays":
@@ -156,6 +156,7 @@ export function buildTaskRoutineCreate({
   targetMode = "new_task",
   triggerPreset,
   schedule,
+  expectedNextRunAtMs,
   deeplink,
 }: BuildTaskRoutineCreateParams): TaskRoutineCreatePayload {
   const workspaceId = task.workspaceId || workspace?.id || "";
@@ -170,6 +171,9 @@ export function buildTaskRoutineCreate({
 
   return {
     name: name.trim(),
+    ...(triggerPreset !== "manual" && schedule && expectedNextRunAtMs !== undefined
+      ? { expectedNextRunAtMs }
+      : {}),
     description: `Created from task ${task.id}${deeplink ? ` (${deeplink})` : ""}`,
     enabled: true,
     workspaceId,
@@ -228,6 +232,7 @@ export interface BuildTaskRoutineCreateParams {
   targetMode?: TaskAutomationTargetMode;
   triggerPreset: TaskRoutineTriggerPreset;
   schedule: TaskAutomationSchedule | null;
+  expectedNextRunAtMs?: number;
   deeplink: string;
 }
 

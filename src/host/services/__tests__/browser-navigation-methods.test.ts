@@ -124,6 +124,28 @@ describe("browser navigation desktop methods", () => {
     expect(Object.keys(defs).some((name) => name.toLowerCase().includes("ipc"))).toBe(false);
   });
 
+  it("previews bounded scheduling input without exposing the host name to a browser", async () => {
+    const schedule = { kind: "cron", expr: "0 9 * * *" };
+    const previewSchedule = vi.fn().mockReturnValue({
+      status: "scheduled",
+      schedule,
+      timeZone: "UTC",
+      nextRunAtMs: 12345,
+      scheduler: { state: "running", runnerKind: "daemon", runnerHost: "private-host" },
+    });
+    const cron = { previewSchedule } as unknown as CronService;
+    const defs = definitions(undefined, undefined, undefined, undefined, undefined, cron);
+    expect(defs.previewCronSchedule.mutation).not.toBe(true);
+    const result = await invoke(defs, "previewCronSchedule", [schedule]);
+    expect(result).toMatchObject({ nextRunAtMs: 12345, scheduler: { runnerKind: "daemon" } });
+    expect(result).not.toHaveProperty("scheduler.runnerHost");
+    expect(() =>
+      defs.previewCronSchedule.validate?.([{ ...schedule, expr: "x".repeat(121) }]),
+    ).toThrow();
+    expect(previewSchedule).toHaveBeenCalledOnce();
+    expect(definitions().previewCronSchedule).toBeUndefined();
+  });
+
   it("forks only writable readable tasks and returns a prompt-free task summary", async () => {
     const sourceTask = new TaskStore(db).create({
       title: "Source task",

@@ -438,6 +438,7 @@ import { removeWorkspacePermissionManifestRule } from "../security/workspace-per
 import {
   validateInput,
   CronJobCreateSchema,
+  CronScheduleSchema,
   CronJobIdSchema,
   CronJobPatchSchema,
   CronListOptionsSchema,
@@ -12910,6 +12911,19 @@ function setupCronHandlers(): void {
       };
     }
     return service.status();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, (_, rawSchedule: unknown) => {
+    const schedule = validateInput(CronScheduleSchema, rawSchedule, "schedule preview");
+    const service = getCronService();
+    if (service) return service.previewSchedule(schedule);
+    return {
+      status: "unavailable",
+      schedule,
+      nextRunAtMs: null,
+      timeZone: null,
+      scheduler: null,
+    };
   });
 
   // List all jobs

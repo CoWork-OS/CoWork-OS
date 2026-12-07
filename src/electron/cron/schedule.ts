@@ -90,24 +90,43 @@ function computeNextCronRun(expr: string, now: Date, tz?: string): number | unde
   // Search by epoch minute so a DST fold in the host timezone cannot skip or
   // repeat candidates. Cron fields are matched in the requested timezone below.
   const candidate = new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000);
+  // Use native local date fields for the host's own zone, including when a routine
+  // explicitly pins that zone for a future runner. Avoid an Intl call per minute.
+  const matchZone = tz && tz !== Intl.DateTimeFormat().resolvedOptions().timeZone ? tz : undefined;
   const dayOfMonthUnrestricted = dayExpr === "*";
   const dayOfWeekUnrestricted = dowExpr === "*";
+  const matchesDate = (month: number, day: number, dow: number) =>
+    months.has(month) &&
+    (dayOfMonthUnrestricted || dayOfWeekUnrestricted
+      ? days.has(day) && dows.has(dow)
+      : days.has(day) || dows.has(dow));
 
   // Search up to 2 years ahead
-  const maxIterations = 365 * 2 * 24 * 60; // ~2 years of minutes
-
-  for (let i = 0; i < maxIterations; i++) {
-    const parts = getCronDateParts(candidate, tz);
+  const dayMs = 86_400_000;
+  const stop = candidate.getTime() + 730 * dayMs;
+  let nextUtcDay = -Infinity;
+  while (candidate.getTime() < stop) {
+    if (candidate.getTime() >= nextUtcDay) {
+      // On a given UTC day any IANA zone can observe only this date or one of its
+      // neighbours. Skip the whole day when all three dates are ineligible. On
+      // eligible days still inspect epoch minutes so DST folds and gaps are exact.
+      const utcDay = Math.floor(candidate.getTime() / dayMs) * dayMs;
+      nextUtcDay = utcDay + dayMs;
+      const civilDatePossible = [-dayMs, 0, dayMs].some((offset) => {
+        const date = new Date(utcDay + offset);
+        return matchesDate(date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCDay());
+      });
+      if (!civilDatePossible) {
+        candidate.setTime(nextUtcDay);
+        continue;
+      }
+    }
+    const parts = getCronDateParts(candidate, matchZone);
     if (!parts) return undefined;
     const { month, day, dow, hour, minute } = parts;
 
     // Check if this time matches the cron expression
-    const dayMatches =
-      dayOfMonthUnrestricted || dayOfWeekUnrestricted
-        ? days.has(day) && dows.has(dow)
-        : days.has(day) || dows.has(dow);
-
-    if (months.has(month) && dayMatches && hours.has(hour) && minutes.has(minute)) {
+    if (matchesDate(month, day, dow) && hours.has(hour) && minutes.has(minute)) {
       return candidate.getTime();
     }
 
@@ -200,8 +219,9 @@ function parseField(field: string, min: number, max: number): Set<number> | null
 
     // Wildcard with optional step: * or */N
     if (trimmed === "*" || trimmed.startsWith("*/")) {
-      const step = trimmed === "*" ? 1 : parseInt(trimmed.slice(2), 10);
-      if (isNaN(step) || step < 1) return null;
+      if (trimmed !== "*" && !/^\*\/\d+$/.test(trimmed)) return null;
+      const step = trimmed === "*" ? 1 : Number(trimmed.slice(2));
+      if (!Number.isSafeInteger(step) || step < 1) return null;
 
       for (let i = min; i <= max; i += step) {
         values.add(i);
@@ -280,6 +300,14 @@ export function validateCronTimeZone(timeZone?: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function getCronScheduleError(schedule: CronSchedule): string | undefined {
+  if (schedule.kind !== "cron") return undefined;
+  if (!validateCronExpression(schedule.expr))
+    return "Schedule must be a valid five-field cron expression.";
+  if (!validateCronTimeZone(schedule.tz)) return "Schedule timezone must be a valid IANA timezone.";
+  return undefined;
 }
 
 /**

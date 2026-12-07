@@ -22845,7 +22845,7 @@ You are continuing a previous conversation. The context from the previous conver
     const latestTurn = priorHistory[priorHistory.length - 1];
     const priorLabel = this.task.title ? `"${this.task.title}"` : "the previous session";
     const priorSummary = this.getRedirectCarryOverSummary();
-    const changedFiles = this.getRedirectCarryOverChangedFiles();
+    const changedFiles = this.getRecentWorkspaceChanges();
     const stubLines = [`[Prior session ${priorLabel} completed. Starting new direction.]`];
     if (priorSummary) {
       stubLines.push("", "Prior result summary:", priorSummary);
@@ -22895,7 +22895,7 @@ You are continuing a previous conversation. The context from the previous conver
     return "";
   }
 
-  private getRedirectCarryOverChangedFiles(maxFiles = 25): string[] {
+  private getRecentWorkspaceChanges(maxFiles = 25): string[] {
     const workspaceRoot =
       typeof this.workspace?.path === "string" && this.workspace.path.trim()
         ? path.resolve(this.workspace.path)
@@ -22934,6 +22934,40 @@ You are continuing a previous conversation. The context from the previous conver
       addFile(createdFile);
     }
     return files.slice(0, maxFiles);
+  }
+
+  private getFollowUpWorkbookSortTarget(message: string): string | undefined {
+    if (
+      !this.isExecuteLikeToolMode() ||
+      !/^\s*(?:(?:please|(?:can|could|would) you)\s+)*(?:sort|reorder)\s+(?:(?:the|these|this|all)\s+)?(?:rows\b|(?:workbook|spreadsheet|sheet|table)\b|[^\n]*?\.xlsx\b)/i.test(
+        message,
+      ) ||
+      /\b(?:in (?:the )?chat|without (?:saving|changing|editing|modifying)|(?:do not|don['’]t) (?:save|change|edit|modify)|(?:into|as) a new (?:file|workbook|spreadsheet))\b/i.test(
+        message,
+      )
+    ) {
+      return;
+    }
+    const isXlsx = (filename: string) => path.extname(filename).toLowerCase() === ".xlsx";
+    const namedFiles = extractArtifactPathCandidates(message);
+    const candidates = namedFiles.length ? namedFiles : this.getRecentWorkspaceChanges();
+    const workbooks = new Set(
+      candidates.filter(isXlsx).map((filename) => path.resolve(this.workspace.path, filename)),
+    );
+    if (workbooks.size !== 1) return;
+    return [...workbooks][0];
+  }
+
+  private async fingerprintFollowUpWorkbook(filename: string): Promise<string | undefined> {
+    if (!this.isPathInsideWorkspace(filename) || !this.canReadWorkspacePath(filename)) return;
+    try {
+      if (!(await fsPromises.stat(filename)).isFile()) return;
+      const digest = createHash("sha256");
+      for await (const chunk of fs.createReadStream(filename)) digest.update(chunk);
+      return digest.digest("hex");
+    } catch {
+      return;
+    }
   }
 
   private isInternalAppOrToolChangeIntent(text: string): boolean {
@@ -43143,6 +43177,12 @@ Return ONLY a JSON object:
     opts?: {
       recoveredFromTurnLimit?: boolean;
       followUpScopeStartedAt?: number;
+      workbookSort?: {
+        filename: string;
+        originalDigest: string;
+        retried: boolean;
+        attemptedWrite: boolean;
+      };
       agentConfigOverride?: AgentConfig;
       messageContext?: Pick<
         TaskFollowUpInput,
@@ -43684,12 +43724,31 @@ Return ONLY a JSON object:
     }
 
     // Build message with knowledge context from previous steps
+    let workbookSort = opts?.workbookSort;
+    if (!workbookSort) {
+      const filename = this.getFollowUpWorkbookSortTarget(message);
+      const originalDigest = filename && (await this.fingerprintFollowUpWorkbook(filename));
+      if (filename && originalDigest) {
+        workbookSort = { filename, originalDigest, retried: false, attemptedWrite: false };
+      }
+    }
+    const workbookSortPath =
+      workbookSort && path.relative(this.workspace.path, workbookSort.filename);
+    const workbookSortFailure = `I couldn't verify a saved sort in ${JSON.stringify(workbookSortPath)}.`;
+    const hasSavedWorkbookSort = async () => {
+      if (!workbookSort?.attemptedWrite) return false;
+      const savedDigest = await this.fingerprintFollowUpWorkbook(workbookSort.filename);
+      return Boolean(savedDigest && savedDigest !== workbookSort.originalDigest);
+    };
     let messageWithContext = message;
     const knowledgeSummary = this.fileOperationTracker.getKnowledgeSummary();
     if (knowledgeSummary) {
       messageWithContext = `${withAnswerState(executionMessage)}\n\nKNOWLEDGE FROM PREVIOUS STEPS (use this context):\n${knowledgeSummary}`;
     } else {
       messageWithContext = withAnswerState(executionMessage);
+    }
+    if (workbookSort) {
+      messageWithContext += `\n\nSave the requested row order in the existing workbook ${JSON.stringify(workbookSortPath)} using the available workspace tools. Preserve the rest of the workbook. Reopen the saved file and check the row order before reporting success.`;
     }
     if (
       this.getEffectiveTaskPathRootPolicy() === "pin_and_rewrite" &&
@@ -44117,6 +44176,37 @@ Return ONLY a JSON object:
           }
           if (maxTokensDecision.action === "retry") {
             return { continueLoop: true, emptyResponseCount, repeatIteration: true };
+          }
+
+          if (
+            workbookSort &&
+            response.stopReason === "end_turn" &&
+            !responseHasToolUse &&
+            !(await hasSavedWorkbookSort())
+          ) {
+            if (
+              !workbookSort.retried &&
+              !followUpToolCallsLocked &&
+              availableTools.some((tool) => this.shouldCollectMutationEvidence(tool.name))
+            ) {
+              workbookSort.retried = true;
+              messages.push({
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: `The saved workbook ${JSON.stringify(workbookSortPath)} has no verified change for this request. Use a workspace tool to save the requested row order to that same file, then reopen it to check the order.`,
+                  },
+                ],
+              });
+              state.messages = messages;
+              return { continueLoop: true, emptyResponseCount };
+            }
+            const content = [{ type: "text" as const, text: workbookSortFailure }];
+            this.processAssistantResponseText({ responseContent: content });
+            messages.push({ role: "assistant", content });
+            state.messages = messages;
+            return { continueLoop: false, emptyResponseCount: 0 };
           }
 
           // The model produced this assistant turn before it saw any stop guidance.
@@ -45160,6 +45250,9 @@ Return ONLY a JSON object:
                         if (toolSucceeded) {
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           hadSuccessfulToolCall = true;
+                          if (workbookSort && this.shouldCollectMutationEvidence(content.name)) {
+                            workbookSort.attemptedWrite = true;
+                          }
                           this.taskHadAnyToolSuccess = true;
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
@@ -45977,7 +46070,8 @@ Return ONLY a JSON object:
       if (followUpKernelOutcome.stopReason === "max_empty_responses") {
         throw new Error(
           "LLM returned empty responses repeatedly during follow-up processing. " +
-            "This usually indicates a provider/tool-call error. Try again or switch models/providers.",
+            "This usually indicates a provider/tool-call error. Try again or switch models/providers." +
+            (workbookSort && !(await hasSavedWorkbookSort()) ? ` ${workbookSortFailure}` : ""),
         );
       }
 
@@ -45995,7 +46089,9 @@ Return ONLY a JSON object:
                 : "repeated iteration limit";
         const budgetMessage =
           `Follow-up stopped after reaching the ${budgetReason}. ` +
-          "The response contains partial progress; review it and continue if needed.";
+          (workbookSort && !(await hasSavedWorkbookSort())
+            ? workbookSortFailure
+            : "The response contains partial progress; review it and continue if needed.");
         this.emitEvent("log", {
           metric: "follow_up_loop_budget_stop",
           reason: followUpKernelOutcome.loopBudgetStopReason,
@@ -46100,6 +46196,15 @@ Return ONLY a JSON object:
         return;
       }
 
+      if (workbookSort && !(await hasSavedWorkbookSort())) {
+        await this.finalizeFollowUpCompletion(workbookSortFailure, {
+          clearTerminalFailure: false,
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        });
+        return;
+      }
+
       // Determine final status after follow-up processing.
       // If the follow-up did productive work (tool calls), mark as completed rather than
       // restoring a potentially stale previousStatus (especially 'executing' which would
@@ -46182,6 +46287,7 @@ Return ONLY a JSON object:
           return await this.sendMessageUnified(message, images, quotedAssistantMessage, {
             recoveredFromTurnLimit: true,
             followUpScopeStartedAt,
+            workbookSort,
             onAccepted: opts?.onAccepted,
             onExecutionAccepted: opts?.onExecutionAccepted,
             onProviderDispatchStarted: opts?.onProviderDispatchStarted,

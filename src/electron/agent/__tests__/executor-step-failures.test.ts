@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } 
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import ExcelJS from "exceljs";
 import { checkpointCrashRoundTrip } from "../../../../tests/helpers/checkpoint-crash-roundtrip";
 import { AwaitingUserInputError, CANVAS_EXPORT_STEP_DESCRIPTION, TaskExecutor } from "../executor";
 import type { LLMMessage, LLMResponse } from "../llm";
@@ -7806,6 +7807,118 @@ describe("TaskExecutor step loop control", () => {
       executor.sendMessageUnified(message, undefined, undefined, {
         suppressUserMessageEvent: true,
       });
+
+    const workbookSortPrompt = "Sort the rows by Due date, earliest first.";
+
+    async function prepareTrackerWorkbook(executor: Any) {
+      const filename = "project_tracker.xlsx";
+      const workbookPath = path.join(executor.workspace.path, filename);
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet("Tracker").addRows([
+        ["Task", "Owner", "Due date"],
+        ["Write the launch checklist", "Maya", new Date("2026-03-06")],
+        ["Book the venue", "Leo", new Date("2026-02-27")],
+        ["Order event banners", "Ravi", new Date("2026-03-13")],
+        ["Send the invitations", "Ana", new Date("2026-03-11")],
+      ]);
+      workbook.addWorksheet("Keep").getCell("A1").value = "Unrelated sheet";
+      await workbook.xlsx.writeFile(workbookPath);
+      executor.daemon.getTaskEvents = vi.fn(() => [
+        { type: "file_created", payload: { path: filename } },
+      ]);
+      return workbookPath;
+    }
+
+    it("retries a text-only workbook sort and completes once the original file is saved", async () => {
+      const prematureClaim = "Here are the rows sorted by Due date.";
+      const executor = createFollowUpExecutor([
+        textResponse(prematureClaim),
+        toolCall("run_command", { command: "node sort-tracker.cjs" }, "sort-workbook"),
+        textResponse("Saved the sorted workbook."),
+      ]);
+      const workbookPath = await prepareTrackerWorkbook(executor);
+      const runTool = executor.toolRegistry.executeTool.getMockImplementation();
+      executor.toolRegistry.executeTool.mockImplementation(async (name: string, input: Any) => {
+        if (name !== "run_command") return runTool(name, input);
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.readFile(workbookPath);
+        const tracker = workbook.getWorksheet("Tracker")!;
+        const rows = [3, 2, 5, 4].map((row) => tracker.getRow(row).values);
+        rows.forEach((values, index) => {
+          tracker.getRow(index + 2).values = values;
+        });
+        await workbook.xlsx.writeFile(workbookPath);
+        return { success: true, exitCode: 0, stdout: "Saved project_tracker.xlsx" };
+      });
+
+      await sendFollowUp(executor, workbookSortPrompt);
+
+      const saved = new ExcelJS.Workbook();
+      await saved.xlsx.readFile(workbookPath);
+      expect(
+        [2, 3, 4, 5].map((row) => saved.getWorksheet("Tracker")!.getCell(`B${row}`).value),
+      ).toEqual(["Leo", "Maya", "Ana", "Ravi"]);
+      expect(saved.getWorksheet("Keep")!.getCell("A1").value).toBe("Unrelated sheet");
+      expect(userTexts(executor).join("\n")).toContain("using the available workspace tools");
+      expect(userTexts(executor).join("\n")).toContain("has no verified change for this request");
+      expect(JSON.stringify(executor.conversationHistory)).not.toContain(prematureClaim);
+      expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
+    });
+
+    it("reports an unverified workbook sort when the model keeps replying without saving", async () => {
+      const claim = "The workbook has been sorted by Due date.";
+      const executor = createFollowUpExecutor([textResponse(claim), textResponse(claim)]);
+      executor.finalizeFollowUpCompletion = vi.fn();
+      const workbookPath = await prepareTrackerWorkbook(executor);
+      const originalBytes = fs.readFileSync(workbookPath);
+
+      await sendFollowUp(executor, workbookSortPrompt);
+
+      expect(fs.readFileSync(workbookPath)).toEqual(originalBytes);
+      expect(JSON.stringify(executor.conversationHistory)).not.toContain(claim);
+      expect(executor.finalizeFollowUpCompletion).toHaveBeenCalledWith(
+        'I couldn\'t verify a saved sort in "project_tracker.xlsx".',
+        expect.objectContaining({ terminalStatus: "partial_success" }),
+      );
+      expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+    });
+
+    it("does not count touching the file as a saved workbook sort", async () => {
+      const executor = createFollowUpExecutor([
+        toolCall("run_command", { command: "touch project_tracker.xlsx" }, "touch-workbook"),
+        textResponse("The workbook has been sorted by Due date."),
+        textResponse("The workbook has been sorted by Due date."),
+      ]);
+      executor.finalizeFollowUpCompletion = vi.fn();
+      const workbookPath = await prepareTrackerWorkbook(executor);
+      executor.toolRegistry.executeTool.mockImplementation(async () => {
+        const changedTime = new Date(Date.now() + 10_000);
+        fs.utimesSync(workbookPath, changedTime, changedTime);
+        return { success: true, exitCode: 0 };
+      });
+
+      await sendFollowUp(executor, workbookSortPrompt);
+
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+      expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+      expect(executor.finalizeFollowUpCompletion).toHaveBeenCalledWith(
+        expect.stringContaining("couldn't verify a saved sort"),
+        expect.objectContaining({ terminalStatus: "partial_success" }),
+      );
+    });
+
+    it("allows users to ask for a workbook sort in chat without writing a file", async () => {
+      const answer = "The first task by due date is Book the venue.";
+      const executor = createFollowUpExecutor([textResponse(answer)]);
+      await prepareTrackerWorkbook(executor);
+
+      await sendFollowUp(executor, "Sort the rows by Due date in chat without saving.");
+
+      expect(userTexts(executor).join("\n")).not.toContain("Save the requested row order");
+      expect(JSON.stringify(executor.conversationHistory)).toContain(answer);
+      expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+      expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
+    });
 
     it("reloads authorized project guidance between actual follow-up dispatches", async () => {
       const executor = createFollowUpExecutor([

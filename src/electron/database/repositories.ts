@@ -39,7 +39,8 @@ import {
   setAnnotationBaseRevision,
 } from "./annotation-results-sql";
 import { SecureSettingsRepository } from "./SecureSettingsRepository";
-import { type LibraryArtifact, listRecentArtifacts } from "./artifact-library-sql";
+import { listRecentArtifacts } from "./artifact-library-sql";
+import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
 import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
 import { v4 as uuidv4 } from "uuid";
 import { buildImportedMemoryFilterSql } from "./fts-utils";
@@ -4379,8 +4380,8 @@ export class ArtifactStore {
   }
 
   /** See artifact-library-sql.ts. */
-  findRecent(limit: number): LibraryArtifact[] {
-    return listRecentArtifacts(this.db, limit);
+  findRecent(limit: number, filter: LibraryArtifactFilter = {}): LibraryArtifact[] {
+    return listRecentArtifacts(this.db, limit, filter);
   }
 
   findById(id: string): Artifact | undefined {

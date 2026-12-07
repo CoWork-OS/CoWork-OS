@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
-import type { Artifact } from "../../shared/types";
+import * as path from "node:path";
+import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
 
-export type LibraryArtifact = Artifact & { workspacePath?: string };
+const filenameFunctions = new WeakSet<Database.Database>();
 
 type LibraryArtifactRow = {
   id: string;
@@ -11,24 +12,61 @@ type LibraryArtifactRow = {
   sha256: string;
   size: number;
   created_at: number;
-  workspace_path: string | null;
+  workspace_path: string;
+  workspace_name: string;
+  workspace_id: string;
+  task_title: string;
 };
 
 /**
  * The newest saved task artifacts across every workspace, with the workspace
  * folder each one belongs to, for the Library's Artifacts source.
  */
-export function listRecentArtifacts(db: Database.Database, limit: number): LibraryArtifact[] {
+export function listRecentArtifacts(
+  db: Database.Database,
+  limit: number,
+  filter: LibraryArtifactFilter = {},
+): LibraryArtifact[] {
+  const conditions: string[] = [];
+  const params: (number | string)[] = [];
+  if (filter.visibleTaskIds) {
+    if (!filter.visibleTaskIds.length) return [];
+    conditions.push("artifacts.task_id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(filter.visibleTaskIds));
+  }
+  if (filter.workspaceId !== undefined) {
+    conditions.push("tasks.workspace_id = ?");
+    params.push(filter.workspaceId);
+  }
+  if (filter.cursor) {
+    conditions.push("(artifacts.created_at, artifacts.id) < (?, ?)");
+    params.push(filter.cursor.createdAt, filter.cursor.id);
+  }
+  const query = filter.query?.trim().toLowerCase();
+  if (query) {
+    // SQLite's built-in lower() only case-folds ASCII. Match the filename exactly as
+    // the desktop displays it, including Unicode and literal SQL wildcard characters.
+    if (!filenameFunctions.has(db)) {
+      db.function("cowork_artifact_filename", { deterministic: true }, (filePath: string) =>
+        path.basename(filePath || "artifact").toLowerCase(),
+      );
+      filenameFunctions.add(db);
+    }
+    conditions.push("instr(cowork_artifact_filename(artifacts.path), ?) > 0");
+    params.push(query);
+  }
   const rows = db
     .prepare(
-      `SELECT artifacts.*, workspaces.path AS workspace_path
+      `SELECT artifacts.*, tasks.title AS task_title, tasks.workspace_id, workspaces.name AS workspace_name,
+              workspaces.path AS workspace_path
        FROM artifacts
        JOIN tasks ON tasks.id = artifacts.task_id
        JOIN workspaces ON workspaces.id = tasks.workspace_id
+       ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}
        ORDER BY artifacts.created_at DESC, artifacts.id DESC
        LIMIT ?`,
     )
-    .all(limit) as LibraryArtifactRow[];
+    .all(...params, limit) as LibraryArtifactRow[];
   return rows.map((row) => ({
     id: row.id,
     taskId: row.task_id,
@@ -37,6 +75,9 @@ export function listRecentArtifacts(db: Database.Database, limit: number): Libra
     sha256: row.sha256,
     size: row.size,
     createdAt: row.created_at,
-    workspacePath: row.workspace_path ?? undefined,
+    taskTitle: row.task_title,
+    workspaceId: row.workspace_id,
+    workspaceName: row.workspace_name,
+    workspacePath: row.workspace_path,
   }));
 }

@@ -13,17 +13,22 @@ vi.mock("electron", () => ({
 import { IPC_CHANNELS } from "../../../shared/types";
 import { setupFileHubHandlers } from "../../ipc/file-hub-handlers";
 import type { FileHubService } from "../FileHubService";
+import type { UnifiedFile } from "../types";
 
-function setup() {
+function setup(isLocalOwner = true) {
   const service = {
     listFiles: vi.fn(async () => []),
+    listLibraryArtifacts: vi.fn(async () => ({ files: [], nextCursor: null })),
     searchFiles: vi.fn(async () => []),
     searchWorkspaceFiles: vi.fn(async () => null),
-    getRecentFiles: vi.fn(async () => []),
+    getRecentFiles: vi.fn(async (): Promise<UnifiedFile[]> => []),
     trackAccess: vi.fn(async () => undefined),
     getAvailableSources: vi.fn(() => ["local", "artifacts"]),
   };
-  setupFileHubHandlers(service as unknown as FileHubService);
+  setupFileHubHandlers(service as unknown as FileHubService, {
+    isLocalOwner: () => isLocalOwner,
+    visibleTaskIds: async () => (isLocalOwner ? undefined : ["visible"]),
+  });
   const invoke = (channel: string, ...args: unknown[]) => {
     const handler = registeredHandlers.get(channel);
     if (!handler) throw new Error(`No handler for ${channel}`);
@@ -57,7 +62,7 @@ describe("file hub IPC handlers", () => {
       sources: ["local"],
       workspaceId: "ws-1",
     });
-    expect(service.searchFiles).toHaveBeenCalledWith("plan", ["local"], "ws-1");
+    expect(service.searchFiles).toHaveBeenCalledWith("plan", ["local"], "ws-1", undefined);
   });
 
   it("rejects a workspace id that is not a short string", async () => {
@@ -89,7 +94,7 @@ describe("file hub IPC handlers", () => {
   it("validates search and recent requests", async () => {
     const { service, invoke } = setup();
     await invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query: "report", sources: ["local"] });
-    expect(service.searchFiles).toHaveBeenCalledWith("report", ["local"], undefined);
+    expect(service.searchFiles).toHaveBeenCalledWith("report", ["local"], undefined, undefined);
 
     await expect(
       invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query: "report", sources: ["nowhere"] }),
@@ -127,6 +132,41 @@ describe("file hub IPC handlers", () => {
       invoke(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, { ...file, isDirectory: true }),
     ).rejects.toThrow(/Invalid file hub accessed file/);
     expect(service.trackAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the caller's memberships for every artifact listing and ignores injected ids", async () => {
+    const { service, invoke } = setup(false);
+    await invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, {
+      query: " report ",
+      visibleTaskIds: ["private"],
+    });
+    expect(service.listLibraryArtifacts).toHaveBeenCalledWith({ query: "report" }, ["visible"]);
+    await invoke(IPC_CHANNELS.FILEHUB_LIST, { source: "artifacts" });
+    expect(service.listFiles).toHaveBeenCalledWith({ source: "artifacts" }, ["visible"]);
+    await invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query: "report" });
+    expect(service.searchFiles).toHaveBeenCalledWith("report", undefined, undefined, ["visible"]);
+    await expect(
+      invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, { cursor: { createdAt: 10 } }),
+    ).rejects.toThrow();
+    await expect(invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, { limit: 0 })).rejects.toThrow();
+  });
+
+  it("keeps the owner's recent artifacts private when a collaborator opens the Library", async () => {
+    const { service, invoke } = setup(false);
+    const artifact: UnifiedFile = {
+      id: "artifact:report",
+      name: "report",
+      path: "/workspace/report",
+      source: "artifacts",
+      mimeType: "text/plain",
+      size: 20,
+      modifiedAt: 123,
+      metadata: { taskId: "private" },
+    };
+    service.getRecentFiles.mockResolvedValue([artifact]);
+    expect(await invoke(IPC_CHANNELS.FILEHUB_RECENT)).toEqual([]);
+    await invoke(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, artifact);
+    expect(service.trackAccess).not.toHaveBeenCalled();
   });
 
   it("validates workspace file searches and drops unknown fields", async () => {

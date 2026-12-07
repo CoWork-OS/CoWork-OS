@@ -120,13 +120,8 @@ export interface ComposerDraftRekeyRequest {
   nextRemoteDeviceId?: string;
 }
 
-export interface ComposerDraftAttachmentPutRequest {
-  draftKey: string;
-  scope: ComposerDraftScope;
-  workspaceId: string;
-  surface: ComposerDraftSurface;
-  taskId?: string | null;
-  remoteDeviceId?: string;
+interface ComposerDraftAttachmentInput {
+  artifactId?: never;
   name: string;
   size?: number;
   mimeType?: string;
@@ -135,6 +130,21 @@ export interface ComposerDraftAttachmentPutRequest {
   /** Copy an attachment already staged for another draft (a folder switch). */
   copyFrom?: ComposerDraftGetRequest & { refId: string };
 }
+
+export type ComposerDraftAttachmentPutRequest = ComposerDraftGetRequest &
+  (
+    | ComposerDraftAttachmentInput
+    | {
+        /** The desktop resolves the registered artifact and its source task locally. */
+        artifactId: string;
+        name?: never;
+        mimeType?: never;
+        size?: never;
+        dataBase64?: never;
+        sourcePath?: never;
+        copyFrom?: never;
+      }
+  );
 
 export interface ComposerDraftAttachmentReleaseRequest {
   draftKey: string;

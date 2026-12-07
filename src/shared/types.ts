@@ -9040,6 +9040,7 @@ export const IPC_CHANNELS = {
 
   // Cron (Scheduled Tasks)
   CRON_GET_STATUS: "cron:getStatus",
+  CRON_PREVIEW_SCHEDULE: "cron:previewSchedule",
   CRON_LIST_JOBS: "cron:listJobs",
   CRON_GET_JOB: "cron:getJob",
   CRON_GET_RUN_HISTORY: "cron:getRunHistory",
@@ -9488,6 +9489,7 @@ export const IPC_CHANNELS = {
 
   // File Hub
   FILEHUB_LIST: "filehub:list",
+  FILEHUB_ARTIFACTS: "filehub:artifacts",
   FILEHUB_SEARCH: "filehub:search",
   FILEHUB_SEARCH_WORKSPACE: "filehub:search-workspace",
   FILEHUB_RECENT: "filehub:recent",

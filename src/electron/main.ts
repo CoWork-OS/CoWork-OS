@@ -49,7 +49,6 @@ import {
 import { ChannelRepository, ChannelUserRepository } from "./database/repository-facades";
 import {
   AnnotationRepository,
-  ArtifactRepository,
   ChannelMessageRepository,
   TaskEventReplayRepository,
   TaskRepository,
@@ -363,8 +362,6 @@ import { setupBriefingHandlers } from "./ipc/briefing-handlers";
 import { setupMeetingArtifactHandlers } from "./ipc/meeting-artifacts-handlers";
 import { MeetingArtifactsService } from "./meetings/meeting-artifacts-service";
 import { setupSubconsciousHandlers } from "./ipc/subconscious-handlers";
-import { FileHubService } from "./file-hub/FileHubService";
-import { setupFileHubHandlers } from "./ipc/file-hub-handlers";
 import { HooksSettingsManager } from "./hooks/settings";
 import { WebAccessServer } from "./web-server/WebAccessServer";
 import { DEFAULT_WEB_ACCESS_CONFIG, type WebAccessConfig } from "./web-server/types";
@@ -4885,38 +4882,6 @@ if (isMacSafeStorageMigrationWorker) {
             }
           });
         }
-
-        // File Hub
-        const fileHubArtifacts = new ArtifactRepository(db);
-        const fileHubService = new FileHubService(
-          {
-            getWorkspacePath: (wsId) => {
-              try {
-                const wsRepo = new WorkspaceStore(db);
-                const ws =
-                  (wsId ? wsRepo.findById(wsId) : null) ||
-                  wsRepo
-                    .findAll()
-                    .find((workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id)) ||
-                  wsRepo.findAll()[0];
-                return ws?.path || "";
-              } catch {
-                return "";
-              }
-            },
-            findWorkspacePath: (wsId) => {
-              try {
-                return new WorkspaceStore(db).findById(wsId)?.path || null;
-              } catch {
-                return null;
-              }
-            },
-            getArtifacts: ({ limit }) => fileHubArtifacts.findRecent(limit),
-            getConnectedSources: () => [],
-          },
-          db,
-        );
-        setupFileHubHandlers(fileHubService);
 
         // Web Access
         const loadWebAccessSettings = (): WebAccessConfig => {

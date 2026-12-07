@@ -396,6 +396,7 @@ import { getInlinePreviewKindForTaskEvent } from "./artifact-logic";
 import {
   composeMessageWithAttachments,
   createPendingAttachmentOwnerFence,
+  draftAttachmentsToHydrate,
   guessVisualAttachmentMimeType,
   isVideoVisualAttachmentMimeType,
   joinWorkspaceRelativePath,
@@ -1270,6 +1271,7 @@ function MainContentComponent({
   const lastDraftAttachmentSyncRef = useRef("");
   const previousTaskIdRef = useRef<string | undefined>(undefined);
   const previousDraftKeyRef = useRef<string | undefined>(undefined);
+  const previousDraftAttachmentsRef = useRef<DraftAttachmentRef[]>([]);
   const draftRevisionRef = useRef(draftRevision);
   const draftKeyRef = useRef<string | undefined>(draftSnapshot?.draftKey);
   const draftSnapshotRef = useRef<ComposerDraft | null>(draftSnapshot);
@@ -1347,7 +1349,17 @@ function MainContentComponent({
     }
     const taskChanged = previousTaskIdRef.current !== task?.id;
     const draftChanged = previousDraftKeyRef.current !== draftKey;
-    const restoredAttachments = (draftSnapshot?.attachments ?? []).map((attachment) => ({
+    const ownerChanged = taskChanged || draftChanged;
+    const draftAttachments = draftSnapshot?.attachments ?? [];
+    // The library can add a staged ref to the composer that is already on screen. Only
+    // hydrate newly arriving refs for the same owner so a local chip removal stays removed.
+    const incoming = draftAttachmentsToHydrate(
+      draftAttachments,
+      ownerChanged ? null : previousDraftAttachmentsRef.current,
+      pendingAttachmentsRef.current,
+    );
+    previousDraftAttachmentsRef.current = draftAttachments;
+    const restoredAttachments = incoming.map((attachment) => ({
       id: attachment.refId,
       draftRefId: attachment.refId,
       draftSha256: attachment.sha256,
@@ -1357,7 +1369,7 @@ function MainContentComponent({
       status: "unavailable" as const,
     }));
 
-    if (taskChanged || draftChanged) {
+    if (ownerChanged) {
       // Creating the first draft during file staging must not erase the local file
       // before the staging reply can attach its durable reference.
       const preserveStaging =
@@ -1396,7 +1408,17 @@ function MainContentComponent({
       setSlashQuery("");
       setSlashTarget(null);
       setModeSuggestions([]);
-      if (restoredAttachments.length > 0 && onResolveDraftAttachment && draftSnapshot?.draftKey) {
+    } else {
+      if (draftValue !== undefined && draftValue !== inputValueRef.current) {
+        setInputValue(draftValue);
+      }
+      if (restoredAttachments.length > 0) {
+        pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, ...restoredAttachments];
+        setPendingAttachments(pendingAttachmentsRef.current);
+      }
+    }
+    if (restoredAttachments.length > 0) {
+      if (onResolveDraftAttachment && draftSnapshot?.draftKey) {
         const draftKeyAtRestore = draftSnapshot.draftKey;
         void Promise.all(
           restoredAttachments.map(async (attachment) => ({
@@ -1429,7 +1451,7 @@ function MainContentComponent({
             recordDraftMutation(onDraftPatch?.({ attachments: restored.draftAttachments }));
           }
         });
-      } else if (restoredAttachments.length > 0) {
+      } else {
         onDraftPatch?.({
           attachments: (draftSnapshot?.attachments ?? []).map((attachment) => ({
             ...attachment,
@@ -1437,10 +1459,6 @@ function MainContentComponent({
           })),
         });
       }
-    } else if (draftValue !== undefined && draftValue !== inputValueRef.current) {
-      // Draft hydration is asynchronous. Restore it only when the composer
-      // has not diverged locally, so a late response cannot overwrite typing.
-      setInputValue(draftValue);
     }
     previousTaskIdRef.current = task?.id;
     previousDraftKeyRef.current = draftKey;
@@ -4877,6 +4895,9 @@ function MainContentComponent({
 
   useEffect(() => {
     if (!onDraftPatch || !draftSnapshot?.draftKey) return;
+    // Owner changes and external additions hydrate pending state in an earlier effect
+    // in this commit. Its previous render must not write an empty attachment list back.
+    if (pendingAttachmentsRef.current !== pendingAttachments) return;
     const activeRefIds = new Set(
       pendingAttachments
         .map((attachment) => attachment.draftRefId)

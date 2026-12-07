@@ -187,6 +187,8 @@ export interface RoutineCreate extends Omit<
   RoutineDefinition,
   "id" | "createdAt" | "updatedAt" | "instructions" | "connectorPolicy" | "triggers" | "outputs"
 > {
+  /** Creation guard for a previewed schedule, never stored on a routine. */
+  expectedNextRunAtMs?: number;
   triggers?: RoutineTrigger[];
   outputs?: RoutineOutput[];
   instructions?: string;

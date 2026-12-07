@@ -1682,6 +1682,7 @@ export class DatabaseManager {
       CREATE INDEX IF NOT EXISTS idx_agent_security_diagnostics_created
         ON agent_security_diagnostics(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_created_id ON artifacts(created_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_task_status_created
         ON annotations(task_id, status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_workspace_surface_updated

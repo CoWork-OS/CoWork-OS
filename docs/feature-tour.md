@@ -94,6 +94,8 @@ An optional **Calm** visual style (Settings > Appearance) next to Modern and Ter
   <br><em>Grouped notifications next to the session panel, and the Library of everything your tasks produced.</em>
 </p>
 
+In the desktop **Library → Artifacts**, search by filename in the current workspace or across your accessible local workspaces. Each result names the workspace and task that produced it. **Open source task** returns to the conversation. **Use in new task** attaches the saved output to an unsent draft and keeps any text or files already there.
+
 ### Agent Runtime
 
 Task-based execution with dynamic re-planning, Ask/Do/Plan interaction choices, separate autonomy and collaboration controls, `/multitask` lane fan-out, a shared turn kernel, metadata-driven tool scheduling, graph-backed delegation, typed worker roles, optional workflow-pipeline execution with per-phase model routing, agent teams with persistence, git worktree isolation, AI playbook, and performance reviews. [Work modes](interaction-modes.md) · [Learn more](features.md#agent-capabilities)
@@ -207,7 +209,7 @@ Devices (under **More** on the left icon rail; in **Team** in the Calm style) tu
 
 Open **Automations** in the main sidebar to use Automation Studio. It provides Discover, Library, Builder, and Activity views for template-, prompt-, or blank-started flows; typed variables; explicit Yes/No branches; Google account and scope review; dry runs; immutable activation versions; per-step approvals; signed webhooks; cancellation; restart recovery; and retained run evidence. Saving a draft never changes the version that is live, and external writes or data exports remain approval-gated according to the flow policy. [Automation Studio guide](automation-studio.md)
 
-The wider automation model keeps a hard boundary: **Workflow Intelligence** is the always-on cognitive loop, structured Studio flows are the main visual multi-step workflow product, and prompt-based `Routines` remain available in **Settings > Automations**. `Scheduled Tasks`, `Webhooks`, and `Event Triggers` serve as advanced or compiled backends. Task view can also turn the current task into a routine with `Add automation...`, preserving its title, ID, and `cowork://tasks/<taskId>` deeplink while continuing the same thread by default. [Core Automation](core-automation.md) | [Task Automations](task-automations.md)
+**Workflow Intelligence** runs in the background, **Automation Studio** builds visual multi-step workflows, and **Settings > Automations** manages prompt-based routines. Scheduled Tasks, Webhooks and Event Triggers power these workflows. From a task's menu, **Create routine...** carries its instructions and source link into a routine. Choose a schedule to preview the next date, time, timezone and runner status before saving. [Core Automation](core-automation.md) | [Task Automations](task-automations.md)
 
 ### Live Canvas & Build Mode
 

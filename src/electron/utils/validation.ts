@@ -6,6 +6,7 @@ import {
   mergeConnectorsOff,
 } from "../../shared/connectors-off";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
+import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -729,6 +730,7 @@ export const FileImportDataSchema = z.object({
 });
 
 export const DocumentEditorOpenSessionSchema = z.object({
+  artifactId: z.string().trim().min(1).max(256).optional(),
   filePath: z
     .string()
     .min(1)
@@ -2972,7 +2974,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("cron"),
-      expr: z.string().trim().min(1).max(120),
+      expr: z.string().trim().min(1).max(MAX_CRON_EXPRESSION_LENGTH),
       tz: z.string().trim().max(100).optional(),
       endAtMs: CronTimestampMsSchema.optional(),
     })

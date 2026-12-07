@@ -3910,6 +3910,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   disconnectMCPServer: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_DISCONNECT_SERVER, serverId),
   getMCPStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_STATUS),
+  getMCPConnectorChoices: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES),
   getMCPServerStatus: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SERVER_STATUS, serverId),
   getMCPAllTools: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_ALL_TOOLS),
@@ -7919,6 +7920,7 @@ export interface ElectronAPI {
   connectMCPServer: (serverId: string) => Promise<void>;
   disconnectMCPServer: (serverId: string) => Promise<void>;
   getMCPStatus: () => Promise<MCPServerStatus[]>;
+  getMCPConnectorChoices: () => Promise<import("./mcp/types").MCPConnectorChoice[]>;
   getMCPServerStatus: (serverId: string) => Promise<MCPServerStatus | null>;
   getMCPAllTools: () => Promise<MCPTool[]>;
   getMCPServerTools: (serverId: string) => Promise<MCPTool[]>;

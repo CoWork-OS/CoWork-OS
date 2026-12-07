@@ -382,6 +382,30 @@ describeWithNativeDb("legacy transcript migration", () => {
     expect(again.status).toBe("already_done");
   });
 
+  it("returns physical event ids for older transcripts and leaves ambiguous sequence matches unanchored", async () => {
+    const db = openDb();
+    db.exec(`
+      CREATE TABLE task_events (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, timestamp INTEGER, type TEXT, payload TEXT,
+        event_id TEXT, seq INTEGER, legacy_type TEXT
+      );
+      INSERT INTO tasks (id, workspace_id) VALUES ('old', 'ws-1');
+    `);
+    const insert = db.prepare(
+      `INSERT INTO task_events VALUES (?, 'old', ?, 'assistant_message', ?, NULL, ?, NULL)`,
+    );
+    const payload = JSON.stringify({ message: "same historical message" });
+    insert.run("physical-no-seq", 1, payload, null);
+    insert.run("physical-with-seq", 2, payload, 12);
+    insert.run("ambiguous-one", 3, payload, 33);
+    insert.run("ambiguous-two", 3, payload, 33);
+    await DurableContextService.migrateLegacyTranscripts({ pauseMs: 0 });
+    const hits = await search("historical message");
+    expect(hits.find((hit) => hit.timestamp === 1)?.taskEventId).toBe("physical-no-seq");
+    expect(hits.find((hit) => hit.timestamp === 2)?.taskEventId).toBe("physical-with-seq");
+    expect(hits.find((hit) => hit.timestamp === 3)?.taskEventId).toBeUndefined();
+  });
+
   it("backfills task_events once, mapping timeline rows and skipping duplicates", async () => {
     const db = openDb();
     db.exec(`

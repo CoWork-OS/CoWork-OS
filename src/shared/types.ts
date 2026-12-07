@@ -4215,6 +4215,8 @@ export interface TaskTimelinePageCursor {
 
 export interface TaskTimelinePageRequest {
   taskId: string;
+  /** Seek to a message in this task and return a bounded window around it. */
+  aroundEventId?: string;
   cursor?: TaskTimelinePageCursor | null;
   limit?: number;
   byteLimit?: number;
@@ -4243,6 +4245,8 @@ export interface TaskTimelinePageSummary {
 
 export interface TaskTimelinePageResult {
   taskId: string;
+  /** Set for anchored reads. A null value means the anchor no longer exists in this task. */
+  resolvedAnchorId?: string | null;
   events: TaskEvent[];
   hasMoreHistory: boolean;
   nextCursor: TaskTimelinePageCursor | null;
@@ -4619,6 +4623,8 @@ export interface UnifiedRecallQuery {
   query: string;
   limit?: number;
   sourceTypes?: UnifiedRecallSourceType[];
+  /** Search just indexed conversation entries, without activity feed matches. */
+  conversationOnly?: boolean;
 }
 
 export interface UnifiedRecallResponse {

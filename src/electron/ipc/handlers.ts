@@ -6387,6 +6387,13 @@ export async function setupIpcHandlers(
         : [];
       const page = taskEventRepo.findTimelinePage({
         taskId,
+        // An anchor that is not a short string matches nothing, so the page reports it missing.
+        aroundEventId:
+          request?.aroundEventId === undefined
+            ? undefined
+            : typeof request.aroundEventId === "string" && request.aroundEventId.length <= 256
+              ? request.aroundEventId
+              : "",
         cursor: request?.cursor ?? null,
         limit: request?.limit,
         byteLimit: request?.byteLimit,
@@ -6565,7 +6572,7 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.UNIFIED_RECALL_QUERY,
-    async (_, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
+    async (event, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
       const workspaceId =
         typeof query?.workspaceId === "string" && query.workspaceId.trim().length > 0
           ? query.workspaceId.trim()
@@ -6577,10 +6584,17 @@ export async function setupIpcHandlers(
           eventRepo: taskEventRepo,
           activityRepo,
           workspaceRepo,
+          visibleConversationTasks: async (id, taskIds) =>
+            principalCapabilities.filterTasks(
+              await taskRepo.findTitlesByIds(id, taskIds),
+              "view",
+              principalForEvent(event),
+            ),
         },
         {
           query: typeof query?.query === "string" ? query.query : "",
           limit: typeof query?.limit === "number" ? query.limit : undefined,
+          conversationOnly: query?.conversationOnly === true,
           sourceTypes: Array.isArray(query?.sourceTypes) ? query.sourceTypes : undefined,
           workspaceId,
           workspacePath: workspace?.path,

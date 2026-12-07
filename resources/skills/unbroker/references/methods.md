@@ -299,6 +299,10 @@ run stalling in Phase 2.
   endpoint (`webSocketDebuggerUrl`). `pdd.py cdp --check` reports whether a debug browser is already
   live (and never launches a second one); `pdd.py cdp --print` just emits the exact command for the
   operator to run themselves. Point the browser tools at the `endpoint` it returns.
+- **Testing with a sandboxed home on macOS.** Use `pdd.py cdp --mock-keychain` if Chrome shows
+  “Keychain Not Found” during a smoke test. This creates a fresh temporary profile and uses
+  Chrome's mock Keychain. Use test data only, then close the browser and delete the profile
+  directory listed in the result. For signed-in webmail, use the regular `pdd.py cdp` command.
 - **Always-available fallback:** if no CDP browser is wired up, use the operator-in-the-loop path
   (scan ladder 3b) - hand over paste-ready URLs and field-by-field least-disclosure guidance, pausing
   before submit. It never fails; it just needs a human present.

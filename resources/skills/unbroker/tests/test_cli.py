@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "pdd.py"
@@ -66,6 +67,14 @@ class CliSmokeTests(unittest.TestCase):
         receipts = [json.loads(line) for line in (directory / "audit.jsonl").read_text().splitlines()]
         self.assertTrue(receipts)
         self.assertNotIn("Synthetic Audit Subject", json.dumps(receipts))
+
+    def test_cdp_launch_command_uses_mock_keychain(self):
+        # Call the argv builder that `cdp` and `cdp --print` share; the CLI probes its port first,
+        # so a browser already listening there would fail this test.
+        with mock.patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import cdp
+        command = cdp.launch_command(sys.executable, cdp.DEFAULT_PORT, Path(self.temp.name) / "chrome-debug")
+        self.assertIn("--use-mock-keychain", command)
 
 
 if __name__ == "__main__":

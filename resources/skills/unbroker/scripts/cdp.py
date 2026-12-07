@@ -107,6 +107,8 @@ def launch_command(browser: str, port: int = DEFAULT_PORT, profile: Path | None 
         f"--user-data-dir={profile}",
         "--no-first-run",
         "--no-default-browser-check",
+        # macOS: never ask the login keychain (no "Keychain Not Found" dialog under a sandboxed HOME).
+        "--use-mock-keychain",
     ]
 
 

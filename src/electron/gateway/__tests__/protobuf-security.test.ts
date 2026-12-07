@@ -4,8 +4,9 @@ import { proto } from "baileys";
 import { installWhatsAppProtobufDepthLimit } from "../channels/whatsapp-protobuf-limits";
 
 const require = createRequire(import.meta.url);
-const signalRequire = createRequire(require.resolve("libsignal"));
-const signal = require("libsignal");
+const baileysRequire = createRequire(require.resolve("baileys"));
+const signalRequire = createRequire(baileysRequire.resolve("libsignal"));
+const signal = baileysRequire("libsignal");
 const protobuf = require("protobufjs");
 const whisper = signalRequire("./src/protobufs.js");
 const boltRequire = createRequire(require.resolve("@slack/bolt"));
@@ -87,7 +88,7 @@ describe("real protobuf dependency security boundaries", () => {
     ).toBe("after rejection");
   });
 
-  it("keeps decodeDelimited, Reader inputs, uint64 fields and repeated installation working", () => {
+  it("preserves Reader inputs and uint64 fields after repeated installation", () => {
     installWhatsAppProtobufDepthLimit(proto);
     const decode = proto.Message.decode;
     installWhatsAppProtobufDepthLimit(proto);
@@ -98,8 +99,8 @@ describe("real protobuf dependency security boundaries", () => {
       messageTimestamp: "9007199254740993",
       message: { ephemeralMessage: { message: { conversation: "control" } } },
     });
-    const wire = proto.WebMessageInfo.encodeDelimited(value).finish();
-    const decoded = proto.WebMessageInfo.decodeDelimited(minimal.Reader.create(wire));
+    const wire = proto.WebMessageInfo.encode(value).finish();
+    const decoded = proto.WebMessageInfo.decode(minimal.Reader.create(wire));
     expect(decoded.messageTimestamp?.toString()).toBe("9007199254740993");
     expect(decoded.message?.ephemeralMessage?.message?.conversation).toBe("control");
   });

@@ -232,7 +232,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
-    "baileys": "6.7.24",
+    "baileys": "7.0.2",
     "botbuilder": "^4.23.3",
     "chokidar": "^6.0.0",
     "discord.js": "^14.25.1",
@@ -315,8 +315,7 @@
       "uuid": "11.1.1"
     },
     "baileys": {
-      "libsignal": "https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/d779768cb90a71b3a747de096257530a75815796",
-      "@whiskeysockets/eslint-config": "1.0.0"
+      "libsignal": "6.0.1"
     },
     "botbuilder": {
       "uuid": "11.1.1"

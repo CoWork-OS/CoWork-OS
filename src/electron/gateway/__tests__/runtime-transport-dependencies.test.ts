@@ -148,7 +148,7 @@ describe("installed gateway transport dependencies", () => {
   });
 
   it("enforces Axios maxBodyLength for streamed uploads when redirects are disabled", async () => {
-    const axios = createRequire(require.resolve("baileys"))(
+    const axios = createRequire(require.resolve("botbuilder"))(
       "axios",
     ) as typeof import("axios").default;
     const url = await serve(async (request, response) => {

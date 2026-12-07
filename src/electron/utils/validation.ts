@@ -1,6 +1,7 @@
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
+import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -2962,7 +2963,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("cron"),
-      expr: z.string().trim().min(1).max(120),
+      expr: z.string().trim().min(1).max(MAX_CRON_EXPRESSION_LENGTH),
       tz: z.string().trim().max(100).optional(),
       endAtMs: CronTimestampMsSchema.optional(),
     })

@@ -4163,6 +4163,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Cron (Scheduled Tasks) APIs
   getCronStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_STATUS),
+  previewCronSchedule: (schedule: CronSchedule) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, schedule),
   listCronJobs: (opts?: { includeDisabled?: boolean }) =>
     ipcRenderer.invoke(IPC_CHANNELS.CRON_LIST_JOBS, opts),
   getCronJob: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_JOB, id),
@@ -8154,6 +8156,9 @@ export interface ElectronAPI {
   onTrayOpenAbout: (callback: () => void) => () => void;
   // Cron (Scheduled Tasks)
   getCronStatus: () => Promise<CronStatusSummary>;
+  previewCronSchedule: (
+    schedule: CronSchedule,
+  ) => Promise<import("./cron/types").CronSchedulePreview>;
   listCronJobs: (opts?: { includeDisabled?: boolean }) => Promise<CronJob[]>;
   getCronJob: (id: string) => Promise<CronJob | null>;
   addCronJob: (

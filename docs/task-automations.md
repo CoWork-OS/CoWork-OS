@@ -1,6 +1,6 @@
 # Task Automations
 
-Task automations turn an existing task into scheduled or triggered follow-up work without leaving the task view. By default, they continue the same conversation thread so future runs keep the context that was already built up.
+Task automations turn an existing task into a reusable routine. The task dialog starts each run as a new task with instructions and a link back to its source.
 
 ## Where It Fits
 
@@ -31,21 +31,21 @@ In task view, the task title includes a three-dot overflow menu. The menu expose
 - `Copy deeplink`
 - `Copy as Markdown`
 - `Fork session`
-- `Add automation...`
+- `Create routine...`
 - `View outputs` when task outputs are available
 
 `Copy deeplink` copies `cowork://tasks/<taskId>`. The app handles that URL by reopening the matching task, so copied links can be pasted into another task, a note, or an external place that can launch the CoWork URL scheme.
 
 ## Add Automation Flow
 
-Clicking `Add automation...` opens an `Add automation` modal over the current task.
+Choose **Create routine...** from the task menu to open the routine dialog.
 
 Defaults come from the selected task:
 
 - `name`: current task title
 - `prompt`: current task prompt
 - `workspaceId`: current task workspace
-- `target`: `Continue thread`
+- trigger: `Manual`
 - `description`: `Created from task <taskId>` plus the task deeplink
 - saved instructions: the edited automation prompt plus a source reference containing the original task title, task ID, and deeplink
 
@@ -53,19 +53,18 @@ The modal includes:
 
 - a large prompt editor prefilled from the task
 - a footer `Run in` selector
-- a `Target` selector for `Continue thread` or `New task`
 - an editable automation name control
-- a schedule selector
-- `Cancel` and `Save`
+- a trigger selector with a next-run preview
+- `Cancel` and `Create routine`
 - a `Use template` view with built-in template prompts
 
-`Save` is disabled until the name, prompt, workspace, target, and schedule are valid. If routine creation fails, the modal shows the returned error inline and stays open.
+**Create routine** becomes available when the name, prompt and workspace are set and the selected trigger is ready. If saving fails, the dialog keeps your edits and shows the reason.
 
 After creation, **View** opens the Automation Library focused on that Routine by its saved ID. The Library shows the prompt Routine once alongside its configured triggers; its compiled schedule, hook, or event record is presented as an owner detail rather than a duplicate automation.
 
 ## Target Modes
 
-`Continue thread` is the default. Scheduled, API, and event-triggered runs append a follow-up message to the source task, preserving the conversation context and timeline. This is the closest equivalent to Codex-style thread wakeups.
+`Continue thread` is available for routines configured with a thread target. Scheduled, API, and event-triggered runs can append a follow-up message to the source task.
 
 `New task` creates a standalone run for each automation execution. Use this when the recurring work should not mutate or lengthen the original conversation.
 
@@ -110,7 +109,9 @@ The modal supports these presets:
 | `Weekly`    | `{ kind: "cron", expr: "0 9 * * 1" }`   |
 | `Custom`    | user-entered cron expression            |
 
-Custom schedules use the existing cron-expression path and are invalid until the expression is non-empty.
+Before saving, **Next run** shows the calendar date, time, UTC offset and timezone calculated by the scheduler. Calendar schedules keep that timezone across daylight-saving changes. Interval schedules keep the same starting point while you edit the routine. **Manual** runs on demand.
+
+The preview identifies the desktop app or daemon that was checked and when it was observed. If the scheduler is unavailable, you can retry in the dialog. After downtime, the scheduler may run one overdue occurrence. For a custom schedule, enter a five-field cron expression such as `0 9 * * 1-5` for weekdays at 09:00.
 
 A repeating schedule can also have an end date (**Ends on** in the editor): no run starts after the end of that day, and the job then shows no next run. Leave it empty (**Never**) to repeat without end. The scheduler payload carries it as `endAtMs`.
 

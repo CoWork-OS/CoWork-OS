@@ -973,7 +973,7 @@ export interface OrchestrationGraphRun {
   id: string;
   rootTaskId: string;
   workspaceId: string;
-  kind: "delegation" | "team" | "acp" | "mission_board";
+  kind: "delegation" | "team" | "acp" | "mission_board" | "workspace_project";
   status: OrchestrationGraphRunStatus;
   maxParallel: number;
   metadata?: Record<string, unknown>;
@@ -2737,6 +2737,16 @@ export interface AgentConfig {
   /** Internal control-plane record. The graph is the sole executor for these board cards. */
   missionBoardWorkflow?: MissionBoardWorkflowConfig;
   missionBoardStage?: "work" | "review";
+  /**
+   * Internal record of a workspace project run. The graph is the sole executor: the task only
+   * lists the run in the workspace and never runs itself.
+   */
+  workspaceProjectRun?: { projectId: string; runId: string };
+  /**
+   * Set on each task a workspace project run started: the run it belongs to and its key in
+   * the plan. A task whose run was stopped is not resumed after a restart.
+   */
+  workspaceProjectTask?: { projectId: string; runId: string; key: string };
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -8593,6 +8603,14 @@ export const IPC_CHANNELS = {
   MISSION_BOARD_CREATE_WORKFLOW: "missionBoard:createWorkflow",
   MISSION_BOARD_GET_WORKFLOW: "missionBoard:getWorkflow",
   MISSION_BOARD_CANCEL_WORKFLOW: "missionBoard:cancelWorkflow",
+
+  // Workspace projects
+  WORKSPACE_PROJECT_GET: "workspaceProject:get",
+  WORKSPACE_PROJECT_ENABLE: "workspaceProject:enable",
+  WORKSPACE_PROJECT_SAVE_PLAN: "workspaceProject:savePlan",
+  WORKSPACE_PROJECT_START: "workspaceProject:start",
+  WORKSPACE_PROJECT_STOP: "workspaceProject:stop",
+  WORKSPACE_PROJECT_OVERVIEW: "workspaceProject:overview",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",

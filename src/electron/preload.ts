@@ -7,6 +7,14 @@ import type {
   MissionBoardWorkflowDetails,
 } from "../shared/mission-board-workflow";
 import type { ComputerViewState } from "../shared/computer-view";
+import type {
+  WorkspaceProjectEnableRequest,
+  WorkspaceProjectOverview,
+  WorkspaceProjectPlan,
+  WorkspaceProjectSavePlanRequest,
+  WorkspaceProjectStartRequest,
+  WorkspaceProjectStartResult,
+} from "../shared/workspace-project";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
   type BrowserToolbarMenuAction,
@@ -5032,6 +5040,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, taskId),
   cancelMissionBoardWorkflow: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, taskId),
+
+  // Workspace projects
+  getWorkspaceProject: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_GET, workspaceId),
+  enableWorkspaceProject: (request: WorkspaceProjectEnableRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ENABLE, request),
+  saveWorkspaceProjectPlan: (request: WorkspaceProjectSavePlanRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_SAVE_PLAN, request),
+  startWorkspaceProject: (request: WorkspaceProjectStartRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_START, request),
+  stopWorkspaceProject: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_STOP, projectId),
+  getWorkspaceProjectOverview: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_OVERVIEW, projectId),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -9102,6 +9124,18 @@ export interface ElectronAPI {
   createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) => Promise<Task>;
   getMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
   cancelMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
+  getWorkspaceProject: (workspaceId: string) => Promise<WorkspaceProjectOverview | null>;
+  enableWorkspaceProject: (
+    request: WorkspaceProjectEnableRequest,
+  ) => Promise<WorkspaceProjectOverview>;
+  saveWorkspaceProjectPlan: (
+    request: WorkspaceProjectSavePlanRequest,
+  ) => Promise<WorkspaceProjectPlan>;
+  startWorkspaceProject: (
+    request: WorkspaceProjectStartRequest,
+  ) => Promise<WorkspaceProjectStartResult>;
+  stopWorkspaceProject: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  getWorkspaceProjectOverview: (projectId: string) => Promise<WorkspaceProjectOverview>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;

@@ -67,7 +67,18 @@ import {
 } from "../../../shared/access-profiles";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import { isCliAgentChildTask } from "../../../shared/cli-agent-detection";
-import type { ComposerDraft, DraftAttachmentRef } from "../../../shared/composer-drafts";
+import type {
+  ComposerDraft,
+  ComposerDraftPatch,
+  DraftAttachmentRef,
+} from "../../../shared/composer-drafts";
+import { withConnectorOff } from "../../../shared/connectors-off";
+import { NewTaskConnectors } from "./NewTaskConnectors";
+import {
+  readTaskConnectorSelection,
+  type SubmittedConnectorDraftMessage,
+  withTaskConnectorSelection,
+} from "./task-connector-submission";
 import { createComposerSubmissionAcceptance } from "../../utils/composer-submission-acceptance";
 import { predictionRevision } from "../../../shared/composer-predictions";
 import {
@@ -643,11 +654,8 @@ interface MainContentProps {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot?: ComposerDraft | null;
-  onDraftPatch?: (
-    patch: Partial<
-      Pick<ComposerDraft, "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments">
-    >,
-  ) => ComposerDraft | void;
+  onReadDraftForSubmission?: () => Promise<ComposerDraft | null>;
+  onDraftPatch?: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment?: (attachment: {
     name: string;
     size: number;
@@ -986,6 +994,7 @@ function MainContentComponent({
   onDraftValueChange,
   onDraftAccepted,
   draftSnapshot = null,
+  onReadDraftForSubmission,
   onDraftPatch,
   onStageDraftAttachment,
   onResolveDraftAttachment,
@@ -996,7 +1005,7 @@ function MainContentComponent({
   onStartOnboarding,
   onStartFreshSession,
   onOpenPersonalAppBuilder,
-  onCreateTask,
+  onCreateTask: createTask,
   onAskInbox,
   onChangeWorkspace,
   onSelectWorkspace,
@@ -1459,6 +1468,64 @@ function MainContentComponent({
     [],
   );
   const isBrowserHost = window.coworkBrowserHost === true;
+  const newLocalWorkspaceId =
+    !isBrowserHost && !remoteSession && !task && !selectedTaskId ? workspace?.id : undefined;
+  const supportsTaskConnectors = typeof window.electronAPI?.getMCPConnectorChoices === "function";
+  const captureTaskConnectorSelection = useCallback(
+    async (message?: SubmittedConnectorDraftMessage) => {
+      if (!newLocalWorkspaceId) return undefined;
+      return readTaskConnectorSelection({
+        workspaceId: newLocalWorkspaceId,
+        currentDraft: draftSnapshotRef.current,
+        readDraft: onReadDraftForSubmission,
+        supported: supportsTaskConnectors,
+        isCurrentOwner: attachmentOwnerFenceRef.current.capture(),
+        message,
+      });
+    },
+    [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
+  );
+  const startComposerTask = useCallback(
+    async (
+      title: string,
+      prompt: string,
+      options?: CreateTaskOptions,
+      images?: ImageAttachment[],
+      selection?: Awaited<ReturnType<typeof readTaskConnectorSelection>>,
+    ) => {
+      if (!createTask) return false;
+      let snapshot;
+      try {
+        snapshot = selection ?? (await captureTaskConnectorSelection());
+      } catch (error) {
+        setAttachmentError(
+          error instanceof Error ? error.message : "Couldn’t load the draft. Try again.",
+        );
+        return false;
+      }
+      if (!snapshot?.isCurrentOwner()) return false;
+      const scopedOptions = withTaskConnectorSelection(options, snapshot.connectorsOff);
+      const result = await createTask(title, prompt, scopedOptions, images);
+      // Voice and skill shortcuts submit their own prompt. Retire a connector-only draft
+      // after acceptance; a separately composed message still owns its choices.
+      const draft = snapshot.draft;
+      if (
+        !selection &&
+        isTaskCreationAccepted(result) &&
+        snapshot.connectorsOff.length &&
+        draft &&
+        !draft.text.trim() &&
+        !draft.attachments.length &&
+        !draft.mentions.length &&
+        !draft.quotedAssistantMessage
+      ) {
+        await onDraftAccepted?.(draft.revision, draft);
+      }
+      return result;
+    },
+    [createTask, captureTaskConnectorSelection, onDraftAccepted],
+  );
+  const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   const isCalm = useIsCalmTheme();
   // Picked once per app session so the chips don't reshuffle on every visit.
   const calmSuggestionCards = useMemo(getCalmSuggestionCards, []);
@@ -5288,9 +5355,9 @@ function MainContentComponent({
     setAttachmentError(null);
     let sendFailed = false;
     const submittedInputValue = inputValue;
-    const submittedDraftKey = draftKeyRef.current;
-    const submittedDraftRevision = draftRevisionRef.current;
-    const submittedDraft = draftSnapshotRef.current;
+    let submittedDraftKey = draftKeyRef.current;
+    let submittedDraftRevision = draftRevisionRef.current;
+    let submittedDraft = draftSnapshotRef.current;
     const submittedTaskId = task?.id;
     const submittedPendingAttachments = pendingAttachments;
     const submittedIntegrationMentionSpans = integrationMentionSpans;
@@ -5406,6 +5473,21 @@ function MainContentComponent({
     }
 
     try {
+      const taskConnectorSelection =
+        newLocalWorkspaceId && onCreateTask
+          ? await captureTaskConnectorSelection({
+              text: submittedInputValue,
+              attachmentRefIds: submittedPendingAttachments.map((item) => item.draftRefId),
+            })
+          : undefined;
+      const restoredDraft = taskConnectorSelection?.draft;
+      if (restoredDraft) {
+        // The first host read can merge saved choices into a newer revision.
+        // Retire that exact revision after creation, preserving edits made during the send.
+        submittedDraftKey = restoredDraft.draftKey;
+        submittedDraftRevision = restoredDraft.revision;
+        submittedDraft = restoredDraft;
+      }
       if (hasAttachments) {
         importedAttachments = await importAttachmentsToWorkspace();
       }
@@ -5494,6 +5576,7 @@ function MainContentComponent({
             ...createIntegrationMentionOptions,
           },
           imagePayload,
+          taskConnectorSelection,
         );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
@@ -5589,7 +5672,13 @@ function MainContentComponent({
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
                     ...createIntegrationMentionOptions,
                   };
-        const created = await onCreateTask(title, prompt, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          prompt,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
           return;
@@ -5641,7 +5730,13 @@ function MainContentComponent({
           generateTitle: true,
           ...(verificationAgentEnabled ? { verificationAgent: true } : {}),
         };
-        const created = await onCreateTask(title, message, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          message,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         // Each temporary session is chosen on purpose: the next new one starts normal again.
         if (temporarySession) setTemporarySession(false);
         if (!isTaskCreationAccepted(created)) {
@@ -8483,6 +8578,27 @@ function MainContentComponent({
                   >
                     <Plus size={24} aria-hidden="true" />
                   </button>
+                  {newLocalWorkspaceId && supportsTaskConnectors && onDraftPatch && createTask && (
+                    <NewTaskConnectors
+                      key={newLocalWorkspaceId}
+                      disabled={isPreparingMessage}
+                      connectorsOff={draftSnapshot?.connectorsOff ?? []}
+                      onToggle={(id, off) =>
+                        recordDraftMutation(
+                          onDraftPatch({
+                            connectorsOff: withConnectorOff(
+                              draftSnapshotRef.current?.connectorsOff,
+                              id,
+                              off,
+                            ),
+                          }),
+                        )
+                      }
+                      onReset={() => recordDraftMutation(onDraftPatch({ connectorsOff: [] }))}
+                      onRestoreDraft={onReadDraftForSubmission}
+                      onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+                    />
+                  )}
                   {/* Calm keeps the task controls (mode, access, options) together on the
                       left; the right side holds only model, voice and send. */}
                   {isCalm && (
@@ -11134,6 +11250,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.draftValue === next.draftValue &&
     prev.draftRevision === next.draftRevision &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.onDraftPatch === next.onDraftPatch &&

@@ -1,5 +1,7 @@
 import { recordOAuthRefresh } from "../../../security/oauth-refresh-proof";
 import { AgentDaemon } from "../../daemon";
+import { TaskExecutor } from "../../executor";
+import { TaskCreateSchema } from "../../../utils/validation";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -478,6 +480,53 @@ describe("ToolRegistry tool catalog versioning", () => {
       return override ? override.enabled : true;
     });
     getToolPriorityMock.mockReturnValue("normal");
+  });
+
+  it("applies first-turn exclusions to discovery and dispatch while a separate task keeps its tools", async () => {
+    mockMcpSettings.servers = [
+      { id: "notes", name: "Notes", enabled: true },
+      { id: "workday", name: "Workday", enabled: true },
+    ];
+    mockMcpState.tools = Array.from({ length: 30 }, (_, index) => ({
+      serverId: "workday",
+      name: `lookup_supplier_${index}`,
+      inputSchema: { type: "object" },
+    }));
+    mockMcpState.tools.push({
+      serverId: "notes",
+      name: "list_notes",
+      inputSchema: { type: "object" },
+    });
+    const request = TaskCreateSchema.parse({
+      title: "Check supplier status",
+      prompt: "Check supplier status",
+      workspaceId: "__temp_workspace__",
+      agentConfig: { connectorsOff: ["workday"] },
+    });
+    const executor = Object.assign(Object.create(TaskExecutor.prototype), {
+      task: { id: "restricted", ...request },
+      daemon: createDaemon(),
+    });
+    const registry: ToolRegistry = executor.buildToolRegistry(createWorkspace());
+    const other = new ToolRegistry(createWorkspace(), createDaemon(), "other");
+
+    const tools = registry.getTools();
+    expect(tools.some((tool) => tool.name === "mcp_list_notes")).toBe(true);
+    expect(tools.some((tool) => tool.name.startsWith("mcp_lookup_supplier"))).toBe(false);
+    expect(tools.find((tool) => tool.name === "tool_search")?.description).not.toContain("Workday");
+    expect(
+      registry
+        .searchDeferredTools("supplier")
+        .matches.some((tool) => tool.name.startsWith("mcp_lookup_supplier")),
+    ).toBe(false);
+    await expect(registry.executeToolWithRuntime("mcp_lookup_supplier_0", {})).rejects.toThrow();
+    expect(mockMcpCallTool).not.toHaveBeenCalled();
+
+    expect(other.getTools().some((tool) => tool.name === "mcp_lookup_supplier_0")).toBe(true);
+    const version = registry.getToolCatalogVersion();
+    registry.setConnectorsOff([]);
+    expect(registry.getToolCatalogVersion()).not.toBe(version);
+    expect(registry.getTools().some((tool) => tool.name === "mcp_lookup_supplier_0")).toBe(true);
   });
 
   it("invalidates cached tool definitions when the MCP catalog changes", () => {
@@ -1984,6 +2033,7 @@ describe("MCP current authority at transport submission", () => {
     "permissions",
     "authority",
     "disabled-server",
+    "conversation-exclusion",
     "rerouted-tool",
     "prefix",
     "cancelled",
@@ -2000,6 +2050,7 @@ describe("MCP current authority at transport submission", () => {
       if (change === "permissions") workspace.permissions.network = false;
       if (change === "authority") daemon.getToolEffectAuthority.mockResolvedValue("revoked");
       if (change === "disabled-server") mockMcpSettings.servers[0].enabled = false;
+      if (change === "conversation-exclusion") registry.setConnectorsOff(["effect-server"]);
       if (change === "rerouted-tool") mockMcpState.tools[0].serverId = "different";
       if (change === "prefix") mockMcpSettings.toolNamePrefix = "other_";
       if (change === "cancelled") controller.abort();
@@ -2018,7 +2069,7 @@ describe("MCP current authority at transport submission", () => {
       await call;
       expect(wire).toHaveBeenCalledOnce();
     } else {
-      await expect(call).rejects.toThrow(/changed|cancelled/);
+      await expect(call).rejects.toThrow(/changed|cancelled|turned off for this conversation/);
       expect(wire).not.toHaveBeenCalled();
     }
   });

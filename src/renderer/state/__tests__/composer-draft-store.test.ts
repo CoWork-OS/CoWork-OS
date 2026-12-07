@@ -4,6 +4,172 @@ import { buildComposerDraftKey, createEmptyComposerDraft } from "../../../shared
 import { ComposerDraftStore } from "../composer-draft-store";
 
 describe("ComposerDraftStore", () => {
+  const newTask = { scope: "local" as const, workspaceId: "scratch", taskId: null };
+
+  it("preserves an explicit enable and a concurrent exclusion when rebasing an edited draft", async () => {
+    const saved = {
+      ...createEmptyComposerDraft(newTask),
+      revision: 1,
+      connectorsOff: ["calendar", "mail"],
+    };
+    const concurrent = { ...saved, revision: 4, connectorsOff: ["calendar", "mail", "drive"] };
+    let rejectWrite!: () => void;
+    const upsert = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            rejectWrite = () => resolve({ accepted: false, draft: concurrent });
+          }),
+      )
+      .mockImplementation(async (draft) => ({ accepted: true, draft }));
+    const store = new ComposerDraftStore({ transport: { get: async () => saved, upsert } });
+    await store.load(newTask);
+    store.update(newTask, { connectorsOff: ["calendar"] });
+    const saving = store.flush(saved.draftKey);
+    await vi.waitFor(() => expect(upsert).toHaveBeenCalledOnce());
+    store.update(newTask, { text: "keep my latest edit" });
+    rejectWrite();
+    await saving;
+    await store.flush(saved.draftKey);
+    await expect(store.readForSubmission(newTask)).resolves.toMatchObject({
+      text: "keep my latest edit",
+      connectorsOff: ["calendar", "drive"],
+      revision: 5,
+    });
+  });
+
+  it("merges a toggle made during restore with saved connector exclusions and the saved prompt", async () => {
+    const saved = {
+      ...createEmptyComposerDraft(newTask),
+      revision: 5,
+      text: "saved text",
+      connectorsOff: ["calendar", "mail"],
+    };
+    let finishRead!: (value: typeof saved) => void;
+    const get = vi.fn(
+      () =>
+        new Promise<typeof saved>((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    const upsert = vi.fn(
+      async (draft: typeof saved | ReturnType<typeof createEmptyComposerDraft>) => ({
+        accepted: true,
+        draft,
+      }),
+    );
+    const store = new ComposerDraftStore({ transport: { get, upsert } });
+    const loading = store.load(newTask);
+    const staged = store.update(newTask, { connectorsOff: ["drive"] });
+    const submitting = store.readForSubmission(newTask);
+    const flushing = store.flush(staged.draftKey);
+    expect(upsert).not.toHaveBeenCalled();
+    finishRead(saved);
+    await loading;
+    await expect(submitting).resolves.toMatchObject({
+      text: "saved text",
+      connectorsOff: ["calendar", "mail", "drive"],
+    });
+    await flushing;
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "saved text",
+        revision: 6,
+        connectorsOff: ["calendar", "mail", "drive"],
+      }),
+    );
+    expect(get).toHaveBeenCalledOnce();
+  });
+
+  it("retains local edits on restoration failure and retries the owner before submission", async () => {
+    const saved = { ...createEmptyComposerDraft(newTask), revision: 4, connectorsOff: ["mail"] };
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("host unavailable"))
+      .mockRejectedValueOnce(new Error("host unavailable"))
+      .mockResolvedValue(saved);
+    const store = new ComposerDraftStore({ transport: { get } });
+    store.update(newTask, { text: "typed" });
+    await store.load(newTask);
+    await expect(store.readForSubmission(newTask)).rejects.toThrow("host unavailable");
+    await expect(store.readForSubmission(newTask)).resolves.toMatchObject({
+      text: "typed",
+      connectorsOff: ["mail"],
+    });
+    await store.readForSubmission(newTask);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it("carries a connector-only draft after restart, then clears its selection on acceptance", async () => {
+    const destination = { ...newTask, workspaceId: "project" };
+    const source = { ...createEmptyComposerDraft(newTask), revision: 2, connectorsOff: ["mail"] };
+    const attachments = [
+      {
+        refId: "12345678-1234-1234-1234-123456789012",
+        name: "notes.txt",
+        size: 1,
+        sha256: "a".repeat(64),
+      },
+    ];
+    const existing = {
+      ...createEmptyComposerDraft(destination),
+      revision: 1,
+      text: "existing prompt",
+      attachments,
+      connectorsOff: ["calendar"],
+    };
+    const persisted = new Map<string, ReturnType<typeof createEmptyComposerDraft>>([
+      [source.draftKey, source],
+      [existing.draftKey, existing],
+    ]);
+    const store = new ComposerDraftStore({
+      transport: {
+        get: async ({ draftKey }) => persisted.get(draftKey) ?? null,
+        upsert: async (draft) => {
+          persisted.set(draft.draftKey, draft);
+          return { accepted: true, draft };
+        },
+        clear: async ({ draftKey }) => ({
+          cleared: persisted.delete(draftKey),
+          releasedAttachments: 0,
+        }),
+      },
+    });
+    await expect(store.carry(newTask, destination)).resolves.toBe(true);
+    expect(persisted.has(source.draftKey)).toBe(false);
+    expect(persisted.get(existing.draftKey)).toMatchObject({
+      text: "existing prompt",
+      attachments,
+      connectorsOff: ["calendar", "mail"],
+    });
+    const submitted = store.update(destination, { text: "submitted" });
+    store.update(destination, { text: "next task" });
+    await store.clearAfterAcceptedDraft(submitted, submitted.revision);
+    await store.flush(existing.draftKey);
+    expect(persisted.get(existing.draftKey)).toMatchObject({
+      text: "next task",
+      connectorsOff: [],
+    });
+  });
+
+  it("keeps the original connector choice when moving the draft cannot be saved", async () => {
+    const store = new ComposerDraftStore({
+      transport: {
+        get: async () => null,
+        upsert: async (draft) => ({
+          accepted: draft.workspaceId === newTask.workspaceId,
+          draft: null,
+        }),
+      },
+    });
+    const source = store.update(newTask, { connectorsOff: ["mail"] });
+    await expect(store.carry(newTask, { ...newTask, workspaceId: "project" })).rejects.toThrow(
+      "Could not save",
+    );
+    expect(store.get(source.draftKey)?.connectorsOff).toEqual(["mail"]);
+  });
+
   it("restores an unsent work mode with its text and carries it to another folder", async () => {
     const persisted = new Map<string, ReturnType<typeof createEmptyComposerDraft>>();
     const transport = {

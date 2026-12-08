@@ -53,6 +53,16 @@ describe("getActiveSidebarDestination", () => {
     expect(getActiveSidebarDestination("devices", "sessions", desktopContext)).toBe("devices");
   });
 
+  it("offers the project plan in Calm's More menu and highlights it on its page", () => {
+    const calm = getSidebarRailLayout(calmContext, []);
+    expect(ids(calm.more)).toContain("projectPlan");
+    expect(ids(calm.rail)).not.toContain("projectPlan");
+    expect(getActiveSidebarDestination("project", "sessions", calmContext)).toBe("projectPlan");
+    expect(
+      ids(getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, []).more),
+    ).not.toContain("projectPlan");
+  });
+
   it("keeps Agents highlighted while the panel shows the bot roster", () => {
     expect(getActiveSidebarDestination("main", "bots", calmContext)).toBe("agents");
     expect(getActiveSidebarDestination("agents", "bots", calmContext)).toBe("agents");

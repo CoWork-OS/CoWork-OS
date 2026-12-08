@@ -268,6 +268,66 @@ describe("deriveWorkspaceProjectOverview", () => {
     ]);
   });
 
+  it("keeps files from earlier runs that no newer run listed", () => {
+    const overview = deriveWorkspaceProjectOverview({
+      ...base,
+      run,
+      runPlan: plan,
+      graphRun: { id: "run-1", status: "cancelled" },
+      nodes: [
+        {
+          id: "run-1:qa",
+          key: "qa",
+          status: "completed",
+          taskId: "t-qa",
+          metadata: { deliverables: [{ path: "qa.md", sha256: "new" }] },
+        },
+      ],
+      tasks: [task("t-qa", "completed")],
+      earlierNodes: [
+        {
+          key: "qa",
+          title: "Check the copy",
+          taskId: "t-old-qa",
+          metadata: {
+            deliverables: [
+              { path: "qa.md", sha256: "old" },
+              { path: "notes.md", sha256: "n1" },
+            ],
+          },
+        },
+        {
+          key: "brief",
+          title: "  ",
+          taskId: "t-older-brief",
+          metadata: {
+            deliverables: [
+              { path: "notes.md", sha256: "n0" },
+              { path: "brief.md", sha256: "b0" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(overview.deliverables).toEqual([
+      { taskKey: "qa", taskId: "t-qa", path: "qa.md", sha256: "new" },
+      {
+        taskKey: "qa",
+        taskId: "t-old-qa",
+        path: "notes.md",
+        sha256: "n1",
+        earlierRun: { taskTitle: "Check the copy" },
+      },
+      {
+        taskKey: "brief",
+        taskId: "t-older-brief",
+        path: "brief.md",
+        sha256: "b0",
+        earlierRun: { taskTitle: "brief" },
+      },
+    ]);
+  });
+
   it("is ready for review only when every task finished", () => {
     const overview = deriveWorkspaceProjectOverview({
       ...base,

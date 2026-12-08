@@ -120,6 +120,11 @@ export interface WorkspaceProjectDeliverable {
   /** Workspace-relative, with forward slashes. */
   path: string;
   sha256: string;
+  /**
+   * Set for a file from an earlier run that no newer run listed again. The task's name is the
+   * one it had in that run, since the plan may have changed since.
+   */
+  earlierRun?: { taskTitle: string };
 }
 
 export type WorkspaceProjectTaskState =
@@ -199,6 +204,8 @@ export interface WorkspaceProjectOverviewRecords {
   tasks: Task[];
   approvals: ApprovalRequest[];
   inputRequests: InputRequest[];
+  /** Nodes of the project's earlier runs, newest run first, read for the files they made. */
+  earlierNodes?: Array<Pick<OrchestrationGraphNode, "key" | "title" | "taskId" | "metadata">>;
 }
 
 /** The task that lists a project run in the workspace. The graph runs its work; it never runs. */
@@ -323,7 +330,7 @@ export function buildProjectTaskPrompt(
 }
 
 function deliverablesOf(
-  node: WorkspaceProjectOverviewRecords["nodes"][number],
+  node: Pick<OrchestrationGraphNode, "key" | "taskId" | "metadata">,
 ): WorkspaceProjectDeliverable[] {
   const raw = node.metadata?.deliverables;
   if (!Array.isArray(raw)) return [];
@@ -332,6 +339,25 @@ function deliverablesOf(
     const sha256 = clean((entry as { sha256?: unknown })?.sha256);
     return path && sha256 ? [{ taskKey: node.key, taskId: node.taskId, path, sha256 }] : [];
   });
+}
+
+/**
+ * The latest run's files, then each earlier run's files that no newer run listed. Starting
+ * again or stopping a run does not hide what finished before it.
+ */
+function projectDeliverables(
+  records: WorkspaceProjectOverviewRecords,
+): WorkspaceProjectDeliverable[] {
+  const latest = records.nodes.flatMap(deliverablesOf);
+  const listed = new Set(latest.map((file) => file.path));
+  const earlier = (records.earlierNodes ?? []).flatMap((node) =>
+    deliverablesOf(node).flatMap((file) => {
+      if (listed.has(file.path)) return [];
+      listed.add(file.path);
+      return [{ ...file, earlierRun: { taskTitle: clean(node.title) || node.key } }];
+    }),
+  );
+  return [...latest, ...earlier];
 }
 
 function taskView(
@@ -480,6 +506,6 @@ export function deriveWorkspaceProjectOverview(
     counts,
     tasks,
     decisions,
-    deliverables: records.nodes.flatMap(deliverablesOf),
+    deliverables: projectDeliverables(records),
   };
 }

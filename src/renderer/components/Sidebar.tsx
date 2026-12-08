@@ -252,6 +252,9 @@ export function isAwaitingSessionStatus(status: Task["status"]): boolean {
 export function shouldShowTaskInSidebarSessions(task: Task): boolean {
   if (task.source === "managed_agent_panel") return false;
   if (task.agentConfig?.botConversation === true) return false;
+  // A project run's record only lists the run; its tasks are the sessions, and the run is
+  // followed on the project's page.
+  if (task.agentConfig?.workspaceProjectRun) return false;
   return !task.targetNodeId;
 }
 

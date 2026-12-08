@@ -904,8 +904,11 @@ export function ProjectRunView({
                     {file.path}
                   </span>
                   <span className="project-panel-row-meta">
-                    From {titles.get(file.taskKey) ?? file.taskKey} ·{" "}
-                    <span title={`SHA-256 ${file.sha256}`}>{file.sha256.slice(0, 8)}</span>
+                    From{" "}
+                    {file.earlierRun
+                      ? `${file.earlierRun.taskTitle}, an earlier run`
+                      : (titles.get(file.taskKey) ?? file.taskKey)}{" "}
+                    · <span title={`SHA-256 ${file.sha256}`}>{file.sha256.slice(0, 8)}</span>
                   </span>
                 </span>
                 <button

@@ -20,6 +20,7 @@ const VIEW_DESTINATIONS: Readonly<Record<string, SidebarDestinationId>> = {
   library: "library",
   git: "gitChanges",
   build: "build",
+  project: "projectPlan",
   personalApps: "personalApps",
   missionControl: "missionControl",
 };

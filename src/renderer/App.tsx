@@ -338,6 +338,9 @@ const PersonalAppsPanel = preloadableLazy(() =>
 const BuildPanel = preloadableLazy(() =>
   import("./components/calm/BuildPanel").then((module) => module.BuildPanel),
 );
+const ProjectPanel = preloadableLazy(() =>
+  import("./components/calm/ProjectPanel").then((module) => module.ProjectPanel),
+);
 const GitChangesPanel = preloadableLazy(() =>
   import("./components/GitChangesPanel").then((module) => module.GitChangesPanel),
 );
@@ -895,6 +898,7 @@ type AppView =
   | "library"
   | "git"
   | "build"
+  | "project"
   | "personalApps";
 /** Views rendered inside the rail and sidebar panel shell. */
 const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
@@ -910,6 +914,7 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "library",
   "git",
   "build",
+  "project",
   "personalApps",
 ]);
 /** Views that show the rail: the shell views, plus Settings without the panel. */
@@ -2665,6 +2670,9 @@ function extractInputRequestId(event: TaskEvent): string | null {
 
 export function App() {
   const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
+  // The folder whose project plan is open when it was picked from the sidebar's folder menu;
+  // null shows the current workspace's.
+  const [projectWorkspace, setProjectWorkspace] = useState<Workspace | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   // Bot transcripts use a dedicated feed so the paged Sessions list cannot
   // hide older conversations belonging to a bot.
@@ -8503,6 +8511,10 @@ export function App() {
         case "build":
           setCurrentView("build");
           return;
+        case "projectPlan":
+          setProjectWorkspace(null);
+          setCurrentView("project");
+          return;
         case "personalApps":
           setPersonalAppRecord(null);
           setPersonalAppNavigation((count) => count + 1);
@@ -8518,6 +8530,11 @@ export function App() {
     },
     [handleOpenMissionControl, notifySidebarDestinationUnavailable],
   );
+
+  const handleOpenWorkspacePlan = useCallback((workspace: Workspace) => {
+    setProjectWorkspace(workspace);
+    setCurrentView("project");
+  }, []);
 
   const handleSidebarRailOpenSettings = useCallback(() => {
     if (!hasHostMethod("getLLMSettings") || !hasHostMethod("getLLMConfigStatus")) {
@@ -9759,6 +9776,12 @@ export function App() {
                 onTasksChanged={refreshTaskLists}
                 onLoadMoreTasks={loadMoreTasks}
                 onProjectWorkspaceIdsChange={handleSidebarProjectWorkspaceIdsChange}
+                onOpenWorkspacePlan={
+                  sidebarDestinationContext.isCalm &&
+                  isSidebarDestinationAvailable(getSidebarDestination("projectPlan"))
+                    ? handleOpenWorkspacePlan
+                    : undefined
+                }
                 onSessionOrderChange={handleSidebarSessionOrderChange}
                 hasMoreTasks={hasMoreTasks}
                 uiDensity={uiDensity}
@@ -10007,6 +10030,16 @@ export function App() {
                   workspaceName={currentWorkspace?.name}
                   onOpenSourceTask={openLibrarySourceTask}
                   onUseArtifact={reuseLibraryArtifact}
+                />
+              ) : currentView === "project" ? (
+                <ProjectPanel
+                  workspace={projectWorkspace ?? currentWorkspace}
+                  onOpenTask={(taskId) => void openTaskById(taskId)}
+                  onPickFolder={
+                    isBrowserHost && !hasBrowserHostFolderPicker()
+                      ? undefined
+                      : () => void handlePickBuildFolder()
+                  }
                 />
               ) : currentView === "git" ? (
                 <GitChangesPanel workspace={currentWorkspace} />

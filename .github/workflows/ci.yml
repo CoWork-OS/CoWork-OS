@@ -221,10 +221,23 @@ jobs:
       - name: Install Chromium system dependencies
         timeout-minutes: 9
         run: |
-          # Retry on Ubuntu's archive if the runner's Azure mirror stalls.
+          # A download that stops sending data gives up and moves to the next mirror, and apt
+          # waits for the dpkg lock instead of failing while another apt process finishes.
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'DPkg::Lock::Timeout "60";' \
+            | sudo tee /etc/apt/apt.conf.d/99ci-install-deps > /dev/null
+          # Retry on Ubuntu's main archive if the runner's cloud mirror (Azure or EC2) stalls.
           if ! timeout --verbose --kill-after=10s 180s npx playwright install-deps chromium; then
+            # timeout stops npx but not the apt-get it started as root, which keeps the apt
+            # and dpkg locks and fails the retry at once. Stop it and wait for the locks.
+            sudo pkill -x apt-get || true
+            for _ in $(seq 1 30); do
+              sudo fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock > /dev/null 2>&1 || break
+              sleep 2
+            done
+            # Finish anything the stopped install left half configured.
+            sudo dpkg --configure -a || true
             if [ -f /etc/apt/apt-mirrors.txt ]; then
-              sudo sed -i 's|://azure\.archive\.ubuntu\.com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
+              sudo sed -i -E 's|://[a-z0-9.-]+\.archive\.ubuntu\.com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
             fi
             timeout --verbose --kill-after=10s 240s npx playwright install-deps chromium
           fi

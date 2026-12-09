@@ -287,6 +287,42 @@ export class WorkspaceProjectStore {
       .immediate();
   }
 
+  /**
+   * The nodes of every run but the latest that list files, newest run first. A run's graph rows
+   * go when its record in the task list is deleted, and its files go from the list with them.
+   */
+  private earlierRunNodes(
+    projectId: string,
+    latestRunId: string,
+  ): NonNullable<WorkspaceProjectOverviewRecords["earlierNodes"]> {
+    const rows = this.db
+      .prepare(
+        `SELECT n.node_key, n.title, n.task_id, n.metadata
+           FROM workspace_project_runs r
+           JOIN orchestration_graph_nodes n ON n.run_id = r.id
+          WHERE r.project_id = ? AND r.id <> ? AND n.metadata LIKE '%"deliverables"%'
+          ORDER BY r.created_at DESC, r.rowid DESC, n.created_at ASC, n.rowid ASC`,
+      )
+      .all(projectId, latestRunId) as Row[];
+    return rows.flatMap((row) => {
+      let metadata: unknown;
+      try {
+        metadata = JSON.parse(String(row.metadata));
+      } catch {
+        return [];
+      }
+      if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return [];
+      return [
+        {
+          key: String(row.node_key),
+          title: String(row.title),
+          ...(typeof row.task_id === "string" && row.task_id ? { taskId: row.task_id } : {}),
+          metadata: metadata as Record<string, unknown>,
+        },
+      ];
+    });
+  }
+
   /** Everything the project screen needs, read in one go so its counts agree with each other. */
   overviewRecords(projectId: string): WorkspaceProjectOverviewRecords | undefined {
     return this.db.transaction(() => {
@@ -325,6 +361,7 @@ export class WorkspaceProjectStore {
         }),
         approvals: taskIds.flatMap((id) => approvals.findPendingByTaskId(id)),
         inputRequests: taskIds.flatMap((id) => inputs.findPendingByTaskId(id)),
+        earlierNodes: this.earlierRunNodes(project.id, run.id),
       };
     })();
   }

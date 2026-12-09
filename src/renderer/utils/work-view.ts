@@ -88,9 +88,12 @@ export interface WorkModel {
 
 const NO_PROJECT = "none";
 
-/** Sessions that belong to another surface: sub-agents, side chats and agent panel turns. */
+/**
+ * Sessions that belong to another surface: sub-agents, side chats, agent panel turns and the
+ * record of a project run, which is followed on the project's page.
+ */
 function isWorkSession(task: Task): boolean {
-  if (task.parentTaskId) return false;
+  if (task.parentTaskId || task.agentConfig?.workspaceProjectRun) return false;
   return task.source !== "managed_agent_panel" && task.source !== "side_chat";
 }
 

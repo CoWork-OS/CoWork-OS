@@ -240,4 +240,48 @@ describeWithSqlite("workspace project store", () => {
     expect(records.nodes.map((node) => node.key)).toEqual(["brief", "qa", "announce"]);
     expect(store.overviewRecords("missing")).toBeUndefined();
   });
+
+  it("reads the nodes of earlier runs that list files, newest run first", () => {
+    enable();
+    savePlan("plan-1", 0);
+    const db = manager.getDatabase();
+    const listFiles = (nodeId: string, files: unknown) =>
+      db
+        .prepare(
+          "UPDATE orchestration_graph_nodes SET metadata = json_set(metadata, '$.deliverables', json(?)), task_id = ? WHERE id = ?",
+        )
+        .run(JSON.stringify(files), `task-${nodeId}`, nodeId);
+    const stop = (runId: string) =>
+      db
+        .prepare("UPDATE orchestration_graph_runs SET status = 'cancelled' WHERE id = ?")
+        .run(runId);
+    const THIRD_REQUEST = "33333333-3333-4333-8333-333333333333";
+
+    start(REQUEST);
+    listFiles(`${REQUEST}:brief`, [{ path: "brief.md", sha256: "aaa" }]);
+    db.prepare("UPDATE orchestration_graph_nodes SET metadata = ? WHERE id = ?").run(
+      '{"deliverables": [',
+      `${REQUEST}:qa`,
+    );
+    stop(REQUEST);
+    start(OTHER_REQUEST);
+    listFiles(`${OTHER_REQUEST}:qa`, [{ path: "qa.md", sha256: "bbb" }]);
+    stop(OTHER_REQUEST);
+    start(THIRD_REQUEST);
+    listFiles(`${THIRD_REQUEST}:announce`, [{ path: "announce.md", sha256: "ccc" }]);
+
+    const records = store.overviewRecords("project-1")!;
+    expect(records.run?.id).toBe(THIRD_REQUEST);
+    expect(
+      records.earlierNodes?.map((node) => [
+        node.key,
+        node.title,
+        node.taskId,
+        node.metadata?.deliverables,
+      ]),
+    ).toEqual([
+      ["qa", "Task qa", `task-${OTHER_REQUEST}:qa`, [{ path: "qa.md", sha256: "bbb" }]],
+      ["brief", "Task brief", `task-${REQUEST}:brief`, [{ path: "brief.md", sha256: "aaa" }]],
+    ]);
+  });
 });

@@ -139,11 +139,12 @@ describe("buildWorkModel", () => {
     expect(model.groups.map((group) => group.label)).toEqual(["Acme launch", "No project"]);
   });
 
-  it("leaves out sub-agents, side chats and agent panel turns", () => {
+  it("leaves out sub-agents, side chats, agent panel turns and project run records", () => {
     const model = build([
       task("child", { parentTaskId: "root" }),
       task("side", { source: "side_chat" }),
       task("panel", { source: "managed_agent_panel" }),
+      task("run", { agentConfig: { workspaceProjectRun: { projectId: "p", runId: "run" } } }),
       task("root"),
     ]);
     expect(model.groups[0].rows.map((row) => row.task.id)).toEqual(["root"]);

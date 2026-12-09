@@ -302,6 +302,25 @@ describe("ProjectRunView", () => {
     expect(html).toContain("Start new plan");
   });
 
+  it("names the run an earlier file came from", () => {
+    const html = runView({
+      overview: overview({
+        deliverables: [
+          {
+            taskKey: "brief",
+            taskId: "task-old-brief",
+            path: "docs/notes.md",
+            sha256: "fedcba9876543210",
+            earlierRun: { taskTitle: "Draft the notes" },
+          },
+        ],
+      }),
+    });
+    expect(html).toContain("docs/notes.md");
+    expect(html).toContain("From Draft the notes, an earlier run");
+    expect(html).not.toContain("From Write the brief");
+  });
+
   it("says where files will show before any are finished", () => {
     const html = runView({ overview: overview({ deliverables: [] }) });
     expect(html).toContain("Files the tasks finish show up here.");

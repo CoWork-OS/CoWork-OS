@@ -5,6 +5,7 @@ import path from "path";
 import { MemoryService } from "../memory/MemoryService";
 import { MemoryObservationService } from "../memory/MemoryObservationService";
 import { DurableContextService } from "../memory/DurableContextService";
+import { conversationSearchSnippet } from "../memory/conversation-index-sql";
 import { extractFtsTerms, termCoverage, trimmedText } from "../database/fts-query";
 import { KnowledgeGraphService } from "../knowledge-graph/KnowledgeGraphService";
 import { MemoryRecallService } from "../memory/MemoryRecall";
@@ -29,6 +30,10 @@ type RecallRepositories = {
   eventRepo: TaskEventRepository;
   activityRepo: ActivityRepository;
   workspaceRepo: WorkspaceRepository;
+  visibleConversationTasks?: (
+    workspaceId: string,
+    ids: string[],
+  ) => Promise<Array<{ id: string; title: string }>>;
 };
 
 function truncate(text: string, max = 240): string {
@@ -276,7 +281,8 @@ export class RuntimeVisibilityService {
     );
     const includeAllSources = wantedSources.size === 0;
     const sourceAllowed = (source: UnifiedRecallSourceType): boolean =>
-      includeAllSources || wantedSources.has(source);
+      (!query.conversationOnly || source === "message" || source === "conversation") &&
+      (includeAllSources || wantedSources.has(source));
     const response = (results: UnifiedRecallResult[]): UnifiedRecallResponse => ({
       query: normalizedQuery,
       workspaceId,
@@ -498,15 +504,25 @@ export class RuntimeVisibilityService {
     // every task in the workspace.
     const wantConversation = sourceAllowed("message") || sourceAllowed("conversation");
     lanes.push(
-      await lane(wantConversation, async () =>
-        (
-          await DurableContextService.searchConversation({
-            workspaceId,
-            query: normalizedQuery,
-            limit: candidateLimit,
-            mode: "auto",
-          })
-        )
+      await lane(wantConversation, async () => {
+        const hits = await DurableContextService.searchConversation({
+          workspaceId,
+          query: normalizedQuery,
+          limit: candidateLimit,
+          mode: "auto",
+        });
+        const taskIds = [...new Set(hits.map((hit) => hit.taskId))];
+        const titles =
+          deps.visibleConversationTasks && taskIds.length
+            ? new Map(
+                (await deps.visibleConversationTasks(workspaceId, taskIds)).map((task) => [
+                  task.id,
+                  task.title,
+                ]),
+              )
+            : undefined;
+        return hits
+          .filter((hit) => hit.workspaceId === workspaceId && (!titles || titles.has(hit.taskId)))
           .map((hit) => {
             const isMessage = hit.role === "user" || hit.role === "assistant";
             const sourceType: UnifiedRecallSourceType =
@@ -517,7 +533,9 @@ export class RuntimeVisibilityService {
               workspaceId,
               taskId: hit.taskId,
               timestamp: hit.timestamp,
-              snippet: truncate(hit.snippet, 260),
+              snippet: query.conversationOnly
+                ? conversationSearchSnippet(hit.snippet, terms, 160)
+                : truncate(hit.snippet, 260),
               title:
                 hit.type === "user_message"
                   ? "User message"
@@ -527,11 +545,17 @@ export class RuntimeVisibilityService {
                       ? "Conversation summary"
                       : hit.type,
               sourceLabel: sourceType === "message" ? "Message" : "Conversation",
-              metadata: { eventType: hit.type, conversationId: hit.id },
+              metadata: {
+                eventType: hit.type,
+                conversationId: hit.id,
+                role: hit.role,
+                eventId: hit.eventId ?? hit.taskEventId,
+                sessionTitle: titles?.get(hit.taskId),
+              },
             };
           })
-          .filter((result) => sourceAllowed(result.sourceType)),
-      ),
+          .filter((result) => sourceAllowed(result.sourceType));
+      }),
     );
 
     // Tasks of this workspace (title, prompt, result), term-searched over every task of
@@ -615,7 +639,7 @@ export class RuntimeVisibilityService {
 
     // Activity feed entries, term-searched over the whole feed; shown as messages.
     lanes.push(
-      await lane(sourceAllowed("message"), async () =>
+      await lane(!query.conversationOnly && sourceAllowed("message"), async () =>
         (
           await deps.activityRepo.search({
             workspaceId,

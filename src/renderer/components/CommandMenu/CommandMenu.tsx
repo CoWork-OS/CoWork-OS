@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
   FileText,
   Keyboard,
   MessageSquare,
@@ -23,6 +25,7 @@ import {
   type CommandMenuAction,
   type CommandMenuActionSpec,
   type CommandMenuItem,
+  type CommandMenuMessageTarget,
   type CommandMenuScope,
   type CommandMenuSettingsEntry,
   type CommandMenuShortcutSpec,
@@ -53,7 +56,7 @@ export interface CommandMenuProps {
   onRunAction: (action: CommandMenuAction) => void;
   onOpenSession: (taskId: string) => void;
   /** A message hit may be in a session that is not loaded yet. */
-  onOpenMessageHit: (taskId: string) => void;
+  onOpenMessageHit: (target: CommandMenuMessageTarget) => void;
   onOpenSettingsTab: (tab: string) => void;
   /** Opens a workspace file. Without it the Files scope is hidden. */
   onOpenFile?: (file: { path: string; root: string }) => void;
@@ -94,7 +97,13 @@ export function CommandMenu({
   const [loadedSettingsIndex, setLoadedSettingsIndex] = useState<
     readonly CommandMenuSettingsEntry[]
   >([]);
-  const [messages, setMessages] = useState<readonly UnifiedRecallResult[]>([]);
+  const [messageResponse, setMessageResponse] = useState<{
+    workspaceId: string;
+    query: string;
+    results: UnifiedRecallResult[];
+  }>();
+  const [expandedMessageGroups, setExpandedMessageGroups] = useState(new Map<string, boolean>());
+  const inputRef = useRef<HTMLInputElement>(null);
   const [searchingMessages, setSearchingMessages] = useState(false);
   const [files, setFiles] = useState<WorkspaceFileSearchResult | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
@@ -132,7 +141,7 @@ export function CommandMenu({
 
   useEffect(() => {
     if (!canSearchMessages || !workspaceId) {
-      setMessages([]);
+      setMessageResponse(undefined);
       setSearchingMessages(false);
       return;
     }
@@ -145,12 +154,18 @@ export function CommandMenu({
           query: normalizedQuery,
           limit: MESSAGE_SEARCH_LIMIT,
           sourceTypes: ["message", "conversation"],
+          conversationOnly: true,
         })
         .then((response) => {
-          if (!cancelled) setMessages(response?.results ?? []);
+          if (!cancelled)
+            setMessageResponse({
+              workspaceId,
+              query: normalizedQuery,
+              results: (response?.results ?? []).filter((hit) => hit.workspaceId === workspaceId),
+            });
         })
         .catch(() => {
-          if (!cancelled) setMessages([]);
+          if (!cancelled) setMessageResponse(undefined);
         })
         .finally(() => {
           if (!cancelled) setSearchingMessages(false);
@@ -210,11 +225,30 @@ export function CommandMenu({
         actions,
         tasks,
         settings: settingsIndex,
-        messages,
+        messages:
+          messageResponse &&
+          messageResponse.workspaceId === workspaceId &&
+          messageResponse.query === normalizedQuery
+            ? messageResponse.results
+            : [],
+        expandedMessageGroups,
         shortcuts,
         files: wantsFiles ? files : null,
       }),
-    [scope, query, actions, tasks, settingsIndex, messages, shortcuts, wantsFiles, files],
+    [
+      scope,
+      query,
+      actions,
+      tasks,
+      settingsIndex,
+      messageResponse,
+      expandedMessageGroups,
+      workspaceId,
+      normalizedQuery,
+      shortcuts,
+      wantsFiles,
+      files,
+    ],
   );
   const items = useMemo(() => flattenCommandMenuSections(sections), [sections]);
   const selectedIndex = Math.min(activeIndex, Math.max(items.length - 1, 0));
@@ -222,7 +256,8 @@ export function CommandMenu({
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [normalizedQuery, scope]);
+    setExpandedMessageGroups(new Map());
+  }, [normalizedQuery, scope, workspaceId]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -238,8 +273,21 @@ export function CommandMenu({
       onRunAction(item.action);
     } else if (item.kind === "action") onRunAction(item.action);
     else if (item.kind === "session") onOpenSession(item.taskId);
-    else if (item.kind === "message") onOpenMessageHit(item.taskId);
-    else if (item.kind === "file") onOpenFile?.({ path: item.path, root: item.root });
+    else if (item.kind === "message-group") {
+      setExpandedMessageGroups((current) => new Map(current).set(item.taskId, !item.expanded));
+      setActiveIndex(items.indexOf(item));
+      inputRef.current?.focus();
+      return;
+    } else if (item.kind === "message") {
+      if (!workspaceId) return;
+      onOpenMessageHit({
+        taskId: item.taskId,
+        workspaceId,
+        eventId: item.eventId,
+        snippet: item.subtitle,
+        query: query.trim(),
+      });
+    } else if (item.kind === "file") onOpenFile?.({ path: item.path, root: item.root });
     else onOpenSettingsTab(item.tab);
     onClose();
   };
@@ -294,6 +342,7 @@ export function CommandMenu({
             <Search size={16} strokeWidth={1.75} />
           </span>
           <input
+            ref={inputRef}
             className="command-menu-input"
             type="text"
             role="combobox"
@@ -332,6 +381,13 @@ export function CommandMenu({
                     data-item-id={item.id}
                     role="option"
                     aria-selected={selected}
+                    aria-expanded={item.kind === "message-group" ? item.expanded : undefined}
+                    aria-describedby={
+                      item.kind === "message" && item.grouped
+                        ? `command-menu-message-group:${item.taskId}`
+                        : undefined
+                    }
+                    data-message-child={(item.kind === "message" && item.grouped) || undefined}
                     tabIndex={-1}
                     className={`command-menu-item${selected ? " is-selected" : ""}`}
                     onMouseMove={() => {
@@ -341,10 +397,26 @@ export function CommandMenu({
                     onClick={() => runItem(item)}
                   >
                     <span className="command-menu-item-icon" aria-hidden="true">
-                      <ItemIcon kind={item.kind} />
+                      {item.kind === "message-group" ? (
+                        item.expanded ? (
+                          <ChevronDown size={15} />
+                        ) : (
+                          <ChevronRight size={15} />
+                        )
+                      ) : (
+                        <ItemIcon kind={item.kind} />
+                      )}
                     </span>
                     <span className="command-menu-item-text">
-                      <span className="command-menu-item-title">{item.title}</span>
+                      <span className="command-menu-item-heading">
+                        <span className="command-menu-item-title">{item.title}</span>
+                        {item.kind === "message" && (
+                          <span className="command-menu-item-detail">{item.detail}</span>
+                        )}
+                        {item.kind === "message-group" && (
+                          <span className="command-menu-item-detail">{item.count} matches</span>
+                        )}
+                      </span>
                       {item.subtitle && (
                         <span className="command-menu-item-subtitle">{item.subtitle}</span>
                       )}
@@ -373,7 +445,10 @@ export function CommandMenu({
               role="tab"
               aria-selected={scope === entry.id}
               className={`command-menu-scope${scope === entry.id ? " is-active" : ""}`}
-              onClick={() => setScope(entry.id)}
+              onClick={() => {
+                setScope(entry.id);
+                inputRef.current?.focus();
+              }}
             >
               {entry.label}
             </button>

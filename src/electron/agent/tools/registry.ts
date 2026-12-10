@@ -1092,6 +1092,7 @@ export class ToolRegistry {
         toolPrompting: TOOL_PROMPT_METADATA_VERSION,
         mcp: {
           toolNamePrefix: mcpSettings.toolNamePrefix || "mcp_",
+          connectorsOff: Array.from(this.connectorsOff ?? []).sort(),
           enabledServers: (mcpSettings.servers || [])
             .map((server) => ({
               id: server.id,
@@ -4675,7 +4676,8 @@ export class ToolRegistry {
         if (
           count > MCP_DEFERRED_SERVER_TOOL_THRESHOLD &&
           server?.enabled !== false &&
-          !this.connectorsOff?.has(id)
+          !this.connectorsOff?.has(id) &&
+          !(server && findBlockedConnectorId(server, policies))
         )
           this.deferredMcpServers.push({ name: server?.name || id, toolCount: count });
       }
@@ -4683,6 +4685,7 @@ export class ToolRegistry {
       const definitions = mcpTools.flatMap((tool: MCPTool) => {
         const serverId = serverIdFor(tool);
         const server = serverId ? serversById.get(serverId) : undefined;
+        if (this.connectorsOff?.size && (!serverId || this.connectorsOff.has(serverId))) return [];
         if (server?.enabled === false) return [];
         // Admin-blocked connectors are not offered to the model; dispatch refuses them too.
         if (server && findBlockedConnectorId(server, policies)) return [];
@@ -6840,6 +6843,9 @@ ${skillDescriptions}`;
             : this.workspace;
         const currentSettings = MCPSettingsManager.loadSettings();
         const serverId = mcpManager.getServerIdForTool(mcpToolName);
+        if (serverId && this.connectorsOff?.has(serverId)) {
+          throw new Error(`"${routedServer?.name || name}" is turned off for this conversation`);
+        }
         if (
           !effective ||
           scopeFingerprint(effective) !== admittedScope ||

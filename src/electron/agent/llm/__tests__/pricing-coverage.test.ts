@@ -135,6 +135,21 @@ describe("catalogue prices for current models", () => {
     expect(getModelPricing("claude-opus-4-6")?.inputPer1M).toBe(5);
   });
 
+  it("keeps the retired OpenRouter Mistral Large price off current Mistral Large ids", () => {
+    expect(getModelPricing("mistralai/mistral-large", "openrouter")).toMatchObject({
+      inputPer1M: 2,
+      outputPer1M: 6,
+    });
+    expect(getModelPricing("mistral-large-latest", "mistral")).toMatchObject({
+      inputPer1M: 0.7,
+      outputPer1M: 2.1,
+    });
+    expect(getModelPricing("mistralai/mistral-large-2512", "openrouter")).toMatchObject({
+      inputPer1M: 0.5,
+      outputPer1M: 1.5,
+    });
+  });
+
   it("matches exact ids only, so gpt-4.1 never inherits gpt-4's price", () => {
     expect(getModelPricing("gpt-4.1")?.inputPer1M).not.toBe(getModelPricing("gpt-4")?.inputPer1M);
   });

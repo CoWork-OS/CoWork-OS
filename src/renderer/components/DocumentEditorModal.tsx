@@ -1,5 +1,5 @@
 import { ModalDialog } from "./ModalDialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type {
   DocumentEditSelection,
@@ -11,10 +11,13 @@ import type {
 } from "../../shared/types";
 import { DOCXDocumentSurface } from "./DOCXDocumentSurface";
 import { PDFDocumentSurface } from "./PDFDocumentSurface";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 
 type DocumentEditorModalProps = {
   filePath: string;
+  artifactId?: string;
   workspacePath?: string;
+  initialFileActions?: (showingOriginal: boolean) => ReactNode;
   onClose: () => void;
 };
 
@@ -62,7 +65,9 @@ function isDocxSelection(selection: DocumentEditSelection | null): selection is 
 
 export function DocumentEditorModal({
   filePath,
+  artifactId,
   workspacePath,
+  initialFileActions,
   onClose,
 }: DocumentEditorModalProps) {
   const [session, setSession] = useState<DocumentEditorSession | null>(null);
@@ -71,24 +76,34 @@ export function DocumentEditorModal({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [taskEvents, setTaskEvents] = useState<TaskEvent[]>([]);
   const taskFeedRef = useRef<HTMLDivElement | null>(null);
   const taskWatchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const taskWatchPathRef = useRef<string | null>(null);
+  const [originalResolvedPath, setOriginalResolvedPath] = useState<string>();
 
   const loadSession = async (targetPath = filePath) => {
     setLoading(true);
     setError(null);
+    setOpenError(null);
     try {
+      const registeredArtifactId =
+        artifactId &&
+        (targetPath === filePath || targetPath === originalResolvedPath
+          ? artifactId
+          : session?.versions.find((version) => version.path === targetPath)?.artifactId);
       const result = await window.electronAPI.openDocumentEditorSession({
         filePath: targetPath,
         workspacePath,
+        ...(registeredArtifactId ? { artifactId: registeredArtifactId } : {}),
       });
+      if (targetPath === filePath && initialFileActions) setOriginalResolvedPath(result.filePath);
       setSession(result);
       setSelection(null);
     } catch (loadError: unknown) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to open document editor");
+      setError(ipcErrorMessage(loadError) || "Failed to open document editor");
     } finally {
       setLoading(false);
     }
@@ -96,7 +111,7 @@ export function DocumentEditorModal({
 
   useEffect(() => {
     void loadSession();
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, artifactId]);
 
   useEffect(() => {
     if (!activeTask?.id || !window.electronAPI?.onTaskEvent) return;
@@ -203,6 +218,28 @@ export function DocumentEditorModal({
     }
   };
 
+  const showingOriginal =
+    !!session && !loading && !error && session.currentPath === originalResolvedPath;
+  const actionPath = artifactId
+    ? !loading && !error
+      ? session?.currentPath
+      : undefined
+    : session?.currentPath || filePath;
+  const openExternally = async () => {
+    if (!actionPath) return;
+    try {
+      const currentVersionId = showingOriginal
+        ? artifactId
+        : session?.versions.find((version) => version.path === actionPath)?.artifactId;
+      const message =
+        artifactId && currentVersionId
+          ? await window.electronAPI.openFile(actionPath, workspacePath, currentVersionId)
+          : await window.electronAPI.openFile(actionPath, workspacePath);
+      setOpenError(message || null);
+    } catch (reason) {
+      setOpenError(ipcErrorMessage(reason) || "Could not open this document.");
+    }
+  };
   return createPortal(
     <div className="file-viewer-overlay" onClick={onClose}>
       <ModalDialog
@@ -225,9 +262,8 @@ export function DocumentEditorModal({
           <div className="document-editor-header-actions">
             <button
               className="file-viewer-action-btn"
-              onClick={() =>
-                void window.electronAPI.openFile(session?.currentPath || filePath, workspacePath)
-              }
+              onClick={() => void openExternally()}
+              disabled={!actionPath}
               title="Open in external app"
             >
               Open
@@ -238,6 +274,12 @@ export function DocumentEditorModal({
           </div>
         </div>
 
+        {initialFileActions?.(showingOriginal)}
+        {openError && (
+          <p className="file-viewer-action-error" role="alert">
+            {openError}
+          </p>
+        )}
         <div className="document-editor-body">
           <div className="document-editor-main">
             {loading ? (

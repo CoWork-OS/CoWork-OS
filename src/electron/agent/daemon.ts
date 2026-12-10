@@ -7,6 +7,7 @@ import {
   MISSION_BOARD_WORKER_KEY,
   type CreateMissionBoardWorkflow,
 } from "../../shared/mission-board-workflow";
+import { isWorkspaceProjectRunRecord } from "../../shared/workspace-project";
 import {
   createMissionBoardGraph,
   describeMissionBoardWorkflow,
@@ -1240,6 +1241,8 @@ export class AgentDaemon extends EventEmitter {
       getActiveAgentRoles: () => this.getActiveAgentRoles(),
       onMissionBoardProgress: (snapshot) => this.projectMissionBoardWorkflow(snapshot),
       getMissionBoardArtifacts: (task) => this.collectMissionBoardArtifacts(task),
+      onWorkspaceProjectProgress: (snapshot) => this.projectWorkspaceProjectRun(snapshot),
+      getTaskDeliverables: (task) => this.collectMissionBoardArtifacts(task),
       remoteAcpAdmission: {
         evaluate: (request) => this.evaluateRemoteAcpAdmission(request),
         requestApproval: (request, reason) => this.requestRemoteAcpApproval(request, reason),
@@ -3279,6 +3282,15 @@ export class AgentDaemon extends EventEmitter {
     await this.orchestrationGraphEngine.resumeRunningRuns();
     // A crash between the graph commit and the card projection leaves the root pending.
     for (const task of this.taskRepo.findByStatus("pending")) {
+      if (task.agentConfig?.workspaceProjectRun) {
+        // A crash right after the run was committed also skipped the root's session setup.
+        this.ensureTaskSessionProjections(task);
+        const snapshot = this.orchestrationGraphStore.findSnapshotByRunId(
+          task.agentConfig.workspaceProjectRun.runId,
+        );
+        if (snapshot) this.projectWorkspaceProjectRun(snapshot);
+        continue;
+      }
       if (!task.agentConfig?.missionBoardWorkflow) continue;
       const snapshot = this.orchestrationGraphStore.findSnapshotByRunId(task.id);
       if (snapshot) this.projectMissionBoardWorkflow(snapshot);
@@ -3560,6 +3572,7 @@ export class AgentDaemon extends EventEmitter {
   async startTask(task: Task, images?: ImageAttachment[]): Promise<void> {
     if (task.agentConfig?.missionBoardWorkflow)
       throw new Error("Start this work from Mission Board.");
+    if (isWorkspaceProjectRunRecord(task)) throw new Error("Start this work from its project.");
     await enforceResponsibilityTaskStart(this.getDatabase(), task.id, task.workspaceId);
     this.pendingTaskImages ??= new Map();
     if (this.shutdownRequested) {
@@ -3700,7 +3713,7 @@ export class AgentDaemon extends EventEmitter {
         this.finishQueueSlot(task.id);
         return;
       }
-      if (task.agentConfig?.missionBoardWorkflow) {
+      if (task.agentConfig?.missionBoardWorkflow || isWorkspaceProjectRunRecord(task)) {
         this.finishQueueSlot(task.id);
         return;
       }
@@ -4174,7 +4187,19 @@ export class AgentDaemon extends EventEmitter {
     if (task.agentConfig?.collaborativeMode) return false;
     if (/^heartbeat:/i.test(title)) return false;
     if (/^routine prep:/i.test(title)) return false;
+    if (this.isTaskOfStoppedWorkspaceProjectRun(task)) return false;
     return true;
+  }
+
+  /**
+   * A project task whose run the person stopped, for example just before the app quit and
+   * before the stop reached the task. It must not start working again. Tasks of a run that
+   * finished are ordinary tasks by then and resume as usual.
+   */
+  private isTaskOfStoppedWorkspaceProjectRun(task: Task): boolean {
+    const runId = task.agentConfig?.workspaceProjectTask?.runId;
+    if (!runId) return false;
+    return this.orchestrationGraphStore.findSnapshotByRunId(runId)?.run.status === "cancelled";
   }
 
   /**
@@ -4258,14 +4283,10 @@ export class AgentDaemon extends EventEmitter {
     ) {
       return;
     }
-    this.cancelTaskRecord(
-      task.id,
-      "Skipped automatic resume for background, collaborative, or system task after restart.",
-      {
-        errorMessage:
-          "Skipped automatic resume for background, collaborative, or system task after restart.",
-      },
-    );
+    const reason = this.isTaskOfStoppedWorkspaceProjectRun(current)
+      ? "Not resumed after restart because its project run was stopped."
+      : "Skipped automatic resume for background, collaborative, or system task after restart.";
+    this.cancelTaskRecord(task.id, reason, { errorMessage: reason });
   }
 
   /**
@@ -4841,6 +4862,10 @@ export class AgentDaemon extends EventEmitter {
     const sourceTask = this.taskRepo.findById(params.taskId);
     if (!sourceTask) {
       throw new Error(`Task ${params.taskId} not found`);
+    }
+    // A project run's record only mirrors the run; a copy of it would be an ordinary task.
+    if (isWorkspaceProjectRunRecord(sourceTask)) {
+      throw new Error("Open one of the project's tasks to branch from it.");
     }
     const sourceEvents = this.getTaskEventsForReplay(sourceTask.id);
     const explicitPrompt =
@@ -6452,6 +6477,67 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /**
+   * Mirror a workspace project run onto its record in the task list: pending while it works,
+   * then completed, failed or cancelled when the run ends. Which tasks need the person is
+   * shown by the project itself; the record only says whether the run is still going.
+   */
+  private projectWorkspaceProjectRun(snapshot: OrchestrationGraphSnapshot): void {
+    const task = this.taskRepo.findById(snapshot.run.rootTaskId);
+    if (
+      !task ||
+      task.agentConfig?.workspaceProjectRun?.runId !== snapshot.run.id ||
+      task.workspaceId !== snapshot.run.workspaceId ||
+      isTerminalTaskStatus(deriveCanonicalTaskStatus(task))
+    )
+      return;
+    const total = snapshot.nodes.length;
+    const done = snapshot.nodes.filter((node) => node.status === "completed").length;
+    const status: Task["status"] =
+      snapshot.run.status === "running" ? "pending" : snapshot.run.status;
+    const summary =
+      status === "completed"
+        ? `All ${total} tasks finished. Their deliverables are ready for review.`
+        : status === "failed"
+          ? `${done} of ${total} tasks finished; the others failed, were stopped or were blocked.`
+          : undefined;
+    if (task.status === status && (summary === undefined || task.resultSummary === summary)) return;
+    const finished = status !== "pending";
+    this.taskRepo.update(task.id, {
+      status,
+      error: status === "failed" ? summary : null,
+      ...(finished ? { completedAt: snapshot.run.completedAt ?? Date.now() } : {}),
+      ...(status === "completed" ? { terminalStatus: "ok" as const } : {}),
+      ...(status === "failed" ? { terminalStatus: "failed" as const } : {}),
+      ...(summary ? { resultSummary: summary } : {}),
+    });
+    this.logEvent(task.id, "task_status", {
+      status,
+      message: summary || "Project run updated.",
+    });
+  }
+
+  /**
+   * After the storage unit committed a project run (root task, graph and run record), give
+   * the root its session projections and start the graph. Repeating this is harmless: the
+   * projections are ensured, not recreated, and the graph dispatches each node once.
+   */
+  async adoptWorkspaceProjectRun(runId: string, created: boolean): Promise<void> {
+    const root = this.taskRepo.findById(runId);
+    if (!root || root.agentConfig?.workspaceProjectRun?.runId !== runId) return;
+    // Repeated so a Start sent again after a crash still sets the root up.
+    this.ensureTaskSessionProjections(root);
+    if (created) {
+      this.logEvent(root.id, "task_created", {
+        task: root,
+        message: "Started a project run.",
+      });
+    }
+    void this.orchestrationGraphEngine
+      .tickRun(runId)
+      .catch((error) => log.warn("Project run dispatch will be reconciled", error));
+  }
+
   async createOrchestrationGraphRun(params: {
     rootTaskId: string;
     workspaceId: string;
@@ -7813,6 +7899,9 @@ export class AgentDaemon extends EventEmitter {
     ) {
       return;
     }
+    if (isWorkspaceProjectRunRecord(existing)) {
+      throw new Error("Stop the project to end its work.");
+    }
     this.pendingContinuationTaskIds.delete(taskId);
 
     if (existing.status === "paused" || existing.terminalStatus === "needs_user_action") {
@@ -8152,7 +8241,10 @@ export class AgentDaemon extends EventEmitter {
    */
   async resumeTask(taskId: string): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
-    if (this.taskRepo.findById(taskId)?.agentConfig?.missionBoardWorkflow) return false;
+    const resumable = this.taskRepo.findById(taskId);
+    if (resumable?.agentConfig?.missionBoardWorkflow || isWorkspaceProjectRunRecord(resumable)) {
+      return false;
+    }
     const cached = this.activeTasks.get(taskId);
     if (cached) {
       const currentTask = this.taskRepo.findById(taskId);
@@ -16016,6 +16108,17 @@ export class AgentDaemon extends EventEmitter {
     if (task?.agentConfig?.missionBoardWorkflow || task?.agentConfig?.missionBoardStage) {
       throw new Error("Mission Board workflows stay in the workspace selected at creation.");
     }
+    if (isWorkspaceProjectRunRecord(task)) {
+      throw new Error("A project run stays in its project's workspace.");
+    }
+    // Its files are checked in the project's workspace when it finishes.
+    const projectRunId = task?.agentConfig?.workspaceProjectTask?.runId;
+    if (
+      projectRunId &&
+      this.orchestrationGraphStore.findSnapshotByRunId(projectRunId)?.run.status === "running"
+    ) {
+      throw new Error("A project's task stays in the project's workspace while the project runs.");
+    }
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
@@ -19231,6 +19334,9 @@ export class AgentDaemon extends EventEmitter {
     }
     if (storedTask.agentConfig?.missionBoardWorkflow) {
       throw new Error("Open the worker or reviewer session from Mission Board to send a message.");
+    }
+    if (isWorkspaceProjectRunRecord(storedTask)) {
+      throw new Error("Open one of the project's tasks to send it a message.");
     }
     const task = this.withLegacyTeamWorkItemLane(storedTask);
     if (

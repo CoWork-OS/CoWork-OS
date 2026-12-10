@@ -462,6 +462,21 @@ describe("shouldShowTaskInSidebarSessions", () => {
   it("keeps local tasks visible in the sidebar", () => {
     expect(shouldShowTaskInSidebarSessions(createTask({}))).toBe(true);
   });
+
+  it("lists a project run's tasks but not the run's own record", () => {
+    expect(
+      shouldShowTaskInSidebarSessions(
+        createTask({ agentConfig: { workspaceProjectRun: { projectId: "p", runId: "r" } } }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowTaskInSidebarSessions(
+        createTask({
+          agentConfig: { workspaceProjectTask: { projectId: "p", runId: "r", key: "brief" } },
+        }),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("isAutomatedSession", () => {

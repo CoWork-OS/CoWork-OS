@@ -44,13 +44,20 @@ const settings: CommandMenuSettingsEntry[] = [
 function hit(taskId: string | undefined, rank: number, snippet: string): UnifiedRecallResult {
   return {
     sourceType: "message",
-    objectId: `${taskId}:e`,
+    objectId: `${taskId}:e-${rank}`,
+    workspaceId: "workspace-1",
     timestamp: rank,
     rank,
     snippet,
     taskId,
     title: `Title ${taskId}`,
-    metadata: { eventType: "user_message", conversationId: `c-${taskId}` },
+    metadata: {
+      eventType: "user_message",
+      role: "user",
+      eventId: `e-${rank}`,
+      conversationId: `c-${rank}`,
+      sessionTitle: `Title ${taskId}`,
+    },
   };
 }
 
@@ -162,43 +169,60 @@ describe("settings", () => {
 });
 
 describe("messages", () => {
-  it("keeps one row per session with its best hit and drops hits without a session", () => {
-    const items = buildMessageItems(
-      [
-        hit("a", 3, "later **match**"),
-        hit("b", 2, "b text"),
-        hit("a", 1, "best `match`\nline"),
-        hit(undefined, 0, "orphan"),
-      ],
-      5,
-    );
-    expect(items.map((item) => item.id)).toEqual(["message:a", "message:b"]);
+  it("exposes each occurrence of identical text in an expanded session using distinct event ids", () => {
+    const results = [
+      hit("a", 3, "the_same text"),
+      hit("b", 2, "other text"),
+      hit("a", 1, "the_same text"),
+      hit(undefined, 4, "orphan"),
+    ];
+    const items = buildMessageItems(results, 5);
+    expect(items.map((item) => item.id)).toEqual([
+      "message-group:a",
+      "message:a:c-3",
+      "message:a:c-1",
+      "message:b:c-2",
+    ]);
     expect(items[0]).toMatchObject({
+      kind: "message-group",
+      expanded: true,
+      count: 2,
+      title: "Title a",
+    });
+    expect(items[1]).toMatchObject({
+      eventId: "e-3",
+      taskId: "a",
+      subtitle: "the_same text",
+      title: "You",
+    });
+    expect(items[2]).toMatchObject({ eventId: "e-1", taskId: "a", subtitle: "the_same text" });
+    expect(
+      buildMessageItems(results, 5, new Map(), new Map([["a", false]])).map((item) => item.id),
+    ).toEqual(["message-group:a", "message:b:c-2"]);
+  });
+
+  it("keeps a legacy index hit without inventing a transcript identity", () => {
+    const result = hit("a", 1, "old text");
+    result.metadata = { conversationId: "dcl_1" };
+    expect(buildMessageItems([result], 5)[0]).toMatchObject({
       kind: "message",
       taskId: "a",
-      title: "Title a",
-      subtitle: "best match line",
+      eventId: undefined,
     });
   });
-});
 
-describe("message titles", () => {
-  it("uses the session's name when the session is loaded", () => {
+  it("uses the current session title, then the indexed session title for unloaded sessions", () => {
     const results = [hit("a", 1, "found here"), hit("b", 2, "and here")];
     const items = buildMessageItems(results, 5, new Map([["a", "Budget review"]]));
-    expect(items.map((item) => item.title)).toEqual(["Budget review", "Title b"]);
+    expect(items.map((item) => item.title)).toEqual(["Title b", "Budget review"]);
   });
-});
 
-describe("activity rows", () => {
-  it("leaves out hits that are not from the conversation index", () => {
-    const activity: UnifiedRecallResult = {
-      ...hit("a", 0, "Model routing updated Budget review"),
-      metadata: { activityType: "model_routing" },
-    };
-    expect(
-      buildMessageItems([activity, hit("b", 1, "real text")], 5).map((item) => item.id),
-    ).toEqual(["message:b"]);
+  it("deduplicates representations of one event and ignores activity feed entries", () => {
+    const result = hit("b", 1, "real text");
+    const activity = { ...result, metadata: { activityType: "model_routing" } };
+    expect(buildMessageItems([activity, result, result], 5).map((item) => item.id)).toEqual([
+      "message:b:c-1",
+    ]);
   });
 });
 
@@ -224,7 +248,7 @@ describe("sections", () => {
     expect(flattenCommandMenuSections(sections).map((item) => item.id)).toEqual([
       "setting:voice",
       "session:t1",
-      "message:m1",
+      "message:m1:c-1",
     ]);
   });
 

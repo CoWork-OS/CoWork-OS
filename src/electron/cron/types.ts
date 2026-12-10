@@ -7,16 +7,14 @@ import type { AgentConfig, SensitiveSourceRef } from "../../shared/types";
 import type { AccessProfileId } from "../../shared/access-profiles";
 import type { CronOutcomeCountMap, CronOutcomeCounts } from "../../shared/cron-outcomes";
 
-/**
- * Schedule type definitions:
- * - "at": Run once at a specific timestamp
- * - "every": Run at regular intervals
- * - "cron": Use standard cron expression
- */
-export type CronSchedule =
-  | { kind: "at"; atMs: number }
-  | { kind: "every"; everyMs: number; anchorMs?: number; endAtMs?: number }
-  | { kind: "cron"; expr: string; tz?: string; endAtMs?: number };
+import type { CronSchedule, CronSchedulerObservation } from "../../shared/cron-schedule";
+
+export { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
+export type {
+  CronSchedule,
+  CronSchedulePreview,
+  CronSchedulerObservation,
+} from "../../shared/cron-schedule";
 
 /**
  * Job status after execution
@@ -414,17 +412,6 @@ export interface CronStatusSummary {
     host: string;
     port: number;
   };
-}
-
-export interface CronSchedulerObservation {
-  profileScope: "current_profile" | "unknown";
-  runnerKind: "desktop" | "daemon" | "unknown";
-  runnerHost?: string;
-  state: "running" | "disabled" | "not_started" | "unavailable";
-  observedAtMs: number;
-  timeZone: string;
-  /** Concurrent desktop/daemon processes sharing a profile are not detected here. */
-  runnerExclusivity: "not_verified" | "unknown";
 }
 
 /**

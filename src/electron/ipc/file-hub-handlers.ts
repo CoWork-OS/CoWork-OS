@@ -5,7 +5,7 @@
  * Bridges the renderer with FileHubService.
  */
 
-import { ipcMain } from "electron";
+import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { IPC_CHANNELS } from "../../shared/types";
 import { validateInput } from "../utils/validation";
@@ -21,6 +21,7 @@ import {
   FileHubListOptions,
   FileHubSource,
   FileHubSearchResult,
+  type LibraryArtifactPage,
 } from "../file-hub/types";
 
 // Requests come from the renderer (a web context), so check their shape here. Whether a
@@ -44,6 +45,15 @@ const FileHubSearchSchema = z.object({
   workspaceId: FileHubWorkspaceIdSchema,
 });
 
+const LibraryArtifactRequestSchema = z.object({
+  query: z.string().trim().max(1000).optional(),
+  workspaceId: z.string().min(1).max(256).optional(),
+  cursor: z
+    .object({ createdAt: z.number().int().nonnegative(), id: z.string().min(1).max(256) })
+    .optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+
 const WorkspaceFileSearchSchema = z.object({
   workspaceId: z.string().min(1).max(256),
   query: z.string().trim().min(1).max(MAX_WORKSPACE_FILE_QUERY_LENGTH),
@@ -63,21 +73,53 @@ const FileHubAccessSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
-export function setupFileHubHandlers(fileHubService: FileHubService): void {
-  ipcMain.handle(IPC_CHANNELS.FILEHUB_LIST, async (_, options: unknown): Promise<UnifiedFile[]> => {
-    const validated: FileHubListOptions = validateInput(
-      FileHubListOptionsSchema,
-      options,
-      "file hub list options",
-    );
-    return fileHubService.listFiles(validated);
-  });
+export function setupFileHubHandlers(
+  fileHubService: FileHubService,
+  access: {
+    isLocalOwner(event: IpcMainInvokeEvent): boolean;
+    visibleTaskIds(event: IpcMainInvokeEvent, workspaceId?: string): Promise<string[] | undefined>;
+  },
+): void {
+  ipcMain.handle(
+    IPC_CHANNELS.FILEHUB_ARTIFACTS,
+    async (event, options: unknown): Promise<LibraryArtifactPage> => {
+      const request = validateInput(LibraryArtifactRequestSchema, options, "library artifacts");
+      return fileHubService.listLibraryArtifacts(
+        request,
+        await access.visibleTaskIds(event, request.workspaceId),
+      );
+    },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.FILEHUB_LIST,
+    async (event, options: unknown): Promise<UnifiedFile[]> => {
+      const validated: FileHubListOptions = validateInput(
+        FileHubListOptionsSchema,
+        options,
+        "file hub list options",
+      );
+      if (validated.source !== "artifacts") return fileHubService.listFiles(validated);
+      return fileHubService.listFiles(
+        validated,
+        await access.visibleTaskIds(event, validated.workspaceId),
+      );
+    },
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.FILEHUB_SEARCH,
-    async (_, data: unknown): Promise<FileHubSearchResult[]> => {
+    async (event, data: unknown): Promise<FileHubSearchResult[]> => {
       const validated = validateInput(FileHubSearchSchema, data, "file hub search");
-      return fileHubService.searchFiles(validated.query, validated.sources, validated.workspaceId);
+      const taskIds =
+        !validated.sources || validated.sources.includes("artifacts")
+          ? await access.visibleTaskIds(event)
+          : undefined;
+      return fileHubService.searchFiles(
+        validated.query,
+        validated.sources,
+        validated.workspaceId,
+        taskIds,
+      );
     },
   );
 
@@ -93,16 +135,24 @@ export function setupFileHubHandlers(fileHubService: FileHubService): void {
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.FILEHUB_RECENT, async (_, limit: unknown): Promise<UnifiedFile[]> => {
-    return fileHubService.getRecentFiles(
-      validateInput(FileHubRecentLimitSchema, limit, "file hub recent limit"),
-    );
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.FILEHUB_RECENT,
+    async (event, limit: unknown): Promise<UnifiedFile[]> => {
+      const files = await fileHubService.getRecentFiles(
+        validateInput(FileHubRecentLimitSchema, limit, "file hub recent limit"),
+      );
+      // Recent entries belong to this desktop profile. Their renderer-supplied metadata
+      // is not evidence that a guest has permission to see an artifact.
+      return access.isLocalOwner(event)
+        ? files
+        : files.filter((file) => file.source !== "artifacts");
+    },
+  );
 
-  ipcMain.handle(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, async (_, file: unknown): Promise<void> => {
-    await fileHubService.trackAccess(
-      validateInput(FileHubAccessSchema, file, "file hub accessed file"),
-    );
+  ipcMain.handle(IPC_CHANNELS.FILEHUB_TRACK_ACCESS, async (event, file: unknown): Promise<void> => {
+    const entry = validateInput(FileHubAccessSchema, file, "file hub accessed file");
+    if (entry.source === "artifacts" && !access.isLocalOwner(event)) return;
+    await fileHubService.trackAccess(entry);
   });
 
   ipcMain.handle(IPC_CHANNELS.FILEHUB_SOURCES, async (): Promise<FileHubSource[]> => {

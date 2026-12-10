@@ -611,8 +611,9 @@
 
 .task-automation-modal-body {
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
   gap: 14px;
   padding: 10px 28px 18px;
 }
@@ -638,8 +639,9 @@
 }
 
 .task-automation-prompt-input {
+  flex: 1 1 200px;
   width: 100%;
-  min-height: 260px;
+  min-height: 96px;
   resize: none;
   border: 0;
   outline: none;
@@ -671,6 +673,50 @@
   background: rgba(239, 68, 68, 0.12);
   color: #fca5a5;
   font-size: 13px;
+}
+
+.task-automation-preview {
+  display: grid;
+  gap: 5px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.task-automation-preview h3,
+.task-automation-preview p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.task-automation-preview h3 {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.task-automation-preview p {
+  color: var(--color-text-secondary);
+}
+
+.task-automation-preview-time {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.task-automation-preview-time time {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.task-automation-preview button {
+  justify-self: start;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
 }
 
 .task-automation-created-response {
@@ -14288,7 +14334,7 @@ button.live-plan-subagents:focus-visible {
   font-size: 12px;
 }
 .task-automation-bot-note {
-  margin: 12px 24px 0;
+  margin: 0;
   color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -15776,4 +15822,40 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .input-status-temporary.active {
   color: var(--color-warning);
+}
+
+.main-content .main-body [data-transcript-search-hit] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+[data-transcript-search-hit] .user-bubble {
+  max-height: none !important;
+}
+
+[data-transcript-search-hit] :is(.user-bubble-fade, .user-bubble-expand-btn) {
+  display: none;
+}
+
+::highlight(cowork-search-passage) {
+  color: #201807;
+  background-color: #ffd675;
+}
+
+.transcript-search-excerpt {
+  color: var(--color-text-primary);
+  padding: 8px 12px;
+}
+
+.transcript-search-excerpt > span {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.transcript-search-excerpt > p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

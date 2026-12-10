@@ -410,6 +410,20 @@ export class RoutineService {
 
   async create(input: RoutineCreate): Promise<Routine> {
     const now = this.deps.now();
+    if (input.expectedNextRunAtMs !== undefined) {
+      const schedules = input.triggers?.filter((trigger) => trigger.type === "schedule") ?? [];
+      if (
+        !Number.isSafeInteger(input.expectedNextRunAtMs) ||
+        input.expectedNextRunAtMs <= 0 ||
+        input.enabled === false ||
+        input.workflow ||
+        schedules.length !== 1 ||
+        schedules[0].enabled === false ||
+        schedules[0].managedCronJobId ||
+        input.triggers?.some((trigger) => trigger.type !== "manual" && trigger.type !== "schedule")
+      )
+        throw new Error("A schedule preview applies to one new enabled schedule.");
+    }
     let routine = toCompatibilityRoutine({
       id: randomUUID(),
       name: input.name.trim(),
@@ -462,7 +476,7 @@ export class RoutineService {
       });
     }
 
-    const synced = await this.syncRoutine(routine, null);
+    const synced = await this.syncRoutine(routine, null, input.expectedNextRunAtMs);
     await this.persist(synced);
     return synced;
   }
@@ -1014,7 +1028,11 @@ export class RoutineService {
     });
   }
 
-  private async syncRoutine(routine: Routine, previous: Routine | null): Promise<Routine> {
+  private async syncRoutine(
+    routine: Routine,
+    previous: Routine | null,
+    expectedNextRunAtMs?: number,
+  ): Promise<Routine> {
     const previousById = new Map(
       (previous?.triggers || []).map((trigger) => [trigger.id, trigger]),
     );
@@ -1029,13 +1047,17 @@ export class RoutineService {
           // Workflow versions rederive the trigger, so the existing binding is
           // authoritative even if the newly derived trigger has no job ID.
           syncedTriggers.push(
-            await this.syncScheduleTrigger(routine, {
-              ...trigger,
-              managedCronJobId:
-                previousTrigger?.type === "schedule"
-                  ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
-                  : trigger.managedCronJobId,
-            }),
+            await this.syncScheduleTrigger(
+              routine,
+              {
+                ...trigger,
+                managedCronJobId:
+                  previousTrigger?.type === "schedule"
+                    ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
+                    : trigger.managedCronJobId,
+              },
+              expectedNextRunAtMs,
+            ),
           );
           break;
         case "api":
@@ -1078,6 +1100,7 @@ export class RoutineService {
   private async syncScheduleTrigger(
     routine: Routine,
     trigger: RoutineScheduleTrigger,
+    expectedNextRunAtMs?: number,
   ): Promise<RoutineScheduleTrigger> {
     const cronService = this.deps.getCronService();
     if (!cronService) {
@@ -1128,7 +1151,10 @@ export class RoutineService {
       }
     }
 
-    const created = await cronService.add(payload);
+    const created =
+      expectedNextRunAtMs === undefined
+        ? await cronService.add(payload)
+        : await cronService.add(payload, expectedNextRunAtMs);
     if (!created.ok) {
       throw new Error(created.error || "Failed to create scheduled routine trigger");
     }

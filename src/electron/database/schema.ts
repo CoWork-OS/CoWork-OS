@@ -1682,6 +1682,7 @@ export class DatabaseManager {
       CREATE INDEX IF NOT EXISTS idx_agent_security_diagnostics_created
         ON agent_security_diagnostics(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_created_id ON artifacts(created_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_task_status_created
         ON annotations(task_id, status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_workspace_surface_updated
@@ -3705,6 +3706,44 @@ export class DatabaseManager {
           ON resource_claims(workspace_id, resource_key);
         CREATE INDEX IF NOT EXISTS idx_resource_claims_claimed_at
           ON resource_claims(claimed_at);
+
+        -- Workspace projects: one per opted-in workspace, with immutable plan revisions and
+        -- the runs started from them. A run's id is its orchestration graph run id.
+        CREATE TABLE IF NOT EXISTS workspace_projects (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL UNIQUE REFERENCES workspaces(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          due_at INTEGER,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_plans (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          brief_json TEXT NOT NULL,
+          tasks_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (project_id, revision)
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_runs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          plan_id TEXT NOT NULL REFERENCES workspace_project_plans(id) ON DELETE CASCADE,
+          root_task_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_project
+          ON workspace_project_runs(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_plan
+          ON workspace_project_runs(plan_id);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_root
+          ON workspace_project_runs(root_task_id);
 
         CREATE TABLE IF NOT EXISTS work_session_rollout_config (
           id INTEGER PRIMARY KEY CHECK (id = 1),

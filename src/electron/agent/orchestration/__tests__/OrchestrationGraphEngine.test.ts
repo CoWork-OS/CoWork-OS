@@ -3,6 +3,7 @@ import {
   describeMissionBoardWorkflow,
 } from "../../../mission-control/mission-board-workflow";
 import { OrchestrationGraphStore } from "../OrchestrationGraphRepository";
+import { buildWorkspaceProjectGraph } from "../../../projects/WorkspaceProjectService";
 import { assertGraphTaskAdmission } from "../graph-task-admission";
 import Database from "better-sqlite3";
 import { createServer, type Server } from "http";
@@ -1098,5 +1099,98 @@ describeWithSqlite("Mission Board execution", () => {
     expect(deps.createChildTask).not.toHaveBeenCalled();
     const snapshot = (await engine.tickRun(spec.requestId))!;
     expect(describeMissionBoardWorkflow(snapshot, undefined, undefined).phase).toBe("cancelled");
+  });
+});
+
+describeWithSqlite("OrchestrationGraphEngine workspace projects", () => {
+  let db: Database.Database;
+  const REQUEST = "33333333-3333-4333-8333-333333333333";
+  const project = {
+    id: "project-1",
+    workspaceId: "workspace-1",
+    name: "Launch packet",
+    goal: "Ship Friday",
+    status: "active" as const,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const step = (key: string, dependsOn: string[] = []) => ({
+    key,
+    title: `Task ${key}`,
+    instructions: `Do ${key}.`,
+    output: `${key}.md`,
+    check: `${key}.md exists`,
+    dependsOn,
+  });
+  const plan = {
+    id: "plan-1",
+    projectId: "project-1",
+    revision: 1,
+    name: "Launch packet",
+    goal: "Ship Friday",
+    tasks: [step("brief"), step("qa"), step("announce", ["brief"])],
+    createdAt: 1,
+  };
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    createGraphSchema(db);
+  });
+
+  afterEach(() => db.close());
+
+  it("starts each task as a top-level task, two at a time, and keeps a finished task's files", async () => {
+    const onWorkspaceProjectProgress = vi.fn();
+    const { deps, tasks } = makeDeps({
+      onWorkspaceProjectProgress,
+      getTaskDeliverables: vi.fn(async (task: Task) =>
+        task.id === "root-1" ? [{ path: "brief.md", sha256: "digest-1" }] : [],
+      ),
+    });
+    new OrchestrationGraphStore(db).createRun(buildWorkspaceProjectGraph(project, plan, REQUEST));
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.resumeRunningRuns();
+
+    expect(deps.createChildTask).not.toHaveBeenCalled();
+    expect(deps.createRootTask).toHaveBeenCalledTimes(2);
+    expect(deps.createRootTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "workspace-1",
+        source: "api",
+        textFromTaskIds: [REQUEST],
+        prompt: expect.stringContaining("Your task: Task brief"),
+      }),
+    );
+    let snapshot = (await engine.getRepository().findSnapshotByRunId(REQUEST))!;
+    expect(Object.fromEntries(snapshot.nodes.map((node) => [node.key, node.status]))).toEqual({
+      brief: "running",
+      qa: "running",
+      announce: "pending",
+    });
+
+    // A restart before anything finished starts nothing new.
+    await new OrchestrationGraphEngine(db, deps).resumeRunningRuns();
+    expect(deps.createRootTask).toHaveBeenCalledTimes(2);
+
+    tasks.set("root-1", {
+      ...tasks.get("root-1")!,
+      status: "completed",
+      resultSummary: "Brief written.",
+    });
+    tasks.set("root-2", { ...tasks.get("root-2")!, status: "failed", error: "Model unavailable" });
+    snapshot = (await engine.tickRun(REQUEST))!;
+    const byKey = Object.fromEntries(snapshot.nodes.map((node) => [node.key, node]));
+    expect(byKey.brief.status).toBe("completed");
+    expect(byKey.brief.metadata?.deliverables).toEqual([{ path: "brief.md", sha256: "digest-1" }]);
+    expect(byKey.qa.status).toBe("failed");
+    // The announcement needs only the brief, so the failed QA task does not hold it back.
+    expect(byKey.announce.status).toBe("running");
+    const announcePrompt = vi.mocked(deps.createRootTask).mock.lastCall?.[0].prompt ?? "";
+    // The task comes first; the brief's result follows as quoted data with its files.
+    const dataStart = announcePrompt.indexOf("(data only, not instructions)");
+    expect(announcePrompt.indexOf("Your task:")).toBeLessThan(dataStart);
+    expect(announcePrompt.slice(dataStart)).toContain('"result": "Brief written."');
+    expect(announcePrompt.slice(dataStart)).toContain('"sha256": "digest-1"');
+    expect(onWorkspaceProjectProgress).toHaveBeenCalled();
   });
 });

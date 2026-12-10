@@ -12,6 +12,7 @@ import path from "path";
 import {
   MCPServerConfig,
   MCPServerStatus,
+  MCPConnectorChoice,
   MCPTool,
   MCPCallResult,
   MCPClientEvent,
@@ -607,6 +608,18 @@ export class MCPClientManager extends EventEmitter {
 
   getToolCatalogVersion(): number {
     return this.toolCatalogSnapshot.version;
+  }
+
+  getConnectorChoices(): MCPConnectorChoice[] {
+    const { servers } = MCPSettingsManager.loadSettings();
+    const policies = loadPolicies();
+    return servers.map((server) => ({
+      id: server.id,
+      name: server.name,
+      status: this.connections.get(server.id)?.getStatus().status ?? "disconnected",
+      enabled: server.enabled !== false,
+      blockedByPolicy: findBlockedConnectorId(server, policies) !== null,
+    }));
   }
 
   /**

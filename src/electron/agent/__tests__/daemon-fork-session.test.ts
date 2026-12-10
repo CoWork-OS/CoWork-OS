@@ -213,6 +213,7 @@ describe("AgentDaemon.forkTaskSession", () => {
           agentConfig: {
             executionMode: "execute",
             allowedTools: ["read_file"],
+            connectorsOff: ["notes"],
             worktreeMode: "worktree",
             worktreeBaseBranch: "feature/base",
           },
@@ -247,6 +248,7 @@ describe("AgentDaemon.forkTaskSession", () => {
           worktreeBaseBranch: undefined,
           toolRestrictions: ["*"],
           allowedTools: [],
+          connectorsOff: ["notes"],
         }),
       }),
     );
@@ -270,7 +272,11 @@ describe("AgentDaemon.forkTaskSession", () => {
       },
     });
     const sendMessage = vi.fn().mockResolvedValue({ queued: false });
-    const sourceConfig = { executionMode: "execute", allowedTools: ["read_file", "write_file"] };
+    const sourceConfig = {
+      executionMode: "execute",
+      allowedTools: ["read_file", "write_file"],
+      connectorsOff: ["notes"],
+    };
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       taskRepo: {
         findById: vi.fn().mockReturnValue({

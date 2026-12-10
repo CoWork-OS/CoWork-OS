@@ -1,6 +1,12 @@
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
+import {
+  MAX_CONNECTORS_OFF,
+  MAX_CONNECTOR_ID_LENGTH,
+  mergeConnectorsOff,
+} from "../../shared/connectors-off";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
+import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -285,6 +291,11 @@ export const AgentConfigSchema = z
     gatewayContext: z.enum(["private", "group", "public"]).optional(),
     toolRestrictions: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowedTools: z.array(z.string().min(1).max(200)).max(120).optional(),
+    connectorsOff: z
+      .array(z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH))
+      .max(MAX_CONNECTORS_OFF)
+      .transform((ids) => mergeConnectorsOff(ids))
+      .optional(),
     integrationMentions: z
       .array(
         z
@@ -555,7 +566,7 @@ export const AgentRoleModelFieldsSchema = z.object({
 export const TaskConnectorOffSchema = z
   .object({
     taskId: z.string().uuid(),
-    connectorId: z.string().trim().min(1).max(200),
+    connectorId: z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH),
     off: z.boolean(),
   })
   .strict();
@@ -719,6 +730,7 @@ export const FileImportDataSchema = z.object({
 });
 
 export const DocumentEditorOpenSessionSchema = z.object({
+  artifactId: z.string().trim().min(1).max(256).optional(),
   filePath: z
     .string()
     .min(1)
@@ -2962,7 +2974,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("cron"),
-      expr: z.string().trim().min(1).max(120),
+      expr: z.string().trim().min(1).max(MAX_CRON_EXPRESSION_LENGTH),
       tz: z.string().trim().max(100).optional(),
       endAtMs: CronTimestampMsSchema.optional(),
     })

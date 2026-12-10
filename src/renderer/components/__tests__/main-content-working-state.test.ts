@@ -369,7 +369,6 @@ describe("task automation creation", () => {
   });
 
   it("builds the default Every 30m scheduled job payload from a task", () => {
-    const before = Date.now();
     const task = makeTask({
       id: "task-123",
       title: "Review recent failures",
@@ -382,7 +381,8 @@ describe("task automation creation", () => {
       kind: "every",
       everyMs: 30 * 60 * 1000,
     });
-    expect(schedule?.kind === "every" ? schedule.anchorMs : null).toBeGreaterThanOrEqual(before);
+    // The previewing scheduler supplies the anchor from its own clock.
+    expect(schedule).not.toHaveProperty("anchorMs");
     expect(
       buildTaskAutomationCronJobCreate({
         task,
@@ -414,7 +414,8 @@ describe("task automation creation", () => {
       workspaceId: "workspace-1",
       sessionId: "session-1",
     });
-    const schedule = buildTaskAutomationSchedule("daily", "")!;
+    const schedule = { kind: "cron", expr: "0 9 * * *", tz: "Europe/Lisbon" } as const;
+    const expectedNextRunAtMs = Date.parse("2026-07-07T08:00:00Z");
 
     expect(
       buildTaskRoutineCreate({
@@ -425,12 +426,14 @@ describe("task automation creation", () => {
         runMode: "chat",
         triggerPreset: "daily",
         schedule,
+        expectedNextRunAtMs,
         deeplink: "cowork://tasks/task-123",
       }),
     ).toMatchObject({
       name: "Review recent failures",
       enabled: true,
       workspaceId: "workspace-1",
+      expectedNextRunAtMs,
       executionTarget: { kind: "workspace" },
       contextBindings: {
         metadata: {

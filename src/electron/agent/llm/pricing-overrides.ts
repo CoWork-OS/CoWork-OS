@@ -83,6 +83,10 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
   "o1-mini": { inputPer1M: 3.0, outputPer1M: 12.0 },
   "o1-preview": { inputPer1M: 15.0, outputPer1M: 60.0 },
   "llama-3.1-405b-instruct": { inputPer1M: 3.0, outputPer1M: 3.0 },
+  // OpenRouter's "mistralai/mistral-large" left the catalogue on 2026-12-07 and is still in
+  // the offered OpenRouter list; these are its last catalogue rates. Current ids such as
+  // "mistral-large-latest" and "mistralai/mistral-large-2512" still match the catalogue first.
+  "mistral-large": { inputPer1M: 2.0, outputPer1M: 6.0, cachedInputPer1M: 0.2 },
 
   // Image generation is billed per image by calculateImageCost(); pricing the
   // same call per token as well would double-count it.

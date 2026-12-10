@@ -106,6 +106,30 @@
   min-width: 0;
 }
 
+.command-menu-item[data-message-child] {
+  padding-inline-start: 28px;
+}
+
+.command-menu-item:has(.command-menu-item-detail) .command-menu-item-subtitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+.command-menu-item-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.command-menu-item-detail {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
 .command-menu-item-title,
 .command-menu-item-subtitle {
   overflow: hidden;

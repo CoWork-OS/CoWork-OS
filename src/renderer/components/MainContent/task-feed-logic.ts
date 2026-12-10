@@ -1012,6 +1012,7 @@ export function applyTurnDisclosures(
     isTaskWorking: boolean;
     taskStartedAt: number;
     isTurnExpanded: (turnId: string) => boolean;
+    revealRowKey?: string | null;
     /** The task prompt's turn renders its header outside the feed, above the first row. */
     omitInitialHeaderRow?: boolean;
     /** Per-turn counts for the header receipt (`collectTurnWorkStats`). */
@@ -1090,7 +1091,10 @@ export function applyTurnDisclosures(
       status: isRunning ? "working" : "worked",
       startedAt,
       endedAt,
-      expanded: !collapsible || options.isTurnExpanded(segment.id),
+      expanded:
+        !collapsible ||
+        options.isTurnExpanded(segment.id) ||
+        (Boolean(options.revealRowKey) && work.some((row) => row.key === options.revealRowKey)),
       collapsible,
     };
     const stats = options.statsByTurnId?.get(segment.id);

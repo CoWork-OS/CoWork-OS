@@ -284,6 +284,33 @@ describe("TaskEventRepository.findTimelinePage sqlite integration", () => {
     expect(first.events.map((event) => event.id)).toEqual(["evt-b", "evt-c"]);
     expect(second.events.map((event) => event.id)).toEqual(["evt-a"]);
   });
+
+  it("seeks directly to a scoped message by event UUID or physical row ID", () => {
+    if (skipIfSqliteUnavailable()) return;
+    db.transaction(() => {
+      for (let i = 0; i < 1850; i++) {
+        insertSqliteEvent({ id: `row-${String(i).padStart(4, "0")}`, seq: i });
+      }
+    })();
+    db.prepare("UPDATE task_events SET event_id = ? WHERE id = ?").run("uuid-old", "row-0008");
+    for (const id of ["row-0008", "uuid-old"]) {
+      const page = repo!.findTimelinePage({ taskId: "task-1", aroundEventId: id, limit: 5 });
+      expect(page.resolvedAnchorId).toBe("row-0008");
+      expect(page.events.map((e) => e.id)).toEqual([
+        "row-0006",
+        "row-0007",
+        "row-0008",
+        "row-0009",
+        "row-0010",
+      ]);
+    }
+    const inaccessible = repo!.findTimelinePage({
+      taskId: "other",
+      additionalTaskIds: ["task-1"],
+      aroundEventId: "uuid-old",
+    });
+    expect(inaccessible).toMatchObject({ resolvedAnchorId: null, events: [], nextCursor: null });
+  });
 });
 
 type FakeTaskEventRow = {

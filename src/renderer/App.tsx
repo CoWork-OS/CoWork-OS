@@ -1708,13 +1708,11 @@ const SelectedTaskWorkspaceView = memo(
       reservedRightWidth,
     );
     useLayoutEffect(() => {
-      if (
-        !(
-          (spreadsheetArtifact && spreadsheetArtifact.mode === "sidebar") ||
-          (visibleBrowserWorkbench && visibleBrowserWorkbench.mode === "sidebar") ||
-          spawnedAgentSidebar
-        )
-      ) {
+      if (!(
+        (spreadsheetArtifact && spreadsheetArtifact.mode === "sidebar") ||
+        (visibleBrowserWorkbench && visibleBrowserWorkbench.mode === "sidebar") ||
+        spawnedAgentSidebar
+      )) {
         return;
       }
       setSpreadsheetSidebarWidth((current) => clampSpreadsheetSidebarWidth(current));

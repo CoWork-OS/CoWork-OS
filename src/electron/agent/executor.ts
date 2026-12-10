@@ -9087,10 +9087,8 @@ ${transcript}
     this.applyResolvedProviderSelection(llmSelection);
     this.rebuildProviderFailoverSelections(llmSelection, this.llmProfileUsed);
 
-    if (llmSelection.warnings.length > 0) {
-      for (const warning of llmSelection.warnings) {
-        logger.warn(`${this.logTag} ${warning}`);
-      }
+    for (const warning of llmSelection.warnings) {
+      logger.warn(`${this.logTag} ${warning}`);
     }
 
     this.citationTracker = new CitationTracker(task.id);

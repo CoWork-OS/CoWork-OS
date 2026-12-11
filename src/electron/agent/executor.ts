@@ -32771,6 +32771,16 @@ ${this.formatGoalStatusMessage()}`;
     });
   }
 
+  private assertProofLabToolAllowed(): void {
+    if (
+      this.isToolRestrictedByPolicy(PROOF_LAB_TOOL_NAME) ||
+      this.getTaskToolRestrictions().has("group:write") ||
+      this.task.agentConfig?.readOnlyExecution
+    ) {
+      throw new Error("The task policy does not allow Proof Lab verification.");
+    }
+  }
+
   private async runApprovedProofLabCase(prompt: string): Promise<boolean> {
     const request = parseApprovedProofRequest(prompt);
     if (!request) return false;
@@ -32793,6 +32803,7 @@ ${this.formatGoalStatusMessage()}`;
       throw new Error("Proof Lab verification requires non-root Linux with Lean and bubblewrap.");
     }
 
+    this.assertProofLabToolAllowed();
     const proofCase = await ApprovedProofLabCase.fromApproval(request, this.workspace);
     this.toolRegistry.setApprovedProofLabCase(proofCase);
     try {
@@ -32832,6 +32843,8 @@ ${this.formatGoalStatusMessage()}`;
       let lastReceiptPath: string | undefined;
       let candidateError: string | undefined;
       for (let attempt = 0; attempt < 12 && !this.cancelled; attempt++) {
+        // Budget failures must propagate even after a previous attempt left a receipt.
+        this.checkBudgets();
         let reply: Awaited<ReturnType<LLMProvider["createMessage"]>>;
         try {
           reply = await this.callLLMWithRetry(
@@ -32852,12 +32865,14 @@ ${this.formatGoalStatusMessage()}`;
           candidateError = error instanceof Error ? error.message : String(error);
           break;
         }
-        if (reply.usage)
-          this.updateTracking(
-            reply.usage.inputTokens,
-            reply.usage.outputTokens,
-            reply.usage.cachedTokens,
-          );
+        // Every reply consumes a turn, including providers that omit token counts.
+        this.updateTracking(
+          reply.usage?.inputTokens ?? 0,
+          reply.usage?.outputTokens ?? 0,
+          reply.usage?.cachedTokens,
+          reply.usage?.cacheWriteTokens,
+          reply.usage?.cacheWriteTtl,
+        );
         messages.push({
           role: "assistant",
           content: reply.content,
@@ -32885,6 +32900,7 @@ ${this.formatGoalStatusMessage()}`;
             });
             continue;
           }
+          this.assertProofLabToolAllowed();
           this.emitEvent("tool_call", {
             tool: call.name,
             toolUseId: call.id,

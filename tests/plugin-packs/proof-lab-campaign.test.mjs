@@ -60,19 +60,17 @@ async function start(root) {
   return child;
 }
 
-async function fixtureReceipt(root) {
+async function fixtureReceipt(root, mode = "prove") {
   const { statementSha256 } = await lockStatement(root);
   const receipt = await verifyCandidate(
     root,
-    "prove",
+    mode,
     "candidate.lean",
     statementSha256,
-    10,
-    async () => ({
-      status: "accepted",
-      diagnostics: kernelLog,
-    }),
+    120,
+    live ? undefined : async () => ({ status: "accepted", diagnostics: kernelLog }),
   );
+  assert.equal(receipt.status, "accepted");
   return relative(root, resolve(receipt.receiptPath));
 }
 
@@ -114,6 +112,60 @@ test("campaign rejects cycles and refuses to publish a modified verification sna
   assert.match(await readFile(join(root, "exported", "SHA256SUMS"), "utf8"), /Solution\.lean/);
   await writeFile(join(root, file, "../Solution.lean"), "changed");
   await assert.rejects(() => cli("export", root, file, join(root, "invalid")), /Snapshot changed/);
+});
+
+test("export and campaign acceptance reject a proof relabeled as a disproof", async (t) => {
+  const root = await setup(t);
+  await start(root);
+  const file = await fixtureReceipt(root);
+  const path = join(root, file);
+  const receipt = JSON.parse(await readFile(path, "utf8"));
+  receipt.mode = "disprove";
+  receipt.verdict = "disproved";
+  await writeFile(path, JSON.stringify(receipt));
+  await assert.rejects(() => cli("export", root, file, join(root, "bad")), /Challenge\.lean/);
+  await assert.rejects(() => campaign(root, "accept", "root", file), /Challenge\.lean/);
+  assert.equal((await campaign(root, "status")).phase, "running");
+});
+
+test("a matching disproof still closes the root and exports", async (t) => {
+  const root = await setup(t);
+  await start(root);
+  await writeFile(join(root, "Statement.lean"), "def Claim : Prop := False\n");
+  await writeFile(
+    join(root, "candidate.lean"),
+    "import Statement\ntheorem proofLabResult : ¬ Claim := fun h => h\n",
+  );
+  const file = await fixtureReceipt(root, "disprove");
+  const status = await campaign(root, "accept", "root", file);
+  assert.equal(status.receipts.root.verdict, "disproved");
+  assert.equal(status.phase, "finished");
+  const result = await cli("export", root, file, join(root, "disproof"));
+  assert.equal(result.verdict, "disproved");
+});
+
+test("a revised claim cannot reuse an old statement, check or receipt", async (t) => {
+  const root = await setup(t);
+  const child = await start(root);
+  const file = await fixtureReceipt(child);
+  const receipt = JSON.parse(await readFile(join(child, file), "utf8"));
+  const revised = structuredClone(plans);
+  revised.lemmas[1].claim = "def Claim : Prop := False";
+  await writeFile(join(root, "plan.json"), JSON.stringify(revised));
+  await campaign(root, "plan", "plan.json");
+  await assert.rejects(() => campaign(root, "scaffold"), /planned claim/);
+  assert.equal(await readFile(join(child, "Statement.lean"), "utf8"), claim);
+  await assert.rejects(
+    () => campaign(root, "verify", "identity", "prove", "candidate.lean", receipt.statementSha256),
+    /planned claim/,
+  );
+  await assert.rejects(() => campaign(root, "accept", "identity", file), /planned claim/);
+  const status = await campaign(root, "status");
+  assert.deepEqual(
+    status.lemmas.map(({ status }) => status),
+    ["waiting", "ready"],
+  );
+  assert.deepEqual(status.checks, {});
 });
 
 test("case evidence requires the same reviewed draft and preserves escaped local status", async (t) => {

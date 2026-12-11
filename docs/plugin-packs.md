@@ -161,7 +161,13 @@ It auto-refreshes every 30 seconds and provides at-a-glance awareness of your ac
 
 ## Bundled Plugin Packs
 
-CoWork OS ships with 37 plugin packs covering common job functions, finance workflows, legal workflows, security review, and reusable message-box shortcuts.
+CoWork OS ships plugin packs covering common job functions, finance workflows, legal workflows, security review, mathematics, and reusable message-box shortcuts.
+
+### Proof Lab
+
+Use `/proof` to start or resume a Lean 4 investigation, `/proof-status` to inspect its lemma dependencies and progress, and `/proof-export` to package a verified result or render an approved paper. CoWork searches for proofs and counterexamples in parallel and checks candidates against a locked statement. Each check produces a replayable Lean project and a verification receipt. See [Proof Lab setup](../resources/plugin-packs/proof-lab/README.md) for the Linux worker, pinned Mathlib setup, and examples.
+
+On Linux Desktop, `/proof --approved CASE_DIRECTORY core|mathlib STATEMENT_SHA256` binds a single exact statement and runs the typed six-kernel verifier. Workspace read and write access is sufficient. The command keeps a receipt and checked sources for each attempt.
 
 ### CoWork Shortcuts
 

@@ -1,0 +1,65 @@
+{
+  "name": "proof-lab",
+  "displayName": "Proof Lab",
+  "version": "1.2.0",
+  "description": "Run Lean 4 research campaigns, verify proofs or counterexamples, and export reproducible evidence.",
+  "type": "pack",
+  "author": "CoWork OS",
+  "keywords": ["mathematics", "Lean 4", "theorem proving", "counterexample", "formal verification"],
+  "icon": "∴",
+  "category": "Research",
+  "skillDirectories": [
+    {
+      "id": "proof-lab:investigate",
+      "name": "Proof Lab",
+      "path": "skills/proof-lab",
+      "icon": "∴",
+      "category": "Research",
+      "routing": {
+        "useWhen": "The user asks to prove, disprove, or verify a mathematical statement in Lean 4, or to resume a Proof Lab investigation.",
+        "dontUseWhen": "The user wants an informal proof, a literature review, or evidence for a claim outside formal mathematics.",
+        "examples": {
+          "positive": [
+            "Prove or disprove my conjecture in Lean 4",
+            "Resume this Proof Lab investigation",
+            "Independently verify this Lean 4 theorem with Comparator"
+          ]
+        }
+      }
+    },
+    {
+      "id": "proof-lab:status",
+      "name": "Proof Lab Status",
+      "path": "skills/proof-status",
+      "icon": "∴",
+      "category": "Research"
+    },
+    {
+      "id": "proof-lab:export",
+      "name": "Proof Lab Export",
+      "path": "skills/proof-export",
+      "icon": "∴",
+      "category": "Research"
+    }
+  ],
+  "slashCommands": [
+    {
+      "name": "proof",
+      "description": "Start, resume, or verify a Lean 4 proof investigation",
+      "skillId": "proof-lab:investigate"
+    },
+    {
+      "name": "proof-status",
+      "description": "Inspect a saved Proof Lab campaign and its evidence",
+      "skillId": "proof-lab:status"
+    },
+    {
+      "name": "proof-export",
+      "description": "Export a verified proof, counterexample, or reviewed paper",
+      "skillId": "proof-lab:export"
+    }
+  ],
+  "tryAsking": [
+    "Use Proof Lab to turn a conjecture I provide into a checked Lean 4 proof or counterexample."
+  ]
+}

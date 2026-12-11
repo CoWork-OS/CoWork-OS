@@ -18,9 +18,9 @@ describe("markdown index tokens in any script", () => {
   it("keeps non-Latin words and folds Latin accents", () => {
     expect(tokenizeForMemorySearch("Ödeme planı için toplantı")).toEqual([
       "odeme",
-      "planı",
+      "plani",
       "icin",
-      "toplantı",
+      "toplanti",
     ]);
     expect(tokenizeForMemorySearch("Релиз в пятницу")).toEqual(["релиз", "пятницу"]);
     expect(tokenizeForMemorySearch("発表 計画")).toEqual(["発表", "計画"]);
@@ -37,6 +37,13 @@ describe("markdown index tokens in any script", () => {
       "see",
       "notes_v3",
     ]);
+  });
+
+  it("folds dotless ı for embeddings but keeps it in FTS queries", () => {
+    expect(tokenizeForMemorySearch("IĞDIR çalışan")).toEqual(["igdir", "calisan"]);
+    expect(tokenizeForMemorySearch("ığdır ÇALIŞAN")).toEqual(["igdir", "calisan"]);
+    // The index's unicode61 tokenizer stores "çalışan" as "calısan".
+    expect(buildMarkdownFtsQuery("ığdır çalışan")).toBe('"ıgdır" AND "calısan"');
   });
 
   it("builds quoted AND queries for non-Latin text", () => {
@@ -84,6 +91,9 @@ describe("markdown index search in any script", () => {
     // Case and accents fold: "ODEME" finds "Ödeme".
     const turkish = await service.search("ws", workspaceDir, "ODEME planı", 5, allow);
     expect(turkish[0]?.path).toBe("memory/notes.md");
+    // The FTS lane still finds lowercase "toplantısı" for a lowercase query.
+    const dotless = await service.search("ws", workspaceDir, "toplantısı salı", 5, allow);
+    expect(dotless[0]?.path).toBe("memory/notes.md");
     // A CJK word inside a longer run still matches (substring fallback).
     const japanese = await service.search("ws", workspaceDir, "発表計画", 5, allow);
     expect(japanese.map((hit) => hit.path)).toContain("memory/notes.md");

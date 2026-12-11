@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import {
   LIKE_ESCAPE_CLAUSE,
   foldSearchText,
+  foldSearchTextForFts,
   likeContainsPattern,
   quoteFtsTerm,
   splitSearchTokens,
@@ -182,14 +183,27 @@ type ParsedChunkRow = {
 const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /**
- * Search tokens in any script (RECALL-9): lower-cased, Latin accents folded, split on
+ * Search tokens in any script (RECALL-9): lower-cased, Latin accents and dotless `ı`
+ * folded (`Iğdır`, `IĞDIR` and `ığdır` all give `igdir`), split on
  * anything but letters, digits, marks, `_` and `-`. ASCII text tokenizes exactly as the
  * earlier ASCII-only dialect did, so stored local embeddings stay comparable; non-Latin
  * words are kept instead of being stripped. A one-character token is kept only for
  * Chinese, Japanese and Korean, where one character can be a word.
  */
 export function tokenizeForMemorySearch(text: string): string[] {
-  return splitSearchTokens(foldSearchText(text), 1).filter(
+  return memorySearchTokens(foldSearchText(text));
+}
+
+/**
+ * Query tokens for the FTS index and the `LIKE` fallback over stored chunk text. Folded
+ * without the dotless `ı` fold, which neither of them applies to the stored text.
+ */
+function tokenizeForMarkdownFts(text: string): string[] {
+  return memorySearchTokens(foldSearchTextForFts(text));
+}
+
+function memorySearchTokens(folded: string): string[] {
+  return splitSearchTokens(folded, 1).filter(
     (token) => (token.length > 1 || CJK_CHARACTER.test(token)) && !STOP_WORDS.has(token),
   );
 }
@@ -199,7 +213,7 @@ export function tokenizeForMemorySearch(text: string): string[] {
  * The index's `unicode61` tokenizer folds case and diacritics, so folded tokens match.
  */
 export function buildMarkdownFtsQuery(raw: string): string | null {
-  const tokens = tokenizeForMemorySearch(raw).slice(0, 8);
+  const tokens = tokenizeForMarkdownFts(raw).slice(0, 8);
   if (tokens.length === 0) return null;
   return tokens.map((token) => quoteFtsTerm(token)).join(" AND ");
 }
@@ -749,7 +763,7 @@ export class MarkdownIndexStore {
     query: string,
     limit: number,
   ): KeywordCandidate[] {
-    const tokens = tokenizeForMemorySearch(query).slice(0, 8);
+    const tokens = tokenizeForMarkdownFts(query).slice(0, 8);
     const raw = query.trim();
     if (tokens.length === 0 && !raw) {
       return [];

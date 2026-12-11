@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
+- Memory and mailbox similarity ranking now treat Turkish ı, I, İ and i as the same letter, so "ığdır" matches "Iğdır" and "IĞDIR". Affected entries are re-indexed automatically after the update.
 
 ## [0.5.63] - 2026-11-15
 

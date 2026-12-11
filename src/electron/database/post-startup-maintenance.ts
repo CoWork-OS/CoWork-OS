@@ -3,6 +3,7 @@ import {
   sanitizeTimelinePayloadForStorage,
   TIMELINE_PAYLOAD_STORAGE_BYTE_LIMIT,
 } from "../agent/timeline-payload-sanitizer";
+import { createLocalEmbedding as createMarkdownChunkEmbedding } from "../memory/markdown-index-sql";
 
 /**
  * Post-startup maintenance as bounded chunks (async SQLite migration plan, DB4). Each
@@ -608,7 +609,8 @@ const LEGACY_EMBEDDING_STORES: Record<
  *
  * The local-embedding tokenizer used to delete every character outside `[a-z0-9_-]`, so
  * the stored vectors of Turkish, accented or non-Latin text were computed from word
- * fragments and no longer match queries tokenized by the Unicode-aware version. A
+ * fragments and no longer match queries tokenized by the Unicode-aware version (which
+ * since also folds dotless `ı` to `i`, changing the vectors of text containing it). A
  * dropped row is recomputed by the store's own backfill (memories: missing embeddings;
  * mailbox: search records without an embedding). ASCII text tokenizes as before and is
  * left alone, as is a mailbox embedding with no search record to recompute it from.
@@ -641,4 +643,52 @@ export function dropLegacyNonAsciiEmbeddingsRange(
     )
     .run(afterRowid, range.last_rowid);
   return { deleted: changes, nextRowid: range.last_rowid, done: range.row_count < span };
+}
+
+const DOTLESS_I = "\u0131";
+
+/**
+ * Recompute in place the markdown-index chunk embeddings of text containing dotless `ı`,
+ * among the next `span` chunks after `afterRowid` in rowid order; the caller walks chunks
+ * until `done`.
+ *
+ * The index tokenizer now folds `ı` to `i`, so those vectors no longer match queries.
+ * The index has no embedding backfill and re-embeds a file only when it changes on disk,
+ * so the vector is rebuilt here from the stored chunk text, which is the redacted text
+ * the index embedded. `updated_at` moves so cached parsed chunks are reloaded. The chunk
+ * text and the FTS index are left as they are.
+ */
+export function recomputeDotlessIMarkdownEmbeddingsRange(
+  db: Database.Database,
+  afterRowid: number,
+  span: number,
+): { updated: number; nextRowid: number; done: boolean } {
+  if (!tableExists(db, "memory_markdown_chunks")) {
+    return { updated: 0, nextRowid: afterRowid, done: true };
+  }
+  const range = db
+    .prepare(
+      `SELECT MAX(row_id) AS last_rowid, COUNT(*) AS row_count
+       FROM (
+         SELECT rowid AS row_id FROM memory_markdown_chunks
+         WHERE rowid > ? ORDER BY rowid LIMIT ?
+       )`,
+    )
+    .get(afterRowid, span) as { last_rowid: number | null; row_count: number };
+  if (range.last_rowid === null) return { updated: 0, nextRowid: afterRowid, done: true };
+
+  const rows = db
+    .prepare(
+      `SELECT rowid AS row_id, text FROM memory_markdown_chunks
+       WHERE rowid > ? AND rowid <= ? AND instr(text, ?) > 0`,
+    )
+    .all(afterRowid, range.last_rowid, DOTLESS_I) as Array<{ row_id: number; text: string }>;
+  const update = db.prepare(
+    "UPDATE memory_markdown_chunks SET embedding = ?, updated_at = ? WHERE rowid = ?",
+  );
+  const now = Date.now();
+  for (const row of rows) {
+    update.run(JSON.stringify(createMarkdownChunkEmbedding(row.text)), now, row.row_id);
+  }
+  return { updated: rows.length, nextRowid: range.last_rowid, done: range.row_count < span };
 }

@@ -39,9 +39,31 @@ describe("local-embedding", () => {
       "gunu",
       "istanbul",
       "da",
-      "toplantı",
+      "toplanti",
       "yapacak",
     ]);
+  });
+
+  // Case folding maps I and İ to i but kept ı: "ığdır" and "Iğdır" shared no token.
+  it("embeds every case form of a word with dotless ı alike", () => {
+    const groups = [
+      ["ığdır", "Iğdır", "IĞDIR"],
+      ["çalışan", "ÇALIŞAN", "Çalışan"],
+      ["ısparta", "ISPARTA", "Isparta"],
+      ["istanbul", "İstanbul", "ISTANBUL"],
+    ];
+    for (const [first, ...rest] of groups) {
+      const embedding = createLocalEmbedding(first);
+      for (const variant of rest) {
+        expect(tokenizeForLocalEmbedding(variant), variant).toEqual(
+          tokenizeForLocalEmbedding(first),
+        );
+        expect(cosineSimilarity(embedding, createLocalEmbedding(variant)), variant).toBeCloseTo(
+          1,
+          10,
+        );
+      }
+    }
   });
 
   it("embeds the same Turkish text alike whatever its case or accents", () => {

@@ -49,6 +49,7 @@ import {
   deleteOrphanTaskEventsChunk,
   dropLegacyNonAsciiEmbeddingsRange,
   LEGACY_EMBEDDING_TARGETS,
+  recomputeDotlessIMarkdownEmbeddingsRange,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -63,9 +64,14 @@ import { TASK_EVENT_MUTATION_JOURNAL_MAX_ROWS_PER_TASK } from "../../shared/task
 const schemaLogger = createLogger("DatabaseManager");
 const STARTUP_PHASE_WARN_MS = 250;
 const TASK_EVENT_PAYLOAD_SANITIZER_STATE_KEY = "task_event_payload_sanitizer_v1_completed";
-/** Set once the embeddings the ASCII-only local-embedding tokenizer wrote are dropped. */
-const LOCAL_EMBEDDING_UNICODE_STATE_KEY = "local_embedding_unicode_tokenizer_v1_completed";
+/**
+ * Set once the local embeddings written by earlier tokenizers are dropped or recomputed.
+ * v2 replaces v1 because the tokenizer since folds dotless ı to i: v1 never shipped in a
+ * release, so installs that completed it run the (idempotent) step once more.
+ */
+const LOCAL_EMBEDDING_UNICODE_STATE_KEY = "local_embedding_unicode_tokenizer_v2_completed";
 const LEGACY_EMBEDDING_DROP_RANGE = 1_000;
+const MARKDOWN_EMBEDDING_RECOMPUTE_RANGE = 500;
 const RUN_DURATION_BACKFILL_CHUNK = 100;
 const PAYLOAD_SANITIZER_RANGE = 5_000;
 const ORPHAN_EVENT_DELETE_CHUNK = 1_000;
@@ -78,7 +84,8 @@ type MaintenanceChunkCommand =
   | "maintenance.setState"
   | "maintenance.repairOrphan"
   | "maintenance.deleteOrphanTaskEventsChunk"
-  | "maintenance.dropLegacyNonAsciiEmbeddingsRange";
+  | "maintenance.dropLegacyNonAsciiEmbeddingsRange"
+  | "maintenance.recomputeDotlessIMarkdownEmbeddingsRange";
 const RETIRED_HEALTH_CHECKPOINT_PENDING_KEY = "retired_health_checkpoint_pending";
 
 export class DatabaseManager {
@@ -356,6 +363,29 @@ export class DatabaseManager {
       if (dropped > 0) {
         schemaLogger.info(
           `[DatabaseManager] Dropped ${dropped} local embedding(s) of non-ASCII text for recomputation`,
+        );
+      }
+      // The markdown index has no embedding backfill, so its chunks are re-embedded here.
+      let recomputed = 0;
+      let afterChunkRowid = 0;
+      for (;;) {
+        const result = await runChunk(
+          "maintenance.recomputeDotlessIMarkdownEmbeddingsRange",
+          { afterRowid: afterChunkRowid, span: MARKDOWN_EMBEDDING_RECOMPUTE_RANGE },
+          () =>
+            recomputeDotlessIMarkdownEmbeddingsRange(
+              this.db,
+              afterChunkRowid,
+              MARKDOWN_EMBEDDING_RECOMPUTE_RANGE,
+            ),
+        );
+        recomputed += result.updated;
+        afterChunkRowid = result.nextRowid;
+        if (result.done) break;
+      }
+      if (recomputed > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Recomputed ${recomputed} markdown index embedding(s) of text with dotless i`,
         );
       }
       await runChunk(

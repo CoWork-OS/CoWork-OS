@@ -1,9 +1,11 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { DATABASE_COMMANDS } from "../async/commands";
+import { createLocalEmbedding } from "../../memory/markdown-index-sql";
 import {
   deleteOrphanTaskEventsChunk,
   dropLegacyNonAsciiEmbeddingsRange,
+  recomputeDotlessIMarkdownEmbeddingsRange,
 } from "../post-startup-maintenance";
 
 describe("bounded orphan event cleanup", () => {
@@ -219,6 +221,83 @@ describe("dropping local embeddings of non-ASCII text", () => {
     expect(() => command.run(db, { target: "memory", afterRowid: 0, span: 1_000_000 })).toThrow();
     expect(command.run(db, { target: "memory", afterRowid: 0, span: 10 })).toEqual({
       deleted: 1,
+      nextRowid: 1,
+      done: true,
+    });
+  });
+});
+
+describe("re-embedding markdown index chunks with dotless ı", () => {
+  let db: Database.Database;
+  afterEach(() => db?.close());
+
+  function seedChunks(texts: string[]) {
+    db = new Database(":memory:");
+    db.exec(`
+      CREATE TABLE memory_markdown_chunks (
+        id TEXT PRIMARY KEY,
+        text TEXT NOT NULL,
+        embedding TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    const insert = db.prepare(
+      "INSERT INTO memory_markdown_chunks (id, text, embedding, updated_at) VALUES (?, ?, '[0]', 1)",
+    );
+    texts.forEach((text, index) => insert.run(`c${index + 1}`, text));
+  }
+
+  const embeddings = () =>
+    (
+      db.prepare("SELECT id, embedding FROM memory_markdown_chunks ORDER BY rowid").all() as Array<{
+        id: string;
+        embedding: string;
+      }>
+    ).map((row) => [row.id, row.embedding]);
+
+  it("recomputes only chunks containing ı, in rowid chunks", () => {
+    seedChunks(["ığdır ışığı", "city plan", "IĞDIR", "Öğrenci işleri"]);
+
+    expect(recomputeDotlessIMarkdownEmbeddingsRange(db, 0, 2)).toEqual({
+      updated: 1,
+      nextRowid: 2,
+      done: false,
+    });
+    expect(recomputeDotlessIMarkdownEmbeddingsRange(db, 2, 2)).toEqual({
+      updated: 0,
+      nextRowid: 4,
+      done: false,
+    });
+    expect(recomputeDotlessIMarkdownEmbeddingsRange(db, 4, 2)).toEqual({
+      updated: 0,
+      nextRowid: 4,
+      done: true,
+    });
+    expect(embeddings()).toEqual([
+      ["c1", JSON.stringify(createLocalEmbedding("ığdır ışığı"))],
+      ["c2", "[0]"],
+      ["c3", "[0]"],
+      ["c4", "[0]"],
+    ]);
+  });
+
+  it("is done at once when the table is missing", () => {
+    db = new Database(":memory:");
+    expect(recomputeDotlessIMarkdownEmbeddingsRange(db, 3, 100)).toEqual({
+      updated: 0,
+      nextRowid: 3,
+      done: true,
+    });
+  });
+
+  it("validates its arguments as a worker command", () => {
+    seedChunks(["ılık su"]);
+    const command = DATABASE_COMMANDS["maintenance.recomputeDotlessIMarkdownEmbeddingsRange"];
+
+    expect(() => command.run(db, { afterRowid: -1, span: 10 })).toThrow();
+    expect(() => command.run(db, { afterRowid: 0, span: 1_000_000 })).toThrow();
+    expect(command.run(db, { afterRowid: 0, span: 10 })).toEqual({
+      updated: 1,
       nextRowid: 1,
       done: true,
     });

@@ -105,7 +105,7 @@ describe("OpenAIProvider structured errors", () => {
     }
   });
 
-  it.each(["gpt-5.5", "gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-5.5", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "round-trips a tool call and encrypted reasoning with %s",
     async (model) => {
       responsesCreateMock.mockResolvedValue({
@@ -1153,6 +1153,7 @@ describe("OpenAIProvider structured errors", () => {
   });
 
   it.each([
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6-astra",
@@ -1179,7 +1180,7 @@ describe("OpenAIProvider structured errors", () => {
         id: model,
         api: "openai-codex-responses",
         provider: "openai-codex",
-        ...(["gpt-6.1-sol", "gpt-6.1-terra"].includes(model)
+        ...(["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra"].includes(model)
           ? { contextWindow: 1_050_000, maxTokens: 128_000 }
           : {}),
       }),
@@ -1559,8 +1560,9 @@ describe("OpenAIProvider structured errors", () => {
 
     const models = await provider.getAvailableModels();
 
-    expect(models.slice(0, 10).map((model) => model.id)).toEqual([
+    expect(models.slice(0, 11).map((model) => model.id)).toEqual([
       "gpt-6-astra",
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
       "gpt-6.1-sol",

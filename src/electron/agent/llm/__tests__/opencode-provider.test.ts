@@ -64,6 +64,7 @@ describe("OpenCode provider routing", () => {
   });
 
   it.each([
+    ["gpt-6.3-astra", "openai/v1/responses"],
     ["gpt-6.2-astra", "openai/v1/responses"],
     ["gpt-6.2-sol", "openai/v1/responses"],
     ["claude-fable-5-2", "anthropic/v1/messages"],

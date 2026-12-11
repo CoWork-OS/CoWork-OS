@@ -14,7 +14,11 @@ import {
   PROVIDER_IMAGE_CAPS,
 } from "./types";
 import type { LLMProviderType } from "../../../shared/types";
-import { isGeminiNeonModel, isQwen4MaxModel } from "../../../shared/llm-provider-catalog";
+import {
+  isGpt63Astra,
+  isGeminiNeonModel,
+  isQwen4MaxModel,
+} from "../../../shared/llm-provider-catalog";
 import { isKimiVisionModel } from "../../../shared/kimi-models";
 
 const SUPPORTED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
@@ -62,6 +66,20 @@ export function getProviderImageCaps(
   providerType: LLMProviderType,
   model?: string,
 ): LLMProviderImageCaps {
+  if (
+    model &&
+    isGpt63Astra(model) &&
+    [
+      "openai-compatible",
+      "opencode",
+      "vercel-ai-gateway",
+      "google-vertex",
+      "github-copilot",
+      "nano-gpt",
+    ].includes(providerType)
+  ) {
+    return PROVIDER_IMAGE_CAPS.openai;
+  }
   if (model && KIMI_ROUTE_TYPES.has(providerType) && isKimiVisionModel(model)) {
     return KIMI_VISION_IMAGE_CAPS;
   }

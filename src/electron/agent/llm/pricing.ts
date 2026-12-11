@@ -1,6 +1,7 @@
 import {
   CUSTOM_PROVIDER_MAP,
   GEMINI_NEON_MODEL,
+  GPT_6_3_ASTRA_MODEL,
   QWEN4_MAX_MODEL,
 } from "../../../shared/llm-provider-catalog";
 import type { LLMProviderType } from "../../../shared/types";
@@ -67,6 +68,9 @@ export function getCacheTokenAccounting(
     return "disjoint";
   }
 
+  // Vercel serves Astra through Chat Completions instead of Anthropic Messages.
+  if (provider === "vercel-ai-gateway" && modelId === GPT_6_3_ASTRA_MODEL.gatewayId)
+    return "inclusive";
   if (CUSTOM_PROVIDER_MAP.get(provider as LLMProviderType)?.compatibility === "anthropic") {
     return "disjoint";
   }

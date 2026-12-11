@@ -221,6 +221,9 @@ describe("output-token-policy", () => {
   });
 
   it.each([
+    "gpt-6.3-astra",
+    "openai/gpt-6.3-astra",
+    "openai-codex/gpt-6.3-astra@fast",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "openai-codex/gpt-6.1-sol@fast",

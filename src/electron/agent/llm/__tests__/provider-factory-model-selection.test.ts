@@ -19,6 +19,85 @@ afterEach(() => {
 
 describe("LLMProviderFactory model status", () => {
   it.each([
+    ["openai-compatible", "gpt-6.3-astra", "https://gateway.example.test/v1"],
+    ["vercel-ai-gateway", "openai/gpt-6.3-astra", "https://ai-gateway.vercel.sh/v1"],
+    ["google-vertex", "gpt-6.3-astra", "https://gateway.example.test/v1"],
+  ] as const)(
+    "sends Astra 6.3 reasoning and tool requests through %s",
+    async (type, model, baseUrl) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ choices: [{ finish_reason: "stop", message: { content: "Done" } }] }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      const provider = LLMProviderFactory.createProviderFromConfig({
+        type,
+        model,
+        reasoningEffort: "max",
+        ...(type === "openai-compatible"
+          ? { openaiCompatibleApiKey: "test", openaiCompatibleBaseUrl: baseUrl }
+          : { providerApiKey: "test", providerBaseUrl: baseUrl }),
+      });
+      await provider.createMessage({
+        model,
+        maxTokens: 4096,
+        messages: [{ role: "user", content: "Check the fixture" }],
+        tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+      });
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(baseUrl + "/chat/completions");
+      const body = JSON.parse(init.body);
+      expect(body).toMatchObject({
+        model,
+        max_completion_tokens: 4096,
+        reasoning_effort: "max",
+        tools: [expect.objectContaining({ function: expect.objectContaining({ name: "lookup" }) })],
+      });
+      expect(body).not.toHaveProperty("max_tokens");
+    },
+  );
+
+  it("uses Responses on the Google Cloud OpenAI publisher for probes and inference", async () => {
+    const model = "gpt-6.3-astra";
+    const baseUrl =
+      "https://aiplatform.googleapis.com/v1/projects/test/locations/global/publishers/openai/v1";
+    const diagnosticFetch = vi.fn().mockResolvedValue(Response.json({}));
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        status: "completed",
+        output: [{ type: "function_call", name: "lookup", call_id: "call_1", arguments: "{}" }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "google-vertex",
+      providerApiKey: "test",
+      providerBaseUrl: baseUrl,
+      diagnosticFetch,
+      model,
+    });
+    expect(await provider.testConnection()).toEqual({ success: true });
+    expect(diagnosticFetch.mock.calls[0][0]).toBe(baseUrl + "/responses");
+    expect(fetchMock).not.toHaveBeenCalled();
+    const result = await provider.createMessage({
+      model,
+      reasoningEffort: "high",
+      maxTokens: 4096,
+      messages: [{ role: "user", content: "Check the fixture" }],
+      tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+    });
+    expect(result.stopReason).toBe("tool_use");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(baseUrl + "/responses");
+    expect(JSON.parse(init.body)).toMatchObject({
+      model,
+      max_output_tokens: 4096,
+      reasoning: { effort: "high" },
+    });
+  });
+
+  it.each([
     {
       name: "anthropic",
       settings: { providerType: "anthropic", modelKey: "sonnet-5-5" } as LLMSettings,
@@ -174,7 +253,7 @@ describe("LLMProviderFactory model status", () => {
     expect(LLMProviderFactory.getConfigStatus().currentModel).toBe("gpt-6-luna");
   });
 
-  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "keeps %s selected when reloading ChatGPT subscription settings",
     (model) => {
       const settings: LLMSettings = {
@@ -202,17 +281,23 @@ describe("LLMProviderFactory model status", () => {
   );
 
   it.each([
+    ["openai", "gpt-6-astra", "gpt-6.3-astra"],
     ["openai", "gpt-6-astra", "gpt-6.2-astra"],
     ["openai", "gpt-6-astra", "gpt-6.2-sol"],
+    ["azure", "gpt-6-sol", "gpt-6.3-astra"],
     ["azure", "gpt-6-sol", "gpt-6.2-astra"],
     ["azure", "gpt-6-sol", "gpt-6.2-sol"],
     ["anthropic", "opus-4-6", "claude-fable-5-2"],
     ["azure-anthropic", "claude-opus-4-6", "claude-fable-5-2"],
     ["bedrock", "anthropic.claude-opus-4-6", "global.anthropic.claude-fable-5-2"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "anthropic/claude-fable-5.2"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.3-astra"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-astra"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-sol"],
     ["opencode", "gpt-5.5", "claude-fable-5-2"],
+    ["opencode", "gpt-5.5", "gpt-6.3-astra"],
+    ["vercel-ai-gateway", "claude-sonnet-4-6", "openai/gpt-6.3-astra"],
+    ["google-vertex", "gemini-2.5-flash", "gpt-6.3-astra"],
     ["opencode", "gpt-5.5", "gpt-6.2-astra"],
     ["opencode", "gpt-5.5", "gpt-6.2-sol"],
   ] as const)(
@@ -482,6 +567,7 @@ describe("LLMProviderFactory model status", () => {
   });
 
   it.each([
+    "gpt-6.3-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
     "gpt-6-astra",

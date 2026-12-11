@@ -106,6 +106,7 @@ describe("catalogue prices for current models", () => {
     ["claude-sonnet-5", 2, 10],
     ["claude-fable-5-1", 10, 50],
     ["claude-fable-5-2", 8, 40],
+    ["gpt-6.3-astra", 8, 40],
     ["gpt-6.2-astra", 8, 40],
     ["gpt-6.2-sol", 2, 10],
     ["claude-opus-4-6", 5, 25],
@@ -168,6 +169,7 @@ describe("catalogue prices for current models", () => {
   });
 
   it.each([
+    ["gpt-6.3-astra", 16, 60],
     ["gpt-6.2-astra", 16, 60],
     ["gpt-6.2-sol", 4, 15],
   ] as const)("prices %s long-context requests at published rates", (model, input, output) => {

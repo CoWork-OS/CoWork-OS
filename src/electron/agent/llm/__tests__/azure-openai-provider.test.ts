@@ -162,7 +162,7 @@ describe("AzureOpenAIProvider", () => {
     },
   );
 
-  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "uses Responses for a %s deployment's tool round trip",
     async (model) => {
       mockFetch

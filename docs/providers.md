@@ -672,6 +672,10 @@ For prompt caching, OpenRouter Claude routes use explicit Anthropic-style cache 
 
 After sign-in, CoWork reads your plan and suggests a model: GPT-6 Luna (`gpt-6-luna`) on the Free and Go plans, and GPT-6 Astra (`gpt-6-astra`) on paid plans. The built-in catalog also includes GPT-6 Sol (`gpt-6-sol`), GPT-6.1 Sol (`gpt-6.1-sol`) and the earlier GPT-5.x models. The signed-in account and OpenAI backend remain the source of truth for which models and controls are actually available.
 
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) is an optional selection. Choose `gpt-6.3-astra` for the OpenAI API, ChatGPT subscription, or OpenCode Zen. With **Sign in with ChatGPT**, click **Refresh Models** to check your plan. OpenRouter and Vercel AI Gateway use `openai/gpt-6.3-astra`. On Azure OpenAI, use a deployment named `gpt-6.3-astra` where available. For [Google Cloud](https://developers.openai.com/api/docs/guides/google-cloud), select Google Vertex, enter the OpenAI publisher base URL ending in `/publishers/openai/v1`, and choose `gpt-6.3-astra`. In Pi, refresh the model list for the OpenAI, OpenAI Codex, or OpenRouter backend. Other OpenAI-compatible gateways must expose the model through Chat Completions.
+
+Astra 6.3 accepts Low, Medium, High, Extra High, and Max reasoning. The 1,050,000-token context window allows up to 922,000 input tokens and 128,000 output tokens.
+
 GPT-6.2 Astra (`gpt-6.2-astra`) and GPT-6.2 Sol (`gpt-6.2-sol`) are optional selections. Use **Refresh Models** to check availability for your ChatGPT account. The models are also available through the OpenAI API, OpenRouter, and OpenCode Zen. On Azure OpenAI, add your Azure deployment names in **Model Access**. Using the model IDs as deployment names lets CoWork select the Responses endpoint and display the corresponding reasoning controls. Both models require reasoning.
 
 Reasoning effort is a request control, not a separate model ID. Choose the

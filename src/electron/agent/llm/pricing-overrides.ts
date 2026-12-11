@@ -1,5 +1,20 @@
 import type { ModelPricing } from "./pricing";
 
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+const ASTRA_STANDARD_PRICING: ModelPricing = {
+  inputPer1M: 8,
+  outputPer1M: 40,
+  cachedInputPer1M: 0.4,
+  cacheWritePer1M: 10,
+  longContext: {
+    thresholdTokens: 272_000,
+    inputPer1M: 16,
+    outputPer1M: 60,
+    cachedInputPer1M: 0.8,
+    cacheWritePer1M: 20,
+  },
+};
+
 /**
  * Hand-maintained pricing exceptions. Everything else comes from the generated
  * models.dev snapshot (src/shared/model-metadata.json, `npm run models:sync`).
@@ -27,19 +42,8 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
       cacheWritePer1M: 5,
     },
   },
-  "gpt-6.2-astra": {
-    inputPer1M: 8,
-    outputPer1M: 40,
-    cachedInputPer1M: 0.4,
-    cacheWritePer1M: 10,
-    longContext: {
-      thresholdTokens: 272_000,
-      inputPer1M: 16,
-      outputPer1M: 60,
-      cachedInputPer1M: 0.8,
-      cacheWritePer1M: 20,
-    },
-  },
+  "gpt-6.3-astra": ASTRA_STANDARD_PRICING,
+  "gpt-6.2-astra": ASTRA_STANDARD_PRICING,
   "gpt-6.2-sol": {
     inputPer1M: 2,
     outputPer1M: 10,
@@ -97,6 +101,7 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
 /** Overrides that intentionally shadow a catalogue price, with the reason. */
 export const INTENTIONAL_OVERRIDES: Record<string, string> = {
   "gpt-6.1-sol": "official launch pricing until the bundled catalogue includes this model",
+  "gpt-6.3-astra": "official standard and long-context pricing",
   "gpt-6.2-astra": "official standard and long-context pricing",
   "gpt-6.2-sol": "official standard and long-context pricing",
   "gemini-2.5-flash-image": "billed per image by calculateImageCost()",

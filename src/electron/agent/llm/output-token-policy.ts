@@ -1,6 +1,7 @@
 import {
   GEMINI_NEON_MODEL,
   isGeminiNeonModel,
+  isGpt6FixedEffortModel,
   isQwen4MaxModel,
 } from "../../../shared/llm-provider-catalog";
 import type { LLMProviderType } from "../../../shared/types";
@@ -139,7 +140,7 @@ function isOpenAIReasoningModel(modelId: string): boolean {
     .replace(/^(?:openai-codex|openai)\//, "")
     .split("@", 1)[0];
   return (
-    /^gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?$/.test(normalized) ||
+    isGpt6FixedEffortModel(normalized) ||
     normalized === "gpt-6-astra" ||
     normalized === "gpt-6.1-sol" ||
     normalized === "gpt-6.1-terra" ||
@@ -153,7 +154,6 @@ function isOpenAIReasoningModel(modelId: string): boolean {
 }
 
 const OPENAI_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
-  { pattern: /(?:^|[/:])gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6-astra(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6(?:\.1)?-(?:sol|terra|luna)(?:@|$)/i, limit: 128_000 },
 ];
@@ -239,6 +239,7 @@ function getKnownHardCap(
   if (isGeminiNeonModel(modelId)) {
     return Math.min(catalogLimit ?? Infinity, GEMINI_NEON_MODEL.maxOutputTokens);
   }
+  if (isGpt6FixedEffortModel(modelId)) return Math.min(catalogLimit ?? Infinity, 128_000);
   if (catalogLimit !== null && providerFamily !== "bedrock-claude") return catalogLimit;
   const normalized = String(modelId || "").toLowerCase();
   const patterns =

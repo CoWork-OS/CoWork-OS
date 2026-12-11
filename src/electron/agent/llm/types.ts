@@ -19,6 +19,7 @@ import type {
 } from "../../../shared/types";
 import {
   FABLE_5_2_MODEL,
+  GPT_6_3_ASTRA_MODEL,
   GEMINI_NEON_MODEL,
   QWEN4_MAX_MODEL,
 } from "../../../shared/llm-provider-catalog";
@@ -674,6 +675,11 @@ export const GEMINI_MODELS = {
  * OpenRouter provides access to many models from different providers
  */
 export const OPENROUTER_MODELS = {
+  [GPT_6_3_ASTRA_MODEL.gatewayId]: {
+    id: GPT_6_3_ASTRA_MODEL.gatewayId,
+    displayName: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   [QWEN4_MAX_MODEL.openRouterId]: {
     id: QWEN4_MAX_MODEL.openRouterId,
     displayName: QWEN4_MAX_MODEL.displayName,
@@ -761,6 +767,11 @@ export const OPENROUTER_MODELS = {
  * Users with ChatGPT Plus/Team/Enterprise subscriptions can use these models
  */
 export const OPENAI_MODELS = {
+  [GPT_6_3_ASTRA_MODEL.id]: {
+    id: GPT_6_3_ASTRA_MODEL.id,
+    displayName: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   "gpt-6-astra": {
     id: "gpt-6-astra",
     displayName: "GPT-6 Astra",

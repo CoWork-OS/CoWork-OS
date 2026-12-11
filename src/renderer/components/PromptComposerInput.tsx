@@ -529,6 +529,69 @@ export function isKeyboardEditEcho(
   return echo.data === undefined || data === echo.data;
 }
 
+/**
+ * One IME composition (Chinese, Japanese or Korean input, dictation preview).
+ * While it runs the browser owns the marked text node and the selection:
+ * replacing the node or moving the selection ends the composition, and the
+ * candidate window closes on the next key.
+ */
+type ComposerComposition = {
+  /** The text the composition started from and every value it reported. */
+  ownValues: Set<string>;
+  /** The parent replaced the text with something else while composing. */
+  externalChange: boolean;
+};
+
+/** Whether the editor DOM already shows exactly these parts, node for node. */
+function domMatchesRenderParts(root: HTMLElement, parts: RenderPart[]): boolean {
+  const nodes = root.childNodes;
+  if (nodes.length !== parts.length) return false;
+  return parts.every((part, index) => {
+    const node = nodes[index];
+    if (part.type === "text") {
+      return node.nodeType === Node.TEXT_NODE && node.textContent === part.text;
+    }
+    if (!(node instanceof HTMLElement)) return false;
+    if (part.type === "mention") return node.dataset.integrationMentionId === part.span.spanId;
+    return node.dataset.composerLinkText === part.span.markdown;
+  });
+}
+
+function domSelectionIs(
+  root: HTMLElement,
+  target: { start: number; end: number },
+  mentionsById: Map<string, IntegrationMentionSpan>,
+): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return false;
+  if (!root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return false;
+  const anchor = getIndexForDomPosition(
+    root,
+    selection.anchorNode,
+    selection.anchorOffset,
+    mentionsById,
+  );
+  const focus = getIndexForDomPosition(
+    root,
+    selection.focusNode,
+    selection.focusOffset,
+    mentionsById,
+  );
+  return Math.min(anchor, focus) === target.start && Math.max(anchor, focus) === target.end;
+}
+
+function sameMentionSpans(a: IntegrationMentionSpan[], b: IntegrationMentionSpan[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (span, index) =>
+        span.spanId === b[index].spanId &&
+        span.start === b[index].start &&
+        span.end === b[index].end,
+    )
+  );
+}
+
 function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
   const fragment = document.createDocumentFragment();
 
@@ -614,6 +677,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
     const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
     const pendingKeyboardEchoRef = useRef<KeyboardEditEcho | null>(null);
     const pasteHandledRef = useRef(false);
+    const compositionRef = useRef<ComposerComposition | null>(null);
     const validMentions = useMemo(() => sortedValidMentions(value, mentions), [mentions, value]);
     const mentionsById = useMemo(
       () => new Map(validMentions.map((span) => [span.spanId, span])),
@@ -675,6 +739,8 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
         focus: () => rootRef.current?.focus(),
         setSelectionRange: (start, end) => {
           pendingSelectionRef.current = { start, end };
+          // Moving the selection would end the composition; it applies once it ends.
+          if (compositionRef.current) return;
           applySelection(start, end);
         },
         getSelectionStart: () =>
@@ -684,16 +750,35 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       [applySelection, mentionsById, resize, value.length],
     );
 
-    useLayoutEffect(() => {
+    // Brings the DOM in line with the props. A DOM that already shows them (the
+    // browser made the edit itself: an IME commit, dictation, a modified delete)
+    // keeps its nodes and caret.
+    const syncDomToProps = useCallback(() => {
       const root = rootRef.current;
-      if (root && typeof document !== "undefined") renderComposerDom(root, parts);
+      const replaced =
+        !!root && typeof document !== "undefined" && !domMatchesRenderParts(root, parts);
+      if (root && replaced) renderComposerDom(root, parts);
       onContentPresenceChange?.(value.length > 0);
       resize();
       const pending = pendingSelectionRef.current;
       if (!pending) return;
       pendingSelectionRef.current = null;
+      if (root && !replaced && domSelectionIs(root, pending, mentionsById)) return;
       applySelection(pending.start, pending.end);
-    }, [applySelection, onContentPresenceChange, parts, prediction, resize, value.length]);
+    }, [applySelection, mentionsById, onContentPresenceChange, parts, resize, value.length]);
+
+    useLayoutEffect(() => {
+      const composition = compositionRef.current;
+      if (!composition) {
+        syncDomToProps();
+        return;
+      }
+      // Leave the composing DOM and selection alone until compositionend. A value
+      // this composition did not report (another session's draft, a cleared
+      // composer) wins then, instead of the stale composing text.
+      if (!composition.ownValues.has(value)) composition.externalChange = true;
+      resize();
+    }, [prediction, resize, syncDomToProps, value]);
 
     // Runs after every commit: once the parent has rendered, its props are the
     // source of truth again and the DOM selection reflects the last edit.
@@ -718,6 +803,10 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       (shrink: boolean) => {
         const root = rootRef.current;
         if (!root) return;
+        const composition = compositionRef.current;
+        // The text this composition was typed into has been replaced; reporting
+        // the stale DOM would write it into the new owner's draft.
+        if (composition?.externalChange) return;
         const snapshot = readEditable(root, mentionsById);
         const caret = { start: snapshot.cursor, end: snapshot.cursor };
         recordUnrenderedEdit({
@@ -725,12 +814,46 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           mentions: snapshot.mentions,
           selection: caret,
         });
-        pendingSelectionRef.current = caret;
+        // A composing caret stays where the IME put it.
+        if (composition) composition.ownValues.add(snapshot.value);
+        else pendingSelectionRef.current = caret;
         onContentPresenceChange?.(snapshot.value.length > 0);
         onChange(snapshot.value, snapshot.cursor, snapshot.mentions, shrink);
       },
       [mentionsById, onChange, onContentPresenceChange, recordUnrenderedEdit],
     );
+
+    const startComposition = useCallback(() => {
+      compositionRef.current = {
+        ownValues: new Set([committedRef.current.value, editStateRef.current.value]),
+        externalChange: false,
+      };
+    }, []);
+
+    const finishComposition = useCallback(() => {
+      const composition = compositionRef.current;
+      if (!composition) return;
+      compositionRef.current = null;
+      const root = rootRef.current;
+      if (root && !composition.externalChange) {
+        const snapshot = readEditable(root, mentionsById);
+        const committed = committedRef.current;
+        if (
+          snapshot.value !== committed.value ||
+          !sameMentionSpans(snapshot.mentions, committed.mentions)
+        ) {
+          // The parent's render with the committed text brings the DOM in line.
+          emitDomChange(false);
+          return;
+        }
+        // Keep the caret where the IME left it if the DOM has to be redrawn.
+        const anchor = window.getSelection()?.anchorNode;
+        if (!pendingSelectionRef.current && anchor && root.contains(anchor)) {
+          pendingSelectionRef.current = { start: snapshot.cursor, end: snapshot.cursor };
+        }
+      }
+      syncDomToProps();
+    }, [emitDomChange, mentionsById, syncDomToProps]);
 
     const applyTextReplacement = useCallback(
       (start: number, end: number, replacement: string) => {
@@ -812,7 +935,8 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
 
     const handleNativeBeforeInput = useCallback(
       (nativeEvent: InputEvent) => {
-        if (nativeEvent.isComposing) return;
+        // Composition input is the IME's; cancelling it ends the composition.
+        if (nativeEvent.isComposing || compositionRef.current) return;
         const inputType = nativeEvent.inputType;
         const keyboardEcho = pendingKeyboardEchoRef.current;
         if (keyboardEcho) {
@@ -887,6 +1011,9 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       // The parent handles Enter as Send and Tab/Enter as mention acceptance.
       // A composition commit belongs to the IME and must not reach those shortcuts.
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      // A key outside a composition means it has ended, even if compositionend
+      // never arrived; the editor must not stay frozen.
+      finishComposition();
       if (
         !value &&
         prediction &&
@@ -1015,7 +1142,14 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
             ? `Suggested next message: ${prediction}. Press Tab to accept or Escape to dismiss.`
             : undefined
         }
-        onInput={() => emitDomChange(false)}
+        onInput={(event) => {
+          if (!compositionRef.current && (event.nativeEvent as InputEvent).isComposing) {
+            startComposition();
+          }
+          emitDomChange(false);
+        }}
+        onCompositionStart={startComposition}
+        onCompositionEnd={finishComposition}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}
         onMouseUp={handleCursorChange}
@@ -1023,7 +1157,11 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
         onCopy={handleCopy}
         onCut={handleCut}
         onFocus={onFocus}
-        onBlur={onBlur}
+        onBlur={() => {
+          // Losing focus ends any composition.
+          finishComposition();
+          onBlur?.();
+        }}
         spellCheck
       >
         {typeof document === "undefined"

@@ -32793,7 +32793,7 @@ ${this.formatGoalStatusMessage()}`;
       throw new Error("Proof Lab verification requires non-root Linux with Lean and bubblewrap.");
     }
 
-    const proofCase = await ApprovedProofLabCase.prepare(request, this.workspace);
+    const proofCase = await ApprovedProofLabCase.fromApproval(request, this.workspace);
     this.toolRegistry.setApprovedProofLabCase(proofCase);
     try {
       const tool = this.toolRegistry.getTools().find(({ name }) => name === PROOF_LAB_TOOL_NAME);

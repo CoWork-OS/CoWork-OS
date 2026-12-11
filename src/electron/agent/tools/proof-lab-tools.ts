@@ -143,7 +143,7 @@ export class ApprovedProofLabCase {
     private readonly runner: ProofRunner,
   ) {}
 
-  static async prepare(
+  static async fromApproval(
     request: ApprovedRequest,
     workspace: Workspace,
     runner = loadBundledRunner(),

@@ -93,7 +93,7 @@ it("recognizes approval only when the digest and profile are in the leading comm
 });
 
 it("binds the case and preserves evidence even when shell and network are disabled", async () => {
-  const proofCase = await ApprovedProofLabCase.prepare(approved, workspace, runner);
+  const proofCase = await ApprovedProofLabCase.fromApproval(approved, workspace, runner);
   const result = await proofCase.verify(workspace, candidate);
   expect(result).toMatchObject({ success: true, verdict: "proved", statementSha256: digest });
   expect(result.receiptPath).toMatch(/^check-[\w]+\/receipt\.json$/);
@@ -107,7 +107,7 @@ it("binds the case and preserves evidence even when shell and network are disabl
 });
 
 it("preserves a prior lock that approved a different case profile", async () => {
-  const proofCase = await ApprovedProofLabCase.prepare(approved, workspace, runner);
+  const proofCase = await ApprovedProofLabCase.fromApproval(approved, workspace, runner);
   const file = join(workspace.path, "statement.lock.json");
   const lock = JSON.stringify({
     statementSha256: digest,
@@ -123,7 +123,7 @@ it("preserves a prior lock that approved a different case profile", async () => 
 });
 
 it("refuses a changed statement before launching the verifier", async () => {
-  const proofCase = await ApprovedProofLabCase.prepare(approved, workspace, runner);
+  const proofCase = await ApprovedProofLabCase.fromApproval(approved, workspace, runner);
   await writeFile(join(workspace.path, "Statement.lean"), "def Claim : Prop := False\n");
   await expect(proofCase.verify(workspace, candidate)).rejects.toThrow("statement changed");
   expect(verifyCandidate).not.toHaveBeenCalled();
@@ -133,12 +133,12 @@ it("refuses case directory symlinks outside the selected workspace", async () =>
   await mkdir(join(tmp, "target"));
   await symlink(join(tmp, "target"), join(workspace.path, "escape"), "dir");
   await expect(
-    ApprovedProofLabCase.prepare({ ...approved, directory: "escape" }, workspace, runner),
+    ApprovedProofLabCase.fromApproval({ ...approved, directory: "escape" }, workspace, runner),
   ).rejects.toThrow("inside the selected workspace");
 });
 
 it("refuses unapproved fields and does not publish on cancellation", async () => {
-  const proofCase = await ApprovedProofLabCase.prepare(approved, workspace, runner);
+  const proofCase = await ApprovedProofLabCase.fromApproval(approved, workspace, runner);
   await expect(
     proofCase.verify(workspace, { ...candidate, directory: "../other" }),
   ).rejects.toThrow();

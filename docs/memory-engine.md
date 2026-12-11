@@ -743,12 +743,22 @@ content's estimate.
 
 The embedding's tokenizer (`tokenizeForLocalEmbedding` in `local-embedding.ts`, also used
 by mailbox search) is the markdown index's dialect: words in any script, with case and
-Latin accents folded. It used to delete every character outside `[a-z0-9_-]`, which cut
-Turkish or accented words into fragments (`öğrenci` → `renci`) and embedded non-Latin
-text as the zero vector. ASCII text tokenizes as before. Post-startup maintenance drops,
-once, the embeddings written for non-ASCII text (`dropLegacyNonAsciiEmbeddingsRange`,
-flag `local_embedding_unicode_tokenizer_v1_completed`); the memory and mailbox backfills
-recompute them.
+Latin accents folded, and the Turkish dotless `ı` folded to `i`, so `Iğdır`, `IĞDIR` and
+`ığdır` give the same token `igdir` (a few distinct words such as `sıkıcı` and `sikici`
+merge, the usual trade-off for Turkish search). It used to delete every character outside
+`[a-z0-9_-]`, which cut Turkish or accented words into fragments (`öğrenci` → `renci`) and
+embedded non-Latin text as the zero vector. ASCII text tokenizes as before. Post-startup
+maintenance runs once (flag `local_embedding_unicode_tokenizer_v2_completed`): it drops
+the memory and mailbox embeddings written for non-ASCII text
+(`dropLegacyNonAsciiEmbeddingsRange`), which their backfills recompute, and re-embeds in
+place the markdown index chunks whose text contains `ı`
+(`recomputeDotlessIMarkdownEmbeddingsRange`), since that index has no embedding backfill.
+
+Terms sent to an FTS5 index or a SQL `LIKE` keep `ı` (`foldSearchTextForFts`), because
+the `unicode61` tokenizer keeps `ı` distinct from `i`: the index stores `çalışan` as
+`calısan` and `ÇALIŞAN` as `calisan`. A lowercase query therefore still misses text
+written in capitals in the FTS lanes; only the JS-side matching and the embeddings fold
+`ı`.
 
 **AI compression.** On by default per workspace (`compressionEnabled`, Memory settings →
 "AI memory compression"; a workspace whose saved setting is off stays off, because only the

@@ -9,6 +9,9 @@ import {
   extractKeywords,
   foldForMatch,
   foldSearchText,
+  foldSearchTextForFts,
+  ftsTermKey,
+  isFtsStopword,
   likeContainsPattern,
   LIKE_ESCAPE_CLAUSE,
   splitSearchTokens,
@@ -207,7 +210,8 @@ describeWithNativeDb("buildFtsMatchQuery against SQLite FTS5", () => {
     const { match } = createIndex("unicode61 remove_diacritics 2");
     expect(match("şehir")).toEqual([1]);
     expect(match("ŞEHİR planı")).toEqual([1]);
-    // Folding is not locale-aware: dotless ı stays distinct from I/i.
+    // The unicode61 tokenizer keeps dotless ı distinct from I/i (its own folding, which
+    // the JS folding no longer mirrors), so an all-caps query misses "planı".
     expect(match("ŞEHİR PLANI")).toEqual([]);
     expect(match("istanbul")).toEqual([1]);
     expect(match("größe übersicht")).toEqual([2]);
@@ -218,6 +222,23 @@ describeWithNativeDb("buildFtsMatchQuery against SQLite FTS5", () => {
     expect(match("agent/executor.ts")).toEqual([4]);
     expect(match("deploy")).toEqual([6]);
     expect(match("user_name")).toEqual([7]);
+  });
+
+  it("keeps both dotless and dotted spellings of a term for the tokenizer", () => {
+    const db = new BetterSqlite3!(":memory:");
+    databases.push(db);
+    db.exec(`CREATE VIRTUAL TABLE docs USING fts5(text, tokenize='unicode61 remove_diacritics 2')`);
+    const insert = db.prepare(`INSERT INTO docs(rowid, text) VALUES (?, ?)`);
+    ["Iğdır", "IĞDIR", "ığdır"].forEach((text, index) => insert.run(index + 1, text));
+    const fts = buildFtsMatchQuery("ığdır Iğdır IĞDIR", { mode: "any" });
+    expect(fts).toBe('"ığdır" OR "Iğdır" OR "IĞDIR"');
+    expect(
+      (
+        db.prepare(`SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid`).all(fts) as Array<{
+          rowid: number;
+        }>
+      ).map((row) => row.rowid),
+    ).toEqual([1, 2, 3]);
   });
 
   it("never throws on operator-like or hostile input", () => {
@@ -247,6 +268,50 @@ describe("shared search text helpers", () => {
     expect(foldSearchText("Ödeme ÇİZELGESİ")).toBe("odeme cizelgesi");
     expect(foldSearchText("한국어 がぎ")).toBe("한국어 がぎ");
     expect(foldSearchText("Привет")).toBe("привет");
+  });
+
+  it("folds Turkish dotless ı so every case form of a word gives one key", () => {
+    const groups = [
+      ["Iğdır", "IĞDIR", "ığdır", "iğdir"],
+      ["ÇALIŞAN", "çalışan", "Çalışan"],
+      ["ISPARTA", "ısparta", "Isparta"],
+      ["İstanbul", "istanbul", "ISTANBUL", "ıstanbul"],
+    ];
+    for (const group of groups) {
+      const searchKeys = new Set(group.map(foldSearchText));
+      const matchKeys = new Set(group.map(foldForMatch));
+      expect(searchKeys.size, group.join(" ")).toBe(1);
+      expect(matchKeys.size, group.join(" ")).toBe(1);
+      expect([...searchKeys][0]).toBe([...matchKeys][0]);
+      const tokens = new Set(group.map((word) => splitSearchTokens(foldSearchText(word)).join()));
+      expect(tokens.size, group.join(" ")).toBe(1);
+    }
+    expect(foldSearchText("Iğdır")).toBe("igdir");
+    expect(foldSearchText("çalışan")).toBe("calisan");
+    expect(foldSearchText("ısparta")).toBe("isparta");
+    expect(foldSearchText("İstanbul")).toBe("istanbul");
+    expect(termCoverage("Iğdır'da toplantı", "ığdır TOPLANTI")).toBe(1);
+  });
+
+  it("keeps dotless ı for terms sent to FTS5", () => {
+    expect(foldSearchTextForFts("Çalışan IĞDIR")).toBe("calısan igdir");
+    expect(ftsTermKey("Iğdır")).toBe("igdır");
+    expect(ftsTermKey("ığdır")).toBe("ıgdır");
+  });
+
+  it("recognises Turkish stopwords in every case form", () => {
+    for (const word of ["mı", "MI", "Mİ", "mi", "Mı", "nasıl", "NASIL", "Nasıl", "için", "İÇİN"]) {
+      expect(isFtsStopword(word), word).toBe(true);
+    }
+    expect(extractKeywords("Iğdır NASIL bir şehir mı")).toEqual(["Iğdır", "şehir"]);
+  });
+
+  it("folds ASCII text exactly as before", () => {
+    const ascii = "Deploy the Release ON Tuesday: src/App.ts, user_name-42 IIS index";
+    const lowered = ascii.toLowerCase();
+    expect(foldSearchText(ascii)).toBe(lowered);
+    expect(foldForMatch(ascii)).toBe(lowered);
+    expect(foldSearchTextForFts(ascii)).toBe(lowered);
   });
 
   it("splits tokens in any script", () => {

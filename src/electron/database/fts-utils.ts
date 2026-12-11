@@ -1,4 +1,10 @@
-import { buildFtsPhraseQuery, extractFtsTerms, foldForMatch, quoteFtsTerm } from "./fts-query";
+import {
+  buildFtsPhraseQuery,
+  extractFtsTerms,
+  foldForMatch,
+  ftsTermKey,
+  quoteFtsTerm,
+} from "./fts-query";
 
 /**
  * Memory FTS helpers (memory FTS worker and host repository), on top of the shared
@@ -39,7 +45,7 @@ export function buildRelaxedTokenFtsQuery(rawTokens: string[]): string {
   const parts: string[] = [];
   for (const raw of rawTokens) {
     for (const term of extractFtsTerms(sanitizeFtsToken(raw), { maxTerms: MAX_RELAXED_TERMS })) {
-      const key = foldForMatch(term);
+      const key = ftsTermKey(term);
       if (!isSafeFtsToken(term) || seen.has(key)) continue;
       seen.add(key);
       parts.push(quoteFtsTerm(term));

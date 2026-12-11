@@ -70,15 +70,17 @@ const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{S
 
 /**
  * Tokens for the local embedding, in any script: lower-cased, Latin accents folded
- * (`Öğrenci` → `ogrenci`), split on anything but letters, digits, marks, `_` and `-`.
+ * (`Öğrenci` → `ogrenci`), dotless `ı` folded to `i` (`ığdır` and `IĞDIR` → `igdir`),
+ * split on anything but letters, digits, marks, `_` and `-`.
  * The same dialect as `tokenizeForMemorySearch` in the markdown index. A one-character
  * token is kept only for Chinese, Japanese and Korean, where one character can be a word.
  *
  * ASCII text tokenizes exactly as the earlier ASCII-only version did, so its embeddings
  * are unchanged. That version deleted every other character, which cut Turkish, German
  * or French words into fragments (`öğrenci` → `renci`) and dropped non-Latin text
- * entirely. Embeddings it wrote for such text are dropped once by post-startup
- * maintenance (`dropLegacyNonAsciiEmbeddingsRange`) and recomputed by the backfills.
+ * entirely. Embeddings it wrote for such text, and those written before `ı` was folded,
+ * are dropped once by post-startup maintenance (`dropLegacyNonAsciiEmbeddingsRange`) and
+ * recomputed by the backfills.
  */
 export function tokenizeForLocalEmbedding(text: string): string[] {
   return splitSearchTokens(foldSearchText(text), 1).filter(

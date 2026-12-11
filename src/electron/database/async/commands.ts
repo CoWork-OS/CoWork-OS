@@ -14,6 +14,7 @@ import {
   LEGACY_EMBEDDING_TARGETS,
   type LegacyEmbeddingTarget,
   MAX_MAINTENANCE_CHUNK,
+  recomputeDotlessIMarkdownEmbeddingsRange,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -326,6 +327,22 @@ export const DATABASE_COMMANDS = {
       return dropLegacyNonAsciiEmbeddingsRange(
         db,
         target,
+        requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
+        requireIntegerInRange(args.span, "span", 1, MAX_MAINTENANCE_CHUNK),
+      );
+    },
+  },
+  "maintenance.recomputeDotlessIMarkdownEmbeddingsRange": {
+    kind: "write",
+    // The step skips itself when the markdown index table is missing.
+    tables: [],
+    run(
+      db: Database.Database,
+      rawArgs: { afterRowid: number; span: number },
+    ): { updated: number; nextRowid: number; done: boolean } {
+      const args = requireObject(rawArgs);
+      return recomputeDotlessIMarkdownEmbeddingsRange(
+        db,
         requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
         requireIntegerInRange(args.span, "span", 1, MAX_MAINTENANCE_CHUNK),
       );

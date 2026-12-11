@@ -104,7 +104,7 @@ Mermaid keeps all 15 parser grammars and its complete public parser API. The
 production-only build adapter reconstructs the original modular TypeScript from
 the installed parser's source maps and retained upstream forwarding barrels,
 then preserves per-language grammar caches and lazy initialization. It accepts
-only the reviewed Mermaid 12.3.0, parser 2.0.1 and Langium 4.4.2 sources; version,
+only the reviewed Mermaid 12.4.1, parser 2.0.1 and Langium 4.4.2 sources; version,
 source hash or source-shape drift fails the build. Development uses the published
 parser. See the [parser adaptation contract](../scripts/build/mermaid-parser/README.md)
 before upgrading those dependencies.

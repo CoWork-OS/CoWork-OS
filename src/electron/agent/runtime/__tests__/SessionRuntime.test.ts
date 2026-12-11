@@ -2251,6 +2251,70 @@ describe("SessionRuntime", () => {
     );
   });
 
+  it("names the model's context window when retained context does not fit", async () => {
+    const harness = createHarness();
+    const availableTokens = 20;
+    const unchanged = (currentMessages: LLMMessage[]) => ({
+      messages: currentMessages,
+      meta: {
+        availableTokens,
+        originalTokens: estimateTotalTokens(currentMessages),
+        truncatedToolResults: {
+          didTruncate: false,
+          count: 0,
+          tokensAfter: estimateTotalTokens(currentMessages),
+        },
+        removedMessages: {
+          didRemove: false,
+          messages: [],
+          count: 0,
+          tokensAfter: estimateTotalTokens(currentMessages),
+        },
+        kind: "none",
+      },
+    });
+    harness.runtime.deps.getContextManager = () =>
+      ({
+        getAvailableTokens: () => availableTokens,
+        getModelTokenLimit: () => 16_384,
+        getContextUtilization: (currentMessages: LLMMessage[]) => ({
+          currentTokens: estimateTotalTokens(currentMessages),
+          availableTokens,
+          utilization: estimateTotalTokens(currentMessages) / availableTokens,
+        }),
+        proactiveCompactWithMeta: unchanged,
+        compactMessagesWithMeta: unchanged,
+      }) as Any;
+
+    const preparation = harness.runtime.prepareMessagesForTurnIteration({
+      messages: [{ role: "user", content: "Original user requirement ".repeat(80) }],
+      phase: "step",
+      systemPromptTokens: 0,
+      allowSharedContextInjection: false,
+      allowMemoryInjection: false,
+      memoryQuery: "",
+      contextLabel: "step:budget",
+      lastTurnMemoryRecallQuery: "",
+      lastTurnMemoryRecallBlock: "",
+      lastSharedContextKey: "",
+      lastSharedContextBlock: "",
+    });
+
+    await expect(preparation).rejects.toMatchObject({
+      windowTokens: 16_384,
+      message: expect.stringContaining("16384-token context window"),
+    });
+    await expect(preparation).rejects.toMatchObject({
+      message: expect.stringContaining("COWORK_OLLAMA_NUM_CTX"),
+    });
+    expect(harness.emittedEvents).toContainEqual(
+      expect.objectContaining({
+        type: "context_capacity_recovery_exhausted",
+        payload: expect.objectContaining({ windowTokens: 16_384 }),
+      }),
+    );
+  });
+
   it("does not report recovery completed when retained context remains over the hard budget", async () => {
     const harness = createHarness();
     const messages: LLMMessage[] = [
@@ -2753,6 +2817,46 @@ describe("SessionRuntime", () => {
     const updatedTools = harness.runtime.getAvailableTools();
     expect(updatedRegistry.getTools).toHaveBeenCalledTimes(1);
     expect(updatedTools.map((tool: Any) => tool.name)).toEqual(["browser_navigate"]);
+  });
+
+  it("keeps the offered tools within the model's tool-definition limit", () => {
+    const harness = createHarness();
+    harness.setToolRegistry({
+      getTools: vi.fn(() => [
+        { name: "read_file" },
+        { name: "create_spreadsheet" },
+        { name: "generate_video" },
+      ]),
+      getDeferredTools: vi.fn(() => []),
+      getToolCatalogVersion: vi.fn(() => "catalog:budget"),
+      cleanup: vi.fn(async () => undefined),
+    });
+    let limit: number | null = 1_000;
+    const applyContextToolBudget = vi.fn((tools: Any[], toolLimit: number) =>
+      toolLimit < 2_000 ? tools.filter((tool) => tool.name !== "generate_video") : tools,
+    );
+    harness.deps.getToolSchemaTokenLimit = () => limit;
+    harness.deps.applyContextToolBudget = applyContextToolBudget;
+
+    expect(harness.runtime.getAvailableTools().map((tool: Any) => tool.name)).toEqual([
+      "read_file",
+      "create_spreadsheet",
+    ]);
+    expect(applyContextToolBudget).toHaveBeenCalledWith(expect.any(Array), 1_000);
+
+    // The limit is part of the cache key: a larger window offers the full set again.
+    limit = 4_000;
+    expect(harness.runtime.getAvailableTools().map((tool: Any) => tool.name)).toEqual([
+      "read_file",
+      "create_spreadsheet",
+      "generate_video",
+    ]);
+
+    // Without a limit the tools are not narrowed at all.
+    limit = null;
+    applyContextToolBudget.mockClear();
+    harness.runtime.getAvailableTools();
+    expect(applyContextToolBudget).not.toHaveBeenCalled();
   });
 
   it("keeps the verified bot handoff tool visible in plan mode without exposing writes", () => {

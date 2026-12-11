@@ -741,6 +741,15 @@ observation sidecar's narrative, facts and concepts come from the informative co
 the title from the summary (or the content when there is none). `tokens` is the
 content's estimate.
 
+The embedding's tokenizer (`tokenizeForLocalEmbedding` in `local-embedding.ts`, also used
+by mailbox search) is the markdown index's dialect: words in any script, with case and
+Latin accents folded. It used to delete every character outside `[a-z0-9_-]`, which cut
+Turkish or accented words into fragments (`öğrenci` → `renci`) and embedded non-Latin
+text as the zero vector. ASCII text tokenizes as before. Post-startup maintenance drops,
+once, the embeddings written for non-ASCII text (`dropLegacyNonAsciiEmbeddingsRange`,
+flag `local_embedding_unicode_tokenizer_v1_completed`); the memory and mailbox backfills
+recompute them.
+
 **AI compression.** On by default per workspace (`compressionEnabled`, Memory settings →
 "AI memory compression"; a workspace whose saved setting is off stays off, because only the
 user's own save can write it off). Captures worth it (decisions, errors and preferences of

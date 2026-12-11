@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
 - Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
 
+### Fixed
+
+- Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
+
 ## [0.5.63] - 2026-11-15
 
 See [Release Notes 0.5.63](docs/release-notes-0.5.63.md) for highlights, upgrade notes and qualification limits.

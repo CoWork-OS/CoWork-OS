@@ -1,3 +1,5 @@
+import { foldSearchText, splitSearchTokens } from "../database/fts-query";
+
 const VECTOR_DIMS = 256;
 
 const STOP_WORDS = new Set([
@@ -64,13 +66,24 @@ const STOP_WORDS = new Set([
   "yes",
 ]);
 
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/**
+ * Tokens for the local embedding, in any script: lower-cased, Latin accents folded
+ * (`Öğrenci` → `ogrenci`), split on anything but letters, digits, marks, `_` and `-`.
+ * The same dialect as `tokenizeForMemorySearch` in the markdown index. A one-character
+ * token is kept only for Chinese, Japanese and Korean, where one character can be a word.
+ *
+ * ASCII text tokenizes exactly as the earlier ASCII-only version did, so its embeddings
+ * are unchanged. That version deleted every other character, which cut Turkish, German
+ * or French words into fragments (`öğrenci` → `renci`) and dropped non-Latin text
+ * entirely. Embeddings it wrote for such text are dropped once by post-startup
+ * maintenance (`dropLegacyNonAsciiEmbeddingsRange`) and recomputed by the backfills.
+ */
 export function tokenizeForLocalEmbedding(text: string): string[] {
-  return (text || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_\s-]/g, " ")
-    .split(/\s+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 1 && !STOP_WORDS.has(token));
+  return splitSearchTokens(foldSearchText(text), 1).filter(
+    (token) => (token.length > 1 || CJK_CHARACTER.test(token)) && !STOP_WORDS.has(token),
+  );
 }
 
 function hashToken(token: string, seed: number): number {

@@ -981,6 +981,7 @@ export class ShellTools {
               command,
               cwd: options.cwd,
               ...(options.background ? { background: true } : { timeout: options.timeout }),
+              approvalPreview: { label: "Command", text: command },
               unsandboxed: true,
               reason: "no_os_sandbox_available",
             },

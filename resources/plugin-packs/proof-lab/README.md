@@ -63,7 +63,7 @@ node skills/proof-lab/scripts/proof.mjs verify /path/to/case prove candidate.lea
 
 Set `APPROVED_STATEMENT_SHA256` to the digest returned by `lock`. To verify a disproof, use `disprove` and give the candidate theorem type `¬ Claim`.
 
-Every attempt keeps a clean copy of its Lean project, the checker's log, and a JSON receipt under `check-*/`. An accepted attempt returns `proved` or `disproved`. Failed and unavailable checks return `unresolved`. The process exits with code 0 for acceptance, 1 for a failed check, and 2 when the check cannot run. Replay a receipt by running `verify` again against its `Solution.lean` snapshot and the original approved statement digest.
+Every attempt keeps a clean copy of its Lean project, the checker's log, and a JSON receipt under `check-*/`. An accepted attempt returns `proved` or `disproved`. Failed and unavailable checks return `unresolved`. The process exits with code 0 for acceptance, 1 for a failed check, and 2 when the check cannot run. Export and campaign acceptance compare the saved challenge and project configuration with the ones the verifier generates for that mode and profile. These checks do not authenticate externally supplied files. Replay a receipt from another source by running `verify` again against its `Solution.lean` snapshot and the original approved statement digest.
 
 ## Run a research campaign
 
@@ -71,7 +71,7 @@ Use the verified Linux workspace from `/proof`. On Windows, run the verifier ins
 
 Proof Lab uses CoWork's workers to explore proof and counterexample approaches in parallel. Give the research reviewer a different configured model when available. For a blind campaign use a fresh workspace and CoWork's network-denied researcher role. Use the isolated Lean and Python commands for experiments. Record approved, revised, and refuted research drafts by hash. Keep the original candidate files and the reasons that earlier attempts failed.
 
-The plan file records which obligations each lemma needs. Give each node an ID, a title, and optional `dependsOn` IDs. The main claim uses the ID `root`. Non-root nodes with an optional `claim` string containing complete `Statement.lean` source can be scaffolded. Already verified nodes keep their original definitions when the plan changes.
+The plan file records which obligations each lemma needs. Give each node an ID, a title, and optional `dependsOn` IDs. The main claim uses the ID `root`. Non-root nodes with an optional `claim` string containing complete `Statement.lean` source can be scaffolded. Already verified nodes keep their original definitions when the plan changes. If you revise a claim after scaffolding, use a new lemma ID. Proof Lab preserves the existing files and rejects receipts whose statement digest differs from the planned claim.
 
 ```json
 {

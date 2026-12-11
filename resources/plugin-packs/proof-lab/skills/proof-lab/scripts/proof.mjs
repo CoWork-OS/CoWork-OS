@@ -424,6 +424,8 @@ async function main(args) {
     const { runCampaign } = await import("./campaign.mjs");
     return runCampaign(args, {
       digest,
+      projectFiles,
+      leanVersion,
       json,
       readCaseFile,
       verifyCandidate,

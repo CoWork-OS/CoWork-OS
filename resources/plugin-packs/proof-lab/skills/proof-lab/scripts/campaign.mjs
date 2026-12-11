@@ -140,7 +140,7 @@ function validatePlan(plan) {
   return [...lemmas.values()];
 }
 
-async function inspectReceipt(caseDir, file, { digest, readCaseFile }) {
+async function inspectReceipt(caseDir, file, { digest, readCaseFile, projectFiles, leanVersion }) {
   if (typeof file !== "string" || !checkFilePattern.test(file)) {
     throw new Error("Use a check-*/receipt.json path relative to the lemma case.");
   }
@@ -149,7 +149,10 @@ async function inspectReceipt(caseDir, file, { digest, readCaseFile }) {
   const lock = JSON.parse((await readCaseFile(caseDir, "statement.lock.json")).toString());
   const wantedVerdict = { prove: "proved", disprove: "disproved" }[receipt.mode];
   if (
-    !wantedVerdict ||
+    ![1, 2].includes(receipt.schemaVersion) ||
+    !["prove", "disprove"].includes(receipt.mode) ||
+    !["core", "mathlib"].includes(receipt.profile) ||
+    lock.leanVersion !== leanVersion ||
     receipt.verdict !== wantedVerdict ||
     receipt.status !== "accepted" ||
     receipt.statementSha256 !== lock.statementSha256 ||
@@ -182,15 +185,35 @@ async function inspectReceipt(caseDir, file, { digest, readCaseFile }) {
     if (digest(content) !== sha) throw new Error(`Snapshot changed: ${name}`);
     snapshot[name] = content;
   }
+  // Legacy receipts omitted these files from their digest map.
+  if (receipt.schemaVersion === 1) {
+    for (const name of ["Challenge.lean", "lean-toolchain", "lakefile.toml"]) {
+      snapshot[name] = await readCaseFile(caseDir, join(folder, name));
+    }
+  }
+  // The verifier generates the challenge and project configuration. A receipt
+  // cannot choose a different theorem by changing its mode and verdict together.
+  const modules = Object.fromEntries(
+    Object.entries(snapshot).filter(([name]) => name.startsWith("ProofSupport/")),
+  );
+  const expected = projectFiles(
+    snapshot["Statement.lean"],
+    snapshot["Solution.lean"],
+    receipt.mode,
+    receipt.profile,
+    modules,
+  );
+  for (const [name, content] of Object.entries(expected)) {
+    if (!snapshot[name]?.equals(Buffer.from(content))) {
+      throw new Error(`Verification project does not match the receipt: ${name}`);
+    }
+  }
   const log = await readCaseFile(caseDir, join(folder, "comparator.log"), 1024 * 1024);
   if (
     (receipt.schemaVersion === 2 && digest(log) !== receipt.logSha256) ||
     !kernelNames.every((kernel) => log.toString().includes(`${kernel} kernel accepts the solution`))
   ) {
     throw new Error("The verifier log does not match an accepted six-kernel run.");
-  }
-  for (const name of ["Challenge.lean", "lean-toolchain", "lakefile.toml"]) {
-    if (!snapshot[name]) snapshot[name] = await readCaseFile(caseDir, join(folder, name));
   }
   return { receipt, snapshot, log };
 }
@@ -219,20 +242,33 @@ function summary(state) {
   };
 }
 
-async function scaffold(root, state) {
+function claimSource(claim) {
+  return claim.trimEnd() + "\n";
+}
+
+function checkPlannedClaim(lemma, statementSha256, digest) {
+  if (lemma.claim && digest(claimSource(lemma.claim)) !== statementSha256) {
+    throw new Error(
+      `Statement for ${lemma.id} differs from the planned claim. Use a new case or lemma ID.`,
+    );
+  }
+}
+
+async function scaffold(root, state, { readCaseFile, digest }) {
   const parent = join(root, "lemmas");
   await mkdir(parent, { recursive: true });
   if ((await realpath(parent)) !== parent)
     throw new Error("Lemma cases must live inside the campaign.");
   const files = [];
-  for (const { id, claim } of state.lemmas) {
+  for (const lemma of state.lemmas) {
+    const { id, claim } = lemma;
     if (id === "root" || !claim) continue;
     const directory = join(parent, id);
     await mkdir(directory, { recursive: true });
     if ((await realpath(directory)) !== directory)
       throw new Error("Lemma case cannot be a symbolic link.");
     for (const [name, content] of [
-      ["Statement.lean", claim.trimEnd() + "\n"],
+      ["Statement.lean", claimSource(claim)],
       ["candidate.lean", "import Statement\n\ntheorem proofLabResult : Claim := by\n  sorry\n"],
     ]) {
       const target = join(directory, name);
@@ -241,6 +277,9 @@ async function scaffold(root, state) {
         files.push(relative(root, target));
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
+        if (name === "Statement.lean") {
+          checkPlannedClaim(lemma, digest(await readCaseFile(directory, name)), digest);
+        }
       }
     }
   }
@@ -391,7 +430,7 @@ export async function runCampaign(args, services) {
     return serveDashboard(dir, Number(params[0] ?? 0));
   if (operation === "status" && params.length === 0) return summary((await readLedger(dir)).state);
   if (operation === "scaffold" && params.length === 0)
-    return scaffold(root, (await readLedger(dir)).state);
+    return scaffold(root, (await readLedger(dir)).state, services);
   if (operation === "dashboard" && params.length === 1) {
     const output = resolve(params[0]);
     await writeFile(output, dashboard(summary((await readLedger(dir)).state)), { flag: "wx" });
@@ -425,7 +464,7 @@ export async function runCampaign(args, services) {
     await record(
       dir,
       (state) => {
-        eligibleLemma(state, id, mode);
+        checkPlannedClaim(eligibleLemma(state, id, mode), sha, digest);
         if (activeCheck(state.checks[id]))
           throw new Error(`Verification is already running for ${id}.`);
         return {
@@ -581,7 +620,8 @@ export async function runCampaign(args, services) {
           if ((await realpath(parent)) !== parent)
             throw new Error("Lemma case must live inside its campaign.");
           const { receipt } = await inspectReceipt(parent, second, services);
-          eligibleLemma(state, first, receipt.mode);
+          const lemma = eligibleLemma(state, first, receipt.mode);
+          checkPlannedClaim(lemma, receipt.statementSha256, digest);
           const previous = state.receipts[first];
           if (
             previous &&

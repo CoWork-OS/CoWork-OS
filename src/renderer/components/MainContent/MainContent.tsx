@@ -3058,16 +3058,14 @@ function MainContentComponent({
             (t) => !isCliAgentChildTask(t, childEventsByTaskId.get(t.id) || []),
           );
 
-          if (cliChildTasks.length > 0) {
-            // Each CLI agent gets its own frame in the timeline
-            for (const ct of cliChildTasks) {
-              specialItems.push({
-                kind: "cli-agent-frame" as const,
-                timestamp: ct.createdAt,
-                childTask: ct,
-                childTaskEvents: childEventsByTaskId.get(ct.id) || [],
-              });
-            }
+          // Each CLI agent gets its own frame in the timeline
+          for (const ct of cliChildTasks) {
+            specialItems.push({
+              kind: "cli-agent-frame" as const,
+              timestamp: ct.createdAt,
+              childTask: ct,
+              childTaskEvents: childEventsByTaskId.get(ct.id) || [],
+            });
           }
 
           if (nonCliChildTasks.length > 0) {

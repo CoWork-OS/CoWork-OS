@@ -1280,6 +1280,21 @@ export const STORAGE_UNITS = {
   task_searchByTerms: storeUnit((db: Database.Database) => new TaskStore(db), "searchByTerms", {
     readonly: true,
   }),
+  task_findTemporaryTaskIds: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findTemporaryTaskIds",
+    { readonly: true },
+  ),
+  task_isInTemporarySession: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "isInTemporarySession",
+    { readonly: true },
+  ),
+  task_findStartedTaskIds: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findStartedTaskIds",
+    { readonly: true },
+  ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),

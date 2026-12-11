@@ -281,6 +281,70 @@ describe("MessageRouter WhatsApp task updates", () => {
     );
   });
 
+  function createRouterWithPendingWhatsAppTask(taskId: string) {
+    const db = createMockDb();
+    const router = new MessageRouter(db, {}, undefined);
+    const adapter = createWhatsAppAdapter();
+
+    (router as Any).adapters.set("whatsapp", adapter);
+    (router as Any).channelRepo.findById = vi.fn().mockReturnValue({ id: "wa-1" });
+    (router as Any).channelRepo.findByType = vi.fn().mockReturnValue({ id: "wa-1" });
+    (router as Any).messageRepo.create = vi.fn();
+    (router as Any).pendingTaskResponses.set(taskId, {
+      adapter,
+      channelId: "wa-1",
+      chatId: "chat-1",
+      sessionId: "session-1",
+    });
+    return { router, adapter };
+  }
+
+  function sentTexts(adapter: Any): string[] {
+    return adapter.sendMessage.mock.calls.map((call: Any[]) => call[0].text);
+  }
+
+  it("delivers the agent's explanation of a blocked tool on WhatsApp", async () => {
+    vi.useFakeTimers();
+    const { router, adapter } = createRouterWithPendingWhatsAppTask("task-blocked");
+    const explanation =
+      "Image inspection was blocked: the image-analysis tool requires internet-access approval, " +
+      "but approvals are disabled for this channel, so I could not read the file.";
+
+    await router.sendTaskUpdate("task-blocked", explanation, true);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(sentTexts(adapter)).toEqual([explanation]);
+  });
+
+  it("still drops the agent's canvas chatter on WhatsApp", async () => {
+    vi.useFakeTimers();
+    const { router, adapter } = createRouterWithPendingWhatsAppTask("task-canvas");
+
+    await router.sendTaskUpdate(
+      "task-canvas",
+      "I ran into an issue with canvas_push: the content parameter is required.",
+      true,
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(adapter.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("sends a buffered agent message before a status update instead of dropping it", async () => {
+    vi.useFakeTimers();
+    const { router, adapter } = createRouterWithPendingWhatsAppTask("task-paused");
+    const question = "Which of the two reports should I compare against?";
+
+    await router.sendTaskUpdate("task-paused", question, true);
+    await router.sendTaskUpdate("task-paused", "Paused - awaiting user input");
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const texts = sentTexts(adapter);
+    expect(texts[0]).toBe(question);
+    expect(texts.filter((text) => text === question)).toHaveLength(1);
+    expect(texts.slice(1).join("\n")).toMatch(/paused/i);
+  });
+
   it("uses the final result text directly for channel completion messages", async () => {
     const richSummary = "Almarion,\n\nBu adim icin en dogru sonuc bu.";
 

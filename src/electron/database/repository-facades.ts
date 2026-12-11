@@ -76,12 +76,21 @@ export function storageStatements(db: Database.Database): StorageStatementPort {
   return port;
 }
 
+// Every unit name a facade below can call, so a test can check each one exists in
+// STORAGE_UNITS. A method listed here without a unit fails only when it is first called.
+const facadeUnitNames = new Set<string>();
+
+export function repositoryFacadeUnitNames(): readonly string[] {
+  return [...facadeUnitNames];
+}
+
 function repositoryFacade<S, K extends keyof S & string>(
   prefix: string,
   methods: readonly K[],
   // Host-side work around some methods, for state only the host holds.
   hooks?: (facade: AsyncStore<S, K>, db: Database.Database) => void,
 ): new (db: Database.Database) => AsyncStore<S, K> {
+  for (const method of methods) facadeUnitNames.add(`${prefix}${method}`);
   return class {
     constructor(db: Database.Database) {
       const sql = storageStatements(db);

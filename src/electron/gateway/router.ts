@@ -751,6 +751,22 @@ export class MessageRouter {
       return true;
     }
 
+    return this.isSimpleChannelCanvasNoise(text);
+  }
+
+  /**
+   * Narrower filter for the agent's own messages: only chatter about canvas and browser
+   * surfaces a text-only chat cannot show. Anything else the agent says, such as why a tool
+   * was blocked, is the explanation the user needs.
+   */
+  private isSimpleChannelCanvasNoise(text: string): boolean {
+    const normalized = String(text || "")
+      .trim()
+      .toLowerCase();
+    if (!normalized) {
+      return false;
+    }
+
     if (
       normalized.includes("canvas_push") &&
       /required|missing|failed|error|unavailable|not available|content parameter|session|no active|placeholder/i.test(
@@ -7254,9 +7270,13 @@ export class MessageRouter {
         return;
       }
 
+      // Streaming updates are the agent's own words, so only canvas chatter is dropped from
+      // them; tool and status updates get the full noise filter.
       if (
         this.isTextOnlyChannel(pending.adapter.type) &&
-        this.isSimpleChannelToolNoise(preparedText)
+        (isStreaming
+          ? this.isSimpleChannelCanvasNoise(preparedText)
+          : this.isSimpleChannelToolNoise(preparedText))
       ) {
         console.log(
           `[MessageRouter] Suppressed noisy simple-channel update for task ${taskId}: ${preparedText.slice(0, 120)}`,
@@ -7264,10 +7284,11 @@ export class MessageRouter {
         return;
       }
 
-      // Non-streaming messages should flush any pending streaming buffers to avoid
-      // sending stale partial text after important updates.
+      // Send any buffered agent message before a status update so the update cannot swallow
+      // it. A pause sends the agent's explanation and "Paused - awaiting user input" within
+      // milliseconds of each other.
       if (!isStreaming) {
-        this.clearStreamingUpdate(taskId);
+        await this.flushStreamingUpdateForTask(taskId);
       }
 
       // Use draft streaming for Telegram when streaming content.

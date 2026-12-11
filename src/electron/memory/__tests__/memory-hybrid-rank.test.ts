@@ -10,6 +10,7 @@ import {
   hybridSemanticK,
   mergeLexicalOnly,
   planHybridMemories,
+  wantsSemanticStage,
   type HybridCandidateRow,
 } from "../memory-hybrid-rank";
 
@@ -39,6 +40,14 @@ describe("mergeLexicalOnly", () => {
 
   it("leaves results without a score untouched", () => {
     expect(mergeLexicalOnly([{ id: "a" }], [], 5)).toEqual([{ id: "a" }]);
+  });
+});
+
+describe("wantsSemanticStage", () => {
+  it("counts words in any script", () => {
+    expect(wantsSemanticStage("çağrı şöyle")).toBe(true);
+    expect(wantsSemanticStage("план миграции")).toBe(true);
+    expect(wantsSemanticStage("çağrı")).toBe(false);
   });
 });
 

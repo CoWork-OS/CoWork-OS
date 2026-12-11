@@ -562,3 +562,83 @@ export function deleteOrphanTaskEventsChunk(
     done: range.row_count < limit,
   };
 }
+
+/** The local-embedding stores the earlier ASCII-only tokenizer wrote to. */
+export const LEGACY_EMBEDDING_TARGETS = ["memory", "mailbox"] as const;
+export type LegacyEmbeddingTarget = (typeof LEGACY_EMBEDDING_TARGETS)[number];
+
+/** True for text with a character outside ASCII: it has more bytes than characters. */
+const hasNonAscii = (column: string): string =>
+  `LENGTH(CAST(${column} AS BLOB)) > LENGTH(${column})`;
+
+/**
+ * Where each store keeps its embeddings, and the test for "the embedded text has a
+ * non-ASCII character" against the row its backfill recomputes the embedding from.
+ */
+const LEGACY_EMBEDDING_STORES: Record<
+  LegacyEmbeddingTarget,
+  { table: string; source: string; sourceHasNonAscii: string }
+> = {
+  memory: {
+    table: "memory_embeddings",
+    source: "memories",
+    sourceHasNonAscii: `EXISTS (
+      SELECT 1 FROM memories m
+      WHERE m.id = memory_embeddings.memory_id
+        AND (${hasNonAscii("m.content")} OR ${hasNonAscii("m.summary")})
+    )`,
+  },
+  mailbox: {
+    table: "mailbox_search_embeddings",
+    source: "mailbox_search_records",
+    sourceHasNonAscii: `EXISTS (
+      SELECT 1 FROM mailbox_search_records r
+      WHERE r.record_type = mailbox_search_embeddings.record_type
+        AND r.record_id = mailbox_search_embeddings.record_id
+        AND (${["subject", "sender", "body", "attachment_filename", "attachment_text"]
+          .map((column) => hasNonAscii(`r.${column}`))
+          .join(" OR ")})
+    )`,
+  },
+};
+
+/**
+ * Drop the local embeddings of non-ASCII text among the next `span` rows after
+ * `afterRowid`, in rowid order; the caller walks chunks until `done`.
+ *
+ * The local-embedding tokenizer used to delete every character outside `[a-z0-9_-]`, so
+ * the stored vectors of Turkish, accented or non-Latin text were computed from word
+ * fragments and no longer match queries tokenized by the Unicode-aware version. A
+ * dropped row is recomputed by the store's own backfill (memories: missing embeddings;
+ * mailbox: search records without an embedding). ASCII text tokenizes as before and is
+ * left alone, as is a mailbox embedding with no search record to recompute it from.
+ */
+export function dropLegacyNonAsciiEmbeddingsRange(
+  db: Database.Database,
+  target: LegacyEmbeddingTarget,
+  afterRowid: number,
+  span: number,
+): { deleted: number; nextRowid: number; done: boolean } {
+  const store = LEGACY_EMBEDDING_STORES[target];
+  if (!tableExists(db, store.table) || !tableExists(db, store.source)) {
+    return { deleted: 0, nextRowid: afterRowid, done: true };
+  }
+  const range = db
+    .prepare(
+      `SELECT MAX(row_id) AS last_rowid, COUNT(*) AS row_count
+       FROM (
+         SELECT rowid AS row_id FROM ${store.table}
+         WHERE rowid > ? ORDER BY rowid LIMIT ?
+       )`,
+    )
+    .get(afterRowid, span) as { last_rowid: number | null; row_count: number };
+  if (range.last_rowid === null) return { deleted: 0, nextRowid: afterRowid, done: true };
+
+  const { changes } = db
+    .prepare(
+      `DELETE FROM ${store.table}
+       WHERE rowid > ? AND rowid <= ? AND ${store.sourceHasNonAscii}`,
+    )
+    .run(afterRowid, range.last_rowid);
+  return { deleted: changes, nextRowid: range.last_rowid, done: range.row_count < span };
+}

@@ -47,6 +47,8 @@ import type { DatabaseCommandArgs, DatabaseCommandResult } from "./async/command
 import {
   backfillTaskRunDurationsChunk,
   deleteOrphanTaskEventsChunk,
+  dropLegacyNonAsciiEmbeddingsRange,
+  LEGACY_EMBEDDING_TARGETS,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -61,6 +63,9 @@ import { TASK_EVENT_MUTATION_JOURNAL_MAX_ROWS_PER_TASK } from "../../shared/task
 const schemaLogger = createLogger("DatabaseManager");
 const STARTUP_PHASE_WARN_MS = 250;
 const TASK_EVENT_PAYLOAD_SANITIZER_STATE_KEY = "task_event_payload_sanitizer_v1_completed";
+/** Set once the embeddings the ASCII-only local-embedding tokenizer wrote are dropped. */
+const LOCAL_EMBEDDING_UNICODE_STATE_KEY = "local_embedding_unicode_tokenizer_v1_completed";
+const LEGACY_EMBEDDING_DROP_RANGE = 1_000;
 const RUN_DURATION_BACKFILL_CHUNK = 100;
 const PAYLOAD_SANITIZER_RANGE = 5_000;
 const ORPHAN_EVENT_DELETE_CHUNK = 1_000;
@@ -72,7 +77,8 @@ type MaintenanceChunkCommand =
   | "maintenance.sanitizePayloadsRange"
   | "maintenance.setState"
   | "maintenance.repairOrphan"
-  | "maintenance.deleteOrphanTaskEventsChunk";
+  | "maintenance.deleteOrphanTaskEventsChunk"
+  | "maintenance.dropLegacyNonAsciiEmbeddingsRange";
 const RETIRED_HEALTH_CHECKPOINT_PENDING_KEY = "retired_health_checkpoint_pending";
 
 export class DatabaseManager {
@@ -324,6 +330,42 @@ export class DatabaseManager {
       if (repaired > 0) {
         schemaLogger.info(`[DatabaseManager] Repaired ${repaired} control-plane FK orphan(s).`);
       }
+    });
+    await runMaintenanceStep("dropLegacyNonAsciiEmbeddings", async () => {
+      if (this.getMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY) === "1") return;
+      let dropped = 0;
+      for (const target of LEGACY_EMBEDDING_TARGETS) {
+        let afterRowid = 0;
+        for (;;) {
+          const result = await runChunk(
+            "maintenance.dropLegacyNonAsciiEmbeddingsRange",
+            { target, afterRowid, span: LEGACY_EMBEDDING_DROP_RANGE },
+            () =>
+              dropLegacyNonAsciiEmbeddingsRange(
+                this.db,
+                target,
+                afterRowid,
+                LEGACY_EMBEDDING_DROP_RANGE,
+              ),
+          );
+          dropped += result.deleted;
+          afterRowid = result.nextRowid;
+          if (result.done) break;
+        }
+      }
+      if (dropped > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Dropped ${dropped} local embedding(s) of non-ASCII text for recomputation`,
+        );
+      }
+      await runChunk(
+        "maintenance.setState",
+        { key: LOCAL_EMBEDDING_UNICODE_STATE_KEY, value: "1" },
+        () => {
+          this.setMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY, "1");
+          return { ok: true as const };
+        },
+      );
     });
   }
 

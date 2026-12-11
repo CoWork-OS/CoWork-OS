@@ -2,7 +2,7 @@ import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import {
   GEMINI_NEON_MODEL,
   isGeminiNeonModel,
-  isGpt62Model,
+  isGpt6FixedEffortModel,
   isQwen4MaxModel,
   OPENROUTER_DEFAULT_MODEL_ID,
 } from "../../../shared/llm-provider-catalog";
@@ -212,7 +212,7 @@ export class OpenRouterProvider implements LLMProvider {
     if (replaysReasoning) {
       if (reasoningEffort === "max" || reasoningEffort === "ultra") reasoningEffort = "xhigh";
       if (isNeon && reasoningEffort === "none") reasoningEffort = "low";
-    } else if (isGpt62Model(model)) {
+    } else if (isGpt6FixedEffortModel(model)) {
       if (reasoningEffort === "none") reasoningEffort = "low";
       if (reasoningEffort === "ultra") reasoningEffort = "max";
     } else {

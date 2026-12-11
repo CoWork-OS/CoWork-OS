@@ -6,7 +6,7 @@ import {
 } from "./llm";
 import { estimateImageTokens } from "./llm/image-utils";
 import { getModelContextWindow, modelIdCandidates } from "../../shared/model-metadata";
-import { isGpt62Model } from "../../shared/llm-provider-catalog";
+import { isGpt6FixedEffortModel } from "../../shared/llm-provider-catalog";
 import { PINNED_CONTEXT_OPEN_TAGS } from "./pinned-context-blocks";
 import {
   OMITTED_ITEMS_NOTICE_RE,
@@ -42,6 +42,7 @@ const MODEL_LIMITS: Record<string, number> = {
   "gpt-4-turbo": 128000,
   "gpt-4": 8_192,
   "gpt-6-astra": 1_050_000,
+  "gpt-6.3-astra": 1_050_000,
   "gpt-6.1-sol": 1_050_000,
   "gpt-6.1-terra": 1_050_000,
   "gpt-6-sol": 1_050_000,
@@ -1114,8 +1115,8 @@ export class ContextManager {
   ) {
     this.modelKey = modelKey;
     this.maxTokens = inferModelLimit(modelKey) || MODEL_LIMITS.default;
-    // GPT-6.2 publishes distinct context and input limits.
-    this.maxInputTokens = isGpt62Model(modelKey) ? 922_000 : Infinity;
+    // These GPT-6 models have distinct context and input limits.
+    this.maxInputTokens = isGpt6FixedEffortModel(modelKey) ? 922_000 : Infinity;
     this.tokenizerInflation = getTokenizerInflation(modelKey);
     this.contextWindowLimit = opts?.contextWindowLimit;
   }

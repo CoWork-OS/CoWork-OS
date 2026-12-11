@@ -24,7 +24,7 @@ vi.mock("../pi-ai-loader", () => ({
     const sdk = await import("@earendil-works/pi-ai/compat");
     return {
       getModels: () =>
-        ["gpt-5.4", "gpt-6.2-astra", "gpt-6.2-sol"].map((id) => ({
+        ["gpt-5.4", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"].map((id) => ({
           ...sdk.getModels("openai-codex")[0],
           id,
           baseUrl,
@@ -88,7 +88,7 @@ describe("ChatGPT subscription prompt caching through the installed transport", 
         res.end(JSON.stringify({ error: { message: "Unsupported parameter: prompt_cache_key" } }));
         return;
       }
-      const replyWithToolCall = body.model.startsWith("gpt-6.2-") && requests.length === 1;
+      const replyWithToolCall = body.model.startsWith("gpt-6.") && requests.length === 1;
       const item = replyWithToolCall
         ? {
             type: "function_call",
@@ -164,13 +164,14 @@ describe("ChatGPT subscription prompt caching through the installed transport", 
     );
   });
 
-  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "round-trips a %s tool call over the Codex SSE transport",
     async (model) => {
       const provider = createProvider();
       const request = {
         ...makeRequest("Read the fixture", [{ role: "user", content: "Read the fixture" }]),
         model,
+        reasoningEffort: "ultra" as const,
       };
       const first = await provider.createMessage(request);
       expect(first.stopReason).toBe("tool_use");
@@ -197,6 +198,8 @@ describe("ChatGPT subscription prompt caching through the installed transport", 
       });
       expect(final.content).toEqual([{ type: "text", text: "ok" }]);
       expect(requests.map(({ body }) => body.model)).toEqual([model, model]);
+      expect(requests[0].body.reasoning.effort).toBe("max");
+      expect(requests[0].body).not.toHaveProperty("service_tier");
       expect(requests[1].body.input).toContainEqual({
         type: "function_call_output",
         call_id: "call_fixture",

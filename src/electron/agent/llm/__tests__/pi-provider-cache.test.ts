@@ -42,6 +42,36 @@ describe("Pi provider prompt caching", () => {
   });
 
   it.each([
+    ["openai", "gpt-6.3-astra", "openai-responses"],
+    ["openai-codex", "gpt-6.3-astra", "openai-codex-responses"],
+    ["openrouter", "openai/gpt-6.3-astra", "openai-completions"],
+  ])(
+    "lists and sends the exact Astra 6.3 ID on %s with an older registry",
+    async (backend, model, api) => {
+      const template = {
+        id: model.replace("6.3", "6.2"),
+        api,
+        reasoning: true,
+        contextWindow: 272_000,
+      };
+      getModels.mockReturnValue([template]);
+      const choices = await PiProvider.getAvailableModels(backend);
+      expect(choices.map(({ id }) => id)).toEqual([model, template.id]);
+      completeSimple.mockResolvedValue({ ...success, model });
+      await provider(backend, model).createMessage({ ...request(), model, reasoningEffort: "max" });
+      expect(completeSimple.mock.calls[0][0]).toMatchObject({
+        id: model,
+        api,
+        contextWindow: 1_050_000,
+      });
+      getModels.mockReturnValue([template, { ...template, id: model, name: "SDK Astra" }]);
+      expect(
+        (await PiProvider.getAvailableModels(backend)).filter(({ id }) => id === model),
+      ).toEqual([expect.objectContaining({ name: "SDK Astra" })]);
+    },
+  );
+
+  it.each([
     [true, "high", "high"],
     [true, "ultra", "max"],
     [true, "none", undefined],

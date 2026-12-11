@@ -12,6 +12,19 @@ describe("Astra pricing", () => {
     });
   });
 
+  it("prices Astra 6.3 gateway cache reads and writes at both context tiers", () => {
+    const model = "openai/gpt-6.3-astra";
+    expect(getCacheTokenAccounting("vercel-ai-gateway", model)).toBe("inclusive");
+    expect(calculateCost(model, 272_000, 0, 100_000, 100_000)).toBeCloseTo(
+      0.072 * 8 + 0.1 * 0.4 + 0.1 * 10,
+      8,
+    );
+    expect(calculateCost(model, 272_001, 0, 100_000, 100_000)).toBeCloseTo(
+      0.072001 * 16 + 0.1 * 0.8 + 0.1 * 20,
+      8,
+    );
+  });
+
   it("charges cached reads and writes separately from regular input", () => {
     expect(calculateCost("gpt-6-astra", 15_000, 12, 12_000, 3_000)).toBeCloseTo(
       (12_000 / 1_000_000) * 1 + (3_000 / 1_000_000) * 12.5 + (12 / 1_000_000) * 50,

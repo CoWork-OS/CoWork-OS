@@ -4,7 +4,7 @@ import {
   reasoningFromResponsesOutput,
   responsesReplayItems,
 } from "./reasoning-replay";
-import { isGpt62Model } from "../../../shared/llm-provider-catalog";
+import { isGpt6FixedEffortModel } from "../../../shared/llm-provider-catalog";
 import {
   LLMProvider,
   LLMProviderConfig,
@@ -96,7 +96,7 @@ export class AzureOpenAIProvider implements LLMProvider {
   ): AzureRequestReasoningEffort | undefined {
     switch (effort) {
       case "none":
-        return isGpt62Model(model) ? "low" : "none";
+        return isGpt6FixedEffortModel(model) ? "low" : "none";
       case "low":
       case "medium":
       case "high":
@@ -132,7 +132,7 @@ export class AzureOpenAIProvider implements LLMProvider {
 
   private requiresResponsesApi(model: string): boolean {
     return (
-      isGpt62Model(model) ||
+      isGpt6FixedEffortModel(model) ||
       model === "gpt-6-sol" ||
       model === "gpt-6-luna" ||
       model === "gpt-6.1-terra"

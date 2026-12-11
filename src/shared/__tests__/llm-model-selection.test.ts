@@ -8,6 +8,35 @@ import {
 } from "../llm-model-selection";
 
 describe("llm model selection metadata", () => {
+  it.each([
+    "openai",
+    "azure",
+    "openrouter",
+    "opencode",
+    "openai-compatible",
+    "vercel-ai-gateway",
+    "google-vertex",
+    "github-copilot",
+    "nano-gpt",
+    "pi",
+  ])("offers only supported GPT-6.3 Astra reasoning efforts on %s", (provider) => {
+    for (const model of [
+      "gpt-6.3-astra",
+      "openai-codex/gpt-6.3-astra@fast",
+      "openai/gpt-6.3-astra",
+    ]) {
+      for (const auth of ["api_key", "oauth"] as const) {
+        expect(getLlmModelReasoningEfforts(provider, model, auth)).toEqual([
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+        ]);
+      }
+    }
+  });
+
   it.each(["gpt-6-astra", "openai-codex/gpt-6-astra@fast", "openai/gpt-6-astra"])(
     "exposes all Astra reasoning efforts for %s",
     (model) => {

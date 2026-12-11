@@ -67,8 +67,10 @@ import {
   isGeminiNeonModel,
   getBundledModelInfo,
   QWEN4_MAX_MODEL,
-  GPT_6_2_MODELS,
-  isGpt62Model,
+  GPT_6_FIXED_EFFORT_MODELS,
+  GPT_6_3_ASTRA_MODEL,
+  isGpt6FixedEffortModel,
+  isGpt63Astra,
   KIMI_CODE_CHINA_BASE_URL,
   OPENROUTER_FREE_MODEL_ID,
   type ProviderCatalogEntry,
@@ -389,7 +391,8 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
     adapter instanceof BedrockProvider ||
     adapter instanceof OpenRouterProvider ||
     adapter instanceof PiProvider ||
-    adapter instanceof OpenCodeProvider
+    adapter instanceof OpenCodeProvider ||
+    isGpt63Astra(config.model)
       ? config.reasoningEffort
       : undefined;
   const provider = wrapProviderWithLocalInferenceAdmission(
@@ -668,7 +671,10 @@ function createCustomProvider(
     });
   }
 
-  if (entry.compatibility === "openai") {
+  if (
+    entry.compatibility === "openai" ||
+    (resolvedType === "vercel-ai-gateway" && model === GPT_6_3_ASTRA_MODEL.gatewayId)
+  ) {
     return new OpenAICompatibleProvider({
       diagnosticFetch: config.diagnosticFetch,
       type: resolvedType,
@@ -3250,6 +3256,7 @@ export class LLMProviderFactory {
           OPENROUTER_MODELS[GEMINI_NEON_MODEL.gatewayId],
           OPENROUTER_MODELS[QWEN4_MAX_MODEL.openRouterId],
           OPENROUTER_MODELS["openai/gpt-6.1-terra"],
+          OPENROUTER_MODELS[GPT_6_3_ASTRA_MODEL.gatewayId],
           OPENROUTER_MODELS["openai/gpt-6.2-astra"],
           OPENROUTER_MODELS["openai/gpt-6.2-sol"],
           OPENROUTER_MODELS["anthropic/claude-fable-5.2"],
@@ -3291,7 +3298,7 @@ export class LLMProviderFactory {
             authMethod,
             settings.openai?.chatgptPlanType,
           ) || "gpt-6-astra";
-        const gpt62Models = GPT_6_2_MODELS.map(({ id, name, description }) => ({
+        const fixedEffortModels = GPT_6_FIXED_EFFORT_MODELS.map(({ id, name, description }) => ({
           key: id,
           displayName: name,
           description,
@@ -3304,7 +3311,7 @@ export class LLMProviderFactory {
                   displayName: "GPT-6 Astra",
                   description: "GPT-6 Astra for ChatGPT subscription access",
                 },
-                ...gpt62Models,
+                ...fixedEffortModels,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3372,7 +3379,7 @@ export class LLMProviderFactory {
                   displayName: "GPT-6 Astra",
                   description: "Flagship model for complex reasoning and coding",
                 },
-                ...gpt62Models,
+                ...fixedEffortModels,
                 {
                   key: "gpt-6.1-sol",
                   displayName: "GPT-6.1 Sol",
@@ -3432,7 +3439,7 @@ export class LLMProviderFactory {
                   .filter(
                     ({ key }) =>
                       ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"].includes(key) ||
-                      (!hasPlanCatalog && isGpt62Model(key)),
+                      (!hasPlanCatalog && isGpt6FixedEffortModel(key)),
                   )
                   .filter((model) => !cachedModels.some((cached) => cached.key === model.key)),
                 ...cachedModels,
@@ -4401,7 +4408,7 @@ export class LLMProviderFactory {
         name: "Claude Opus 4.6",
         context_length: 1000000,
       },
-      ...GPT_6_2_MODELS.map(({ id, name }) => ({
+      ...GPT_6_FIXED_EFFORT_MODELS.map(({ id, name }) => ({
         id: `openai/${id}`,
         name,
         context_length: 1_050_000,
@@ -4572,7 +4579,7 @@ export class LLMProviderFactory {
         name: "GPT-6 Astra",
         description: "Flagship model for complex reasoning and coding",
       },
-      ...GPT_6_2_MODELS,
+      ...GPT_6_FIXED_EFFORT_MODELS,
       {
         id: "gpt-6.1-sol",
         name: "GPT-6.1 Sol",

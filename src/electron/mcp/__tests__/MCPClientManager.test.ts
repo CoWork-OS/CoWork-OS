@@ -93,6 +93,8 @@ vi.mock("../client/MCPServerConnection", () => {
       async refreshTools() {
         this.refreshed = (this.refreshed ?? 0) + 1;
       }
+
+      syncResourceSubscriptions = vi.fn().mockResolvedValue(undefined);
     },
   };
 });
@@ -135,6 +137,7 @@ vi.mock("../settings", () => ({
 // Import after mocks
 import { MCPClientManager } from "../client/MCPClientManager";
 import { MCPSettingsManager } from "../settings";
+import * as adminPolicies from "../../admin/policies";
 
 function resetState() {
   testState.batchModeActive = false;
@@ -160,6 +163,55 @@ describe("MCPClientManager startup optimizations", () => {
       await manager.shutdown();
     } catch {
       /* ignore */
+    }
+  });
+
+  it("lists composer choices without connecting, revealing configuration, or changing settings", async () => {
+    mockServers[1].env = { TOKEN: "fixture" };
+    mockServers[1].url = "https://example.test/endpoint";
+    mockServers[1].lastError = "private endpoint details";
+    mockServers[1].tools = [{ name: "private_tool" }];
+    const policy = vi.spyOn(adminPolicies, "loadPolicies").mockReturnValue({
+      ...adminPolicies.loadPolicies(),
+      connectors: { blocked: ["server-3"] },
+    });
+    try {
+      await manager.connectServer("server-1");
+      vi.clearAllMocks();
+      expect(manager.getConnectorChoices()).toEqual([
+        {
+          id: "server-1",
+          name: "Server 1",
+          enabled: true,
+          status: "connected",
+          blockedByPolicy: false,
+        },
+        {
+          id: "server-2",
+          name: "Server 2",
+          enabled: true,
+          status: "disconnected",
+          blockedByPolicy: false,
+        },
+        {
+          id: "server-3",
+          name: "Server 3",
+          enabled: true,
+          status: "disconnected",
+          blockedByPolicy: true,
+        },
+        {
+          id: "server-4",
+          name: "Server 4",
+          enabled: false,
+          status: "disconnected",
+          blockedByPolicy: false,
+        },
+      ]);
+      expect(MCPSettingsManager.updateServer).not.toHaveBeenCalled();
+      expect(MCPSettingsManager.saveSettings).not.toHaveBeenCalled();
+    } finally {
+      policy.mockRestore();
     }
   });
 

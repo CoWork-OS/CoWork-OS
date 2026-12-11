@@ -50,6 +50,7 @@ import type { ThreadSubscriptionStore } from "./thread-subscriptions-sql";
 import type { ToolAttemptStore } from "./tool-attempt-sql";
 import type { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import type { ResourceClaimStore } from "./resource-claims-sql";
+import type { WorkspaceProjectStore } from "./workspace-project-sql";
 import type { WorkSessionProtocolRepository } from "./WorkSessionProtocolRepository";
 import type { STORAGE_UNITS } from "./storage-units";
 
@@ -157,6 +158,28 @@ export const ResourceClaimRepository = repositoryFacade<
   ResourceClaimStore,
   (typeof RESOURCE_CLAIM_METHODS)[number]
 >("resourceClaim_", RESOURCE_CLAIM_METHODS);
+
+const WORKSPACE_PROJECT_METHODS = [
+  "findById",
+  "findByWorkspace",
+  "enable",
+  "latestPlan",
+  "findPlan",
+  "savePlan",
+  "findRun",
+  "latestRun",
+  "startRun",
+  "overviewRecords",
+] as const;
+export type WorkspaceProjectRepository = AsyncStore<
+  WorkspaceProjectStore,
+  (typeof WORKSPACE_PROJECT_METHODS)[number]
+>;
+/** Workspace projects: plan revisions and the runs started from them. */
+export const WorkspaceProjectRepository = repositoryFacade<
+  WorkspaceProjectStore,
+  (typeof WORKSPACE_PROJECT_METHODS)[number]
+>("workspaceProject_", WORKSPACE_PROJECT_METHODS);
 
 const TASK_ADMISSION_METHODS = ["admit", "findByOperationKey"] as const;
 export type TaskAdmissionRepository = AsyncStore<
@@ -740,6 +763,7 @@ const TASK_METHODS = [
   "findAll",
   "findBotConversations",
   "search",
+  "findTitlesByIds",
   "findSidebarSummaries",
   "findByStatus",
   "findByWorkspace",

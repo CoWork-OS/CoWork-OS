@@ -52,6 +52,7 @@ import {
   GitBranch,
   HardDrive,
   Layers,
+  ListChecks,
   ListTree,
   Pencil,
   Pin,
@@ -185,6 +186,8 @@ interface SidebarProps {
   onSessionOrderChange?: (taskIds: readonly string[]) => void;
   /** Reports the folders shown as project groups so their sessions get loaded. */
   onProjectWorkspaceIdsChange?: (workspaceIds: string[]) => void;
+  /** Opens the folder's project plan; the folder menu offers "Plan work" only when given. */
+  onOpenWorkspacePlan?: (workspace: Workspace) => void;
   hasMoreTasks?: boolean;
   uiDensity?: UiDensity;
 }
@@ -249,6 +252,9 @@ export function isAwaitingSessionStatus(status: Task["status"]): boolean {
 export function shouldShowTaskInSidebarSessions(task: Task): boolean {
   if (task.source === "managed_agent_panel") return false;
   if (task.agentConfig?.botConversation === true) return false;
+  // A project run's record only lists the run; its tasks are the sessions, and the run is
+  // followed on the project's page.
+  if (task.agentConfig?.workspaceProjectRun) return false;
   return !task.targetNodeId;
 }
 
@@ -953,6 +959,7 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.onBotDeleted === next.onBotDeleted &&
     prev.onTasksChanged === next.onTasksChanged &&
     prev.onProjectWorkspaceIdsChange === next.onProjectWorkspaceIdsChange &&
+    prev.onOpenWorkspacePlan === next.onOpenWorkspacePlan &&
     prev.onSessionOrderChange === next.onSessionOrderChange &&
     prev.onOpenBotMemory === next.onOpenBotMemory &&
     prev.attentionWaiting === next.attentionWaiting
@@ -996,6 +1003,7 @@ function SidebarComponent({
   onTasksChanged,
   onLoadMoreTasks,
   onProjectWorkspaceIdsChange,
+  onOpenWorkspacePlan,
   onSessionOrderChange,
   hasMoreTasks = false,
   uiDensity = "focused",
@@ -3011,6 +3019,21 @@ function SidebarComponent({
           <Pencil size={16} />
           <span>Edit</span>
         </button>
+        {onOpenWorkspacePlan && !candidate.isTemp && !isTempWorkspaceId(candidate.id) && (
+          <button
+            type="button"
+            className="sidebar-workspace-menu-option"
+            role="menuitem"
+            data-menu-option="plan"
+            onClick={() => {
+              setWorkspaceMenuOpenId(null);
+              onOpenWorkspacePlan(candidate);
+            }}
+          >
+            <ListChecks size={16} />
+            <span>Plan work</span>
+          </button>
+        )}
         <div className="sidebar-workspace-menu-separator" role="separator" />
         <button
           type="button"

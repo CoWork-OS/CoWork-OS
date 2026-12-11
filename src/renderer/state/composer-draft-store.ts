@@ -1,15 +1,19 @@
 import {
   buildComposerDraftKey,
+  composerDraftMatchesOwner,
   createEmptyComposerDraft,
+  isNewLocalMainDraft,
   normalizeComposerDraft,
+  normalizeDraftConnectorsOff,
   type ComposerDraft,
   type ComposerDraftAttachmentPutRequest,
   type ComposerDraftClearRequest,
   type ComposerDraftGetRequest,
   type ComposerDraftKeyInput,
-  type ComposerDraftScope,
+  type ComposerDraftPatch,
   type DraftAttachmentRef,
 } from "../../shared/composer-drafts";
+import { mergeConnectorsOff } from "../../shared/connectors-off";
 
 export interface ComposerDraftTransport {
   get?: (request: ComposerDraftGetRequest) => Promise<ComposerDraft | null>;
@@ -34,6 +38,15 @@ export class ComposerDraftStore {
   private readonly listeners = new Map<string, Set<ComposerDraftListener>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly loadGenerations = new Map<string, number>();
+  private readonly newTaskReads = new Map<string, Promise<ComposerDraft | null>>();
+  private readonly restoredNewTasks = new Set<string>();
+  private readonly newTaskEdits = new Map<
+    string,
+    {
+      patch: ComposerDraftPatch;
+      connectorStates: Map<string, boolean>;
+    }
+  >();
   private readonly dirtyRevisions = new Map<string, number>();
   private readonly writeChains = new Map<string, Promise<void>>();
   private readonly clearChains = new Map<string, Promise<boolean>>();
@@ -51,6 +64,17 @@ export class ComposerDraftStore {
     return this.drafts.get(key) ?? null;
   }
 
+  /** Install a confirmed host mutation unless the composer was edited while it was saving. */
+  acceptHostDraft(draft: ComposerDraft, previous: ComposerDraft | null): boolean {
+    const key = draft.draftKey;
+    if (this.get(key) !== previous || this.dirtyRevisions.has(key)) return false;
+    const normalized = normalizeComposerDraft(draft);
+    if (!normalized) throw new Error("Invalid saved composer draft.");
+    this.drafts.set(key, normalized);
+    this.emit(key, normalized);
+    return true;
+  }
+
   subscribe(key: string, listener: ComposerDraftListener): () => void {
     const listeners = this.listeners.get(key) ?? new Set<ComposerDraftListener>();
     listeners.add(listener);
@@ -63,52 +87,89 @@ export class ComposerDraftStore {
 
   async load(input: ComposerDraftKeyInput): Promise<ComposerDraft | null> {
     const key = buildComposerDraftKey(input);
-    const generation = (this.loadGenerations.get(key) ?? 0) + 1;
-    this.loadGenerations.set(key, generation);
-    const request: ComposerDraftGetRequest = {
-      draftKey: key,
-      scope: input.scope,
-      workspaceId: input.workspaceId,
-      surface: input.surface ?? "main",
-      taskId: input.taskId ?? null,
-      ...(input.remoteDeviceId ? { remoteDeviceId: input.remoteDeviceId } : {}),
-    };
-
-    let loaded: ComposerDraft | null = null;
     try {
-      loaded = this.transport.get ? await this.transport.get(request) : null;
+      if (isNewLocalMainDraft(input)) {
+        this.restoredNewTasks.delete(key);
+        return await this.readForSubmission(input);
+      }
+      return await this.restore(input, key);
     } catch {
-      // Draft restoration is best effort. A task/workspace transition or a
-      // transient IPC failure must not become an unhandled promise rejection;
-      // the current in-memory draft remains authoritative for this load.
+      // Background restoration is best effort. Creation retries through the strict read.
       return this.get(key);
     }
+  }
+
+  async readForSubmission(input: ComposerDraftKeyInput): Promise<ComposerDraft | null> {
+    const key = buildComposerDraftKey(input);
+    if (!isNewLocalMainDraft(input) || !this.transport.get || this.restoredNewTasks.has(key)) {
+      return this.get(key);
+    }
+    let read = this.newTaskReads.get(key);
+    if (!read) {
+      read = this.restore(input, key);
+      this.newTaskReads.set(key, read);
+    }
+    try {
+      await read;
+      return this.get(key);
+    } finally {
+      if (this.newTaskReads.get(key) === read) this.newTaskReads.delete(key);
+    }
+  }
+
+  private async restore(input: ComposerDraftKeyInput, key: string): Promise<ComposerDraft | null> {
+    const generation = (this.loadGenerations.get(key) ?? 0) + 1;
+    this.loadGenerations.set(key, generation);
+    const request = toOwnerRequest(input, key);
+    const loaded = this.transport.get ? await this.transport.get(request) : null;
     if (this.loadGenerations.get(key) !== generation) return this.get(key);
     const normalized = normalizeComposerDraft(loaded);
+    if (loaded && (!normalized || !composerDraftMatchesOwner(normalized, request))) {
+      throw new Error("Could not restore the draft for this workspace.");
+    }
     if (normalized) {
       const current = this.drafts.get(key);
       // A persisted revision never authorizes replacing a local edit that has
       // not been acknowledged by an accepted upsert yet. This remains true
       // when a second load starts after the edit itself.
       if (this.dirtyRevisions.has(key) && current) {
-        const reconciled = {
-          ...current,
-          revision: Math.max(current.revision, normalized.revision + 1),
-          updatedAt: Math.max(current.updatedAt, normalized.updatedAt),
-        };
-        this.drafts.set(key, reconciled);
-        this.dirtyRevisions.set(key, reconciled.revision);
-        this.emit(key, reconciled);
+        this.rebase(current, normalized);
         this.schedulePersist(key);
-        return reconciled;
+      } else if (!current || current.revision <= normalized.revision) {
+        this.drafts.set(key, normalized);
+        this.emit(key, normalized);
       }
-      if (current && current.revision > normalized.revision) return current;
-      this.drafts.set(key, normalized);
-      this.emit(key, normalized);
     } else if (!this.drafts.has(key)) {
       this.emit(key, null);
     }
-    return normalized;
+    if (isNewLocalMainDraft(input)) this.restoredNewTasks.add(key);
+    return this.get(key);
+  }
+
+  private rebase(current: ComposerDraft, stored: ComposerDraft): void {
+    const edits = this.newTaskEdits.get(current.draftKey);
+    let merged = current;
+    if (edits) {
+      const excluded = new Set(stored.connectorsOff);
+      for (const [id, off] of edits.connectorStates) {
+        if (off) excluded.add(id);
+        else excluded.delete(id);
+      }
+      const connectorsOff = normalizeDraftConnectorsOff([...excluded]);
+      if (!connectorsOff) {
+        this.restoredNewTasks.delete(current.draftKey);
+        throw new Error("Too many excluded connectors in this draft.");
+      }
+      merged = { ...stored, ...edits.patch, connectorsOff };
+    }
+    const next = {
+      ...merged,
+      revision: Math.max(current.revision, stored.revision + 1),
+      updatedAt: Math.max(current.updatedAt, stored.updatedAt),
+    };
+    this.drafts.set(current.draftKey, next);
+    this.dirtyRevisions.set(current.draftKey, next.revision);
+    this.emit(current.draftKey, next);
   }
 
   ensure(input: ComposerDraftKeyInput): ComposerDraft {
@@ -121,22 +182,32 @@ export class ComposerDraftStore {
     return created;
   }
 
-  update(
-    input: ComposerDraftKeyInput,
-    patch: Partial<
-      Pick<
-        ComposerDraft,
-        "text" | "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments"
-      >
-    >,
-  ): ComposerDraft {
+  update(input: ComposerDraftKeyInput, patch: ComposerDraftPatch): ComposerDraft {
     const current = this.ensure(input);
+    const { connectorsOff, ...otherFields } = patch;
     const next: ComposerDraft = {
       ...current,
-      ...patch,
+      ...otherFields,
       revision: current.revision + 1,
       updatedAt: this.now(),
     };
+    if (isNewLocalMainDraft(input)) {
+      const edits = this.newTaskEdits.get(current.draftKey) ?? {
+        patch: {},
+        connectorStates: new Map<string, boolean>(),
+      };
+      if ("connectorsOff" in patch) {
+        const ids = normalizeDraftConnectorsOff(connectorsOff ?? []);
+        if (!ids) throw new Error("Invalid excluded connectors in this draft.");
+        const after = new Set(ids);
+        const before = new Set(current.connectorsOff);
+        for (const id of after) if (!before.has(id)) edits.connectorStates.set(id, true);
+        for (const id of before) if (!after.has(id)) edits.connectorStates.set(id, false);
+        next.connectorsOff = ids;
+      }
+      Object.assign(edits.patch, otherFields);
+      this.newTaskEdits.set(current.draftKey, edits);
+    }
     this.drafts.set(next.draftKey, next);
     this.dirtyRevisions.set(next.draftKey, next.revision);
     this.emit(next.draftKey, next);
@@ -178,6 +249,9 @@ export class ComposerDraftStore {
     const nextWrite = write
       .catch(() => undefined)
       .then(async () => {
+        // A fast keystroke or toggle must not overwrite exclusions still loading from disk.
+        const owner = ownerOfDraft(draft);
+        if (isNewLocalMainDraft(owner)) await this.readForSubmission(owner);
         const current = this.drafts.get(key);
         if (!current || !this.dirtyRevisions.has(key)) return;
         // A queued flush writes the latest edit, not the revision that queued
@@ -185,24 +259,20 @@ export class ComposerDraftStore {
         // flush cannot rebase an unchanged, already-persisted submission.
         const revision = current.revision;
         const result = await this.transport.upsert?.(current);
+        const latest = this.drafts.get(key);
         // Rebase only onto a known authoritative revision. A rejection without one
         // (expired row, invalid draft) waits for the next edit instead of looping.
         if (
           result &&
           !result.accepted &&
           result.draft &&
-          this.drafts.get(key)?.revision === revision
+          latest &&
+          (latest.revision === revision || isNewLocalMainDraft(owner))
         ) {
-          const rebased = {
-            ...current,
-            revision: Math.max(revision, result.draft.revision + 1),
-            updatedAt: Math.max(current.updatedAt, result.draft.updatedAt ?? 0),
-          };
-          this.drafts.set(key, rebased);
-          this.dirtyRevisions.set(key, rebased.revision);
-          this.emit(key, rebased);
-        } else if (result?.accepted && this.drafts.get(key)?.revision === revision) {
+          this.rebase(latest, result.draft);
+        } else if (result?.accepted && latest?.revision === revision) {
           this.dirtyRevisions.delete(key);
+          this.newTaskEdits.delete(key);
         }
         if (this.drafts.get(key)?.revision !== revision) {
           this.schedulePersist(key);
@@ -232,14 +302,7 @@ export class ComposerDraftStore {
     submittedDraft: ComposerDraft,
     submittedRevision: number,
   ): Promise<boolean> {
-    const scope: ComposerDraftScope = submittedDraft.remoteDeviceId ? "remote" : "local";
-    const input: ComposerDraftKeyInput = {
-      scope,
-      workspaceId: submittedDraft.workspaceId,
-      taskId: submittedDraft.taskId,
-      surface: submittedDraft.surface,
-      ...(submittedDraft.remoteDeviceId ? { remoteDeviceId: submittedDraft.remoteDeviceId } : {}),
-    };
+    const input = ownerOfDraft(submittedDraft);
     const key = buildComposerDraftKey(input);
     if (key !== submittedDraft.draftKey) return false;
     return this.clearAfterAcceptedAtKey(input, key, submittedRevision, submittedDraft);
@@ -336,6 +399,9 @@ export class ComposerDraftStore {
     }
     this.drafts.delete(key);
     this.dirtyRevisions.delete(key);
+    this.newTaskEdits.delete(key);
+    this.restoredNewTasks.delete(key);
+    this.newTaskReads.delete(key);
     this.emit(key, null);
     return true;
   }
@@ -348,6 +414,10 @@ export class ComposerDraftStore {
     const latest = this.drafts.get(key);
     if (!latest) return false;
     const textChanged = latest.text !== submitted.text;
+    const latestOff = latest.connectorsOff ?? [];
+    const submittedOff = new Set(submitted.connectorsOff);
+    const connectorsChanged =
+      latestOff.length !== submittedOff.size || latestOff.some((id) => !submittedOff.has(id));
     const sentRefIds = new Set(submitted.attachments.map((attachment) => attachment.refId));
     const remainder: ComposerDraft = {
       ...latest,
@@ -355,19 +425,23 @@ export class ComposerDraftStore {
       mentions: textChanged ? latest.mentions : [],
       quotedAssistantMessage: textChanged ? latest.quotedAssistantMessage : undefined,
       attachments: latest.attachments.filter((attachment) => !sentRefIds.has(attachment.refId)),
+      connectorsOff: connectorsChanged ? latest.connectorsOff : undefined,
     };
     if (isEmptyComposerDraft(remainder)) return false;
     if (
       remainder.text === latest.text &&
-      remainder.attachments.length === latest.attachments.length
+      remainder.attachments.length === latest.attachments.length &&
+      remainder.connectorsOff === latest.connectorsOff
     ) {
       return true;
     }
-    const next = { ...remainder, revision: latest.revision + 1, updatedAt: this.now() };
-    this.drafts.set(key, next);
-    this.dirtyRevisions.set(key, next.revision);
-    this.emit(key, next);
-    this.schedulePersist(key);
+    this.update(ownerOfDraft(latest), {
+      text: remainder.text,
+      mentions: remainder.mentions,
+      attachments: remainder.attachments,
+      quotedAssistantMessage: remainder.quotedAssistantMessage,
+      connectorsOff: remainder.connectorsOff,
+    });
     return true;
   }
 
@@ -379,8 +453,10 @@ export class ComposerDraftStore {
   async carry(from: ComposerDraftKeyInput, to: ComposerDraftKeyInput): Promise<boolean> {
     const fromKey = buildComposerDraftKey(from);
     const toKey = buildComposerDraftKey(to);
-    const source = this.drafts.get(fromKey);
-    if (fromKey === toKey || !source || isEmptyComposerDraft(source)) return false;
+    if (fromKey === toKey) return false;
+    const source = await this.readForSubmission(from);
+    if (!source || isEmptyComposerDraft(source)) return false;
+    await this.readForSubmission(to);
     await this.flush(fromKey);
 
     const attachments: DraftAttachmentRef[] = [];
@@ -388,14 +464,24 @@ export class ComposerDraftStore {
       const copied = await this.copyAttachment(attachment, from, fromKey, to, toKey);
       if (copied) attachments.push(copied);
     }
-    this.update(to, {
-      text: source.text,
-      interactionMode: source.interactionMode,
-      mentions: source.mentions,
-      quotedAssistantMessage: source.quotedAssistantMessage,
-      attachments,
-    });
-    await this.clearAfterAccepted(from, this.drafts.get(fromKey)?.revision ?? source.revision);
+    const connectorsOff = mergeConnectorsOff(this.get(toKey)?.connectorsOff, source.connectorsOff);
+    const patch: ComposerDraftPatch = { connectorsOff };
+    if (hasComposerDraftMessage(source)) {
+      Object.assign(patch, {
+        text: source.text,
+        interactionMode: source.interactionMode,
+        mentions: source.mentions,
+        quotedAssistantMessage: source.quotedAssistantMessage,
+        attachments,
+      });
+    }
+    this.update(to, patch);
+    if (this.transport.upsert) {
+      await this.flush(toKey);
+      if (this.dirtyRevisions.has(toKey))
+        throw new Error("Could not save the draft in the selected workspace.");
+    }
+    await this.clearAfterAcceptedDraft(source, source.revision);
     return true;
   }
 
@@ -445,12 +531,26 @@ export class ComposerDraftStore {
 }
 
 function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return (
-    !draft.text.trim() &&
-    draft.mentions.length === 0 &&
-    draft.attachments.length === 0 &&
-    !draft.quotedAssistantMessage
+  return !hasComposerDraftMessage(draft) && !draft.connectorsOff?.length;
+}
+
+function hasComposerDraftMessage(draft: ComposerDraft): boolean {
+  return Boolean(
+    draft.text.trim() ||
+    draft.mentions.length ||
+    draft.attachments.length ||
+    draft.quotedAssistantMessage,
   );
+}
+
+function ownerOfDraft(draft: ComposerDraft): ComposerDraftKeyInput {
+  return {
+    scope: draft.remoteDeviceId ? "remote" : "local",
+    workspaceId: draft.workspaceId,
+    taskId: draft.taskId,
+    surface: draft.surface,
+    remoteDeviceId: draft.remoteDeviceId,
+  };
 }
 
 function toOwnerRequest(input: ComposerDraftKeyInput, draftKey: string) {

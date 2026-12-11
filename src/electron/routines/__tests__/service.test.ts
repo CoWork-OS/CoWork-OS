@@ -131,6 +131,36 @@ describeWithSqlite("RoutineService", () => {
     );
   });
 
+  it("checks a previewed first run at registration before persisting the routine", async () => {
+    cronService.add.mockResolvedValueOnce({ ok: false, error: "The next run changed." });
+    const expectedNextRunAtMs = 1_000_000;
+    await expect(
+      routineService.create({
+        name: "Previewed brief",
+        enabled: true,
+        workspaceId: "ws-1",
+        instructions: "Review updates",
+        expectedNextRunAtMs,
+        executionTarget: { kind: "workspace" },
+        approvalPolicy: { mode: "inherit" },
+        contextBindings: {},
+        triggers: [
+          {
+            id: "schedule-1",
+            type: "schedule",
+            enabled: true,
+            schedule: { kind: "cron", expr: "0 9 * * *", tz: "Europe/Lisbon" },
+          },
+        ],
+      }),
+    ).rejects.toThrow("The next run changed");
+    expect(cronService.add).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Routine: Previewed brief" }),
+      expectedNextRunAtMs,
+    );
+    expect(await routineService.list()).toEqual([]);
+  });
+
   it("creates managed schedule, api, and connector-event triggers", async () => {
     const routine = await routineService.create({
       name: "PR Triage",

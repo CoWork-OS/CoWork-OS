@@ -26,6 +26,8 @@ export function sessionMentionCandidates(
         task.id !== options.currentTaskId &&
         task.source !== "managed_agent_panel" &&
         task.agentConfig?.botConversation !== true &&
+        // A project run's record only lists the run; its tasks hold the work.
+        !task.agentConfig?.workspaceProjectRun &&
         // A temporary session keeps nothing, so nothing points back at it.
         task.agentConfig?.temporary !== true &&
         !task.targetNodeId,

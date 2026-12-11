@@ -58,6 +58,7 @@ import {
   BotMessageRepository,
   TaskEventReplayRepository,
   TaskRepository,
+  WorkspaceProjectRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
@@ -134,6 +135,11 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { resolveImageOcrChars, runOcrFromImagePath, shouldRunImageOcr } from "./image-viewer-ocr";
 import { parseUsageInsightsDateRange } from "../../shared/usageInsightsDates";
 import { resolveRealPathWithinWorkspace } from "./viewer-path-security";
+import { readArtifactForDraft } from "../file-hub/read-artifact-for-draft";
+import {
+  resolveArtifactPreview,
+  resolveArtifactPreviewRead,
+} from "../file-hub/resolve-artifact-preview";
 import { buildWebPagePreviewFromPath } from "../utils/web-preview";
 import {
   PptxPreviewService,
@@ -438,6 +444,7 @@ import { removeWorkspacePermissionManifestRule } from "../security/workspace-per
 import {
   validateInput,
   CronJobCreateSchema,
+  CronScheduleSchema,
   CronJobIdSchema,
   CronJobPatchSchema,
   CronListOptionsSchema,
@@ -548,6 +555,10 @@ import {
   normalizeGoogleAccountEmail,
   upsertGoogleWorkspaceAccount,
 } from "../../shared/google-workspace";
+import { FileHubService } from "../file-hub/FileHubService";
+import { setupFileHubHandlers } from "./file-hub-handlers";
+import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
+import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
@@ -738,6 +749,7 @@ import { listImageVersions } from "../file-hub/image-versions";
 
 type FileViewerRequestOptions = {
   workspacePath?: string;
+  artifactId?: string;
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
@@ -2224,26 +2236,62 @@ export async function setupIpcHandlers(
 
   // Seed default agent roles if none exist
   await agentRoleRepo.seedDefaults();
+  const isLocalOwner = (event: IpcMainInvokeEvent) =>
+    principalForEvent(event) === sessionMembershipService.getLocalPrincipal().principalId;
+  const listVisibleTasks = async (event: IpcMainInvokeEvent, workspaceId?: string) => {
+    const principalId = principalForEvent(event);
+    if (principalId === sessionMembershipService.getLocalPrincipal().principalId) return undefined;
+    const { tasks } = await principalCapabilities.filterAndPaginateTasks(
+      (limit, offset) =>
+        workspaceId
+          ? taskRepo.findByWorkspace(workspaceId, limit, offset)
+          : taskRepo.findAll(limit, offset),
+      "view",
+      principalId,
+      Number.MAX_SAFE_INTEGER,
+      0,
+    );
+    return tasks;
+  };
+  setupFileHubHandlers(
+    new FileHubService(
+      {
+        getWorkspacePath: (id) => {
+          try {
+            const selected = id ? workspaceStore.findById(id) : null;
+            if (selected) return selected.path;
+            const workspaces = workspaceStore.findAll();
+            return (
+              (workspaces.find((ws) => !ws.isTemp && !isTempWorkspaceId(ws.id)) ?? workspaces[0])
+                ?.path ?? ""
+            );
+          } catch {
+            return "";
+          }
+        },
+        findWorkspacePath: (id) => {
+          try {
+            return workspaceStore.findById(id)?.path ?? null;
+          } catch {
+            return null;
+          }
+        },
+        getArtifacts: ({ limit, ...filter }) => artifactRepo.findRecent(limit, filter),
+        getConnectedSources: () => [],
+      },
+      db,
+    ),
+    {
+      isLocalOwner,
+      visibleTaskIds: async (event, workspaceId) =>
+        (await listVisibleTasks(event, workspaceId))?.map((task) => task.id),
+    },
+  );
   setupTaskTraceHandlers({
     taskTraceRepo,
     authorizeTaskView: (event, taskId) =>
       principalCapabilities.authorizeTaskRead(taskId, principalForEvent(event)),
-    listVisibleTasks: async (event, request) => {
-      const principalId = principalForEvent(event);
-      if (principalId === sessionMembershipService.getLocalPrincipal().principalId)
-        return undefined;
-      const { tasks } = await principalCapabilities.filterAndPaginateTasks(
-        (limit, offset) =>
-          request.workspaceId
-            ? taskRepo.findByWorkspace(request.workspaceId, limit, offset)
-            : taskRepo.findAll(limit, offset),
-        "view",
-        principalId,
-        Number.MAX_SAFE_INTEGER,
-        0,
-      );
-      return tasks;
-    },
+    listVisibleTasks: (event, request) => listVisibleTasks(event, request.workspaceId),
     filterVisibleTaskIds: (event, ids) =>
       principalForEvent(event) === sessionMembershipService.getLocalPrincipal().principalId
         ? Promise.resolve(ids)
@@ -2774,22 +2822,45 @@ export async function setupIpcHandlers(
     return true;
   });
 
+  const getLibraryPreview = async (event: IpcMainInvokeEvent, id: unknown, filePath: string) => {
+    const artifact = await principalCapabilities.authorizeArtifact(
+      requireString(id, "artifactId"),
+      "view",
+      principalForEvent(event),
+    );
+    const workspace = agentDaemon.getEffectiveWorkspaceForTask(artifact.taskId);
+    if (!workspace) throw new Error("The source workspace is unavailable.");
+    const paths = await resolveArtifactPreview(artifact, workspace, filePath);
+    return { ...paths, artifact, workspace };
+  };
+
   // File handlers - open files and show in Finder
-  ipcMain.handle(IPC_CHANNELS.FILE_OPEN, async (_, filePath: string, workspacePath?: string) => {
-    // Security: require workspacePath and validate path is within it
-    if (!workspacePath) {
-      throw new Error("Workspace path is required for file operations");
-    }
+  ipcMain.handle(
+    IPC_CHANNELS.FILE_OPEN,
+    async (event, filePath: string, workspacePath?: string, artifactId?: string) => {
+      if (artifactId !== undefined) {
+        const { realPath } = await getLibraryPreview(event, artifactId, filePath);
+        return shell.openPath(realPath);
+      }
+      // Security: require workspacePath and validate path is within it
+      if (!workspacePath) {
+        throw new Error("Workspace path is required for file operations");
+      }
 
-    const { resolvedPath, realPath } = await resolveExistingPathForViewer(filePath, workspacePath, {
-      requireWorkspaceContainment: true,
-    });
-    if (!resolvedPath) {
-      return "File not found";
-    }
+      const { resolvedPath, realPath } = await resolveExistingPathForViewer(
+        filePath,
+        workspacePath,
+        {
+          requireWorkspaceContainment: true,
+        },
+      );
+      if (!resolvedPath) {
+        return "File not found";
+      }
 
-    return shell.openPath(realPath || resolvedPath);
-  });
+      return shell.openPath(realPath || resolvedPath);
+    },
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.FILE_OPEN_WITH_APP,
@@ -2838,7 +2909,12 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.FILE_SHOW_IN_FINDER,
-    async (_, filePath: string, workspacePath?: string) => {
+    async (event, filePath: string, workspacePath?: string, artifactId?: string) => {
+      if (artifactId !== undefined) {
+        const { realPath } = await getLibraryPreview(event, artifactId, filePath);
+        shell.showItemInFolder(realPath);
+        return;
+      }
       // Security: require workspacePath and validate path is within it
       if (!workspacePath) {
         throw new Error("Workspace path is required for file operations");
@@ -3011,10 +3087,10 @@ export async function setupIpcHandlers(
   // File viewer handler - read file content for in-app preview
   ipcMain.handle(
     IPC_CHANNELS.FILE_READ_FOR_VIEWER,
-    async (_, data: { filePath: string } & FileViewerRequestOptions) => {
+    async (event, data: { filePath: string } & FileViewerRequestOptions) => {
       const {
         filePath,
-        workspacePath,
+        artifactId,
         enableImageOcr,
         imageOcrMaxChars,
         includeImageContent = true,
@@ -3022,17 +3098,18 @@ export async function setupIpcHandlers(
         presentationRenderMode = "full",
       } = data;
 
+      const scoped =
+        artifactId !== undefined ? await getLibraryPreview(event, artifactId, filePath) : null;
+      const workspacePath = scoped?.workspace.path ?? data.workspacePath;
       if (!workspacePath || !workspacePath.trim()) {
         throw new Error("Workspace path is required for file preview operations");
       }
 
-      const { resolvedPath, realPath, attemptedPaths } = await resolveExistingPathForViewer(
-        filePath,
-        workspacePath,
-        {
+      const { resolvedPath, realPath, attemptedPaths } =
+        scoped ??
+        (await resolveExistingPathForViewer(filePath, workspacePath, {
           requireWorkspaceContainment: true,
-        },
-      );
+        }));
       if (!resolvedPath) {
         const attempted =
           attemptedPaths.length > 0 ? ` (tried ${attemptedPaths.length} location(s))` : "";
@@ -3421,7 +3498,16 @@ export async function setupIpcHandlers(
           }
 
           case "html": {
-            webPreview = await buildWebPagePreviewFromPath(fileReadPath, workspacePath);
+            webPreview = await buildWebPagePreviewFromPath(
+              fileReadPath,
+              workspacePath,
+              scoped
+                ? {
+                    authorizeReadPath: (candidate) =>
+                      resolveArtifactPreviewRead(scoped.workspace, candidate),
+                  }
+                : undefined,
+            );
             htmlContent = webPreview.htmlContent;
             // Served from cowork-preview:// so the page's own scripts can run.
             if (webPreview.canPreview && htmlContent) {
@@ -3982,12 +4068,20 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION, async (_, data) => {
+  ipcMain.handle(IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION, async (event, data) => {
     const validated = validateInput(
       DocumentEditorOpenSessionSchema,
       data,
       "document editor open session",
     );
+    if (validated.artifactId !== undefined) {
+      const scoped = await getLibraryPreview(event, validated.artifactId, validated.filePath);
+      return documentEditorSessionService.openSession(scoped.realPath, scoped.workspace.path, {
+        artifact: scoped.artifact,
+        workspace: scoped.workspace,
+        includeRelatedVersions: isLocalOwner(event),
+      });
+    }
     return documentEditorSessionService.openSession(validated.filePath, validated.workspacePath);
   });
 
@@ -5411,12 +5505,45 @@ export async function setupIpcHandlers(
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_ATTACHMENT_PUT, async (_, request: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_ATTACHMENT_PUT, async (event, request: unknown) => {
     const value = (request && typeof request === "object" ? request : {}) as Partial<
       import("../../shared/composer-drafts").ComposerDraftAttachmentPutRequest
     >;
     const owner = validateComposerDraftOwner(value);
     await assertComposerDraftOwner(owner);
+    if (value.artifactId !== undefined) {
+      if (
+        owner.scope !== "local" ||
+        owner.surface !== "main" ||
+        owner.taskId ||
+        value.dataBase64 !== undefined ||
+        value.sourcePath !== undefined ||
+        value.copyFrom !== undefined ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      ) {
+        throw new Error(
+          "Library attachments require a local new-task draft and a single artifact ID.",
+        );
+      }
+      const artifact = await principalCapabilities.authorizeArtifact(
+        requireString(value.artifactId, "artifactId"),
+        "view",
+        principalForEvent(event),
+      );
+      const destination = await workspaceRepo.findById(owner.workspaceId);
+      if (!destination?.permissions.write) {
+        throw new Error(
+          "Choose a workspace that allows file imports to use this output in a new task.",
+        );
+      }
+      const source = agentDaemon.getEffectiveWorkspaceForTask(artifact.taskId);
+      if (!source) throw new Error("The source workspace is unavailable.");
+      return composerDraftAttachmentStore.put({
+        draftKey: owner.draftKey,
+        workspaceId: owner.workspaceId,
+        ...readArtifactForDraft(artifact, source),
+      });
+    }
     const usage = await composerDraftAttachmentStore.getDraftUsage(
       owner.draftKey,
       owner.workspaceId,
@@ -6387,6 +6514,13 @@ export async function setupIpcHandlers(
         : [];
       const page = taskEventRepo.findTimelinePage({
         taskId,
+        // An anchor that is not a short string matches nothing, so the page reports it missing.
+        aroundEventId:
+          request?.aroundEventId === undefined
+            ? undefined
+            : typeof request.aroundEventId === "string" && request.aroundEventId.length <= 256
+              ? request.aroundEventId
+              : "",
         cursor: request?.cursor ?? null,
         limit: request?.limit,
         byteLimit: request?.byteLimit,
@@ -6565,7 +6699,7 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.UNIFIED_RECALL_QUERY,
-    async (_, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
+    async (event, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
       const workspaceId =
         typeof query?.workspaceId === "string" && query.workspaceId.trim().length > 0
           ? query.workspaceId.trim()
@@ -6577,10 +6711,17 @@ export async function setupIpcHandlers(
           eventRepo: taskEventRepo,
           activityRepo,
           workspaceRepo,
+          visibleConversationTasks: async (id, taskIds) =>
+            principalCapabilities.filterTasks(
+              await taskRepo.findTitlesByIds(id, taskIds),
+              "view",
+              principalForEvent(event),
+            ),
         },
         {
           query: typeof query?.query === "string" ? query.query : "",
           limit: typeof query?.limit === "number" ? query.limit : undefined,
+          conversationOnly: query?.conversationOnly === true,
           sourceTypes: Array.isArray(query?.sourceTypes) ? query.sourceTypes : undefined,
           workspaceId,
           workspacePath: workspace?.path,
@@ -11399,6 +11540,24 @@ export async function setupIpcHandlers(
       throw new Error("Mission Board workflows require the main desktop window.");
     }
   };
+  setupWorkspaceProjectHandlers({
+    service: new WorkspaceProjectService(new WorkspaceProjectRepository(db), {
+      adoptWorkspaceProjectRun: (runId, created) =>
+        agentDaemon.adoptWorkspaceProjectRun(runId, created),
+      cancelTask: (taskId) => agentDaemon.cancelTask(taskId),
+    }),
+    requireLocalWindow: (event) => {
+      const mainWindow = getMainWindow();
+      if (
+        !mainWindow ||
+        BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      ) {
+        throw new Error("Projects require the main desktop window.");
+      }
+    },
+  });
   ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
     checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
     requireLocalMissionBoard(event);
@@ -12391,6 +12550,10 @@ function setupMCPHandlers(): void {
     return MCPClientManager.getInstance().getStatus();
   });
 
+  ipcMain.handle(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES, () =>
+    MCPClientManager.getInstance().getConnectorChoices(),
+  );
+
   // Get status of a single server
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_STATUS, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
@@ -12906,6 +13069,19 @@ function setupCronHandlers(): void {
       };
     }
     return service.status();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, (_, rawSchedule: unknown) => {
+    const schedule = validateInput(CronScheduleSchema, rawSchedule, "schedule preview");
+    const service = getCronService();
+    if (service) return service.previewSchedule(schedule);
+    return {
+      status: "unavailable",
+      schedule,
+      nextRunAtMs: null,
+      timeZone: null,
+      scheduler: null,
+    };
   });
 
   // List all jobs

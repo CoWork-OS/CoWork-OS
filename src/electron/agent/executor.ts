@@ -204,6 +204,7 @@ import {
 import { buildToolResultEnvelope } from "./runtime/tool-result-envelope";
 import { StreamingToolExecutor } from "./runtime/StreamingToolExecutor";
 import { DeferredToolCatalog } from "./runtime/DeferredToolCatalog";
+import { fitToolsToTokenBudget } from "./runtime/context-tool-budget";
 import { ToolSearchService } from "./runtime/ToolSearchService";
 import { createToolBatchSummaryGenerator } from "./runtime/ToolBatchSummaryGenerator";
 import { resolveDefaultRuntimeToolSchedulerSpec } from "./runtime/runtime-tool-scheduler-spec";
@@ -7846,6 +7847,9 @@ ${transcript}
         this.applyAdaptiveToolAvailabilityFilter(tools),
       applyStepScopedToolPolicy: (tools: Any[]) => this.applyStepScopedToolPolicy(tools),
       applyIntentFilter: (tools: Any[]) => this.applyIntentFilter(tools),
+      getToolSchemaTokenLimit: () => this.getOfferedToolSchemaTokenLimit(),
+      applyContextToolBudget: (tools: Any[], limit: number) =>
+        this.applyContextToolBudget(tools, limit),
       sanitizeConversationHistory: (messages: LLMMessage[]) =>
         this.sanitizeConversationHistoryForRuntime(messages),
       pruneStaleToolErrors: (messages: LLMMessage[]) => this.pruneStaleToolErrors(messages),
@@ -9087,10 +9091,8 @@ ${transcript}
     this.applyResolvedProviderSelection(llmSelection);
     this.rebuildProviderFailoverSelections(llmSelection, this.llmProfileUsed);
 
-    if (llmSelection.warnings.length > 0) {
-      for (const warning of llmSelection.warnings) {
-        logger.warn(`${this.logTag} ${warning}`);
-      }
+    for (const warning of llmSelection.warnings) {
+      logger.warn(`${this.logTag} ${warning}`);
     }
 
     this.citationTracker = new CitationTracker(task.id);
@@ -11694,7 +11696,8 @@ ${transcript}
    * tool definitions. The context budget has to count both, or compaction starts
    * too late and the provider rejects requests the estimate says fit. Tools count
    * for at most half of what the system prompt leaves, so a large catalog on a
-   * small local model still leaves room for the conversation.
+   * small local model still leaves room for the conversation; the tools actually
+   * offered are kept within the window by applyContextToolBudget.
    */
   private estimateSystemAndToolTokens(): number {
     const systemPromptTokens = estimateTokens(this.systemPrompt || "");
@@ -11704,11 +11707,17 @@ ${transcript}
     } catch {
       return systemPromptTokens;
     }
-    const remaining = this.contextManager?.getAvailableTokens?.(systemPromptTokens);
-    const toolCap =
-      typeof remaining === "number" && Number.isFinite(remaining)
-        ? Math.max(0, Math.floor(remaining / 2))
-        : toolTokens;
+    const manager = this.contextManager as Any;
+    let toolCap = toolTokens;
+    if (typeof manager?.getToolSchemaBudget === "function") {
+      const counted = Number(manager.getToolSchemaBudget(systemPromptTokens)?.counted);
+      if (Number.isFinite(counted)) toolCap = Math.max(0, Math.floor(counted));
+    } else {
+      const remaining = manager?.getAvailableTokens?.(systemPromptTokens);
+      if (typeof remaining === "number" && Number.isFinite(remaining)) {
+        toolCap = Math.max(0, Math.floor(remaining / 2));
+      }
+    }
     return systemPromptTokens + Math.min(toolTokens, toolCap);
   }
 
@@ -22031,25 +22040,11 @@ ${transcript}
     let mcpBudget = Math.max(0, baseCap - builtIn.length);
 
     const contextWords = this.buildToolSelectionContextWords();
-    let scored = mcpTools.map((tool) => {
-      const toolName = String(tool.name || "").toLowerCase();
-      const toolDesc = String(tool.description || "").toLowerCase();
-      const toolTokens = new Set(
-        `${toolName} ${toolDesc}`.split(/[^a-z0-9]+/).filter((w) => w.length > 2),
-      );
-
-      let score = 0;
-      for (const word of contextWords) {
-        if (toolName.includes(word)) score += 4;
-        if (toolTokens.has(word)) score += 3;
-        if (toolDesc.includes(word)) score += 1;
-      }
-
-      // Strongly preserve tools that were actually used in recent turns.
-      score += (this.toolUsageCounts.get(toolName) || 0) * 20;
-
-      return { tool, score, hash: this.stableToolHash(toolName) };
-    });
+    let scored = mcpTools.map((tool) => ({
+      tool,
+      score: this.scoreToolRelevance(tool, contextWords),
+      hash: this.stableToolHash(String(tool.name || "").toLowerCase()),
+    }));
 
     const positiveScores = scored.filter((s) => s.score > 0).length;
     const lowSignal = positiveScores < Math.max(3, Math.floor(Math.max(1, mcpBudget) * 0.2));
@@ -22124,6 +22119,103 @@ ${transcript}
     }
 
     return [...builtIn, ...keptMcp];
+  }
+
+  /** How well a tool matches the task, current step and recent tool use. */
+  private scoreToolRelevance(tool: Any, contextWords: Set<string>): number {
+    const toolName = String(tool?.name || "").toLowerCase();
+    const toolDesc = String(tool?.description || "").toLowerCase();
+    const toolTokens = new Set(
+      `${toolName} ${toolDesc}`.split(/[^a-z0-9]+/).filter((w) => w.length > 2),
+    );
+
+    let score = 0;
+    for (const word of contextWords) {
+      if (toolName.includes(word)) score += 4;
+      if (toolTokens.has(word)) score += 3;
+      if (toolDesc.includes(word)) score += 1;
+    }
+
+    // Strongly preserve tools that were actually used in recent turns.
+    score += (this.toolUsageCounts.get(toolName) || 0) * 20;
+    return score;
+  }
+
+  /**
+   * The most tool-definition tokens one request may carry in this model's window,
+   * given the system prompt in use. Large windows give a limit the usual tool sets
+   * never reach; small local windows (an Ollama model at num_ctx 16384) do.
+   */
+  private getOfferedToolSchemaTokenLimit(): number | null {
+    const manager = this.contextManager as Any;
+    if (!manager || typeof manager.getToolSchemaBudget !== "function") return null;
+    const offered = Number(
+      manager.getToolSchemaBudget(estimateTokens(this.systemPrompt || ""))?.offered,
+    );
+    return Number.isFinite(offered) ? Math.max(0, Math.floor(offered)) : null;
+  }
+
+  /**
+   * Leave out the least relevant tools when their definitions do not fit the model's
+   * window. Always kept: the tools the current step requires, tools the task or the
+   * latest message names exactly, and tools that already succeeded in this turn.
+   */
+  private applyContextToolBudget(tools: Any[], limit: number): Any[] {
+    if (estimateToolSchemaTokens(tools) <= limit) return tools;
+    const currentStep =
+      this.currentStepId && this.plan?.steps
+        ? this.plan.steps.find((step) => step.id === this.currentStepId)
+        : undefined;
+    const pinned = new Set<string>();
+    if (currentStep) {
+      try {
+        for (const name of this.resolveStepExecutionContract(currentStep).requiredTools) {
+          pinned.add(String(name).toLowerCase());
+        }
+      } catch {
+        // A step without a resolvable contract pins nothing.
+      }
+    }
+    if (this.turnSuccessfulToolUsageCounts instanceof Map) {
+      for (const [name, count] of this.turnSuccessfulToolUsageCounts) {
+        if (count > 0) pinned.add(String(name).toLowerCase());
+      }
+    }
+    const namedText = [
+      this.task?.title,
+      this.task?.prompt,
+      this.lastUserMessage,
+      currentStep?.description,
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join("\n")
+      .toLowerCase();
+    for (const tool of tools) {
+      const name = String(tool?.name || "").toLowerCase();
+      if (!name || pinned.has(name)) continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`).test(namedText)) {
+        pinned.add(name);
+      }
+    }
+
+    const contextWords = this.buildToolSelectionContextWords();
+    const fit = fitToolsToTokenBudget({
+      tools,
+      limit,
+      pinnedToolNames: tools
+        .map((tool) => String(tool?.name || ""))
+        .filter((name) => pinned.has(name.toLowerCase())),
+      relevance: (tool) => this.scoreToolRelevance(tool, contextWords),
+    });
+    if (fit.droppedToolNames.length > 0) {
+      logger.info(
+        `${this.logTag} Context tool budget: ${tools.length} → ${fit.tools.length} tools ` +
+          `(${fit.inputTokens} → ${fit.keptTokens} est. tokens, limit ${limit}; ` +
+          `left out ${fit.droppedToolNames.join(", ")})`,
+      );
+    }
+    return fit.tools;
   }
 
   /**
@@ -22845,7 +22937,7 @@ You are continuing a previous conversation. The context from the previous conver
     const latestTurn = priorHistory[priorHistory.length - 1];
     const priorLabel = this.task.title ? `"${this.task.title}"` : "the previous session";
     const priorSummary = this.getRedirectCarryOverSummary();
-    const changedFiles = this.getRedirectCarryOverChangedFiles();
+    const changedFiles = this.getRecentWorkspaceChanges();
     const stubLines = [`[Prior session ${priorLabel} completed. Starting new direction.]`];
     if (priorSummary) {
       stubLines.push("", "Prior result summary:", priorSummary);
@@ -22895,7 +22987,7 @@ You are continuing a previous conversation. The context from the previous conver
     return "";
   }
 
-  private getRedirectCarryOverChangedFiles(maxFiles = 25): string[] {
+  private getRecentWorkspaceChanges(maxFiles = 25): string[] {
     const workspaceRoot =
       typeof this.workspace?.path === "string" && this.workspace.path.trim()
         ? path.resolve(this.workspace.path)
@@ -22934,6 +23026,40 @@ You are continuing a previous conversation. The context from the previous conver
       addFile(createdFile);
     }
     return files.slice(0, maxFiles);
+  }
+
+  private getFollowUpWorkbookSortTarget(message: string): string | undefined {
+    if (
+      !this.isExecuteLikeToolMode() ||
+      !/^\s*(?:(?:please|(?:can|could|would) you)\s+)*(?:sort|reorder)\s+(?:(?:the|these|this|all)\s+)?(?:rows\b|(?:workbook|spreadsheet|sheet|table)\b|[^\n]*?\.xlsx\b)/i.test(
+        message,
+      ) ||
+      /\b(?:in (?:the )?chat|without (?:saving|changing|editing|modifying)|(?:do not|don['’]t) (?:save|change|edit|modify)|(?:into|as) a new (?:file|workbook|spreadsheet))\b/i.test(
+        message,
+      )
+    ) {
+      return;
+    }
+    const isXlsx = (filename: string) => path.extname(filename).toLowerCase() === ".xlsx";
+    const namedFiles = extractArtifactPathCandidates(message);
+    const candidates = namedFiles.length ? namedFiles : this.getRecentWorkspaceChanges();
+    const workbooks = new Set(
+      candidates.filter(isXlsx).map((filename) => path.resolve(this.workspace.path, filename)),
+    );
+    if (workbooks.size !== 1) return;
+    return [...workbooks][0];
+  }
+
+  private async fingerprintFollowUpWorkbook(filename: string): Promise<string | undefined> {
+    if (!this.isPathInsideWorkspace(filename) || !this.canReadWorkspacePath(filename)) return;
+    try {
+      if (!(await fsPromises.stat(filename)).isFile()) return;
+      const digest = createHash("sha256");
+      for await (const chunk of fs.createReadStream(filename)) digest.update(chunk);
+      return digest.digest("hex");
+    } catch {
+      return;
+    }
   }
 
   private isInternalAppOrToolChangeIntent(text: string): boolean {
@@ -43143,6 +43269,12 @@ Return ONLY a JSON object:
     opts?: {
       recoveredFromTurnLimit?: boolean;
       followUpScopeStartedAt?: number;
+      workbookSort?: {
+        filename: string;
+        originalDigest: string;
+        retried: boolean;
+        attemptedWrite: boolean;
+      };
       agentConfigOverride?: AgentConfig;
       messageContext?: Pick<
         TaskFollowUpInput,
@@ -43684,12 +43816,31 @@ Return ONLY a JSON object:
     }
 
     // Build message with knowledge context from previous steps
+    let workbookSort = opts?.workbookSort;
+    if (!workbookSort) {
+      const filename = this.getFollowUpWorkbookSortTarget(message);
+      const originalDigest = filename && (await this.fingerprintFollowUpWorkbook(filename));
+      if (filename && originalDigest) {
+        workbookSort = { filename, originalDigest, retried: false, attemptedWrite: false };
+      }
+    }
+    const workbookSortPath =
+      workbookSort && path.relative(this.workspace.path, workbookSort.filename);
+    const workbookSortFailure = `I couldn't verify a saved sort in ${JSON.stringify(workbookSortPath)}.`;
+    const hasSavedWorkbookSort = async () => {
+      if (!workbookSort?.attemptedWrite) return false;
+      const savedDigest = await this.fingerprintFollowUpWorkbook(workbookSort.filename);
+      return Boolean(savedDigest && savedDigest !== workbookSort.originalDigest);
+    };
     let messageWithContext = message;
     const knowledgeSummary = this.fileOperationTracker.getKnowledgeSummary();
     if (knowledgeSummary) {
       messageWithContext = `${withAnswerState(executionMessage)}\n\nKNOWLEDGE FROM PREVIOUS STEPS (use this context):\n${knowledgeSummary}`;
     } else {
       messageWithContext = withAnswerState(executionMessage);
+    }
+    if (workbookSort) {
+      messageWithContext += `\n\nSave the requested row order in the existing workbook ${JSON.stringify(workbookSortPath)} using the available workspace tools. Preserve the rest of the workbook. Reopen the saved file and check the row order before reporting success.`;
     }
     if (
       this.getEffectiveTaskPathRootPolicy() === "pin_and_rewrite" &&
@@ -44117,6 +44268,37 @@ Return ONLY a JSON object:
           }
           if (maxTokensDecision.action === "retry") {
             return { continueLoop: true, emptyResponseCount, repeatIteration: true };
+          }
+
+          if (
+            workbookSort &&
+            response.stopReason === "end_turn" &&
+            !responseHasToolUse &&
+            !(await hasSavedWorkbookSort())
+          ) {
+            if (
+              !workbookSort.retried &&
+              !followUpToolCallsLocked &&
+              availableTools.some((tool) => this.shouldCollectMutationEvidence(tool.name))
+            ) {
+              workbookSort.retried = true;
+              messages.push({
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: `The saved workbook ${JSON.stringify(workbookSortPath)} has no verified change for this request. Use a workspace tool to save the requested row order to that same file, then reopen it to check the order.`,
+                  },
+                ],
+              });
+              state.messages = messages;
+              return { continueLoop: true, emptyResponseCount };
+            }
+            const content = [{ type: "text" as const, text: workbookSortFailure }];
+            this.processAssistantResponseText({ responseContent: content });
+            messages.push({ role: "assistant", content });
+            state.messages = messages;
+            return { continueLoop: false, emptyResponseCount: 0 };
           }
 
           // The model produced this assistant turn before it saw any stop guidance.
@@ -45160,6 +45342,9 @@ Return ONLY a JSON object:
                         if (toolSucceeded) {
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           hadSuccessfulToolCall = true;
+                          if (workbookSort && this.shouldCollectMutationEvidence(content.name)) {
+                            workbookSort.attemptedWrite = true;
+                          }
                           this.taskHadAnyToolSuccess = true;
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
@@ -45977,7 +46162,8 @@ Return ONLY a JSON object:
       if (followUpKernelOutcome.stopReason === "max_empty_responses") {
         throw new Error(
           "LLM returned empty responses repeatedly during follow-up processing. " +
-            "This usually indicates a provider/tool-call error. Try again or switch models/providers.",
+            "This usually indicates a provider/tool-call error. Try again or switch models/providers." +
+            (workbookSort && !(await hasSavedWorkbookSort()) ? ` ${workbookSortFailure}` : ""),
         );
       }
 
@@ -45995,7 +46181,9 @@ Return ONLY a JSON object:
                 : "repeated iteration limit";
         const budgetMessage =
           `Follow-up stopped after reaching the ${budgetReason}. ` +
-          "The response contains partial progress; review it and continue if needed.";
+          (workbookSort && !(await hasSavedWorkbookSort())
+            ? workbookSortFailure
+            : "The response contains partial progress; review it and continue if needed.");
         this.emitEvent("log", {
           metric: "follow_up_loop_budget_stop",
           reason: followUpKernelOutcome.loopBudgetStopReason,
@@ -46100,6 +46288,15 @@ Return ONLY a JSON object:
         return;
       }
 
+      if (workbookSort && !(await hasSavedWorkbookSort())) {
+        await this.finalizeFollowUpCompletion(workbookSortFailure, {
+          clearTerminalFailure: false,
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        });
+        return;
+      }
+
       // Determine final status after follow-up processing.
       // If the follow-up did productive work (tool calls), mark as completed rather than
       // restoring a potentially stale previousStatus (especially 'executing' which would
@@ -46182,6 +46379,7 @@ Return ONLY a JSON object:
           return await this.sendMessageUnified(message, images, quotedAssistantMessage, {
             recoveredFromTurnLimit: true,
             followUpScopeStartedAt,
+            workbookSort,
             onAccepted: opts?.onAccepted,
             onExecutionAccepted: opts?.onExecutionAccepted,
             onProviderDispatchStarted: opts?.onProviderDispatchStarted,

@@ -1,0 +1,471 @@
+/* Project plan view (Calm only): a folder's goal, its plan editor, and the work and files a
+   started plan produces. Colours come from the Calm tokens, so light and dark follow the
+   theme. */
+
+html.visual-calm .project-panel .project-panel-inner {
+  max-width: 860px;
+}
+
+html.visual-calm .project-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+html.visual-calm .project-panel-heading {
+  min-width: 0;
+}
+
+html.visual-calm .project-panel-heading .calm-view-title {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Cards and sections ---------- */
+
+html.visual-calm .project-panel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px 24px;
+}
+
+html.visual-calm .project-panel-card h2,
+html.visual-calm .project-panel-section h2 {
+  margin: 0;
+  color: var(--calm-text);
+  font: 600 15px/1.3 var(--font-ui);
+}
+
+html.visual-calm .project-panel-section {
+  margin-top: 26px;
+}
+
+html.visual-calm .project-panel-section h2 {
+  margin-bottom: 10px;
+}
+
+html.visual-calm .project-panel-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+html.visual-calm .project-panel-meta,
+html.visual-calm .project-panel-optional {
+  color: var(--calm-text-muted);
+  font: 400 12px/1.4 var(--font-ui);
+}
+
+html.visual-calm .project-panel-intro {
+  align-items: flex-start;
+  color: var(--calm-text-secondary);
+}
+
+html.visual-calm .project-panel-intro p,
+html.visual-calm .project-panel-help {
+  margin: 0;
+  color: var(--calm-text-secondary);
+  font: 400 14px/1.5 var(--font-ui);
+}
+
+html.visual-calm .project-panel-empty,
+html.visual-calm .project-panel-hint {
+  margin: 0;
+  color: var(--calm-text-muted);
+  font: 400 13px/1.5 var(--font-ui);
+}
+
+html.visual-calm .project-panel-notice {
+  margin: 0;
+  color: var(--calm-success);
+  font: 500 13px/1.5 var(--font-ui);
+}
+
+html.visual-calm .project-panel-error {
+  margin: 0;
+  color: #b91c1c;
+  font: 500 13px/1.5 var(--font-ui);
+}
+
+html.visual-calm:not(.theme-light) .project-panel-error {
+  color: #fca5a5;
+}
+
+html.visual-calm .project-panel-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---------- Form fields ---------- */
+
+html.visual-calm .project-panel-card label {
+  margin-top: 6px;
+  color: var(--calm-text-secondary);
+  font: 500 13px/1.3 var(--font-ui);
+}
+
+html.visual-calm .project-panel-card :is(input, textarea) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface);
+  color: var(--calm-text);
+  font: 400 14px/1.45 var(--font-ui);
+}
+
+html.visual-calm .project-panel-card textarea {
+  resize: vertical;
+}
+
+html.visual-calm .project-panel-card :is(input, textarea)::placeholder {
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .project-panel-form input[type="date"] {
+  width: auto;
+  min-width: 180px;
+}
+
+html.visual-calm .project-panel-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- Plan tasks ---------- */
+
+html.visual-calm .project-panel-plan-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 14px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+html.visual-calm .project-panel-plan-task {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--calm-border);
+  border-radius: 14px;
+  background: var(--calm-surface-muted);
+}
+
+html.visual-calm .project-panel-plan-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+html.visual-calm .project-panel-plan-task-number {
+  color: var(--calm-text-muted);
+  font: 600 12px/1.3 var(--font-ui);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+html.visual-calm .project-panel-card .project-panel-plan-task-title {
+  font-weight: 500;
+}
+
+html.visual-calm .project-panel-plan-task-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 12px;
+}
+
+html.visual-calm .project-panel-plan-task-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html.visual-calm .project-panel-needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--calm-text-secondary);
+  font: 500 13px/1.3 var(--font-ui);
+}
+
+html.visual-calm .project-panel-needs > span {
+  margin-right: 2px;
+}
+
+html.visual-calm .project-panel-chip {
+  max-width: 220px;
+  height: 28px;
+  padding: 0 11px;
+  overflow: hidden;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 12px/1 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html.visual-calm .project-panel-chip:hover {
+  background: var(--calm-surface-hover);
+}
+
+html.visual-calm .project-panel-chip.selected {
+  border-color: var(--calm-ink);
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+}
+
+html.visual-calm .project-panel-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--calm-radius-item);
+  background: transparent;
+  color: var(--calm-text-muted);
+  cursor: pointer;
+}
+
+html.visual-calm .project-panel-icon-button:hover:not(:disabled) {
+  background: var(--calm-surface-hover);
+  color: var(--calm-text);
+}
+
+html.visual-calm .project-panel-add {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px dashed var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+html.visual-calm .project-panel-add:hover:not(:disabled) {
+  background: var(--calm-surface-muted);
+}
+
+/* ---------- Actions ---------- */
+
+html.visual-calm .project-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+html.visual-calm .project-panel-actions.project-panel-actions-start {
+  justify-content: flex-start;
+}
+
+html.visual-calm .project-panel-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+html.visual-calm .project-panel-actions button:hover:not(:disabled) {
+  background: var(--calm-surface-muted);
+}
+
+html.visual-calm .project-panel-actions button.primary {
+  border-color: var(--calm-ink);
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+}
+
+html.visual-calm .project-panel-actions button.danger {
+  border-color: var(--calm-warning-text);
+  color: var(--calm-warning-text);
+}
+
+html.visual-calm .project-panel :is(button):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+html.visual-calm .project-panel-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--calm-text-secondary);
+  font: 400 13px/1.3 var(--font-ui);
+}
+
+/* ---------- Run view ---------- */
+
+html.visual-calm .project-panel-goal-text {
+  margin: 0;
+  color: var(--calm-text);
+  font: 400 16px/1.5 var(--font-ui);
+  white-space: pre-wrap;
+}
+
+html.visual-calm .project-panel-summary {
+  margin: 4px 0 0;
+  color: var(--calm-text-secondary);
+  font: 500 13px/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html.visual-calm .project-panel-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--calm-border);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--calm-surface);
+}
+
+html.visual-calm .project-panel-rows > li + li {
+  border-top: 1px solid var(--calm-border);
+}
+
+html.visual-calm .project-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 9px 16px;
+  color: var(--calm-text);
+  font: 400 14px/1.35 var(--font-ui);
+}
+
+html.visual-calm .project-panel-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html.visual-calm .project-panel-row-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.visual-calm .project-panel-path {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+}
+
+html.visual-calm .project-panel-row-meta {
+  overflow: hidden;
+  color: var(--calm-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.visual-calm .project-panel-file-icon {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .project-panel-row-action {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 12px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+html.visual-calm .project-panel-row-action:hover {
+  background: var(--calm-surface-muted);
+}
+
+/* ---------- Status pills ---------- */
+
+html.visual-calm .project-panel-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 78px;
+  padding: 2px 8px;
+  border-radius: var(--calm-radius-pill);
+  background: var(--calm-surface-muted);
+  color: var(--calm-text-secondary);
+  font: 600 12px/1.5 var(--font-ui);
+  white-space: nowrap;
+}
+
+html.visual-calm .project-panel-header > .project-panel-status {
+  margin-top: 10px;
+}
+
+html.visual-calm .project-panel-status.tone-needs {
+  background: var(--calm-warning-bg);
+  color: var(--calm-warning-text);
+}
+
+html.visual-calm .project-panel-status.tone-running,
+html.visual-calm .project-panel-status.tone-done {
+  background: color-mix(in srgb, var(--calm-success) 16%, transparent);
+  color: var(--calm-success);
+}
+
+html.visual-calm .project-panel-status.tone-failed {
+  background: color-mix(in srgb, #dc2626 14%, transparent);
+  color: #b91c1c;
+}
+
+html.visual-calm:not(.theme-light) .project-panel-status.tone-failed {
+  color: #fca5a5;
+}
+
+html.visual-calm .project-panel :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  html.visual-calm .project-panel-row {
+    flex-wrap: wrap;
+  }
+}

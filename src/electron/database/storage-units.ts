@@ -45,6 +45,7 @@ import { FollowUpRecoveryStore } from "./follow-up-recovery-sql";
 import { ToolAttemptStore } from "./tool-attempt-sql";
 import { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import { ResourceClaimStore } from "./resource-claims-sql";
+import { WorkspaceProjectStore } from "./workspace-project-sql";
 import { TaskLabelStore } from "./TaskLabelRepository";
 import { BrowserHistoryStore } from "./BrowserHistoryRepository";
 import { DeviceProfileStore } from "./DeviceProfileRepository";
@@ -211,6 +212,57 @@ export const STORAGE_UNITS = {
   resourceClaim_listForTask: storeUnit(
     (db: Database.Database) => new ResourceClaimStore(db),
     "listForTask",
+    { readonly: true },
+  ),
+  // Workspace projects: the project, its plan revisions and the runs started from them.
+  workspaceProject_findById: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findById",
+    { readonly: true },
+  ),
+  workspaceProject_findByWorkspace: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findByWorkspace",
+    { readonly: true },
+  ),
+  workspaceProject_enable: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "enable",
+    { readonly: false },
+  ),
+  workspaceProject_latestPlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "latestPlan",
+    { readonly: true },
+  ),
+  workspaceProject_findPlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findPlan",
+    { readonly: true },
+  ),
+  workspaceProject_savePlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "savePlan",
+    { readonly: false },
+  ),
+  workspaceProject_findRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findRun",
+    { readonly: true },
+  ),
+  workspaceProject_latestRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "latestRun",
+    { readonly: true },
+  ),
+  workspaceProject_startRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "startRun",
+    { readonly: false },
+  ),
+  workspaceProject_overviewRecords: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "overviewRecords",
     { readonly: true },
   ),
   // Startup follow-up recovery: reads every follow-up receipt, so it runs on the reader.
@@ -1189,6 +1241,9 @@ export const STORAGE_UNITS = {
     { readonly: true },
   ),
   task_search: storeUnit((db: Database.Database) => new TaskStore(db), "search", {
+    readonly: true,
+  }),
+  task_findTitlesByIds: storeUnit((db: Database.Database) => new TaskStore(db), "findTitlesByIds", {
     readonly: true,
   }),
   task_findSidebarSummaries: storeUnit(

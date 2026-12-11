@@ -45,11 +45,21 @@ Start with **Ask for approval** so CoWork pauses for review when an action needs
 
 ### Step 4: Create and inspect one result
 
-Choose **Do** (shown as **Smart** in releases before 0.5.60) and try:
+Choose **Do** (shown as **Smart** in releases before 0.5.60) and send this prompt with the rows below it, in one message:
 
-> Create a small spreadsheet with six columns and four example rows for a project tracker. Save it in this workspace.
+```text
+Create a spreadsheet for a project tracker from these rows. Keep the six columns and four rows exactly as given. Save it in this workspace.
+```
 
-When the task finishes, open its output card, review the contents, and ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
+```csv
+Task,Owner,Status,Priority,Start date,Due date
+Write the launch checklist,Maya,In progress,High,2026-03-02,2026-03-06
+Book the venue,Leo,Done,Medium,2026-02-23,2026-02-27
+Order event banners,Ravi,Not started,Low,2026-03-09,2026-03-13
+Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
+```
+
+When the task finishes, open the spreadsheet it created and review the contents: the sheet should have a header row and four task rows, and the **Owner** of "Order event banners" should be **Ravi**. Then ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
 
 After a response, an empty composer may suggest a next message. Press **Tab** to accept it, edit if needed, then send. Predictions use your selected LLM provider and consume tokens even if you dismiss them; the configured Cheap model is used when profile routing is enabled. Turn the feature on or off under **Settings → Appearance → Composer → Enable composer predictions**. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
 

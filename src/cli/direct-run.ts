@@ -1585,7 +1585,7 @@ function archiveSession(sessionRetention: SessionRetentionService, args: DirectR
   return 0;
 }
 
-function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilters {
+export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilters {
   const hasExplicitWindowOrSelection = Boolean(
     args.all ||
     args.olderThan ||
@@ -1605,7 +1605,7 @@ function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilt
   );
   const olderThanMs = args.all
     ? undefined
-    : (parseDurationMs(args.olderThan) ??
+    : (requireDurationMs("--older-than", args.olderThan) ??
       (hasExplicitWindowOrSelection ? undefined : (args.days || 30) * 24 * 60 * 60 * 1000));
 
   return {
@@ -1613,9 +1613,9 @@ function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilt
     includeArchived: args.includeArchived,
     all: args.all,
     olderThanMs,
-    newerThanMs: parseDurationMs(args.newerThan),
-    afterMs: parseTimestampMs(args.after),
-    beforeMs: parseTimestampMs(args.before),
+    newerThanMs: requireDurationMs("--newer-than", args.newerThan),
+    afterMs: requireTimestampMs("--after", args.after),
+    beforeMs: requireTimestampMs("--before", args.before),
     title: args.title,
     source: args.source,
     cwd: args.cwdFilter,
@@ -3384,6 +3384,30 @@ function parseDurationMs(raw: unknown): number | undefined {
     y: 365 * 24 * 60 * 60 * 1000,
   };
   return Math.floor(value * multipliers[unit]);
+}
+
+// A time flag the user typed but we cannot parse must stop the command. Dropping it would
+// widen what `sessions prune` deletes.
+function requireDurationMs(flag: string, raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
+  const ms = parseDurationMs(raw);
+  if (ms === undefined) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use a positive duration such as 30m, 12h, 7d, 2w, 3mo or 1y.`,
+    );
+  }
+  return ms;
+}
+
+function requireTimestampMs(flag: string, raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
+  const ms = parseTimestampMs(raw);
+  if (ms === undefined) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use an ISO date such as 2026-01-31 or a Unix time in milliseconds.`,
+    );
+  }
+  return ms;
 }
 
 function parseTimestampMs(raw: unknown): number | undefined {

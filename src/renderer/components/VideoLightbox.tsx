@@ -1,5 +1,5 @@
 import { isTopModal, useModalDialog } from "./ModalDialog";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -22,6 +22,7 @@ import "./image-lightbox.css";
 import "./video-lightbox.css";
 
 type VideoLightboxProps = {
+  fileActions?: ReactNode;
   /** Playback source. When empty the lightbox shows a loading state. */
   src?: string;
   poster?: string;
@@ -117,6 +118,7 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
  * video floating in the middle and a single floating control bar that fades out while playing.
  */
 export function VideoLightbox({
+  fileActions,
   src,
   poster,
   fileName,
@@ -406,6 +408,7 @@ export function VideoLightbox({
             </span>
           )}
         </div>
+        {fileActions}
         <div className="image-lightbox-actions">
           {onCopyPath && (
             <button

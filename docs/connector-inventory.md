@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Connectors) | 111 |
+| MCP connectors (Settings > Connectors) | 112 |
 | Bundled skills | 155 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -101,6 +101,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `fantastical` | Fantastical | read, write | macos-only | third-party-package |
 | `figma` | Figma | read | api-key | first-party-api |
 | `fireflies` | Fireflies |  | oauth-consent | first-party-api |
+| `floo` | Floo |  | oauth-consent | first-party-api |
 | `gamma` | Gamma |  | oauth-consent | first-party-api |
 | `gitlab` | GitLab |  | oauth-consent | first-party-api |
 | `globalping` | Globalping |  | oauth-consent | first-party-api |

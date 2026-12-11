@@ -67,7 +67,18 @@ import {
 } from "../../../shared/access-profiles";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import { isCliAgentChildTask } from "../../../shared/cli-agent-detection";
-import type { ComposerDraft, DraftAttachmentRef } from "../../../shared/composer-drafts";
+import type {
+  ComposerDraft,
+  ComposerDraftPatch,
+  DraftAttachmentRef,
+} from "../../../shared/composer-drafts";
+import { withConnectorOff } from "../../../shared/connectors-off";
+import { NewTaskConnectors } from "./NewTaskConnectors";
+import {
+  readTaskConnectorSelection,
+  type SubmittedConnectorDraftMessage,
+  withTaskConnectorSelection,
+} from "./task-connector-submission";
 import { createComposerSubmissionAcceptance } from "../../utils/composer-submission-acceptance";
 import { predictionRevision } from "../../../shared/composer-predictions";
 import {
@@ -185,6 +196,11 @@ import { shouldShowPersistentNeedsUserActionBanner } from "../../utils/task-comp
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { buildTaskTranscriptMarkdown } from "./task-transcript-markdown";
 import { announceSessionArchived } from "../../utils/session-archive-events";
+import {
+  findTranscriptSearchEvent,
+  isTranscriptOpeningPrompt,
+  type TranscriptSearchJump,
+} from "./transcript-search-jump";
 import { SESSION_FIND_PROMPT_KEY, requestSessionFind } from "../../utils/session-find";
 import { publishSessionCommands, type SessionCommand } from "../../utils/session-commands";
 import {
@@ -380,6 +396,7 @@ import { getInlinePreviewKindForTaskEvent } from "./artifact-logic";
 import {
   composeMessageWithAttachments,
   createPendingAttachmentOwnerFence,
+  draftAttachmentsToHydrate,
   guessVisualAttachmentMimeType,
   isVideoVisualAttachmentMimeType,
   joinWorkspaceRelativePath,
@@ -638,11 +655,8 @@ interface MainContentProps {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot?: ComposerDraft | null;
-  onDraftPatch?: (
-    patch: Partial<
-      Pick<ComposerDraft, "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments">
-    >,
-  ) => ComposerDraft | void;
+  onReadDraftForSubmission?: () => Promise<ComposerDraft | null>;
+  onDraftPatch?: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment?: (attachment: {
     name: string;
     size: number;
@@ -744,6 +758,9 @@ interface MainContentProps {
   onWindowCaptureConsumed?: (id: number) => void;
   rendererPerfLoggingEnabled?: boolean;
   taskSwitchId?: string | null;
+  transcriptSearchJump?: TranscriptSearchJump | null;
+  onReturnToLatestMessages?: () => void;
+  onTranscriptSearchJumpResult?: (requestId: number, found: boolean) => void;
   hasMoreTimelineHistory?: boolean;
   isLoadingTimelineHistory?: boolean;
   timelineHistoryError?: string | null;
@@ -978,6 +995,7 @@ function MainContentComponent({
   onDraftValueChange,
   onDraftAccepted,
   draftSnapshot = null,
+  onReadDraftForSubmission,
   onDraftPatch,
   onStageDraftAttachment,
   onResolveDraftAttachment,
@@ -988,7 +1006,7 @@ function MainContentComponent({
   onStartOnboarding,
   onStartFreshSession,
   onOpenPersonalAppBuilder,
-  onCreateTask,
+  onCreateTask: createTask,
   onAskInbox,
   onChangeWorkspace,
   onSelectWorkspace,
@@ -1029,6 +1047,9 @@ function MainContentComponent({
   onWindowCaptureConsumed,
   rendererPerfLoggingEnabled = false,
   taskSwitchId = null,
+  transcriptSearchJump,
+  onReturnToLatestMessages,
+  onTranscriptSearchJumpResult,
   hasMoreTimelineHistory = false,
   isLoadingTimelineHistory = false,
   timelineHistoryError = null,
@@ -1069,13 +1090,34 @@ function MainContentComponent({
     });
   }, [markStartupOnce, selectedTaskId, task?.id]);
 
+  const [dismissedSearchRequest, setDismissedSearchRequest] = useState<number | null>(null);
+  const requestedSearchJump =
+    transcriptSearchJump?.taskId === task?.id &&
+    transcriptSearchJump?.requestId !== dismissedSearchRequest
+      ? (transcriptSearchJump ?? null)
+      : null;
+  const searchEvent = useMemo(
+    () =>
+      requestedSearchJump ? findTranscriptSearchEvent(rawEvents, requestedSearchJump) : undefined,
+    [requestedSearchJump, rawEvents],
+  );
+  const activeSearchJump = searchEvent ? requestedSearchJump : null;
+  useEffect(() => {
+    if (requestedSearchJump && !searchEvent)
+      onTranscriptSearchJumpResult?.(requestedSearchJump.requestId, false);
+  }, [requestedSearchJump, searchEvent, onTranscriptSearchJumpResult]);
+  const dismissSearchJump = useCallback(
+    () => setDismissedSearchRequest(requestedSearchJump?.requestId ?? null),
+    [requestedSearchJump],
+  );
   const [transcriptModeOverride, setTranscriptModeOverride] = useState<TranscriptMode | null>(null);
   useEffect(() => {
     setTranscriptModeOverride(null);
   }, [task?.id]);
   const isReplayMode = replayControls?.isReplayMode ?? false;
   const baseSharedTaskEventUi =
-    sharedTaskEventUi?.projectionMode === "live" && transcriptModeOverride === "inspect"
+    sharedTaskEventUi?.projectionMode === "live" &&
+    (activeSearchJump || onReturnToLatestMessages || transcriptModeOverride === "inspect")
       ? null
       : sharedTaskEventUi;
   const effectiveSharedTaskEventUi = useMemo(
@@ -1229,6 +1271,7 @@ function MainContentComponent({
   const lastDraftAttachmentSyncRef = useRef("");
   const previousTaskIdRef = useRef<string | undefined>(undefined);
   const previousDraftKeyRef = useRef<string | undefined>(undefined);
+  const previousDraftAttachmentsRef = useRef<DraftAttachmentRef[]>([]);
   const draftRevisionRef = useRef(draftRevision);
   const draftKeyRef = useRef<string | undefined>(draftSnapshot?.draftKey);
   const draftSnapshotRef = useRef<ComposerDraft | null>(draftSnapshot);
@@ -1306,7 +1349,17 @@ function MainContentComponent({
     }
     const taskChanged = previousTaskIdRef.current !== task?.id;
     const draftChanged = previousDraftKeyRef.current !== draftKey;
-    const restoredAttachments = (draftSnapshot?.attachments ?? []).map((attachment) => ({
+    const ownerChanged = taskChanged || draftChanged;
+    const draftAttachments = draftSnapshot?.attachments ?? [];
+    // The library can add a staged ref to the composer that is already on screen. Only
+    // hydrate newly arriving refs for the same owner so a local chip removal stays removed.
+    const incoming = draftAttachmentsToHydrate(
+      draftAttachments,
+      ownerChanged ? null : previousDraftAttachmentsRef.current,
+      pendingAttachmentsRef.current,
+    );
+    previousDraftAttachmentsRef.current = draftAttachments;
+    const restoredAttachments = incoming.map((attachment) => ({
       id: attachment.refId,
       draftRefId: attachment.refId,
       draftSha256: attachment.sha256,
@@ -1316,7 +1369,7 @@ function MainContentComponent({
       status: "unavailable" as const,
     }));
 
-    if (taskChanged || draftChanged) {
+    if (ownerChanged) {
       // Creating the first draft during file staging must not erase the local file
       // before the staging reply can attach its durable reference.
       const preserveStaging =
@@ -1355,7 +1408,17 @@ function MainContentComponent({
       setSlashQuery("");
       setSlashTarget(null);
       setModeSuggestions([]);
-      if (restoredAttachments.length > 0 && onResolveDraftAttachment && draftSnapshot?.draftKey) {
+    } else {
+      if (draftValue !== undefined && draftValue !== inputValueRef.current) {
+        setInputValue(draftValue);
+      }
+      if (restoredAttachments.length > 0) {
+        pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, ...restoredAttachments];
+        setPendingAttachments(pendingAttachmentsRef.current);
+      }
+    }
+    if (restoredAttachments.length > 0) {
+      if (onResolveDraftAttachment && draftSnapshot?.draftKey) {
         const draftKeyAtRestore = draftSnapshot.draftKey;
         void Promise.all(
           restoredAttachments.map(async (attachment) => ({
@@ -1388,7 +1451,7 @@ function MainContentComponent({
             recordDraftMutation(onDraftPatch?.({ attachments: restored.draftAttachments }));
           }
         });
-      } else if (restoredAttachments.length > 0) {
+      } else {
         onDraftPatch?.({
           attachments: (draftSnapshot?.attachments ?? []).map((attachment) => ({
             ...attachment,
@@ -1396,10 +1459,6 @@ function MainContentComponent({
           })),
         });
       }
-    } else if (draftValue !== undefined && draftValue !== inputValueRef.current) {
-      // Draft hydration is asynchronous. Restore it only when the composer
-      // has not diverged locally, so a late response cannot overwrite typing.
-      setInputValue(draftValue);
     }
     previousTaskIdRef.current = task?.id;
     previousDraftKeyRef.current = draftKey;
@@ -1427,6 +1486,64 @@ function MainContentComponent({
     [],
   );
   const isBrowserHost = window.coworkBrowserHost === true;
+  const newLocalWorkspaceId =
+    !isBrowserHost && !remoteSession && !task && !selectedTaskId ? workspace?.id : undefined;
+  const supportsTaskConnectors = typeof window.electronAPI?.getMCPConnectorChoices === "function";
+  const captureTaskConnectorSelection = useCallback(
+    async (message?: SubmittedConnectorDraftMessage) => {
+      if (!newLocalWorkspaceId) return undefined;
+      return readTaskConnectorSelection({
+        workspaceId: newLocalWorkspaceId,
+        currentDraft: draftSnapshotRef.current,
+        readDraft: onReadDraftForSubmission,
+        supported: supportsTaskConnectors,
+        isCurrentOwner: attachmentOwnerFenceRef.current.capture(),
+        message,
+      });
+    },
+    [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
+  );
+  const startComposerTask = useCallback(
+    async (
+      title: string,
+      prompt: string,
+      options?: CreateTaskOptions,
+      images?: ImageAttachment[],
+      selection?: Awaited<ReturnType<typeof readTaskConnectorSelection>>,
+    ) => {
+      if (!createTask) return false;
+      let snapshot;
+      try {
+        snapshot = selection ?? (await captureTaskConnectorSelection());
+      } catch (error) {
+        setAttachmentError(
+          error instanceof Error ? error.message : "Couldn’t load the draft. Try again.",
+        );
+        return false;
+      }
+      if (!snapshot?.isCurrentOwner()) return false;
+      const scopedOptions = withTaskConnectorSelection(options, snapshot.connectorsOff);
+      const result = await createTask(title, prompt, scopedOptions, images);
+      // Voice and skill shortcuts submit their own prompt. Retire a connector-only draft
+      // after acceptance; a separately composed message still owns its choices.
+      const draft = snapshot.draft;
+      if (
+        !selection &&
+        isTaskCreationAccepted(result) &&
+        snapshot.connectorsOff.length &&
+        draft &&
+        !draft.text.trim() &&
+        !draft.attachments.length &&
+        !draft.mentions.length &&
+        !draft.quotedAssistantMessage
+      ) {
+        await onDraftAccepted?.(draft.revision, draft);
+      }
+      return result;
+    },
+    [createTask, captureTaskConnectorSelection, onDraftAccepted],
+  );
+  const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   const isCalm = useIsCalmTheme();
   // Picked once per app session so the chips don't reshuffle on every visit.
   const calmSuggestionCards = useMemo(getCalmSuggestionCards, []);
@@ -2736,26 +2853,32 @@ function MainContentComponent({
       getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
     [attentionLabel, childTasks, isBotConversation, task],
   );
-  const defaultTranscriptMode = getDefaultTranscriptMode({
-    isTaskWorking,
-    isReplayMode,
-    verboseSteps,
-    isChatTask,
-    taskStatus: task?.status,
-  });
-  const transcriptMode = transcriptModeOverride ?? defaultTranscriptMode;
+  const defaultTranscriptMode = onReturnToLatestMessages
+    ? "inspect"
+    : getDefaultTranscriptMode({
+        isTaskWorking,
+        isReplayMode,
+        verboseSteps,
+        isChatTask,
+        taskStatus: task?.status,
+      });
+  const transcriptMode = activeSearchJump
+    ? "inspect"
+    : (transcriptModeOverride ?? defaultTranscriptMode);
   useEffect(() => {
     if (defaultTranscriptMode === "inspect" && transcriptModeOverride !== null) {
       setTranscriptModeOverride(null);
     }
   }, [defaultTranscriptMode, transcriptModeOverride]);
   const returnToDefaultTranscript = useCallback(() => {
+    dismissSearchJump();
     setTranscriptModeOverride(null);
-  }, []);
+  }, [dismissSearchJump]);
   const toggleCompletedTranscriptMode = useCallback(() => {
     if (defaultTranscriptMode !== "delivery") return;
-    setTranscriptModeOverride((current) => (current === "inspect" ? null : "inspect"));
-  }, [defaultTranscriptMode]);
+    dismissSearchJump();
+    setTranscriptModeOverride(transcriptMode === "inspect" ? null : "inspect");
+  }, [defaultTranscriptMode, transcriptMode, dismissSearchJump]);
   const canToggleCompletedTranscript = defaultTranscriptMode === "delivery";
   const initialTurnTiming = useMemo(
     () =>
@@ -2935,16 +3058,14 @@ function MainContentComponent({
             (t) => !isCliAgentChildTask(t, childEventsByTaskId.get(t.id) || []),
           );
 
-          if (cliChildTasks.length > 0) {
-            // Each CLI agent gets its own frame in the timeline
-            for (const ct of cliChildTasks) {
-              specialItems.push({
-                kind: "cli-agent-frame" as const,
-                timestamp: ct.createdAt,
-                childTask: ct,
-                childTaskEvents: childEventsByTaskId.get(ct.id) || [],
-              });
-            }
+          // Each CLI agent gets its own frame in the timeline
+          for (const ct of cliChildTasks) {
+            specialItems.push({
+              kind: "cli-agent-frame" as const,
+              timestamp: ct.createdAt,
+              childTask: ct,
+              childTaskEvents: childEventsByTaskId.get(ct.id) || [],
+            });
           }
 
           if (nonCliChildTasks.length > 0) {
@@ -4472,7 +4593,7 @@ function MainContentComponent({
 
   // Auto-scroll to bottom when visible transcript rows materially change.
   useEffect(() => {
-    if (!autoScroll || !mainBodyRef.current) return;
+    if (!autoScroll || !pinnedToLatestRef.current || !mainBodyRef.current) return;
     const container = mainBodyRef.current;
     if (
       !shouldScheduleAutoScrollWrite({
@@ -4490,6 +4611,7 @@ function MainContentComponent({
     }
     autoScrollFrameRef.current = window.requestAnimationFrame(() => {
       autoScrollFrameRef.current = null;
+      if (!pinnedToLatestRef.current) return;
       const nextTargetTop = getAutoScrollTargetTop(container.scrollHeight, container.clientHeight);
       const stillAtTarget = Math.abs(container.scrollTop - nextTargetTop) < 2;
       lastAutoScrollTargetRef.current = nextTargetTop;
@@ -4518,13 +4640,16 @@ function MainContentComponent({
     rendererPerfLoggingEnabled,
   ]);
 
-  // Reset auto-scroll when task changes
-  useEffect(() => {
-    setAutoScroll(true);
-    setPinnedToLatest(true);
+  // Opening a search hit releases the latest-message pin before the virtual list reveals it.
+  const scrollSearchRequestId =
+    transcriptSearchJump?.taskId === task?.id ? transcriptSearchJump?.requestId : undefined;
+  useLayoutEffect(() => {
+    const followLatest = scrollSearchRequestId === undefined;
+    setPinnedToLatest(followLatest);
+    setAutoScroll(followLatest);
     lastReaderScrollTopRef.current = 0;
     lastAutoScrollTargetRef.current = null;
-  }, [task?.id]);
+  }, [task?.id, scrollSearchRequestId, setPinnedToLatest]);
 
   // Opening a bot chat: the transcript renders hidden, lands on its newest message and only
   // then appears, so the reader never sees it scroll. Earlier messages load only after the
@@ -4564,6 +4689,10 @@ function MainContentComponent({
     const container = mainBodyRef.current;
     if (!isBotConversation || !task?.id || botRevealed || !container) return;
     const taskId = task.id;
+    if (activeSearchJump) {
+      setBotRevealedTaskId(taskId);
+      return;
+    }
     const reveal = () => {
       container.scrollTop = container.scrollHeight;
       setBotRevealedTaskId(taskId);
@@ -4577,7 +4706,7 @@ function MainContentComponent({
     // Never leave the chat hidden if something above stalls.
     const timer = window.setTimeout(reveal, 3000);
     return () => window.clearTimeout(timer);
-  }, [botReadyToReveal, botRevealed, isBotConversation, task?.id]);
+  }, [activeSearchJump, botReadyToReveal, botRevealed, isBotConversation, task?.id]);
   // Only the reader's own scroll-up gesture opens the older history.
   useEffect(() => {
     const container = mainBodyRef.current;
@@ -4764,6 +4893,9 @@ function MainContentComponent({
 
   useEffect(() => {
     if (!onDraftPatch || !draftSnapshot?.draftKey) return;
+    // Owner changes and external additions hydrate pending state in an earlier effect
+    // in this commit. Its previous render must not write an empty attachment list back.
+    if (pendingAttachmentsRef.current !== pendingAttachments) return;
     const activeRefIds = new Set(
       pendingAttachments
         .map((attachment) => attachment.draftRefId)
@@ -5242,9 +5374,9 @@ function MainContentComponent({
     setAttachmentError(null);
     let sendFailed = false;
     const submittedInputValue = inputValue;
-    const submittedDraftKey = draftKeyRef.current;
-    const submittedDraftRevision = draftRevisionRef.current;
-    const submittedDraft = draftSnapshotRef.current;
+    let submittedDraftKey = draftKeyRef.current;
+    let submittedDraftRevision = draftRevisionRef.current;
+    let submittedDraft = draftSnapshotRef.current;
     const submittedTaskId = task?.id;
     const submittedPendingAttachments = pendingAttachments;
     const submittedIntegrationMentionSpans = integrationMentionSpans;
@@ -5360,6 +5492,21 @@ function MainContentComponent({
     }
 
     try {
+      const taskConnectorSelection =
+        newLocalWorkspaceId && onCreateTask
+          ? await captureTaskConnectorSelection({
+              text: submittedInputValue,
+              attachmentRefIds: submittedPendingAttachments.map((item) => item.draftRefId),
+            })
+          : undefined;
+      const restoredDraft = taskConnectorSelection?.draft;
+      if (restoredDraft) {
+        // The first host read can merge saved choices into a newer revision.
+        // Retire that exact revision after creation, preserving edits made during the send.
+        submittedDraftKey = restoredDraft.draftKey;
+        submittedDraftRevision = restoredDraft.revision;
+        submittedDraft = restoredDraft;
+      }
       if (hasAttachments) {
         importedAttachments = await importAttachmentsToWorkspace();
       }
@@ -5448,6 +5595,7 @@ function MainContentComponent({
             ...createIntegrationMentionOptions,
           },
           imagePayload,
+          taskConnectorSelection,
         );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
@@ -5543,7 +5691,13 @@ function MainContentComponent({
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
                     ...createIntegrationMentionOptions,
                   };
-        const created = await onCreateTask(title, prompt, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          prompt,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
           return;
@@ -5595,7 +5749,13 @@ function MainContentComponent({
           generateTitle: true,
           ...(verificationAgentEnabled ? { verificationAgent: true } : {}),
         };
-        const created = await onCreateTask(title, message, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          message,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         // Each temporary session is chosen on purpose: the next new one starts normal again.
         if (temporarySession) setTemporarySession(false);
         if (!isTaskCreationAccepted(created)) {
@@ -7661,8 +7821,14 @@ function MainContentComponent({
       return effectiveType !== "user_message" && effectiveType !== "assistant_message";
     });
   }, [events, isChatTask]);
+  const openingPromptInView = useMemo(
+    () =>
+      !onReturnToLatestMessages ||
+      rawEvents.some((event) => isTranscriptOpeningPrompt(event, trimmedPrompt)),
+    [onReturnToLatestMessages, rawEvents, trimmedPrompt],
+  );
   const initialPromptBubble = useMemo(() => {
-    if (!trimmedPrompt || isBotConversation) return null;
+    if (!trimmedPrompt || isBotConversation || !openingPromptInView) return null;
     const initialIntegrationMentions = task?.agentConfig?.integrationMentions;
     const nonImageAttachmentNames = getAttachmentNamesWithoutImagePreviews(
       promptAttachmentNames,
@@ -7716,6 +7882,7 @@ function MainContentComponent({
       </div>
     );
   }, [
+    openingPromptInView,
     isBotConversation,
     sessionTurnBookmarks.isBookmarked,
     sessionTurnBookmarks.toggle,
@@ -8430,6 +8597,27 @@ function MainContentComponent({
                   >
                     <Plus size={24} aria-hidden="true" />
                   </button>
+                  {newLocalWorkspaceId && supportsTaskConnectors && onDraftPatch && createTask && (
+                    <NewTaskConnectors
+                      key={newLocalWorkspaceId}
+                      disabled={isPreparingMessage}
+                      connectorsOff={draftSnapshot?.connectorsOff ?? []}
+                      onToggle={(id, off) =>
+                        recordDraftMutation(
+                          onDraftPatch({
+                            connectorsOff: withConnectorOff(
+                              draftSnapshotRef.current?.connectorsOff,
+                              id,
+                              off,
+                            ),
+                          }),
+                        )
+                      }
+                      onReset={() => recordDraftMutation(onDraftPatch({ connectorsOff: [] }))}
+                      onRestoreDraft={onReadDraftForSubmission}
+                      onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+                    />
+                  )}
                   {/* Calm keeps the task controls (mode, access, options) together on the
                       left; the right side holds only model, voice and send. */}
                   {isCalm && (
@@ -9225,6 +9413,10 @@ function MainContentComponent({
   const conversationFlow = (
     <SuggestedTasksContext.Provider value={suggestedTasksContextValue}>
       <TaskConversationFlow
+        searchJump={activeSearchJump}
+        searchEvent={searchEvent}
+        onSearchJumpResult={onTranscriptSearchJumpResult}
+        onDismissSearchJump={dismissSearchJump}
         suggestedTasksEnabled={taskProposals.available}
         agentContext={agentContext}
         codeBlockRunTarget={codeBlockRunTarget}
@@ -9236,8 +9428,8 @@ function MainContentComponent({
         commandOutputSessionsByInsertIndex={commandOutputSessionsByInsertIndex}
         currentStep={currentStep}
         lastAssistantMessage={lastAssistantMessage}
-        initialPromptEventId={initialPromptEventId}
-        trimmedPrompt={trimmedPrompt}
+        initialPromptEventId={openingPromptInView ? initialPromptEventId : null}
+        trimmedPrompt={openingPromptInView ? trimmedPrompt : ""}
         eventTitleMarkdownComponents={eventTitleMarkdownComponents}
         events={events}
         disclosureIntents={disclosureIntents}
@@ -10005,6 +10197,14 @@ function MainContentComponent({
         onOpenLink={handleSurfaceActionOpen}
         nextAction={nextActionScope}
       >
+        {onReturnToLatestMessages && (
+          <div className="message-search-context-banner">
+            <span>Showing messages around this result</span>
+            <button type="button" onClick={onReturnToLatestMessages}>
+              Return to latest
+            </button>
+          </div>
+        )}
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
@@ -10019,7 +10219,7 @@ function MainContentComponent({
             className={`task-content${botRevealed ? "" : " bot-transcript-pending"}`}
             ref={taskContentRef}
           >
-            {isBotConversation && task && !remoteSession && (
+            {isBotConversation && task && !remoteSession && !onReturnToLatestMessages && (
               <BotEarlierConversations
                 key={task.id}
                 currentTask={task}
@@ -11069,6 +11269,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.draftValue === next.draftValue &&
     prev.draftRevision === next.draftRevision &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.onDraftPatch === next.onDraftPatch &&
@@ -11090,6 +11291,9 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.taskSwitchId === next.taskSwitchId &&
+    prev.transcriptSearchJump === next.transcriptSearchJump &&
+    prev.onReturnToLatestMessages === next.onReturnToLatestMessages &&
+    prev.onTranscriptSearchJumpResult === next.onTranscriptSearchJumpResult &&
     prev.hasMoreTimelineHistory === next.hasMoreTimelineHistory &&
     prev.isLoadingTimelineHistory === next.isLoadingTimelineHistory &&
     prev.timelineHistoryError === next.timelineHistoryError &&

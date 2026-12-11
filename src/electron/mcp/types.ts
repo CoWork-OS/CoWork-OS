@@ -299,6 +299,9 @@ export interface MCPCallResult {
   isError?: boolean;
 }
 
+/** Configuration and connection state displayed by the task composer. */
+export type { MCPConnectorChoice } from "../../shared/connectors-off";
+
 // Server status for UI
 export interface MCPServerStatus {
   id: string;

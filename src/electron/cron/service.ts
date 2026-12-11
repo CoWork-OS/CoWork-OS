@@ -11,6 +11,7 @@ import type {
   CronJobCreate,
   CronJobPatch,
   CronSchedule,
+  CronSchedulePreview,
   CronServiceDeps,
   CronStoreFile,
   CronStatusSummary,
@@ -34,7 +35,7 @@ import {
   recordCronRunCompletion,
   resetCronOutcomeCounts,
 } from "./outcome-counts";
-import { computeNextRunAtMs, validateCronExpression, validateCronTimeZone } from "./schedule";
+import { computeNextRunAtMs, getCronScheduleError } from "./schedule";
 import { CronWebhookServer } from "./webhook";
 import {
   getRetiredCronJobReason,
@@ -385,6 +386,36 @@ export class CronService {
     };
   }
 
+  previewSchedule(input: CronSchedule): CronSchedulePreview {
+    const scheduler = this.getSchedulerObservation(this.state.deps);
+    const now = scheduler.observedAtMs;
+    const schedule: CronSchedule =
+      input.kind === "cron"
+        ? { ...input, tz: input.tz?.trim() || scheduler.timeZone }
+        : input.kind === "every"
+          ? { ...input, anchorMs: input.anchorMs ?? now }
+          : input;
+    const timeZone =
+      schedule.kind === "cron" ? schedule.tz || scheduler.timeZone : scheduler.timeZone;
+    const validationError = getCronScheduleError(schedule);
+    const nextRunAtMs = validationError ? null : (computeNextRunAtMs(schedule, now) ?? null);
+    const error =
+      validationError ??
+      (nextRunAtMs === null
+        ? schedule.kind === "at"
+          ? "Choose a time in the future."
+          : "This schedule has no matching time in the next two years. Choose another date or expression."
+        : undefined);
+    return {
+      status: error ? "invalid" : scheduler.state === "running" ? "scheduled" : "unavailable",
+      schedule,
+      timeZone,
+      nextRunAtMs,
+      scheduler,
+      ...(error ? { error } : {}),
+    };
+  }
+
   /**
    * Get run history for a job
    */
@@ -439,25 +470,32 @@ export class CronService {
   /**
    * Add a new job
    */
-  async add(input: CronJobCreate): Promise<CronAddResult> {
+  async add(input: CronJobCreate, expectedNextRunAtMs?: number): Promise<CronAddResult> {
     return this.withLock(async () => {
       const { deps, log } = this.getContext();
-      const store = this.ensureStore();
+      if (expectedNextRunAtMs !== undefined && !this.state.schedulerStarted) {
+        return {
+          ok: false,
+          error: "The scheduler on this host stopped. Refresh the preview and try again.",
+        };
+      }
       const nowMs = deps.nowMs();
 
-      if (input.schedule.kind === "cron") {
-        if (!validateCronExpression(input.schedule.expr)) {
-          return { ok: false, error: "Schedule must be a valid five-field cron expression." };
-        }
-        if (!validateCronTimeZone(input.schedule.tz)) {
-          return { ok: false, error: "Schedule timezone must be a valid IANA timezone." };
-        }
-      }
+      const error = getCronScheduleError(input.schedule);
+      if (error) return { ok: false, error };
 
       const schedule =
         input.schedule.kind === "every" && input.schedule.anchorMs === undefined
           ? { ...input.schedule, anchorMs: nowMs }
           : input.schedule;
+      const nextRunAtMs = input.enabled ? computeNextRunAtMs(schedule, nowMs) : undefined;
+      if (expectedNextRunAtMs !== undefined && nextRunAtMs !== expectedNextRunAtMs) {
+        return {
+          ok: false,
+          error: "The next run changed. Review the refreshed preview and save again.",
+        };
+      }
+      const store = this.ensureStore();
 
       const job: CronJob = {
         id: uuidv4(),
@@ -510,7 +548,7 @@ export class CronService {
         delivery: input.delivery,
         state: {
           ...input.state,
-          nextRunAtMs: input.enabled ? computeNextRunAtMs(input.schedule, nowMs) : undefined,
+          nextRunAtMs,
           runHistory: [],
           totalRuns: 0,
           successfulRuns: 0,
@@ -532,6 +570,13 @@ export class CronService {
         };
       }
 
+      // Resolving a workspace can yield while the host stops or the displayed slot passes.
+      if (
+        expectedNextRunAtMs !== undefined &&
+        (!this.state.schedulerStarted || expectedNextRunAtMs <= deps.nowMs())
+      ) {
+        return { ok: false, error: "The scheduling preview expired. Refresh it before saving." };
+      }
       store.jobs.push(job);
       await this.persist();
       this.armTimer();
@@ -568,14 +613,8 @@ export class CronService {
       let proposedSchedule = patch.schedule ?? job.schedule;
       const scheduleWillBeActivated =
         patch.schedule !== undefined || (!wasEnabled && patch.enabled === true);
-      if (scheduleWillBeActivated && proposedSchedule.kind === "cron") {
-        if (!validateCronExpression(proposedSchedule.expr)) {
-          return { ok: false, error: "Schedule must be a valid five-field cron expression." };
-        }
-        if (!validateCronTimeZone(proposedSchedule.tz)) {
-          return { ok: false, error: "Schedule timezone must be a valid IANA timezone." };
-        }
-      }
+      const error = scheduleWillBeActivated ? getCronScheduleError(proposedSchedule) : undefined;
+      if (error) return { ok: false, error };
       if (
         scheduleWillBeActivated &&
         proposedSchedule.kind === "every" &&

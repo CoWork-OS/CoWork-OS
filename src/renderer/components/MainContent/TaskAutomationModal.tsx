@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Task, Workspace } from "../../../shared/types";
 import {
   TASK_AUTOMATION_TEMPLATES,
@@ -24,6 +24,11 @@ import {
   type TaskAutomationTemplate,
   type TaskRoutineTriggerPreset,
 } from "../task-automation-utils";
+import {
+  currentSchedulePreview,
+  RoutineSchedulePreview,
+  useRoutineSchedulePreview,
+} from "./RoutineSchedulePreview";
 
 export const TASK_AUTOMATION_SCHEDULE_LABEL: Record<TaskAutomationSchedulePreset, string> = {
   every30m: "Every 30m",
@@ -68,14 +73,22 @@ export function TaskAutomationModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasWorktree = Boolean(task.worktreePath);
-  const selectedSchedule =
-    triggerPreset === "manual" ? null : buildTaskAutomationSchedule(triggerPreset, customCron);
+  const selectedSchedule = useMemo(
+    () =>
+      triggerPreset === "manual" ? null : buildTaskAutomationSchedule(triggerPreset, customCron),
+    [triggerPreset, customCron],
+  );
+  const { checked, retry } = useRoutineSchedulePreview(
+    selectedSchedule,
+    triggerPreset === "custom",
+  );
+  const preview = currentSchedulePreview(checked, selectedSchedule);
   const workspaceId = task.workspaceId || workspace?.id || "";
   const canSave =
     name.trim().length > 0 &&
     prompt.trim().length > 0 &&
     workspaceId.trim().length > 0 &&
-    (triggerPreset === "manual" || selectedSchedule !== null) &&
+    (triggerPreset === "manual" || preview?.status === "scheduled") &&
     !saving;
 
   useEffect(() => {
@@ -122,6 +135,12 @@ export function TaskAutomationModal({
 
   const handleSave = useCallback(async () => {
     if (!canSave) return;
+    // The occurrence can pass while the window is asleep or just before the click.
+    const confirmed = currentSchedulePreview(checked, selectedSchedule);
+    if (triggerPreset !== "manual" && confirmed?.status !== "scheduled") {
+      retry();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -133,7 +152,8 @@ export function TaskAutomationModal({
           prompt,
           runMode,
           triggerPreset,
-          schedule: selectedSchedule,
+          schedule: confirmed?.schedule ?? null,
+          expectedNextRunAtMs: confirmed?.nextRunAtMs ?? undefined,
           deeplink,
         }),
       );
@@ -145,17 +165,20 @@ export function TaskAutomationModal({
       onClose();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not create routine.");
+      if (triggerPreset !== "manual") retry();
     } finally {
       setSaving(false);
     }
   }, [
     canSave,
+    checked,
     deeplink,
     name,
     onClose,
     onCreated,
     prompt,
     runMode,
+    retry,
     selectedSchedule,
     task,
     triggerPreset,
@@ -224,12 +247,6 @@ export function TaskAutomationModal({
             </button>
           </div>
         </header>
-        {task.agentConfig?.botConversation && !showTemplates && (
-          <p className="task-automation-bot-note">
-            Runs as this bot in a separate task. Review the instructions for each run.
-          </p>
-        )}
-
         {showTemplates ? (
           <div className="task-automation-template-grid">
             {TASK_AUTOMATION_TEMPLATES.map((template) => {
@@ -250,6 +267,11 @@ export function TaskAutomationModal({
         ) : (
           <>
             <div className="task-automation-modal-body">
+              {task.agentConfig?.botConversation && (
+                <p className="task-automation-bot-note">
+                  Runs as this bot in a separate task. Review the instructions for each run.
+                </p>
+              )}
               <textarea
                 className="task-automation-prompt-input"
                 value={prompt}
@@ -262,12 +284,19 @@ export function TaskAutomationModal({
                   <span>Cron expression</span>
                   <input
                     value={customCron}
+                    aria-invalid={preview?.status === "invalid" || !selectedSchedule}
                     onChange={(event) => setCustomCron(event.target.value)}
                     placeholder="*/30 * * * *"
                     disabled={saving}
                   />
                 </label>
               )}
+              <RoutineSchedulePreview
+                manual={triggerPreset === "manual"}
+                schedule={selectedSchedule}
+                preview={preview}
+                onRetry={retry}
+              />
               {error && <div className="task-automation-error">{error}</div>}
             </div>
 

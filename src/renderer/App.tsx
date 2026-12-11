@@ -60,6 +60,7 @@ import {
   isCommandMenuShortcut,
   type CommandMenuAction,
   type CommandMenuActionSpec,
+  type CommandMenuMessageTarget,
   type CommandMenuScope,
 } from "./components/CommandMenu/command-menu-model";
 import {
@@ -178,7 +179,11 @@ import {
   type RightPanelMode,
   wantsAttentionAlert,
 } from "../shared/types";
-import type { ComposerDraft, DraftAttachmentRef } from "../shared/composer-drafts";
+import type {
+  ComposerDraft,
+  ComposerDraftPatch,
+  DraftAttachmentRef,
+} from "../shared/composer-drafts";
 import { getTaskEventStatus } from "../shared/task-event-status-map";
 import { getEffectiveTaskEventType } from "./utils/task-event-compat";
 import {
@@ -209,6 +214,11 @@ import {
   type TaskUsageTotalsByTaskId,
 } from "./utils/task-usage-totals";
 import { TaskTimelineCache } from "./utils/task-timeline-cache";
+import {
+  loadMessageSearchContext,
+  selectMessageSearchTranscript,
+} from "./utils/load-message-search-context";
+import type { TranscriptSearchJump } from "./components/MainContent/transcript-search-jump";
 import {
   deriveBotConversationProjection,
   type BotConversationRosterProjection,
@@ -295,6 +305,9 @@ import {
 import { classifyLiveTaskEvent } from "./utils/live-task-event-policy";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
 import { shouldUseFreshTempWorkspaceForNewSession } from "./utils/new-session-workspace";
+import { prepareArtifactDraft } from "./utils/prepare-artifact-draft";
+import { ipcErrorMessage } from "./utils/ipc-error-message";
+import type { LibraryArtifactFile } from "../shared/file-hub";
 import {
   canRestoreSelectedTask,
   persistSelectedTaskId,
@@ -324,6 +337,9 @@ const PersonalAppsPanel = preloadableLazy(() =>
 );
 const BuildPanel = preloadableLazy(() =>
   import("./components/calm/BuildPanel").then((module) => module.BuildPanel),
+);
+const ProjectPanel = preloadableLazy(() =>
+  import("./components/calm/ProjectPanel").then((module) => module.ProjectPanel),
 );
 const GitChangesPanel = preloadableLazy(() =>
   import("./components/GitChangesPanel").then((module) => module.GitChangesPanel),
@@ -882,6 +898,7 @@ type AppView =
   | "library"
   | "git"
   | "build"
+  | "project"
   | "personalApps";
 /** Views rendered inside the rail and sidebar panel shell. */
 const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
@@ -897,6 +914,7 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "library",
   "git",
   "build",
+  "project",
   "personalApps",
 ]);
 /** Views that show the rail: the shell views, plus Settings without the panel. */
@@ -944,11 +962,8 @@ type SelectedTaskWorkspaceViewProps = {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot: ComposerDraft | null;
-  onDraftPatch: (
-    patch: Partial<
-      Pick<ComposerDraft, "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments">
-    >,
-  ) => ComposerDraft | void;
+  onReadDraftForSubmission: () => Promise<ComposerDraft | null>;
+  onDraftPatch: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment: (attachment: {
     name: string;
     size: number;
@@ -987,6 +1002,10 @@ type SelectedTaskWorkspaceViewProps = {
   isLoadingTimelineHistory: boolean;
   timelineHistoryError: string | null;
   onLoadMoreTimelineHistory: (options?: { loadAll?: boolean }) => void | Promise<void>;
+  transcriptSearchJump: TranscriptSearchJump | null;
+  onReturnToLatestMessages?: () => void;
+  transcriptSearchEvents: TaskEvent[] | undefined;
+  onTranscriptSearchJumpResult: (requestId: number, found: boolean) => void;
   onLoadTaskEventDetail: (eventId: string, taskId: string) => void | Promise<void>;
   onReleaseTaskEventDetail: (eventId: string, taskId: string) => void;
   effectiveRightCollapsed: boolean;
@@ -1157,6 +1176,7 @@ const SelectedTaskWorkspaceView = memo(
     onDraftValueChange,
     onDraftAccepted,
     draftSnapshot,
+    onReadDraftForSubmission,
     onDraftPatch,
     onStageDraftAttachment,
     onResolveDraftAttachment,
@@ -1187,6 +1207,10 @@ const SelectedTaskWorkspaceView = memo(
     isLoadingTimelineHistory,
     timelineHistoryError,
     onLoadMoreTimelineHistory,
+    transcriptSearchJump,
+    onReturnToLatestMessages,
+    transcriptSearchEvents,
+    onTranscriptSearchJumpResult,
     onLoadTaskEventDetail,
     onReleaseTaskEventDetail,
     effectiveRightCollapsed,
@@ -1268,6 +1292,15 @@ const SelectedTaskWorkspaceView = memo(
     const [browserWorkbenchSlot, setBrowserWorkbenchSlot] = useState<HTMLDivElement | null>(null);
     const [artifactWorkbenchSlot, setArtifactWorkbenchSlot] = useState<HTMLDivElement | null>(null);
     const visibleBrowserWorkbench = canUseInteractiveBrowser ? browserWorkbench : null;
+    useEffect(() => {
+      if (!transcriptSearchJump) return;
+      setSpreadsheetArtifact((view) =>
+        view?.mode === "fullscreen" ? { ...view, mode: "sidebar" } : view,
+      );
+      setBrowserWorkbench((view) =>
+        view?.mode === "fullscreen" ? { ...view, mode: "sidebar" } : view,
+      );
+    }, [transcriptSearchJump]);
     const [spawnedAgentSidebar, setSpawnedAgentSidebar] = useState<{
       taskId: string;
     } | null>(null);
@@ -1675,13 +1708,11 @@ const SelectedTaskWorkspaceView = memo(
       reservedRightWidth,
     );
     useLayoutEffect(() => {
-      if (
-        !(
-          (spreadsheetArtifact && spreadsheetArtifact.mode === "sidebar") ||
-          (visibleBrowserWorkbench && visibleBrowserWorkbench.mode === "sidebar") ||
-          spawnedAgentSidebar
-        )
-      ) {
+      if (!(
+        (spreadsheetArtifact && spreadsheetArtifact.mode === "sidebar") ||
+        (visibleBrowserWorkbench && visibleBrowserWorkbench.mode === "sidebar") ||
+        spawnedAgentSidebar
+      )) {
         return;
       }
       setSpreadsheetSidebarWidth((current) => clampSpreadsheetSidebarWidth(current));
@@ -2076,8 +2107,10 @@ const SelectedTaskWorkspaceView = memo(
                 task={task}
                 selectedTaskId={selectedTaskId}
                 workspace={workspace}
-                events={replayControls.replayEvents}
-                sharedTaskEventUi={replayControls.isReplayMode ? null : sharedTaskEventUi}
+                events={transcriptSearchEvents ?? replayControls.replayEvents}
+                sharedTaskEventUi={
+                  replayControls.isReplayMode || transcriptSearchEvents ? null : sharedTaskEventUi
+                }
                 replayControls={replayControls}
                 botConversations={botConversations}
                 isLoadingBotConversations={isLoadingBotConversations}
@@ -2087,6 +2120,7 @@ const SelectedTaskWorkspaceView = memo(
                 onDraftValueChange={onDraftValueChange}
                 onDraftAccepted={onDraftAccepted}
                 draftSnapshot={draftSnapshot}
+                onReadDraftForSubmission={onReadDraftForSubmission}
                 onDraftPatch={onDraftPatch}
                 onStageDraftAttachment={onStageDraftAttachment}
                 onResolveDraftAttachment={onResolveDraftAttachment}
@@ -2137,6 +2171,9 @@ const SelectedTaskWorkspaceView = memo(
                 isLoadingTimelineHistory={isLoadingTimelineHistory}
                 timelineHistoryError={timelineHistoryError}
                 onLoadMoreTimelineHistory={onLoadMoreTimelineHistory}
+                transcriptSearchJump={transcriptSearchJump}
+                onReturnToLatestMessages={onReturnToLatestMessages}
+                onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
                 onLoadTaskEventDetail={onLoadTaskEventDetail}
                 onReleaseTaskEventDetail={onReleaseTaskEventDetail}
                 remoteSession={
@@ -2339,6 +2376,9 @@ const SelectedTaskWorkspaceView = memo(
   (prev, next) =>
     getAppTaskSignature(prev.task) === getAppTaskSignature(next.task) &&
     prev.selectedTaskId === next.selectedTaskId &&
+    prev.transcriptSearchJump === next.transcriptSearchJump &&
+    prev.onReturnToLatestMessages === next.onReturnToLatestMessages &&
+    prev.transcriptSearchEvents === next.transcriptSearchEvents &&
     prev.workspace?.path === next.workspace?.path &&
     prev.replayControls === next.replayControls &&
     prev.sharedTaskEventUi === next.sharedTaskEventUi &&
@@ -2352,6 +2392,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftPatch === next.onDraftPatch &&
     prev.onStageDraftAttachment === next.onStageDraftAttachment &&
     prev.onResolveDraftAttachment === next.onResolveDraftAttachment &&
@@ -2627,6 +2668,9 @@ function extractInputRequestId(event: TaskEvent): string | null {
 
 export function App() {
   const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
+  // The folder whose project plan is open when it was picked from the sidebar's folder menu;
+  // null shows the current workspace's.
+  const [projectWorkspace, setProjectWorkspace] = useState<Workspace | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   // Bot transcripts use a dedicated feed so the paged Sessions list cannot
   // hide older conversations belonging to a bot.
@@ -2860,6 +2904,11 @@ export function App() {
     useState<CommandOutputStyle>(readCommandOutputStyle);
   const [devRunLoggingEnabled, setDevRunLoggingEnabled] = useState(false);
   const [selectedTaskSwitchId, setSelectedTaskSwitchId] = useState<string | null>(null);
+  const [messageSearchLocation, setMessageSearchLocation] = useState<{
+    workspaceId: string;
+    jump: TranscriptSearchJump;
+    events: TaskEvent[];
+  } | null>(null);
   const [selectedTaskTimelineHistory, setSelectedTaskTimelineHistory] = useState<{
     cursor: TaskTimelinePageCursor | null;
     hasMoreHistory: boolean;
@@ -3077,6 +3126,7 @@ export function App() {
     async (nextTaskId: string | null): Promise<void> => {
       const requestId = ++selectedTaskRequestSeqRef.current;
       requestedTaskIdRef.current = nextTaskId;
+      setMessageSearchLocation(null);
       await composerDraft.flush();
       if (selectedTaskRequestSeqRef.current !== requestId) return;
       setSelectedTaskId(nextTaskId);
@@ -3107,14 +3157,7 @@ export function App() {
     [composerDraft.clearAfterAccepted, composerDraft.clearAfterAcceptedDraft, composerDraftReady],
   );
   const handleComposerDraftPatch = useCallback(
-    (
-      patch: Partial<
-        Pick<
-          ComposerDraft,
-          "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments"
-        >
-      >,
-    ): ComposerDraft | undefined => {
+    (patch: Omit<ComposerDraftPatch, "text">): ComposerDraft | undefined => {
       if (!composerDraftReady) return undefined;
       return composerDraft.update(patch);
     },
@@ -4675,6 +4718,7 @@ export function App() {
   useEffect(() => {
     currentViewRef.current = currentView;
     if (currentView !== "main") {
+      setMessageSearchLocation(null);
       setTerminalTabsOpen(false);
     }
   }, [currentView]);
@@ -6667,12 +6711,19 @@ export function App() {
       // reappear in the old (often scratch) workspace, e.g. on next launch.
       const previousWorkspaceId = (currentWorkspaceRef.current ?? currentWorkspace)?.id;
       if (!selectedTaskId && !remoteTaskView && previousWorkspaceId) {
-        await composerDraftStore
-          .carry(
+        try {
+          await composerDraftStore.carry(
             { scope: "local", workspaceId: previousWorkspaceId, taskId: null, surface: "main" },
             { scope: "local", workspaceId: workspace.id, taskId: null, surface: "main" },
-          )
-          .catch(() => false);
+          );
+        } catch {
+          addToast({
+            type: "error",
+            title: "Couldn't move the draft",
+            message: "Your draft is still in this workspace. Try choosing the folder again.",
+          });
+          return;
+        }
       }
 
       // Restoring a folder's last task is for app startup. Choosing a folder
@@ -7259,6 +7310,48 @@ export function App() {
   );
 
   const replayControls = useReplayMode(events, selectedTask);
+  const activeSearchLocation =
+    messageSearchLocation &&
+    messageSearchLocation.workspaceId === currentWorkspace?.id &&
+    messageSearchLocation.jump.taskId === selectedTask?.id &&
+    !remoteTaskView &&
+    !replayControls.isReplayMode &&
+    currentView === "main"
+      ? messageSearchLocation
+      : null;
+  const searchTranscript = useMemo(
+    () =>
+      activeSearchLocation
+        ? selectMessageSearchTranscript(
+            events,
+            activeSearchLocation.events,
+            activeSearchLocation.jump.taskId,
+            activeSearchLocation.jump.eventId,
+          )
+        : null,
+    [activeSearchLocation, events],
+  );
+  const returnToLatestMessages = useCallback(() => {
+    selectedTaskRequestSeqRef.current++;
+    setMessageSearchLocation(null);
+  }, []);
+  useEffect(() => {
+    if (
+      messageSearchLocation &&
+      (replayControls.isReplayMode ||
+        remoteTaskView ||
+        messageSearchLocation.workspaceId !== currentWorkspace?.id ||
+        messageSearchLocation.jump.taskId !== selectedTaskId)
+    ) {
+      setMessageSearchLocation(null);
+    }
+  }, [
+    replayControls.isReplayMode,
+    remoteTaskView,
+    messageSearchLocation,
+    currentWorkspace?.id,
+    selectedTaskId,
+  ]);
   const deferredEvents = useDeferredValue(events);
   const selectedTaskUsesLiveProjection =
     !replayControls.isReplayMode && isTaskPossiblyRunning(selectedTask?.status);
@@ -7568,6 +7661,11 @@ export function App() {
           quotedAssistantMessage,
           nextOptions,
         );
+        if (messageSearchLocation) {
+          setMessageSearchLocation((current) =>
+            current === messageSearchLocation ? null : current,
+          );
+        }
       }
       return true;
     } catch (error: unknown) {
@@ -8411,6 +8509,10 @@ export function App() {
         case "build":
           setCurrentView("build");
           return;
+        case "projectPlan":
+          setProjectWorkspace(null);
+          setCurrentView("project");
+          return;
         case "personalApps":
           setPersonalAppRecord(null);
           setPersonalAppNavigation((count) => count + 1);
@@ -8426,6 +8528,11 @@ export function App() {
     },
     [handleOpenMissionControl, notifySidebarDestinationUnavailable],
   );
+
+  const handleOpenWorkspacePlan = useCallback((workspace: Workspace) => {
+    setProjectWorkspace(workspace);
+    setCurrentView("project");
+  }, []);
 
   const handleSidebarRailOpenSettings = useCallback(() => {
     if (!hasHostMethod("getLLMSettings") || !hasHostMethod("getLLMConfigStatus")) {
@@ -8553,12 +8660,18 @@ export function App() {
   }, [selectedTaskId, remoteTaskView, selectedTask]);
 
   const openTaskById = useCallback(
-    async (taskId: string) => {
+    async (taskId: string, loadedTask?: Task) => {
+      const requestId = ++selectedTaskRequestSeqRef.current;
       setCurrentView("main");
       clearRemoteTaskView();
 
-      const existingTask = tasksRef.current.find((task) => task.id === taskId);
+      const existingTask = loadedTask ?? tasksRef.current.find((task) => task.id === taskId);
       if (existingTask) {
+        if (loadedTask) {
+          setTasks((prev) =>
+            upsertTaskPreservingIdentity(prev, loadedTask, { prependIfMissing: true }),
+          );
+        }
         markTaskSwitchStart(taskId);
         void selectTaskAfterDraftFlush(taskId);
         return;
@@ -8568,7 +8681,7 @@ export function App() {
 
       try {
         const task = (await window.electronAPI.getTask(taskId)) as Task | null;
-        if (!task) return;
+        if (!task || requestId !== selectedTaskRequestSeqRef.current) return;
 
         setTasks((prev) => upsertTaskPreservingIdentity(prev, task, { prependIfMissing: true }));
         markTaskSwitchStart(task.id);
@@ -8580,6 +8693,127 @@ export function App() {
     [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
   );
   openTaskByIdRef.current = openTaskById;
+
+  const reportMissingSearchMessage = useCallback(() => {
+    addToastRef.current({
+      type: "info",
+      title: "Opened the conversation",
+      message: "The exact message location is unavailable for this search result.",
+    });
+  }, []);
+  const onTranscriptSearchJumpResult = useCallback(
+    (requestId: number, found: boolean) => {
+      if (found || requestId !== selectedTaskRequestSeqRef.current) return;
+      setMessageSearchLocation(null);
+      reportMissingSearchMessage();
+    },
+    [reportMissingSearchMessage],
+  );
+  const openMessageSearchHit = async (target: CommandMenuMessageTarget) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    const sourceView = currentViewRef.current;
+    const isCurrent = () =>
+      selectedTaskRequestSeqRef.current === requestId &&
+      currentWorkspaceRef.current?.id === target.workspaceId &&
+      currentViewRef.current === sourceView;
+    if (!isCurrent()) return;
+    try {
+      const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
+      if (!isCurrent()) return;
+      if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
+        addToast({
+          type: "info",
+          title: "Conversation unavailable",
+          message: "This conversation is no longer available in this workspace.",
+        });
+        return;
+      }
+      const eventId = target.eventId;
+      const [context] = await Promise.all([
+        eventId
+          ? loadMessageSearchContext(window.electronAPI, task.id, eventId, isCurrent).catch(
+              () => null,
+            )
+          : null,
+        composerDraft.flush(),
+      ]);
+      if (!isCurrent()) return;
+      requestedTaskIdRef.current = task.id;
+      clearRemoteTaskView();
+      replayControls.reset();
+      setTasks((prev) => upsertTaskPreservingIdentity(prev, task, { prependIfMissing: true }));
+      markTaskSwitchStart(task.id);
+      setSelectedTaskId(task.id);
+      setCurrentView("main");
+      setMessageSearchLocation(
+        context && eventId
+          ? {
+              workspaceId: target.workspaceId,
+              jump: {
+                requestId,
+                taskId: task.id,
+                eventId,
+                query: target.query,
+                snippet: target.snippet,
+              },
+              events: context,
+            }
+          : null,
+      );
+      if (!context) reportMissingSearchMessage();
+    } catch {
+      if (isCurrent()) {
+        addToast({
+          type: "error",
+          title: "Could not open conversation",
+          message: "Try opening the search result again.",
+        });
+      }
+    }
+  };
+
+  // Library → Open source task: reopen the conversation that produced an output.
+  const openLibrarySourceTask = async (taskId: string) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    try {
+      const task = await window.electronAPI.getTask(taskId);
+      if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
+        return;
+      if (!task) throw new Error("The source task is no longer available.");
+      await openTaskById(taskId, task);
+    } catch (error) {
+      addToast({
+        type: "error",
+        title: "Could not open source task",
+        message: ipcErrorMessage(error) || "The source task is unavailable.",
+      });
+    }
+  };
+
+  // Library → Use in new task: stage the saved output in the new-task draft of the current
+  // workspace (or its source workspace when none is open) and show the composer.
+  const reuseLibraryArtifact = async (file: LibraryArtifactFile) => {
+    const requestId = ++selectedTaskRequestSeqRef.current;
+    let destination = currentWorkspace;
+    if (!destination) {
+      destination = await window.electronAPI.selectWorkspace(file.metadata.workspaceId);
+    } else if (selectedTaskId && shouldUseFreshTempWorkspaceForNewSession(destination)) {
+      destination = await window.electronAPI.getTempWorkspace({ createNew: true });
+    }
+    if (!destination) throw new Error("Choose a workspace for the new task.");
+    await composerDraft.flush();
+    await prepareArtifactDraft(destination.id, file.metadata.artifactId);
+    if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
+      return;
+    restoredSelectionWorkspaceRef.current = destination.id;
+    selectionRestorationSettledWorkspaceRef.current = destination.id;
+    requestedTaskIdRef.current = null;
+    clearRemoteTaskView();
+    setSelectedTaskId(null);
+    setEvents([]);
+    setCurrentWorkspace(destination);
+    setCurrentView("main");
+  };
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
   const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);
@@ -9540,6 +9774,12 @@ export function App() {
                 onTasksChanged={refreshTaskLists}
                 onLoadMoreTasks={loadMoreTasks}
                 onProjectWorkspaceIdsChange={handleSidebarProjectWorkspaceIdsChange}
+                onOpenWorkspacePlan={
+                  sidebarDestinationContext.isCalm &&
+                  isSidebarDestinationAvailable(getSidebarDestination("projectPlan"))
+                    ? handleOpenWorkspacePlan
+                    : undefined
+                }
                 onSessionOrderChange={handleSidebarSessionOrderChange}
                 hasMoreTasks={hasMoreTasks}
                 uiDensity={uiDensity}
@@ -9783,7 +10023,22 @@ export function App() {
                   }}
                 />
               ) : currentView === "library" ? (
-                <LibraryPanel workspaceId={currentWorkspace?.id} />
+                <LibraryPanel
+                  workspaceId={currentWorkspace?.id}
+                  workspaceName={currentWorkspace?.name}
+                  onOpenSourceTask={openLibrarySourceTask}
+                  onUseArtifact={reuseLibraryArtifact}
+                />
+              ) : currentView === "project" ? (
+                <ProjectPanel
+                  workspace={projectWorkspace ?? currentWorkspace}
+                  onOpenTask={(taskId) => void openTaskById(taskId)}
+                  onPickFolder={
+                    isBrowserHost && !hasBrowserHostFolderPicker()
+                      ? undefined
+                      : () => void handlePickBuildFolder()
+                  }
+                />
               ) : currentView === "git" ? (
                 <GitChangesPanel workspace={currentWorkspace} />
               ) : currentView === "personalApps" ? (
@@ -9873,6 +10128,7 @@ export function App() {
                   onDraftValueChange={handleComposerDraftValueChange}
                   onDraftAccepted={handleComposerDraftAccepted}
                   draftSnapshot={composerDraft.draft}
+                  onReadDraftForSubmission={composerDraft.readForSubmission}
                   onDraftPatch={handleComposerDraftPatch}
                   onStageDraftAttachment={handleStageDraftAttachment}
                   onResolveDraftAttachment={handleResolveDraftAttachment}
@@ -9899,10 +10155,22 @@ export function App() {
                   onWindowCaptureConsumed={handleWindowCaptureConsumed}
                   rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                   taskSwitchId={selectedTaskSwitchId}
-                  hasMoreTimelineHistory={selectedTaskTimelineHistory.hasMoreHistory}
-                  isLoadingTimelineHistory={selectedTaskTimelineHistory.isLoadingMore}
-                  timelineHistoryError={selectedTaskTimelineHistory.error}
+                  hasMoreTimelineHistory={
+                    !searchTranscript?.historical && selectedTaskTimelineHistory.hasMoreHistory
+                  }
+                  isLoadingTimelineHistory={
+                    !searchTranscript?.historical && selectedTaskTimelineHistory.isLoadingMore
+                  }
+                  timelineHistoryError={
+                    searchTranscript?.historical ? null : selectedTaskTimelineHistory.error
+                  }
                   onLoadMoreTimelineHistory={handleLoadMoreTaskTimelineHistory}
+                  transcriptSearchJump={activeSearchLocation?.jump ?? null}
+                  transcriptSearchEvents={searchTranscript?.events}
+                  onReturnToLatestMessages={
+                    searchTranscript?.historical ? returnToLatestMessages : undefined
+                  }
+                  onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
                   onLoadTaskEventDetail={handleLoadTaskEventDetail}
                   onReleaseTaskEventDetail={handleReleaseTaskEventDetail}
                   effectiveRightCollapsed={effectiveRightCollapsed}
@@ -10108,7 +10376,7 @@ export function App() {
             onClose={closeCommandMenu}
             onRunAction={handleCommandMenuAction}
             onOpenSession={handleSelectTaskFromShell}
-            onOpenMessageHit={(taskId) => void openTaskById(taskId)}
+            onOpenMessageHit={(target) => void openMessageSearchHit(target)}
             onOpenSettingsTab={handleCommandMenuOpenSettingsTab}
             onOpenFile={hasHostMethod("searchWorkspaceFiles") ? setCommandMenuFile : undefined}
           />

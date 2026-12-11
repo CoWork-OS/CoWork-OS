@@ -98,16 +98,20 @@ def find_browser(override: str | None = None) -> str | None:
     return None
 
 
-def launch_command(browser: str, port: int = DEFAULT_PORT, profile: Path | None = None) -> list[str]:
+def launch_command(browser: str, port: int = DEFAULT_PORT, profile: Path | None = None,
+                   *, mock_keychain: bool = False) -> list[str]:
     """The exact argv used to start the debug browser (also handy for `--print`)."""
     profile = profile or default_profile()
-    return [
+    command = [
         browser,
         f"--remote-debugging-port={int(port)}",
         f"--user-data-dir={profile}",
         "--no-first-run",
         "--no-default-browser-check",
     ]
+    if mock_keychain:
+        command.append("--use-mock-keychain")
+    return command
 
 
 def _http_get(url: str, timeout: float) -> bytes:
@@ -134,7 +138,8 @@ def endpoint_status(port: int = DEFAULT_PORT, host: str = "127.0.0.1",
     return data if isinstance(data, dict) else None
 
 
-def launch(browser: str, port: int = DEFAULT_PORT, profile: Path | None = None) -> int:
+def launch(browser: str, port: int = DEFAULT_PORT, profile: Path | None = None,
+           *, mock_keychain: bool = False) -> int:
     """Start the browser detached with remote debugging; return the child PID.
 
     Detach so the browser outlives this short-lived CLI call. POSIX uses start_new_session (which
@@ -143,7 +148,7 @@ def launch(browser: str, port: int = DEFAULT_PORT, profile: Path | None = None) 
     """
     profile = profile or default_profile()
     profile.mkdir(parents=True, exist_ok=True)
-    cmd = launch_command(browser, port, profile)
+    cmd = launch_command(browser, port, profile, mock_keychain=mock_keychain)
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,

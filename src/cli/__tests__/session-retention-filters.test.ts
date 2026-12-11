@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { buildSessionRetentionFilters } from "../direct-run";
+
+type Args = Parameters<typeof buildSessionRetentionFilters>[0];
+
+function filters(overrides: Record<string, unknown>) {
+  return buildSessionRetentionFilters({ command: "sessions-prune", ...overrides } as Args);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+describe("buildSessionRetentionFilters", () => {
+  it("keeps a valid --older-than duration", () => {
+    expect(filters({ olderThan: "7d" }).olderThanMs).toBe(7 * DAY_MS);
+  });
+
+  it("falls back to the 30 day window when no filter is given", () => {
+    expect(filters({}).olderThanMs).toBe(30 * DAY_MS);
+  });
+
+  it.each(["7days", "0", "-1d", "abc"])(
+    "rejects --older-than %s instead of dropping it",
+    (value) => {
+      expect(() => filters({ olderThan: value })).toThrow(/Invalid --older-than value/);
+    },
+  );
+
+  it("rejects an invalid --newer-than duration", () => {
+    expect(() => filters({ newerThan: "yesterday" })).toThrow(/Invalid --newer-than value/);
+  });
+
+  it.each([
+    ["after", "--after"],
+    ["before", "--before"],
+  ])("rejects an invalid %s timestamp", (key, flag) => {
+    expect(() => filters({ [key]: "not-a-date" })).toThrow(`Invalid ${flag} value`);
+  });
+
+  it("accepts valid timestamps", () => {
+    const result = filters({ after: "2026-01-31", before: "2026-02-28" });
+    expect(result.afterMs).toBe(Date.parse("2026-01-31"));
+    expect(result.beforeMs).toBe(Date.parse("2026-02-28"));
+  });
+});

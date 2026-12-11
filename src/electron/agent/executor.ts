@@ -204,6 +204,7 @@ import {
 import { buildToolResultEnvelope } from "./runtime/tool-result-envelope";
 import { StreamingToolExecutor } from "./runtime/StreamingToolExecutor";
 import { DeferredToolCatalog } from "./runtime/DeferredToolCatalog";
+import { fitToolsToTokenBudget } from "./runtime/context-tool-budget";
 import { ToolSearchService } from "./runtime/ToolSearchService";
 import { createToolBatchSummaryGenerator } from "./runtime/ToolBatchSummaryGenerator";
 import { resolveDefaultRuntimeToolSchedulerSpec } from "./runtime/runtime-tool-scheduler-spec";
@@ -7846,6 +7847,9 @@ ${transcript}
         this.applyAdaptiveToolAvailabilityFilter(tools),
       applyStepScopedToolPolicy: (tools: Any[]) => this.applyStepScopedToolPolicy(tools),
       applyIntentFilter: (tools: Any[]) => this.applyIntentFilter(tools),
+      getToolSchemaTokenLimit: () => this.getOfferedToolSchemaTokenLimit(),
+      applyContextToolBudget: (tools: Any[], limit: number) =>
+        this.applyContextToolBudget(tools, limit),
       sanitizeConversationHistory: (messages: LLMMessage[]) =>
         this.sanitizeConversationHistoryForRuntime(messages),
       pruneStaleToolErrors: (messages: LLMMessage[]) => this.pruneStaleToolErrors(messages),
@@ -11692,7 +11696,8 @@ ${transcript}
    * tool definitions. The context budget has to count both, or compaction starts
    * too late and the provider rejects requests the estimate says fit. Tools count
    * for at most half of what the system prompt leaves, so a large catalog on a
-   * small local model still leaves room for the conversation.
+   * small local model still leaves room for the conversation; the tools actually
+   * offered are kept within the window by applyContextToolBudget.
    */
   private estimateSystemAndToolTokens(): number {
     const systemPromptTokens = estimateTokens(this.systemPrompt || "");
@@ -11702,11 +11707,17 @@ ${transcript}
     } catch {
       return systemPromptTokens;
     }
-    const remaining = this.contextManager?.getAvailableTokens?.(systemPromptTokens);
-    const toolCap =
-      typeof remaining === "number" && Number.isFinite(remaining)
-        ? Math.max(0, Math.floor(remaining / 2))
-        : toolTokens;
+    const manager = this.contextManager as Any;
+    let toolCap = toolTokens;
+    if (typeof manager?.getToolSchemaBudget === "function") {
+      const counted = Number(manager.getToolSchemaBudget(systemPromptTokens)?.counted);
+      if (Number.isFinite(counted)) toolCap = Math.max(0, Math.floor(counted));
+    } else {
+      const remaining = manager?.getAvailableTokens?.(systemPromptTokens);
+      if (typeof remaining === "number" && Number.isFinite(remaining)) {
+        toolCap = Math.max(0, Math.floor(remaining / 2));
+      }
+    }
     return systemPromptTokens + Math.min(toolTokens, toolCap);
   }
 
@@ -22029,25 +22040,11 @@ ${transcript}
     let mcpBudget = Math.max(0, baseCap - builtIn.length);
 
     const contextWords = this.buildToolSelectionContextWords();
-    let scored = mcpTools.map((tool) => {
-      const toolName = String(tool.name || "").toLowerCase();
-      const toolDesc = String(tool.description || "").toLowerCase();
-      const toolTokens = new Set(
-        `${toolName} ${toolDesc}`.split(/[^a-z0-9]+/).filter((w) => w.length > 2),
-      );
-
-      let score = 0;
-      for (const word of contextWords) {
-        if (toolName.includes(word)) score += 4;
-        if (toolTokens.has(word)) score += 3;
-        if (toolDesc.includes(word)) score += 1;
-      }
-
-      // Strongly preserve tools that were actually used in recent turns.
-      score += (this.toolUsageCounts.get(toolName) || 0) * 20;
-
-      return { tool, score, hash: this.stableToolHash(toolName) };
-    });
+    let scored = mcpTools.map((tool) => ({
+      tool,
+      score: this.scoreToolRelevance(tool, contextWords),
+      hash: this.stableToolHash(String(tool.name || "").toLowerCase()),
+    }));
 
     const positiveScores = scored.filter((s) => s.score > 0).length;
     const lowSignal = positiveScores < Math.max(3, Math.floor(Math.max(1, mcpBudget) * 0.2));
@@ -22122,6 +22119,103 @@ ${transcript}
     }
 
     return [...builtIn, ...keptMcp];
+  }
+
+  /** How well a tool matches the task, current step and recent tool use. */
+  private scoreToolRelevance(tool: Any, contextWords: Set<string>): number {
+    const toolName = String(tool?.name || "").toLowerCase();
+    const toolDesc = String(tool?.description || "").toLowerCase();
+    const toolTokens = new Set(
+      `${toolName} ${toolDesc}`.split(/[^a-z0-9]+/).filter((w) => w.length > 2),
+    );
+
+    let score = 0;
+    for (const word of contextWords) {
+      if (toolName.includes(word)) score += 4;
+      if (toolTokens.has(word)) score += 3;
+      if (toolDesc.includes(word)) score += 1;
+    }
+
+    // Strongly preserve tools that were actually used in recent turns.
+    score += (this.toolUsageCounts.get(toolName) || 0) * 20;
+    return score;
+  }
+
+  /**
+   * The most tool-definition tokens one request may carry in this model's window,
+   * given the system prompt in use. Large windows give a limit the usual tool sets
+   * never reach; small local windows (an Ollama model at num_ctx 16384) do.
+   */
+  private getOfferedToolSchemaTokenLimit(): number | null {
+    const manager = this.contextManager as Any;
+    if (!manager || typeof manager.getToolSchemaBudget !== "function") return null;
+    const offered = Number(
+      manager.getToolSchemaBudget(estimateTokens(this.systemPrompt || ""))?.offered,
+    );
+    return Number.isFinite(offered) ? Math.max(0, Math.floor(offered)) : null;
+  }
+
+  /**
+   * Leave out the least relevant tools when their definitions do not fit the model's
+   * window. Always kept: the tools the current step requires, tools the task or the
+   * latest message names exactly, and tools that already succeeded in this turn.
+   */
+  private applyContextToolBudget(tools: Any[], limit: number): Any[] {
+    if (estimateToolSchemaTokens(tools) <= limit) return tools;
+    const currentStep =
+      this.currentStepId && this.plan?.steps
+        ? this.plan.steps.find((step) => step.id === this.currentStepId)
+        : undefined;
+    const pinned = new Set<string>();
+    if (currentStep) {
+      try {
+        for (const name of this.resolveStepExecutionContract(currentStep).requiredTools) {
+          pinned.add(String(name).toLowerCase());
+        }
+      } catch {
+        // A step without a resolvable contract pins nothing.
+      }
+    }
+    if (this.turnSuccessfulToolUsageCounts instanceof Map) {
+      for (const [name, count] of this.turnSuccessfulToolUsageCounts) {
+        if (count > 0) pinned.add(String(name).toLowerCase());
+      }
+    }
+    const namedText = [
+      this.task?.title,
+      this.task?.prompt,
+      this.lastUserMessage,
+      currentStep?.description,
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join("\n")
+      .toLowerCase();
+    for (const tool of tools) {
+      const name = String(tool?.name || "").toLowerCase();
+      if (!name || pinned.has(name)) continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`).test(namedText)) {
+        pinned.add(name);
+      }
+    }
+
+    const contextWords = this.buildToolSelectionContextWords();
+    const fit = fitToolsToTokenBudget({
+      tools,
+      limit,
+      pinnedToolNames: tools
+        .map((tool) => String(tool?.name || ""))
+        .filter((name) => pinned.has(name.toLowerCase())),
+      relevance: (tool) => this.scoreToolRelevance(tool, contextWords),
+    });
+    if (fit.droppedToolNames.length > 0) {
+      logger.info(
+        `${this.logTag} Context tool budget: ${tools.length} → ${fit.tools.length} tools ` +
+          `(${fit.inputTokens} → ${fit.keptTokens} est. tokens, limit ${limit}; ` +
+          `left out ${fit.droppedToolNames.join(", ")})`,
+      );
+    }
+    return fit.tools;
   }
 
   /**

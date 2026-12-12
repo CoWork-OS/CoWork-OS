@@ -456,6 +456,26 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     description: "OpenAI-compatible Atlas Cloud endpoint for open-weight and hosted models.",
   },
   {
+    id: "atlara",
+    name: "Atlara",
+    compatibility: "openai",
+    baseUrl: "https://api.atlara.ai/v1",
+    defaultModel: "DeepSeek-V4.1-Flash",
+    knownModels: [
+      "DeepSeek-V4.1-Flash",
+      "GLM-5.3",
+      "qwen/qwen3.8-27b",
+      "claude-haiku-5.5",
+      "sonnet-5.5",
+      "gemini-3.8-flash",
+    ],
+    apiKeyLabel: "Atlara API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://cloud.atlara.ai",
+    description:
+      "Local-first, OpenAI-compatible Atlara endpoint for open models plus Claude, GPT and Gemini under one key.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

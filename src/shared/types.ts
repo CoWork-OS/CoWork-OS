@@ -9566,6 +9566,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "synthetic",
   "morse",
   "atlascloud",
+  "atlara",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

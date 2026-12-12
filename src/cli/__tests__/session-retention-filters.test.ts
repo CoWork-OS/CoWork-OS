@@ -41,4 +41,19 @@ describe("buildSessionRetentionFilters", () => {
     expect(result.afterMs).toBe(Date.parse("2026-01-31"));
     expect(result.beforeMs).toBe(Date.parse("2026-02-28"));
   });
+
+  it.each([
+    ["minTokens", "--min-tokens", "10k"],
+    ["maxTokens", "--max-tokens", "-1"],
+    ["minCost", "--min-cost", "$1"],
+    ["maxCost", "--max-cost", "abc"],
+  ])("rejects an invalid %s bound instead of dropping it", (key, flag, value) => {
+    expect(() => filters({ olderThan: "1d", [key]: value })).toThrow(`Invalid ${flag} value`);
+  });
+
+  it("keeps valid token and cost bounds, including 0", () => {
+    const result = filters({ minTokens: "0", maxTokens: "5000", minCost: "0.25", maxCost: "2" });
+    expect(result).toMatchObject({ minTokens: 0, maxTokens: 5000, minCost: 0.25, maxCost: 2 });
+    expect(result.olderThanMs).toBeUndefined();
+  });
 });

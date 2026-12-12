@@ -267,71 +267,63 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 
 Retired models and deliberate exceptions live in `src/electron/agent/llm/pricing-overrides.ts`. `pricing-coverage.test.ts` fails when a model CoWork offers has no price.
 
-## Adaptive Output Budgeting
+## External agents and consent
 
-When `COWORK_LLM_OUTPUT_POLICY=adaptive` is enabled, CoWork OS applies a shared output-budget policy for agentic execution turns across the main provider families instead of relying on provider defaults.
+Selecting an external runtime and agent on a task routes that task's initial prompt and follow-ups to the selected agent. The task keeps the same target and working directory. CoWork stops if the agent is unavailable or the workspace no longer permits execution. Chat mode and bounded access profiles cannot run an external CLI.
 
-### What it covers
+A mention in a title, prompt, quote or retrieved text cannot select an external agent. For an external child the model must propose a structured `spawn_agent` action with `runtime: "acpx"` and a supported `runtime_agent`, or identify a registered ACP target with `acp_agent_id`. These choices follow separate approval paths.
 
-The current rollout resolves explicit output limits for:
+The planner can require local child work when the user explicitly requests it. It excludes generated titles, attached documents, quoted examples and automated follow-ups from that decision. Local planning never grants permission to export the task.
 
-- Anthropic-family routes
-- Bedrock Claude routes
-- OpenAI routes
-- Azure OpenAI routes
-- Gemini routes
-- OpenRouter routes
-- a conservative generic fallback for the remaining providers
+- A local CLI child runs with Full access and may read local data and use its own provider. CoWork shows its target, workspace, role and complete redacted brief. Approval applies once. CoWork denies additional permission requests from that CLI.
+- A registered remote target goes through graph admission, network policy and a separate per-send approval. ACP clients creating external tasks must identify the workspace.
+- Model-generated briefs exclude automatic parent history and unrelated step summaries. A brief longer than 20,000 characters is rejected so the approver can review the whole request.
 
-This policy currently targets execution and follow-up turns first. Explicit chat keeps its separate behavior for now, and `legacy` mode preserves the older executor path.
+## Provider outcomes
 
-### Default request budgets
+The `llm_provider_stop` diagnostic records a typed stop and a recognized provider code. Rejected prompts, unrecognized error text and function arguments are excluded from the reason. A prompt block or response refusal stops automatic retries, provider failover and automated follow-ups. A new user request can start a fresh turn. A malformed call never executes. An empty answer, exhausted transport retry or truncation remains distinguishable from a refusal.
 
-Internal defaults are:
+An answer can accurately describe an unsupported format in any language. A request to create a PDF also requires verifiable output from the current turn. An earlier file, a different destination, a corrupt document or a long explanation cannot establish delivery. Partial output stays available for inspection. Local ACP results marked partial, unverified or failed retain saved output and report a failure on the ACP wire, whose terminal states are completed, failed and cancelled.
 
-- first execution turn: `8000`
-- tool-follow-up turn: `16000`
-- one-shot escalated retry after truncation: `48000`
-- one-shot escalated retry for Anthropic-family routes: `64000`
-- generic fallback escalation: `16000`
+For named workspace outputs, native runs, follow-ups and ACP check the observed write against the requested path and format. The file reader checks workspace access, rejects symlinks and inspects up to 16 MB per document. A digest ties the received bytes to the version checked at completion. On restart, a prior write needs a matching digest recorded for the same run. Missing evidence leaves the result unverified. A timeout, an unrelated file or an alternate answer cannot satisfy a separate required check.
 
-Budget selection is resolved in this order:
+### Video job receipts
 
-1. task-level `agentConfig.maxTokens`, when present
-2. `COWORK_LLM_MAX_OUTPUT_TOKENS`
-3. adaptive family defaults
-4. final clamping by known hard caps and context headroom
+An explicit video provider choice stays on that provider. Automatic selection can use a configured fallback before submission. A lost or ambiguous response after submission leaves the request unverified, so CoWork will not start another render automatically.
 
-### Transport fields by provider shape
+When `generate_video` returns `pending: true`, use `get_video_generation_job` with the exact returned provider and job ID in the same run. A pending reply supplies the information needed for the next poll. The run can claim a local output only after the provider confirms the job, CoWork records the write and the file is saved. Cloud-only Vertex outputs are reported separately in `remoteOutputs`. Use a new filename if the destination already exists.
 
-CoWork maps the chosen budget into the provider-appropriate request field:
+For MP4 outputs in ordinary tasks, CoWork checks the container signature and hashes the entire file in chunks up to 500 MB. This check does not test playback or visual quality. The project file review and preview limit remains 16 MB.
 
-- `max_tokens` for Anthropic-style, OpenRouter-style, and most compatible chat-completions routes
-- `max_completion_tokens` for newer OpenAI-style reasoning/chat-completions routes
-- `max_output_tokens` for Gemini and OpenAI-style responses routes
+## Output budgeting
 
-This mapping is resolved centrally so execution behavior stays consistent even when providers differ in field names.
+Execution and follow-up turns use a common budget calculation in both `legacy` (default) and `adaptive` modes. Side calls and shorter text replies keep their own requested sizes within the applicable hard limits. The calculation considers the selected route again on failover. Each `llm_output_budget` event includes the model identity, route family, reasoning mode, input estimate, requested and effective output, limits, price availability, projected cost and the binding constraint.
 
-### Truncation recovery behavior
+| Request | Default maximum output tokens |
+| --- | ---: |
+| Initial or tool follow-up | 16,000 |
+| Initial or tool follow-up with reasoning enabled | 32,000 |
+| Continuation or escalation for Anthropic-family models | 64,000 |
+| Continuation or escalation for standard models without a family-specific allowance | 16,000 |
+| Other continuation or escalation | 48,000 |
 
-If an execution turn hits the output limit:
+A task's `agentConfig.maxTokens` takes precedence over `COWORK_LLM_MAX_OUTPUT_TOKENS`, followed by the phase-specific `COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS` or `COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS`. Explicit local profiles supply their own phase defaults. Environment overrides are capped at 128,000. Model and endpoint limits, remaining context, token allowances and spending limits still apply. The input estimate reserves room for tool schemas. The cost estimate assumes an uncached request and uses the selected route's price. An explicit task spending limit blocks an unpriced request. Without that explicit limit, an unpriced route is identified as such and its unknown costs cannot be deducted from the global allowance.
 
-1. CoWork retries the same request once with a larger budget
-2. if the retried response still truncates but contains visible partial output, CoWork falls back to a continuation prompt
-3. if the retried response contains only reasoning or no usable answer text, CoWork stops retrying continuations and surfaces targeted guidance instead
+The transport maps the chosen amount to `max_tokens`, `max_completion_tokens` or the provider's output-token field. Reasoning headroom stays within the hard limits. Legacy retries may use a smaller allowance to fit the timeout. With `COWORK_LLM_OUTPUT_POLICY=adaptive`, a truncated turn can retry once if a larger budget is available. If visible text remains incomplete, a continuation can request the remainder. Exhausting the allowance on hidden reasoning alone yields guidance. Truncated tool calls are never dispatched.
 
-This avoids wasting turns on repeated truncation loops that produce no visible answer.
+### DeepSeek V4 Pro comparison
 
-### Internal controls
+Direct and OpenRouter continuations previously requested 16,000 and 48,000 tokens under equivalent settings. Both catalog entries allow 393,216 output tokens. CoWork now requests 16,000 on either route under the standard settings. A different endpoint ceiling, model price, reasoning setting, local profile or override can still change the result.
 
-This rollout is currently controlled by environment flags rather than UI settings:
+Run `npx vitest run src/electron/agent/llm/__tests__/output-budget-comparison.test.ts --silent=false` to reproduce this offline comparison. The fixture asks for 8,000, 20,000 and 48,000 output tokens with zero input, uses bundled prices and assumes 35 output tokens per second. It excludes timeouts, retries and network overhead.
 
-- `COWORK_LLM_OUTPUT_POLICY=legacy|adaptive`
-- `COWORK_LLM_MAX_OUTPUT_TOKENS`
-- `COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS`
-- `COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS`
+| Route and allowance | Samples clipped | Output cost at allowance | Projected seconds at allowance |
+| --- | ---: | ---: | ---: |
+| Direct, 16,000 | 2 of 3 | $0.0316800 | 457 |
+| OpenRouter, 16,000 | 2 of 3 | $0.0241104 | 457 |
+| Previous OpenRouter, 48,000 | 0 of 3 | $0.0723312 | 1,371 |
 
-`COWORK_LLM_OUTPUT_POLICY` defaults to `legacy` unless explicitly set. `COWORK_LLM_TOOL_RESPONSE_MAX_TOKENS` remains available for legacy compatibility but is no longer the primary behavior in adaptive mode.
+The higher allowance clipped fewer synthetic samples and tripled the maximum routed output cost. Actual truncation frequency, end-to-end latency and spending require representative live requests. The simulation alone does not justify increasing defaults.
 
 ---
 

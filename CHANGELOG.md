@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Review an uncertain change](docs/work-session-model.md#recovery-actions) after stopping or reopening a task. Record what you found without repeating the action. If only an independent check failed, you can retry verification on the saved result.
+- [Project deliverables](docs/project-delivery.md) can require text, a file or a receipt. Approval applies to the file revision you reviewed. If its contents change, CoWork keeps the earlier decision and asks for a new review.
+
 - Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](docs/personal-apps.md)
 - Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](docs/personal-apps.md#import-a-folder-of-receipts-or-notes)
 - Schedule, edit, or cancel one-time reminders on a personal app record. Open the record from the notification, even after restarting CoWork. [Record reminders](docs/personal-apps.md#set-a-reminder-on-a-record)
@@ -18,8 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review how field changes and deletions affect saved personal app records before applying them. See record counts, before-and-after examples, and values that need attention. [Schema migration previews](docs/personal-apps.md#review-a-schema-migration)
 - Update an installed personal app from a newer template file. Review field, view, action and record changes before applying the update to the same installation. [Template updates](docs/personal-apps.md#update-an-installed-app-from-a-template)
 
+### Changed
+
+- **CLI exit codes changed for partial results.** Following a partly finished task now exits with `1` instead of `0`. Results needing a person exit with `3`. Remote follow checks the current run after reconnecting. JSONL followers emit a final `task_outcome` record and keep startup diagnostics on stderr. [Task results and exit codes](docs/cli.md#task-results-and-exit-codes)
+- Direct and routed DeepSeek V4 Pro continuations now default to 16,000 tokens under equivalent settings. [Budget limits and overrides](docs/providers.md#output-budgeting)
+
 ### Fixed
 
+- Mentioning an external agent in a question or quoted text no longer triggers delegation. The first task can be retried after a lost response without creating a second task or team.
+- A long summary or a file from earlier work can no longer satisfy a failed write. A partial result, missing required verification or explicit provider refusal keeps dependent work blocked.
+- When a successful write is recorded just before a crash, CoWork checks the saved step before resuming. If the step cannot be safely skipped, it asks you to review the change.
 - Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
 - Memory and mailbox similarity ranking now treat Turkish ı, I, İ and i as the same letter, so "ığdır" matches "Iğdır" and "IĞDIR". Affected entries are re-indexed automatically after the update.
 

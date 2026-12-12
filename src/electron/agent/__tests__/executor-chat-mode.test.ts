@@ -93,15 +93,133 @@ describe("TaskExecutor chat mode", () => {
     executor.finalizeWithTimeoutRecovery = vi.fn().mockResolvedValue(true);
     executor.capturePlaybookOutcome = vi.fn();
     executor.trackLearning = vi.fn().mockResolvedValue(undefined);
-    executor.persistBestKnownOutcome = vi.fn();
+    executor.buildBestKnownOutcomeSnapshot = vi.fn();
     executor.getContentFallback = () => "";
     executor.getBudgetUsage = () => ({});
     executor.emitRunSummary = vi.fn();
     executor.emitTerminalFailureOnce = vi.fn();
-    executor.discardProvisionalBootstrapArtifacts = vi.fn();
     executor.clearQueuedAgentConfigOverride = vi.fn();
     executor.toolRegistry = { cleanup: vi.fn().mockResolvedValue(undefined) };
   };
+
+  const chatWithCompletion = (prompt: string, answer: string) => {
+    const executor = createChatResponseExecutor(prompt);
+    executor.task.runId = "current-chat-turn";
+    executor.task.agentConfig.interactionMode = { mode: "chat" };
+    executor.getEffectiveExecutionMode = () => "chat";
+    executor.daemon.completeTask = vi.fn().mockResolvedValue(undefined);
+    executor.closeAcpxRuntimeSession = vi.fn().mockResolvedValue(undefined);
+    executor.stopProgressJournal = vi.fn();
+    executor.completeExplicitChatCompaction = vi.fn();
+    executor.prepareAnswerCitations = (text: string) => ({ text, sources: [] });
+    executor.getContentFallback = () => "The earlier answer should never replace this one.";
+    delete executor.finalizeTaskBestEffort;
+    delete executor.finalizeSuccessfulFollowUp;
+    executor.createMessageWithTimeout.mockResolvedValue({
+      stopReason: "end_turn",
+      content: [{ type: "text", text: answer }],
+    });
+    executor.runTextTurnKernel.mockResolvedValue({
+      assistantText: answer,
+      messages: [{ role: "assistant", content: answer }],
+    });
+    return executor;
+  };
+
+  describe.each(["initial", "follow-up"])("tool-free %s chat delivery", (turn) => {
+    const run = async (prompt: string, answer: string) => {
+      const executor = chatWithCompletion(
+        turn === "initial" ? prompt : "Create previous.pdf",
+        answer,
+      );
+      if (turn === "initial") await executor.handleCompanionPrompt();
+      else await executor.respondInChatMode(prompt, "completed");
+      expect(executor.daemon.completeTask).toHaveBeenCalledOnce();
+      expect(executor.createMessageWithTimeout).toHaveBeenCalledTimes(turn === "initial" ? 1 : 0);
+      expect(executor.runTextTurnKernel).toHaveBeenCalledTimes(turn === "follow-up" ? 1 : 0);
+      return executor;
+    };
+
+    it.each([
+      ["Which formats are supported?", "CSV."],
+      ["Can this plan create a PDF?", "The plan only supports CSV. PDF is not supported."],
+      ["How can I create a PDF?", "You can use Print and select Save as PDF."],
+      ["Do not create a PDF. Which formats are available?", "CSV."],
+      ["Explain the instruction “Create report.pdf.”", "It asks for a saved PDF."],
+      ["Que formatos este plano suporta?", "O plano só permite CSV. PDF não está disponível."],
+      ["Hangi biçimler destekleniyor?", "Plan yalnızca CSV'yi destekliyor. PDF desteklenmiyor."],
+      ["Write a summary of existing.pdf", "The report covers the May launch."],
+    ])("accepts a text response to %s", async (prompt, answer) => {
+      const executor = await run(prompt, answer);
+      const [, summary, outcome] = executor.daemon.completeTask.mock.calls[0];
+      expect(summary).toBe(answer);
+      expect(outcome.terminalStatus ?? "ok").toBe("ok");
+      expect(outcome.failureClass).toBeUndefined();
+    });
+
+    it.each([
+      ["Create report.pdf", "The plan only supports CSV. PDF is not supported.", "report.pdf"],
+      ["Save that as report.pdf", "Saved.", "report.pdf"],
+      ["Create a PDF", "# Export options\n" + "Only CSV is supported. ".repeat(24).trim(), ".pdf"],
+      ["Crie um PDF.", "O plano só permite CSV. PDF não está disponível.", ".pdf"],
+      ["Bir PDF oluştur.", "Plan yalnızca CSV'yi destekliyor. PDF desteklenmiyor.", ".pdf"],
+    ])("keeps the answer and reports missing delivery for %s", async (prompt, answer, target) => {
+      const executor = await run(prompt, answer);
+      const [, summary, outcome] = executor.daemon.completeTask.mock.calls[0];
+      expect(summary).toContain(answer);
+      expect(summary).toContain("No file was saved for " + target);
+      expect(outcome).toMatchObject({
+        expectedRunId: "current-chat-turn",
+        terminalStatus: "partial_success",
+        failureClass: "contract_error",
+      });
+      expect(executor.emitEvent).toHaveBeenCalledWith("assistant_message", { message: summary });
+    });
+  });
+
+  it("uses only the typed follow-up for delivery even with an attached prior request", async () => {
+    const executor = chatWithCompletion("Create earlier.pdf", "It requests an export.");
+    await executor.respondInChatMode(
+      "Create earlier.pdf\n\nExplain that.",
+      "completed",
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      "Explain that.",
+    );
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith(
+      executor.task.id,
+      "It requests an export.",
+      expect.objectContaining({ terminalStatus: "ok" }),
+    );
+  });
+
+  it.each(["blocked", "paused", "interrupted"])(
+    "keeps a %s task waiting after a tool-free request for a file",
+    async (status) => {
+      const executor = chatWithCompletion("Discuss the plan", "I cannot save it here.");
+      await executor.respondInChatMode("Create report.pdf", status);
+      expect(executor.daemon.completeTask).not.toHaveBeenCalled();
+      expect(executor.daemon.updateTaskStatus).toHaveBeenCalledWith(executor.task.id, status);
+    },
+  );
+
+  it.each([
+    ["synthesizer", true, false],
+    ["implementer", true, true],
+    ["synthesizer", false, true],
+  ] as const)("checks delivery for %s with parent=%s", async (role, child, missing) => {
+    const prompt = "Create report.pdf\n" + "Context. ".repeat(260);
+    const executor = chatWithCompletion(prompt, "The team provided its findings.");
+    if (child) executor.task.parentTaskId = "parent";
+    executor.task.workerRole = role;
+    await executor.handleCompanionPrompt();
+    const [, summary, outcome] = executor.daemon.completeTask.mock.calls[0];
+    expect(summary.includes("No file was saved")).toBe(missing);
+    expect(outcome.terminalStatus ?? "ok").toBe(missing ? "partial_success" : "ok");
+  });
 
   it.each(["chat", "think"])(
     "propagates exhausted initial %s provider failures without completing or inventing an answer",
@@ -167,22 +285,24 @@ describe("TaskExecutor chat mode", () => {
           "chat-response",
           failure.message,
           undefined,
+          "chat-response",
         );
       }
       expect(executor.finalizeWithTimeoutRecovery).not.toHaveBeenCalled();
       expect(executor.finalizeTaskBestEffort).not.toHaveBeenCalled();
       expect(executor.emitEvent).not.toHaveBeenCalledWith("task_completed", expect.anything());
       expect(executor.emitEvent).not.toHaveBeenCalledWith("assistant_message", expect.anything());
+      expect(executor.daemon.updateTask).not.toHaveBeenCalled();
       if (retryAvailable && failureKind !== "abort") {
-        expect(executor.daemon.updateTask).not.toHaveBeenCalled();
+        expect(executor.daemon.failTask).not.toHaveBeenCalled();
         expect(executor.emitTerminalFailureOnce).not.toHaveBeenCalled();
       } else {
-        expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+        expect(executor.daemon.failTask).toHaveBeenCalledWith(
           "chat-response",
+          failure.message,
           expect.objectContaining({
-            status: "failed",
-            terminalStatus: "failed",
-            error: failure.message,
+            expectedRunId: "chat-response",
+            failureClass: expect.any(String),
           }),
         );
         expect(executor.emitTerminalFailureOnce).toHaveBeenCalledWith(
@@ -213,6 +333,18 @@ describe("TaskExecutor chat mode", () => {
     },
   );
 
+  it("leaves a winning cancellation in charge when claiming the failure loses", async () => {
+    const executor = createChatResponseExecutor("Summarize in a single sentence.");
+    prepareChatLifecycle(executor);
+    executor.daemon.failTask.mockReturnValue(false);
+    executor.createMessageWithTimeout.mockRejectedValue(new Error("network error"));
+    await executor.executeUnlocked();
+    expect(executor.daemon.failTask).toHaveBeenCalledOnce();
+    expect(executor.emitTerminalFailureOnce).not.toHaveBeenCalled();
+    expect(executor.emitRunSummary).not.toHaveBeenCalled();
+    expect(executor.capturePlaybookOutcome).not.toHaveBeenCalled();
+  });
+
   it("fails a synthesis with missing member output through the actual task lifecycle", async () => {
     const executor = createChatResponseExecutor(
       `TEAM WORK ITEM STATUS:\n- [DONE] Prepare the results\n${"Instructions. ".repeat(200)}`,
@@ -226,13 +358,10 @@ describe("TaskExecutor chat mode", () => {
     expect(executor.finalizeWithTimeoutRecovery).not.toHaveBeenCalled();
     expect(executor.finalizeTaskBestEffort).not.toHaveBeenCalled();
     expect(executor.daemon.handleTransientTaskFailure).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "chat-response",
-      expect.objectContaining({
-        status: "failed",
-        terminalStatus: "failed",
-        error: expect.stringContaining("did not produce any analyses"),
-      }),
+      expect.stringContaining("did not produce any analyses"),
+      expect.objectContaining({ expectedRunId: "chat-response", failureClass: expect.any(String) }),
     );
   });
 
@@ -479,7 +608,6 @@ describe("TaskExecutor chat mode", () => {
       executor.saveConversationSnapshot = vi.fn(() => true);
       executor.finalizeFollowUpCompletion = vi.fn();
       executor.generateCompanionFallbackResponse = () => "fallback";
-      executor.restoreFollowUpStatusAfterFailure = vi.fn();
       executor.runTextTurnKernel = vi.fn(async () => ({
         assistantText: "Done",
         messages: [
@@ -610,7 +738,6 @@ describe("TaskExecutor chat mode", () => {
     executor.isExplicitChatExecutionMode = () => false;
     executor.emitEvent = vi.fn();
     executor.saveConversationSnapshot = vi.fn(() => false);
-    executor.restoreFollowUpStatusAfterFailure = vi.fn();
     executor.finalizeFollowUpFailure = vi.fn();
     executor.daemon = { getTask: vi.fn() };
     executor.generateCompanionFallbackResponse = () => "Hey! How can I help?";
@@ -1064,7 +1191,6 @@ describe("TaskExecutor chat mode", () => {
     };
     executor.emitEvent = vi.fn();
     executor.handleCompanionPrompt = vi.fn().mockResolvedValue(undefined);
-    executor.maybeHandleExplicitClaudeCodeDelegation = vi.fn().mockResolvedValue(false);
     executor.maybeHandleOnboardingSlashCommand = vi.fn().mockResolvedValue(false);
     executor.maybePrepareInitialGoalSlashCommand = vi.fn().mockResolvedValue(false);
     executor.maybeHandleScheduleSlashCommand = vi.fn().mockResolvedValue(false);
@@ -2091,7 +2217,7 @@ describe("TaskExecutor chat mode", () => {
 
   it.each([
     ["hands a child synthesis answer to the parent", "parent-1", "Final handoff."],
-    ["keeps no summary for an interactive chat turn", undefined, "Chat turn completed"],
+    ["sends the real interactive answer for verification", undefined, "Final handoff."],
   ])("%s when a chat task finishes", (_label, parentTaskId, expected) => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { id: "chat-task", parentTaskId, agentConfig: { executionMode: "chat" } };
@@ -2104,8 +2230,10 @@ describe("TaskExecutor chat mode", () => {
 
     (TaskExecutor as Any).prototype.finalizeTaskBestEffort.call(executor, "Final handoff.");
 
-    expect(executor.daemon.completeTask).toHaveBeenCalledWith("chat-task", expected, {});
-    expect(executor.task.resultSummary).toBe(parentTaskId ? "Final handoff." : undefined);
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith("chat-task", expected, {
+      expectedRunId: "chat-task",
+    });
+    expect(executor.task.status).not.toBe("completed");
   });
 
   it("skips the model only when a team synthesis has no member output", async () => {

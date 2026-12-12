@@ -16,7 +16,11 @@ interface Row {
   waiting_kind: WaitStateKind | null;
   waiting_reason: string | null;
   result_summary: string | null;
-  verification_verdict: string | null;
+  terminal_status: BotWorkItem["terminalStatus"] | null;
+  failure_class: BotWorkItem["failureClass"] | null;
+  verification_verdict: BotWorkItem["verificationVerdict"] | null;
+  outcome_reason: string | null;
+  provider_stop: BotWorkItem["providerStop"] | null;
   view: BotWorkView;
 }
 
@@ -67,6 +71,7 @@ export class BotWorkStore {
       SELECT t.id, SUBSTR(t.title, 1, 240) title,
         -- Keep the read-side status consistent with deriveCanonicalTaskStatus.
         CASE
+          WHEN t.status IN ('failed', 'cancelled') THEN t.status
           WHEN t.terminal_status = 'awaiting_verification' THEN 'blocked'
           WHEN t.status NOT IN ('pending', 'queued', 'planning', 'executing') THEN t.status
           WHEN t.terminal_status = 'failed' THEN 'failed'
@@ -75,7 +80,7 @@ export class BotWorkStore {
           WHEN t.terminal_status = 'needs_user_action' THEN CASE WHEN t.completed_at IS NOT NULL THEN 'completed' ELSE 'paused' END
           WHEN t.terminal_status IN ('ok', 'partial_success') OR t.completed_at IS NOT NULL THEN 'completed'
           ELSE t.status END status,
-        t.terminal_status, t.awaiting_user_input_reason_code,
+        t.terminal_status, t.failure_class, t.outcome_reason, t.provider_stop, t.awaiting_user_input_reason_code,
         t.assigned_agent_role_id, t.parent_task_id,
         COALESCE(json_extract(CASE WHEN json_valid(t.agent_config) THEN t.agent_config END,
           '$.botConversation'), 0) conversation,
@@ -102,7 +107,10 @@ export class BotWorkStore {
       FROM tasks t JOIN owned o ON o.id = t.id
     ), classified AS (
       SELECT * FROM (SELECT *, CASE
+        WHEN outcome_reason='cancelling' AND status!='cancelled' THEN 'working'
+        WHEN status IN ('paused','blocked') AND outcome_reason IN ('tool_outcome_unknown','ledger_unavailable') THEN 'results'
         WHEN status IN ('completed', 'failed', 'cancelled') THEN 'results'
+        WHEN terminal_status = 'awaiting_verification' THEN 'working'
         WHEN waiting_kind IN ('approval', 'input') OR terminal_status IN ('awaiting_approval', 'needs_user_action')
           OR NULLIF(awaiting_user_input_reason_code, '') IS NOT NULL THEN 'needs_you'
         WHEN waiting_kind IN ('child', 'external', 'reconnect') THEN 'working'
@@ -112,7 +120,11 @@ export class BotWorkStore {
         WHEN status IN ('pending', 'queued') THEN 'scheduled'
         ELSE 'working' END view
       FROM summaries
-      WHERE NOT (conversation = 1 AND status = 'completed' AND COALESCE(result_summary, '') = ''))
+      WHERE NOT (conversation = 1 AND status = 'completed' AND COALESCE(result_summary, '') = ''
+        AND COALESCE(terminal_status,'ok') = 'ok' AND failure_class IS NULL
+        AND COALESCE(provider_stop,'end_turn') = 'end_turn'
+        AND COALESCE(outcome_reason,'') NOT IN ('tool_outcome_unknown','ledger_unavailable','cancelling')
+        AND COALESCE(verification_verdict,'PASS') = 'PASS'))
       WHERE view IS NOT NULL
     )`;
     const now = Date.now();
@@ -180,14 +192,29 @@ export class BotWorkStore {
         taskId: row.id,
         title: row.title,
         status: row.status,
+        terminalStatus: row.terminal_status ?? undefined,
+        failureClass: row.failure_class ?? undefined,
+        outcomeReason: row.outcome_reason ?? undefined,
+        providerStop: row.provider_stop ?? undefined,
+        verificationVerdict: row.verification_verdict ?? undefined,
         view: row.view,
         ownership: row.assigned_agent_role_id === query.agentRoleId ? "assigned" : "delegated",
         assignedAgentRoleId: row.assigned_agent_role_id ?? undefined,
         parentTaskId: row.parent_task_id ?? undefined,
         conversation: row.conversation === 1,
         updatedAt: row.updated_at,
-        waitingKind: row.waiting_kind ?? undefined,
-        waitingReason: row.waiting_reason ?? undefined,
+        waitingKind:
+          row.view === "results" ||
+          row.terminal_status === "awaiting_verification" ||
+          row.outcome_reason === "cancelling"
+            ? undefined
+            : (row.waiting_kind ?? undefined),
+        waitingReason:
+          row.view === "results" ||
+          row.terminal_status === "awaiting_verification" ||
+          row.outcome_reason === "cancelling"
+            ? undefined
+            : (row.waiting_reason ?? undefined),
         resultSummary: row.result_summary ?? undefined,
         verification:
           row.verification_verdict === "PASS"

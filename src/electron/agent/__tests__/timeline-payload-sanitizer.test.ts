@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   sanitizeTimelineEventForStorage,
@@ -6,6 +7,69 @@ import {
 import type { TaskEvent } from "../../../shared/types";
 
 describe("timeline payload sanitizer", () => {
+  it("preserves an earlier preview and the original digest across a legacy event migration", () => {
+    const text = "CoWork OS. İzmir ✓\n".repeat(4_000).trimEnd();
+    const saved = sanitizeTimelineEventForStorage({
+      id: "event",
+      taskId: "task",
+      timestamp: 1,
+      schemaVersion: 2,
+      type: "assistant_message",
+      payload: { message: text, taskRunId: "r" },
+    });
+    const migrated: TaskEvent = sanitizeTimelineEventForStorage({
+      ...saved,
+      type: "timeline_step_updated",
+      legacyType: "assistant_message",
+    });
+    expect(migrated.payload.__coworkAnswerSha256).toBe(
+      createHash("sha256").update(text).digest("hex"),
+    );
+    expect(migrated.payload.message === saved.payload.message).toBe(true);
+  });
+
+  it.each([
+    ["assistant_message", "message"],
+    ["task_completed", "resultSummary"],
+    ["task_status", "resultSummary"],
+  ] as const)("identifies a clipped %s without enlarging the timeline budget", (type, key) => {
+    const text = "一".repeat(90_000) + " ✓";
+    const event: TaskEvent = {
+      id: "event",
+      taskId: "task",
+      schemaVersion: 2,
+      timestamp: 1,
+      type,
+      payload: { [key]: text, taskRunId: "r", step: { description: text } },
+    };
+    const saved = sanitizeTimelineEventForStorage(event);
+    expect(saved.payload).toMatchObject({
+      __coworkAnswerSha256: createHash("sha256").update(text).digest("hex"),
+      taskRunId: "r",
+    });
+    expect(Buffer.byteLength(JSON.stringify(saved.payload))).toBeLessThanOrEqual(256 * 1024);
+    expect(JSON.stringify(saved.payload)).not.toContain(text);
+    expect(sanitizeTimelineEventForStorage(saved).payload).toEqual(saved.payload);
+  });
+
+  it("does not fingerprint ordinary messages, omitted images or tool output as answers", () => {
+    const event: TaskEvent = {
+      id: "event",
+      taskId: "task",
+      schemaVersion: 2,
+      timestamp: 1,
+      type: "assistant_message",
+      payload: {},
+    };
+    for (const [type, message] of [
+      ["assistant_message", "Yes."],
+      ["assistant_message", "data:image/png;base64," + "x".repeat(80_000)],
+      ["tool_result", "x".repeat(80_000)],
+    ] as const) {
+      const saved = sanitizeTimelineEventForStorage({ ...event, type, payload: { message } });
+      expect(saved.payload).not.toHaveProperty("__coworkAnswerSha256");
+    }
+  });
   it("omits nested base64 image fields while keeping capture metadata", () => {
     const imageBase64 = "a".repeat(2_000_000);
     const payload = {

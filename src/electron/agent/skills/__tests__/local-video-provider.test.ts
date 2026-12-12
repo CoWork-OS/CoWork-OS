@@ -55,7 +55,17 @@ describe("local video job ownership", () => {
     vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({} as never);
     const workspace = { id: owner.workspaceId, path: dir, permissions: { write: true } };
     const daemon = { logEvent: vi.fn() };
-    const tools = new VideoTools(workspace as never, daemon as never, owner.taskId);
+    const tracker = {
+      owns: vi.fn(() => true),
+      hasPendingJob: vi.fn(async () => true),
+      settleJob: vi.fn(async () => true),
+    };
+    const tools = new VideoTools(
+      workspace as never,
+      daemon as never,
+      owner.taskId,
+      () => tracker as never,
+    );
     const foreign = new VideoTools(workspace as never, daemon as never, "other-task");
     const child = fakeChild();
     const config = resolveLocalVideoConfig({ pythonPath: python, modelDir }, {})!;
@@ -81,6 +91,7 @@ describe("local video job ownership", () => {
       success: true,
     });
     expect(child.kill).toHaveBeenCalled();
+    expect(tracker.settleJob).toHaveBeenCalledWith("local", jobId, "cancelled");
   });
 
   it("keeps foreign jobs opaque and preserves owner and shutdown control", async () => {
@@ -233,6 +244,41 @@ describe("buildLocalVideoArgs", () => {
 });
 
 describe("local video jobs", () => {
+  const videoBytes = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]);
+
+  it("rejects an existing file before starting a new render", () => {
+    const config = resolveLocalVideoConfig({ pythonPath: python, modelDir }, {})!;
+    const outputPath = path.join(dir, "existing.mp4");
+    fs.writeFileSync(outputPath, videoBytes);
+    const spawn = vi.fn();
+    expect(() =>
+      startLocalVideoJob({ owner, config, prompt: "p", outputPath }, spawn as never),
+    ).toThrow(/already exists/);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(fs.readFileSync(outputPath)).toEqual(videoBytes);
+  });
+
+  it.each(["empty", "invalid", "deleted", "replaced"])(
+    "does not accept an %s local video",
+    (kind) => {
+      const config = resolveLocalVideoConfig({ pythonPath: python, modelDir }, {})!;
+      const child = fakeChild();
+      const outputPath = path.join(dir, "output.mp4");
+      const { jobId } = startLocalVideoJob(
+        { owner, config, prompt: "p", outputPath },
+        vi.fn(() => child) as never,
+      );
+      fs.writeFileSync(
+        outputPath,
+        kind === "invalid" ? "This is not video data" : kind === "empty" ? "" : videoBytes,
+      );
+      child.emit("exit", 0);
+      if (kind === "deleted") fs.unlinkSync(outputPath);
+      if (kind === "replaced") fs.appendFileSync(outputPath, "changed");
+      expect(getLocalVideoJob(jobId, owner)?.status).toBe("failed");
+    },
+  );
+
   it("runs one render at a time and gives the child a minimal environment", () => {
     const config = resolveLocalVideoConfig({ pythonPath: python, modelDir }, {})!;
     const child = fakeChild();
@@ -272,7 +318,7 @@ describe("local video jobs", () => {
 
     expect((spawnImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(python);
     expect(getLocalVideoJob(jobId, owner)?.status).toBe("running");
-    fs.writeFileSync(outputPath, "mp4");
+    fs.writeFileSync(outputPath, videoBytes);
     child.emit("exit", 0);
     expect(getLocalVideoJob(jobId, owner)).toMatchObject({ status: "succeeded", outputPath });
   });
@@ -320,7 +366,7 @@ describe("local video jobs", () => {
 
     const finished = waitForLocalVideoJob(jobId, owner, 60_000, 1_000);
     await vi.advanceTimersByTimeAsync(3_000);
-    fs.writeFileSync(outputPath, "mp4");
+    fs.writeFileSync(outputPath, videoBytes);
     child.emit("exit", 0);
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await finished)?.status).toBe("succeeded");

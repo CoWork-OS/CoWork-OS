@@ -1,3 +1,4 @@
+import { cronTaskResult } from "./task-result";
 import { RESPONSIBILITY_SIGNAL_ALREADY_ADMITTED } from "../../shared/bot-responsibility";
 /**
  * CronService - Manages scheduled task execution
@@ -59,10 +60,10 @@ const DEFAULT_JOB_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const DEFAULT_MAX_HISTORY_ENTRIES = 10;
 const PERSISTED_TASK_RECHECK_INTERVAL_MS = 15_000;
 /**
- * Task statuses that mean a scheduled run is still in flight. Interrupted, paused and
- * blocked tasks are run outcomes (see reconcilePersistedTaskOutcome), not active runs.
+ * In-flight lifecycle values. Automatic verification can also hold the lease while blocked.
  */
 export const CRON_ACTIVE_TASK_STATUSES: ReadonlySet<string> = new Set([
+  "pending",
   "queued",
   "planning",
   "executing",
@@ -75,23 +76,6 @@ const defaultLog = {
   warn: (msg: string, data?: unknown) => cronLogger.warn(msg, data ?? ""),
   error: (msg: string, data?: unknown) => cronLogger.error(msg, data ?? ""),
 };
-
-/** Run status for a task whose lifecycle status is `completed`, from its terminal status. */
-function cronStatusForCompletedTask(terminalStatus: unknown): CronJobStatus {
-  switch (terminalStatus) {
-    case "failed":
-      return "error";
-    case "awaiting_approval":
-    case "awaiting_verification":
-    case "needs_user_action":
-      return "needs_user_action";
-    case "resume_available":
-    case "partial_success":
-      return "partial_success";
-    default:
-      return "ok";
-  }
-}
 
 interface CronServiceState {
   deps: Required<
@@ -425,14 +409,15 @@ export class CronService {
       const job = store.jobs.find((j) => j.id === jobId);
       if (!job) return null;
 
+      const counts = reconcileCronOutcomeCounts(job.state).counts;
       return {
         jobId: job.id,
         jobName: job.name,
         entries: job.state.runHistory ?? [],
         totalRuns: job.state.totalRuns ?? 0,
-        successfulRuns: job.state.successfulRuns ?? 0,
-        failedRuns: job.state.failedRuns ?? 0,
-        outcomeCounts: { ...reconcileCronOutcomeCounts(job.state).counts },
+        successfulRuns: counts.ok,
+        failedRuns: counts.error + counts.timeout,
+        outcomeCounts: { ...counts },
       };
     });
   }
@@ -872,7 +857,7 @@ export class CronService {
   ): Promise<{ id: string; status: string } | null> {
     if (job.state.lastTaskId && this.state.deps.getTaskStatus) {
       const task = await this.state.deps.getTaskStatus(job.state.lastTaskId);
-      if (task && this.isActiveTaskStatus(task.status)) {
+      if (task && !cronTaskResult(task)) {
         return { id: job.state.lastTaskId, status: task.status };
       }
     }
@@ -921,28 +906,10 @@ export class CronService {
     } catch {
       return false;
     }
-    if (!task || this.isActiveTaskStatus(task.status)) return false;
-
-    let status: CronJobStatus;
-    let error: string | undefined;
-    if (task.status === "completed") {
-      status = cronStatusForCompletedTask(task.terminalStatus);
-      if (task.terminalStatus === "failed") error = task.error || "Task failed";
-    } else if (task.status === "failed") {
-      status = "error";
-      error = task.error || "Task failed";
-    } else if (task.status === "cancelled") {
-      status = "cancelled";
-      error = task.error || "Task cancelled";
-    } else if (task.status === "paused" || task.status === "blocked") {
-      status = "needs_user_action";
-      error = task.error || `Task ${task.status}`;
-    } else if (task.status === "interrupted") {
-      status = task.terminalStatus === "resume_available" ? "partial_success" : "error";
-      error = task.error || "Task interrupted";
-    } else {
-      return false;
-    }
+    if (!task) return false;
+    const result = cronTaskResult(task);
+    if (!result) return false;
+    const { status, error, outcomeDetail } = result;
 
     let resultText: string | undefined;
     if (
@@ -950,7 +917,10 @@ export class CronService {
       this.state.deps.getTaskResultText
     ) {
       try {
-        resultText = await this.state.deps.getTaskResultText(taskId);
+        resultText = await this.state.deps.getTaskResultText(taskId, {
+          runId: task.runId,
+          runRevision: task.runRevision,
+        });
       } catch {
         // The durable task status is authoritative; result text is optional for recovery.
       }
@@ -961,6 +931,7 @@ export class CronService {
       durationMs: Math.max(0, nowMs - runAtMs),
       status,
       error,
+      outcomeDetail,
       taskId,
       taskStillRunning: false,
       runMode,
@@ -991,8 +962,7 @@ export class CronService {
     }
 
     const deliveryConfig = job.delivery;
-    const isSuccess =
-      status === "ok" || status === "partial_success" || status === "needs_user_action";
+    const isSuccess = status === "ok";
     const shouldQueueDelivery =
       deliveryConfig?.enabled === true &&
       Boolean(deliveryConfig.channelType && deliveryConfig.channelId) &&
@@ -1000,9 +970,7 @@ export class CronService {
       ((isSuccess && deliveryConfig.deliverOnSuccess !== false) ||
         (!isSuccess && deliveryConfig.deliverOnError !== false)) &&
       !(
-        isSuccess &&
-        deliveryConfig.deliverOnlyIfResult &&
-        !(typeof resultText === "string" && resultText.trim())
+        deliveryConfig.deliverOnlyIfResult && !(typeof resultText === "string" && resultText.trim())
       );
     if (shouldQueueDelivery && deliveryConfig?.channelType && deliveryConfig.channelId) {
       const idempotencyKey = `${job.id}:${Math.trunc(runAtMs)}:${taskId || "no-task"}:${deliveryConfig.channelType}:${deliveryConfig.channelId}`;
@@ -1014,8 +982,12 @@ export class CronService {
         channelDbId: deliveryConfig.channelDbId,
         channelId: deliveryConfig.channelId,
         summaryOnly: deliveryConfig.summaryOnly,
-        resultText,
+        resultText:
+          deliveryConfig.summaryOnly || deliveryConfig.deliverOnSuccess === false
+            ? undefined
+            : resultText,
         error,
+        outcomeDetail,
         taskId,
         idempotencyKey,
         initialAttemptCount: 0,
@@ -1036,6 +1008,7 @@ export class CronService {
       durationMs: historyEntry.durationMs,
       status,
       error,
+      outcomeDetail,
       taskId,
       taskStillRunning: false,
       nextRunAtMs: job.state.nextRunAtMs,
@@ -1294,6 +1267,7 @@ export class CronService {
       let errorMsg: string | undefined;
       let skippedReason: "no-signal" | "future-paused" = "no-signal";
       let resultText: string | undefined;
+      let outcomeDetail: string | undefined;
       let workspaceContext: CronWorkspaceContext | null = null;
       let workspaceIdForRun = job.workspaceId;
       let shouldPollTaskStatus = true;
@@ -1452,110 +1426,51 @@ export class CronService {
           log.info(`Job ${job.name} created task ${taskId}`);
         }
 
-        // If task status hooks are available, wait for completion and capture the final output.
+        // A submission acknowledgement alone does not establish a successful run.
+        if (status === "ok" && shouldPollTaskStatus && taskId && !deps.getTaskStatus) {
+          status = "unknown";
+          errorMsg = "Task submitted without an outcome observer.";
+        }
         if (status === "ok" && shouldPollTaskStatus && taskId && deps.getTaskStatus) {
           const timeoutMs = Math.max(1, Math.floor(job.timeoutMs ?? deps.defaultTimeoutMs));
           const deadlineMs = deps.nowMs() + timeoutMs;
-          const pollMs = 1500;
-
-          // Track the resultSummary from the last status poll so we can use it
-          // as a fallback if getTaskResultText returns nothing.
           let pollResultSummary: string | undefined;
-
-          while (deps.nowMs() < deadlineMs) {
+          let run: { runId?: string; runRevision?: number } | undefined;
+          while (true) {
+            // Use the same read and classification at the deadline, on reload and while live.
             const task = await deps.getTaskStatus(taskId);
             if (!task) {
               status = "error";
               errorMsg = "Task not found";
               break;
             }
-
-            const taskStatus = typeof task.status === "string" ? task.status : "";
-            if (taskStatus === "completed") {
-              // Classify the durable task result, not whether polling returned.
-              status = cronStatusForCompletedTask(task.terminalStatus);
-              if (typeof task.resultSummary === "string" && task.resultSummary.trim()) {
-                pollResultSummary = task.resultSummary.trim();
-              }
+            const result = cronTaskResult(task);
+            if (result) {
+              status = result.status;
+              errorMsg = result.error;
+              outcomeDetail = result.outcomeDetail;
+              pollResultSummary = task.resultSummary?.trim();
+              run = { runId: task.runId, runRevision: task.runRevision };
               break;
             }
-            if (taskStatus === "failed") {
-              status = "error";
-              errorMsg = task.error || "Task failed";
-              break;
-            }
-            if (taskStatus === "cancelled") {
-              status = "cancelled";
-              errorMsg = task.error || "Task cancelled";
-              break;
-            }
-            if (taskStatus === "paused" || taskStatus === "blocked") {
-              status = "needs_user_action";
-              errorMsg = task.error || `Task ${taskStatus}`;
-              break;
-            }
-            if (taskStatus === "interrupted") {
-              status = task.terminalStatus === "resume_available" ? "partial_success" : "error";
-              errorMsg = task.error || "Task interrupted";
-              break;
-            }
-
-            // Sleep (bounded by remaining time)
             const remaining = deadlineMs - deps.nowMs();
-            const sleepMs = Math.max(0, Math.min(pollMs, remaining));
-            if (sleepMs === 0) break;
-            await new Promise((r) => setTimeout(r, sleepMs));
-          }
-
-          if (status === "ok" && deps.nowMs() >= deadlineMs) {
-            // One last check to avoid misclassifying a completed task as a timeout.
-            const finalTask = await deps.getTaskStatus(taskId);
-            const finalStatus = typeof finalTask?.status === "string" ? finalTask.status : "";
-            if (finalStatus === "completed") {
-              status = cronStatusForCompletedTask(finalTask?.terminalStatus);
-              if (
-                !pollResultSummary &&
-                typeof finalTask?.resultSummary === "string" &&
-                finalTask.resultSummary.trim()
-              ) {
-                pollResultSummary = finalTask.resultSummary.trim();
-              }
-            } else if (finalStatus === "failed") {
-              status = "error";
-              errorMsg = finalTask?.error || "Task failed";
-            } else if (finalStatus === "cancelled") {
-              status = "cancelled";
-              errorMsg = finalTask?.error || "Task cancelled";
-            } else if (finalStatus === "paused" || finalStatus === "blocked") {
-              status = "needs_user_action";
-              errorMsg = finalTask?.error || `Task ${finalStatus}`;
-            } else if (finalStatus === "interrupted") {
-              status =
-                finalTask?.terminalStatus === "resume_available" ? "partial_success" : "error";
-              errorMsg = finalTask?.error || "Task interrupted";
-            } else if (!finalTask) {
-              status = "error";
-              errorMsg = "Task not found";
-            } else {
+            if (remaining <= 0) {
               status = "timeout";
               errorMsg = `Timed out after ${Math.round(timeoutMs / 1000)}s`;
-              taskStillRunning = Boolean(finalTask && taskId);
+              taskStillRunning = true;
+              break;
             }
+            await new Promise((resolve) => setTimeout(resolve, Math.min(1_500, remaining)));
           }
-
           if (status === "ok" || status === "partial_success" || status === "needs_user_action") {
             if (deps.getTaskResultText) {
               try {
-                resultText = await deps.getTaskResultText(taskId);
+                resultText = await deps.getTaskResultText(taskId, run);
               } catch (e) {
                 log.warn("Failed to load task result text", e);
               }
             }
-            // Fall back to resultSummary from the status poll if getTaskResultText
-            // returned nothing (e.g. event scan missed the output).
-            if (!resultText && pollResultSummary) {
-              resultText = pollResultSummary;
-            }
+            if (!resultText && pollResultSummary) resultText = pollResultSummary;
           }
         }
       } catch (error) {
@@ -1591,6 +1506,7 @@ export class CronService {
         durationMs,
         status,
         error: errorMsg,
+        outcomeDetail,
         taskId,
         taskStillRunning,
         runMode: job.runMode ?? "new_task",
@@ -1625,7 +1541,15 @@ export class CronService {
 
       // Deliver results to channel if configured
       const deliveryResult = admitted
-        ? await this.deliverToChannel(job, status, taskId, errorMsg, resultText, nowMs)
+        ? await this.deliverToChannel(
+            job,
+            status,
+            taskId,
+            errorMsg,
+            resultText,
+            nowMs,
+            outcomeDetail,
+          )
         : { attempted: false, attempts: 0, deliverableStatus: "none" as const };
 
       // Update this run's history entry (the object recorded above, which another run
@@ -1653,6 +1577,7 @@ export class CronService {
         durationMs,
         status,
         error: errorMsg,
+        outcomeDetail,
         taskId,
         taskStillRunning,
         nextRunAtMs: job.state.nextRunAtMs,
@@ -1680,6 +1605,7 @@ export class CronService {
     error?: string,
     resultText?: string,
     runAtMs?: number,
+    outcomeDetail?: string,
   ): Promise<{
     attempted: boolean;
     success?: boolean;
@@ -1706,8 +1632,7 @@ export class CronService {
     } = job.delivery;
 
     // Check if we should deliver based on status
-    const isSuccess =
-      status === "ok" || status === "partial_success" || status === "needs_user_action";
+    const isSuccess = status === "ok";
     const shouldDeliver =
       (isSuccess && deliverOnSuccess !== false) || (!isSuccess && deliverOnError !== false);
 
@@ -1715,7 +1640,7 @@ export class CronService {
       return { attempted: false, attempts: 0, deliverableStatus: "none" };
     }
 
-    if (isSuccess && deliverOnlyIfResult) {
+    if (deliverOnlyIfResult) {
       const hasNonEmpty = typeof resultText === "string" && resultText.trim().length > 0;
       if (!hasNonEmpty) {
         log.info(
@@ -1732,6 +1657,8 @@ export class CronService {
       return { attempted: false, attempts: 0, deliverableStatus: "none" };
     }
 
+    // Error-only and summary-only destinations receive the outcome, never the draft.
+    if (summaryOnly || deliverOnSuccess === false) resultText = undefined;
     const runKey = Number.isFinite(runAtMs)
       ? Math.trunc(runAtMs as number)
       : this.state.deps.nowMs();
@@ -1745,6 +1672,7 @@ export class CronService {
         status,
         taskId,
         error,
+        outcomeDetail,
         summaryOnly,
         resultText,
         idempotencyKey,
@@ -1774,6 +1702,7 @@ export class CronService {
         summaryOnly,
         resultText,
         error,
+        outcomeDetail,
         taskId,
         idempotencyKey,
       });
@@ -2008,6 +1937,7 @@ export class CronService {
     summaryOnly?: boolean;
     resultText?: string;
     error?: string;
+    outcomeDetail?: string;
     taskId?: string;
     idempotencyKey: string;
     initialAttemptCount?: number;
@@ -2044,6 +1974,7 @@ export class CronService {
       summaryOnly: params.summaryOnly,
       resultText: params.resultText,
       error: params.error,
+      outcomeDetail: params.outcomeDetail,
       taskId: params.taskId,
       idempotencyKey: params.idempotencyKey,
       state: "queued",
@@ -2125,6 +2056,7 @@ export class CronService {
               status: entry.status,
               taskId: entry.taskId,
               error: entry.error,
+              outcomeDetail: entry.outcomeDetail,
               summaryOnly: entry.summaryOnly,
               resultText: entry.resultText,
               idempotencyKey: entry.idempotencyKey,

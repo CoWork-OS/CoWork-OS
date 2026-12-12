@@ -52,9 +52,9 @@ describe("bot outcome metrics baseline", () => {
   }
 
   it("counts recorded outcomes, waits, effects and delivery within the bot's lineage", () => {
-    const verified = task({ verificationVerdict: "PASS" });
+    const verified = task({ terminalStatus: "ok", verificationVerdict: "PASS" });
     db.prepare("UPDATE tasks SET completed_at=? WHERE id=?").run(now - 1000, verified.id);
-    const plain = task();
+    const plain = task({ terminalStatus: "ok" });
     db.prepare("UPDATE tasks SET completed_at=? WHERE id=?").run(now - 2000, plain.id);
     const child = task({
       parentTaskId: plain.id,
@@ -103,7 +103,15 @@ describe("bot outcome metrics baseline", () => {
       { workspaceId, agentRoleId: botId, windowDays: 7 },
       now,
     );
-    expect(metrics.outcomes).toEqual({ completed: 2, verified: 1, failed: 1, cancelled: 0 });
+    expect(metrics.outcomes).toEqual({
+      completed: 2,
+      verified: 1,
+      failed: 1,
+      cancelled: 0,
+      unverified: 0,
+      partial: 0,
+      needsAction: 0,
+    });
     expect(metrics.unresolvedWaits).toEqual({
       approvals: 1,
       inputRequests: 1,
@@ -130,8 +138,76 @@ describe("bot outcome metrics baseline", () => {
     expect(workspace.delivery.unknown).toBe(2);
   });
 
+  it("keeps historical, partial and uncertain results separate even with a PASS verdict", () => {
+    task({ terminalStatus: "ok" });
+    task({ terminalStatus: "ok", verificationVerdict: "FAIL" });
+    const refusal = task({ terminalStatus: "ok", verificationVerdict: "PASS" });
+    db.prepare("UPDATE tasks SET provider_stop='refusal' WHERE id=?").run(refusal.id);
+    task({ terminalStatus: "partial_success", verificationVerdict: "PASS" });
+    const attention = task({ terminalStatus: "needs_user_action", verificationVerdict: "PASS" });
+    task({ verificationVerdict: "PASS" });
+    task({ status: "cancelled", verificationVerdict: "PASS" });
+    new ApprovalStore(db).create({
+      taskId: attention.id,
+      type: "run_command",
+      description: "Closed",
+      details: {},
+      status: "pending",
+      requestedAt: now - 1_000,
+    });
+    const metrics = new BotOutcomeMetricsStore(db).summary(
+      { workspaceId, agentRoleId: botId, windowDays: 7 },
+      now,
+    );
+    expect(metrics.outcomes).toEqual({
+      completed: 1,
+      verified: 0,
+      failed: 2,
+      cancelled: 1,
+      partial: 1,
+      needsAction: 1,
+      unverified: 1,
+    });
+    expect(metrics.unresolvedWaits).toEqual({
+      approvals: 0,
+      inputRequests: 0,
+      oldestRequestedAt: null,
+    });
+  });
+
+  it("does not promote conflicting ok or live decisions while reconciliation is pending", () => {
+    for (const outcomeReason of ["tool_outcome_unknown", "ledger_unavailable"]) {
+      const completed = task({ terminalStatus: "ok", verificationVerdict: "PASS" });
+      const paused = task({ status: "paused", terminalStatus: "awaiting_approval" });
+      for (const row of [completed, paused]) {
+        tasks.update(row.id, { outcomeReason });
+        new ApprovalStore(db).create({
+          taskId: row.id,
+          type: "run_command",
+          description: "Closed",
+          details: {},
+          status: "pending",
+          requestedAt: now - 1_000,
+        });
+        db.prepare(
+          "INSERT INTO input_requests (id, task_id, questions, status, requested_at) VALUES (?, ?, '[]', 'pending', ?)",
+        ).run(randomUUID(), row.id, now - 1_000);
+      }
+    }
+    const metrics = new BotOutcomeMetricsStore(db).summary(
+      { workspaceId, agentRoleId: botId, windowDays: 7 },
+      now,
+    );
+    expect(metrics.outcomes).toMatchObject({ completed: 0, verified: 0, needsAction: 2 });
+    expect(metrics.unresolvedWaits).toEqual({
+      approvals: 0,
+      inputRequests: 0,
+      oldestRequestedAt: null,
+    });
+  });
+
   it("excludes records outside the window and rejects unknown scope", () => {
-    const old = task();
+    const old = task({ terminalStatus: "ok" });
     db.prepare("UPDATE tasks SET completed_at=?, updated_at=? WHERE id=?").run(
       now - 30 * 86_400_000,
       now - 30 * 86_400_000,

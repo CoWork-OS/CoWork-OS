@@ -7,6 +7,7 @@ import { AndroidPhoneService } from "../../phone/AndroidPhoneService";
 import { ApplicationNotDispatchedError } from "../../applications/ApplicationAdapterCatalog";
 import { getDefaultRuntimeToolMetadata } from "./runtime-tool-definition";
 import { isThirdPartyGatewayTask } from "../../gateway/gateway-sender-identity";
+import { applicationRunIsActive } from "../../../shared/application-execution";
 
 const definitions: LLMTool[] = [
   {
@@ -121,18 +122,37 @@ export class AndroidPhoneTools {
     }
     if (name === "android_phone_observe") {
       const deviceId = AndroidDeviceIdSchema.parse(raw.deviceId);
+      const owner = this.daemon.getTask(this.taskId);
+      const assertCurrent = () => {
+        signal?.throwIfAborted();
+        const current = this.daemon.getTask(this.taskId);
+        if (
+          !owner ||
+          !current ||
+          !applicationRunIsActive(current) ||
+          current.workspaceId !== owner.workspaceId ||
+          (current.runId ?? this.taskId) !== (owner.runId ?? this.taskId)
+        ) {
+          throw new ApplicationNotDispatchedError(
+            "The original screen capture run is no longer active",
+          );
+        }
+      };
+      assertCurrent();
       const generation = this.service.controlGeneration();
       await this.service.requireSelected(deviceId, generation);
       const scope = this.service.controlScope(generation, signal);
       try {
         await this.approve(deviceId, undefined, scope.signal);
         this.service.assertControl(generation, signal);
+        assertCurrent();
         const observation = await this.service.observe(
           this.taskId,
           deviceId,
           scope.signal,
           generation,
         );
+        assertCurrent();
         if (typeof this.daemon.registerArtifact === "function") {
           await this.daemon.registerArtifact(
             this.taskId,
@@ -140,7 +160,13 @@ export class AndroidPhoneTools {
             "image/png",
           );
         }
-        return publishPhoneScreenshot(this.daemon, this.taskId, this.service, observation);
+        return await publishPhoneScreenshot(
+          this.daemon,
+          this.taskId,
+          this.service,
+          observation,
+          assertCurrent,
+        );
       } finally {
         scope.dispose();
       }

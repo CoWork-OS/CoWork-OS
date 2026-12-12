@@ -31,6 +31,7 @@ function planTask(key: string, overrides: Partial<WorkspaceProjectPlanTask> = {}
     title: `Task ${key}`,
     instructions: `Do ${key}`,
     output: `${key}.md`,
+    delivery: { version: 1, kind: "file", path: `${key}.md` } as const,
     check: `${key}.md exists`,
     dependsOn: [],
     ...overrides,
@@ -97,6 +98,8 @@ function overview(overrides: Partial<WorkspaceProjectOverview> = {}): WorkspaceP
       {
         taskKey: "brief",
         taskId: "task-brief",
+        runId: "run-1",
+        artifactId: "artifact-brief",
         path: "docs/brief.md",
         sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       },
@@ -228,6 +231,11 @@ describe("PlanEditor", () => {
     expect(html).toContain("Version 1");
     expect(html).toContain('value="Write the brief"');
     expect(html).toContain("Delivers");
+    expect(html).toContain("Output type");
+    expect(html).toContain("Exact file path");
+    expect(html).toContain("Must contain");
+    expect(html).toContain("External receipt");
+    expect(html).toContain("human review");
     expect(html).toContain("Done when");
     // Review needs the brief; the brief needs nothing.
     expect(html).toMatch(/aria-pressed="true"[^>]*>Write the brief</);
@@ -323,7 +331,7 @@ describe("ProjectRunView", () => {
 
   it("says where files will show before any are finished", () => {
     const html = runView({ overview: overview({ deliverables: [] }) });
-    expect(html).toContain("Files the tasks finish show up here.");
+    expect(html).toContain("Verified outputs will appear here.");
   });
 });
 

@@ -1446,6 +1446,8 @@ export class ShellTools {
       env?: Record<string, string>;
       signal?: AbortSignal;
       startupWaitMs?: unknown;
+      onAttemptExit?: (exitCode: number | null, stopped: boolean) => void;
+      authorizeDispatch?: () => Promise<void>;
       /** Name of the terminal tab that shows the process to the user. */
       title?: unknown;
     },
@@ -1525,7 +1527,8 @@ export class ShellTools {
       launch,
       normalizeChunk: (chunk) => this.sanitizeCommandOutput(stripScriptControlCodes(chunk)),
       redact: (text) => this.sanitizeCommandOutput(text),
-      onExit: (exited) =>
+      onExit: (exited) => {
+        options?.onAttemptExit?.(exited.exit_code, exited.status === "stopped");
         this.daemon.logEvent(this.taskId, "log", {
           message:
             exited.status === "stopped"
@@ -1533,7 +1536,8 @@ export class ShellTools {
               : `Background process ${exited.process_id} exited with code ${exited.exit_code ?? "unknown"}`,
           processId: exited.process_id,
           exitCode: exited.exit_code,
-        }),
+        });
+      },
     });
     const processId = summary.process_id;
     started.processId = processId;
@@ -1763,6 +1767,7 @@ export class ShellTools {
       timeout?: number;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
     const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
@@ -1836,7 +1841,12 @@ export class ShellTools {
    */
   private async authorizeCommand(
     command: string,
-    options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+    options?: {
+      cwd?: string;
+      timeout?: number;
+      signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
+    },
     background = false,
   ): Promise<{
     cwd: string;
@@ -2099,6 +2109,10 @@ export class ShellTools {
     }
 
     await beforeEffect();
+    if (options?.authorizeDispatch) {
+      await options.authorizeDispatch();
+      await beforeEffect();
+    }
 
     // Log the command execution attempt
     this.daemon.logEvent(this.taskId, "tool_call", {

@@ -63,9 +63,13 @@ describe("buildHomeSessions", () => {
       [
         task("cron-ok", now - hour, {
           source: "cron",
+          terminalStatus: "ok",
           completedAt: now - 2 * hour,
         } as Partial<Task>),
-        task("cron-old", now - 30 * hour, { source: "cron" } as Partial<Task>),
+        task("cron-old", now - 30 * hour, {
+          source: "cron",
+          terminalStatus: "ok",
+        } as Partial<Task>),
         task("cron-failed", now - hour, { source: "cron", status: "failed" } as Partial<Task>),
         task("cron-waiting", now - hour, {
           source: "cron",

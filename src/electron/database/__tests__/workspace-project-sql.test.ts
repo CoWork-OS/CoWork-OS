@@ -41,6 +41,7 @@ const planTask = (key: string, dependsOn: string[] = []): WorkspaceProjectPlanTa
   title: `Task ${key}`,
   instructions: `Do ${key}.`,
   output: `${key}.md`,
+  delivery: { version: 1, kind: "file", path: `${key}.md` } as const,
   check: `${key}.md exists`,
   dependsOn,
 });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { TaskEvent } from "../../shared/types";
 
 const MAX_TIMELINE_STRING_CHARS = 60_000;
@@ -38,10 +39,13 @@ const SUMMARY_FIELD_NAMES = new Set([
   "name",
   "path",
   "reason",
+  "resultSummary",
+  "runId",
   "sessionId",
   "status",
   "stepId",
   "summary",
+  "taskRunId",
   "title",
   "tool",
   "type",
@@ -74,6 +78,14 @@ function shouldOmitImageString(key: string | undefined, value: string): boolean 
 
 function truncateLargeString(value: string): string {
   if (value.length <= MAX_TIMELINE_STRING_CHARS) return value;
+  // Migrating an already sanitized legacy row must not truncate its notice again.
+  if (
+    value.length <= MAX_TIMELINE_STRING_CHARS + 64 &&
+    /^\n\[\.\.\. truncated \d+ chars for timeline storage \.\.\.\]$/.test(
+      value.slice(MAX_TIMELINE_STRING_CHARS),
+    )
+  )
+    return value;
 
   const omittedChars = value.length - MAX_TIMELINE_STRING_CHARS;
   return `${value.slice(0, MAX_TIMELINE_STRING_CHARS)}\n[... truncated ${omittedChars} chars for timeline storage ...]`;
@@ -286,9 +298,54 @@ export function sanitizeTimelinePayloadForStorage(payload: unknown): unknown {
   );
 }
 
+/** Storage and transport have different size limits. Identify the original
+ * answer once, even if a later projection shortens its preview again. */
+export function withAnswerPreviewDigest(
+  type: string,
+  original: unknown,
+  payload: unknown,
+): unknown {
+  if (!isRecord(original) || !isRecord(payload)) return payload;
+  const kind = typeof original.legacyType === "string" ? original.legacyType : type;
+  const key =
+    kind === "assistant_message"
+      ? ["message", "text", "content"].find(
+          (name) => typeof original[name] === "string" && original[name],
+        )
+      : kind === "task_completed" ||
+          kind === "follow_up_completed" ||
+          kind === "result_summary" ||
+          kind === "task_status"
+        ? "resultSummary"
+        : undefined;
+  if (
+    key &&
+    typeof original[key] === "string" &&
+    typeof payload[key] === "string" &&
+    original[key] !== payload[key] &&
+    original[key].startsWith(payload[key].slice(0, 40)) &&
+    !shouldOmitImageString(key, original[key])
+  ) {
+    const digest = original.__coworkAnswerSha256;
+    return {
+      ...payload,
+      __coworkAnswerSha256:
+        typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)
+          ? digest
+          : createHash("sha256").update(original[key]).digest("hex"),
+    };
+  }
+  return payload;
+}
+
 export function sanitizeTimelineEventForStorage<T extends TaskEvent>(event: T): T {
+  const payload = sanitizeTimelinePayloadForStorage(event.payload);
+  const marked = withAnswerPreviewDigest(event.legacyType ?? event.type, event.payload, payload);
   return {
     ...event,
-    payload: sanitizeTimelinePayloadForStorage(event.payload),
+    payload:
+      marked === payload
+        ? payload
+        : enforcePayloadByteLimit(marked, TIMELINE_PAYLOAD_STORAGE_BYTE_LIMIT),
   };
 }

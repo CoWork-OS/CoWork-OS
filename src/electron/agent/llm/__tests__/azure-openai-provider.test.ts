@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { AzureOpenAIProvider } from "../azure-openai-provider";
 import type { LLMRequest } from "../types";
+import { expectProtectedStop, responsesStreamStops } from "./responses-stream-stop-cases";
 
 const mockFetch = vi.fn();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,6 +59,26 @@ function createStreamingResponse(chunks: string[]) {
 }
 
 describe("AzureOpenAIProvider", () => {
+  it.each(responsesStreamStops)(
+    "stops a Responses stream on $kind without retry or tool output",
+    async ({ events }) => {
+      const onStreamProgress = vi.fn();
+      mockFetch.mockResolvedValueOnce(
+        createStreamingResponse(events.map((event) => "data: " + JSON.stringify(event) + "\n\n")),
+      );
+      await expectProtectedStop(
+        new AzureOpenAIProvider(baseConfig).createMessage({
+          model: "gpt-6-sol",
+          maxTokens: 512,
+          messages: [],
+          onStreamProgress,
+        }),
+      );
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(JSON.stringify(onStreamProgress.mock.calls)).not.toContain("private refusal");
+    },
+  );
+
   it.each([
     [429, { message: "rate limited" }],
     [500, { message: "upstream failure" }],

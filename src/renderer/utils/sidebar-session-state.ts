@@ -1,3 +1,4 @@
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import type { Task } from "../../shared/types";
 import { classifyTaskActivity } from "../../shared/attention";
 
@@ -29,7 +30,7 @@ export function withAttentionOverlay(
 ): SidebarSessionActivityResolver {
   if (!waiting || waiting.size === 0) return getSidebarSessionActivity;
   return (task) => {
-    const label = waiting.get(task.id);
+    const label = canRespondToTaskRequest(task) ? waiting.get(task.id) : undefined;
     return label ? { category: "needs-you", label } : getSidebarSessionActivity(task);
   };
 }

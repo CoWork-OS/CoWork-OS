@@ -355,7 +355,11 @@ describe("CronService", () => {
       const finder = vi.fn().mockResolvedValue({ id: "committed-task", status });
       service = createService({
         findTaskForRun: finder,
-        getTaskStatus: async () => ({ status, resultSummary: "Durable result" }),
+        getTaskStatus: async () => ({
+          status,
+          terminalStatus: status === "completed" ? "ok" : undefined,
+          resultSummary: "Durable result",
+        }),
       });
       await service.start();
       const job = await service.get("job-crash");
@@ -372,6 +376,51 @@ describe("CronService", () => {
       expect(mockCreateTask).not.toHaveBeenCalled();
       expect(saveCronStore).toHaveBeenCalled();
     });
+
+    it.each(["blocked", "completed"])(
+      "holds a %s verification lease across restart without resubmitting",
+      async (status) => {
+        vi.useFakeTimers();
+        vi.mocked(loadCronStore).mockResolvedValue({
+          version: 1,
+          jobs: [
+            {
+              id: "job-review",
+              name: "Review",
+              enabled: true,
+              createdAtMs: 1,
+              updatedAtMs: 1,
+              workspaceId: "ws",
+              taskPrompt: "Review",
+              schedule: { kind: "every", everyMs: 60_000 },
+              state: {
+                runningAtMs: 900_000,
+                runningRunMode: "new_task",
+                lastTaskId: "verifying",
+                runHistory: [],
+              },
+            },
+          ],
+        });
+        const getTaskStatus = vi
+          .fn()
+          .mockResolvedValue({ status, terminalStatus: "awaiting_verification" });
+        service = createService({ getTaskStatus });
+        await service.start();
+        expect(await service.run("job-review", "force")).toMatchObject({
+          ran: false,
+          reason: "already-running",
+        });
+        expect((await service.getRunHistory("job-review"))?.entries).toHaveLength(0);
+        expect(mockCreateTask).not.toHaveBeenCalled();
+        getTaskStatus.mockResolvedValue({ status: "completed", terminalStatus: "partial_success" });
+        await service.run("job-review", "due");
+        expect((await service.getRunHistory("job-review"))?.entries).toMatchObject([
+          { status: "partial_success", taskId: "verifying" },
+        ]);
+        expect(mockCreateTask).not.toHaveBeenCalled();
+      },
+    );
 
     it("does not adopt a matching interrupted task as a live run", async () => {
       (loadCronStore as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1349,7 +1398,7 @@ describe("CronService", () => {
       service = createService({
         nowMs: () => 1000000,
         deliverToChannel,
-        getTaskStatus: async () => ({ status: "completed" }),
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
         getTaskResultText: async () => "OK",
       });
       await service.start();
@@ -1398,7 +1447,7 @@ describe("CronService", () => {
       await service.run("job-1", "force");
       const history = await service.getRunHistory("job-1");
       expect(history?.entries[0]?.status).toBe("partial_success");
-      expect(history?.successfulRuns).toBe(1);
+      expect(history?.successfulRuns).toBe(0);
       expect(history?.failedRuns).toBe(0);
     });
 
@@ -1684,7 +1733,9 @@ describe("CronService", () => {
     });
 
     it("should emit started and finished events", async () => {
-      service = createService();
+      service = createService({
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
+      });
       await service.start();
 
       await service.add({
@@ -1884,7 +1935,10 @@ describe("CronService", () => {
 
   describe("run history", () => {
     it("should track run history", async () => {
-      service = createService({ nowMs: () => 1000000 });
+      service = createService({
+        nowMs: () => 1000000,
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
+      });
       await service.start();
 
       await service.add({

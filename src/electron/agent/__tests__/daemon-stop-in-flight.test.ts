@@ -5,7 +5,7 @@ vi.mock("electron", () => ({ app: { getPath: vi.fn().mockReturnValue("/tmp") } }
 
 /** The calls running when a task is stopped are reported, and open ones become unknown. */
 describe("stop report", () => {
-  function daemonWithAttempts(attempts: unknown[], closed: unknown[]) {
+  function daemonWithAttempts(attempts: Array<{ startedAt: number; finishedAt?: number }>) {
     const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
       orchestrationGraphEngine: { cancelRunForRootTask: vi.fn().mockResolvedValue(undefined) },
       cancelTaskRecord: vi.fn(),
@@ -14,8 +14,13 @@ describe("stop report", () => {
       pendingTaskImages: new Map(),
       taskRepo: { findByParent: vi.fn().mockReturnValue([]) },
       getToolAttemptRepository: () => ({
-        markStartedUnknown: vi.fn().mockResolvedValue(closed),
-        listForTask: vi.fn().mockResolvedValue(attempts),
+        inFlightAt: vi.fn(async (_id: string, at: number) =>
+          attempts.filter(
+            (attempt) =>
+              attempt.startedAt <= at &&
+              (attempt.finishedAt === undefined || attempt.finishedAt >= at),
+          ),
+        ),
       }),
     }) as Any;
     return daemon;
@@ -42,7 +47,7 @@ describe("stop report", () => {
       finishedAt: 50,
       status: "completed",
     };
-    const daemon = daemonWithAttempts([finishedEarlier, inFlight], [inFlight]);
+    const daemon = daemonWithAttempts([finishedEarlier, inFlight]);
 
     await daemon.settleRunningTaskCancellation("task-1", {
       message: "Task was stopped by user",
@@ -73,7 +78,7 @@ describe("stop report", () => {
   });
 
   it("keeps the plain confirmation when nothing was running", async () => {
-    const daemon = daemonWithAttempts([], []);
+    const daemon = daemonWithAttempts([]);
     await daemon.settleRunningTaskCancellation("task-1", {
       message: "Task was stopped by user",
       actor: "user",

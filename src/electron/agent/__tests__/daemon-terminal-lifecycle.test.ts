@@ -3,69 +3,98 @@ import { describe, expect, it, vi } from "vitest";
 import { AgentDaemon } from "../daemon";
 
 describe("AgentDaemon terminal lifecycle helpers", () => {
-  it("releases a running queue slot when generic executor status updates fail a task", () => {
-    const taskState = {
-      id: "task-generic-failure",
-      status: "executing",
-      workspaceId: "workspace-1",
-    };
-    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
-      taskRepo: {
-        findById: vi.fn().mockReturnValue(taskState),
-        update: vi.fn(),
-      },
-      queueManager: {
-        isRunning: vi.fn().mockReturnValue(true),
-        isQueued: vi.fn().mockReturnValue(false),
-        cancelQueuedTask: vi.fn(),
-      },
-      activeTasks: new Map(),
-      finishQueueSlot: vi.fn(),
-      clearRetryState: vi.fn(),
-      teamOrchestrator: null,
-    }) as Any;
+  it.each([undefined, "refusal"] as const)(
+    "releases a running queue slot and retains the stop reason when a task fails (%s)",
+    (providerStop) => {
+      const taskState = {
+        id: "task-generic-failure",
+        status: "executing",
+        workspaceId: "workspace-1",
+      };
+      const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+        taskRepo: {
+          findById: vi.fn().mockReturnValue(taskState),
+          update: vi.fn(),
+        },
+        logEvent: vi.fn(),
+        queueManager: {
+          isRunning: vi.fn().mockReturnValue(true),
+          isQueued: vi.fn().mockReturnValue(false),
+          cancelQueuedTask: vi.fn(),
+        },
+        activeTasks: new Map(),
+        finishQueueSlot: vi.fn(),
+        cleanupPendingApprovalsForTask: vi.fn(),
+        calculateLatestRunDurationMs: vi.fn(() => 123),
+        clearTimelineTaskState: vi.fn(),
+        clearRetryState: vi.fn(),
+        teamOrchestrator: null,
+      }) as Any;
 
-    AgentDaemon.prototype.updateTask.call(daemonLike, taskState.id, {
-      status: "failed",
-      error: "completion guard failed",
-    });
+      AgentDaemon.prototype.updateTask.call(daemonLike, taskState.id, {
+        status: "failed",
+        providerStop,
+        error: "completion guard failed",
+      });
 
-    expect(daemonLike.taskRepo.update).toHaveBeenCalledWith(taskState.id, {
-      status: "failed",
-      error: "completion guard failed",
-    });
-    expect(daemonLike.finishQueueSlot).toHaveBeenCalledWith(taskState.id);
-  });
+      expect(daemonLike.taskRepo.update).toHaveBeenCalledWith(taskState.id, {
+        status: "failed",
+        terminalStatus: "failed",
+        ...(providerStop ? { providerStop } : {}),
+        outcomeReason: providerStop ? "provider_refusal" : "failed",
+        completedAt: expect.any(Number),
+        lastRunDurationMs: 123,
+        error: "completion guard failed",
+      });
+      expect(daemonLike.finishQueueSlot).toHaveBeenCalledWith(taskState.id);
+      expect(daemonLike.finishQueueSlot).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it("removes a queued task before releasing its slot when it becomes terminal", () => {
-    const taskState = {
-      id: "task-queued-failure",
-      status: "queued",
-      workspaceId: "workspace-1",
-    };
-    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
-      taskRepo: {
-        findById: vi.fn().mockReturnValue(taskState),
-        update: vi.fn(),
-      },
-      queueManager: {
-        isRunning: vi.fn().mockReturnValue(false),
-        isQueued: vi.fn().mockReturnValue(true),
-        cancelQueuedTask: vi.fn(),
-      },
-      activeTasks: new Map(),
-      finishQueueSlot: vi.fn(),
-      clearRetryState: vi.fn(),
-      teamOrchestrator: null,
-    }) as Any;
+  it.each(["cancelled", "failed"] as const)(
+    "removes a queued task before releasing its slot when it becomes %s",
+    (status) => {
+      const taskState = {
+        id: "task-queued-failure",
+        status: "queued",
+        workspaceId: "workspace-1",
+      };
+      const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+        taskRepo: {
+          findById: vi.fn().mockReturnValue(taskState),
+          update: vi.fn(),
+        },
+        logEvent: vi.fn(),
+        queueManager: {
+          isRunning: vi.fn().mockReturnValue(false),
+          isQueued: vi.fn().mockReturnValue(true),
+          cancelQueuedTask: vi.fn(),
+        },
+        activeTasks: new Map(),
+        finishQueueSlot: vi.fn(),
+        cleanupPendingApprovalsForTask: vi.fn(),
+        calculateLatestRunDurationMs: vi.fn(() => 123),
+        clearTimelineTaskState: vi.fn(),
+        clearRetryState: vi.fn(),
+        teamOrchestrator: null,
+      }) as Any;
 
-    AgentDaemon.prototype.updateTask.call(daemonLike, taskState.id, {
-      status: "cancelled",
-    });
+      AgentDaemon.prototype.updateTask.call(daemonLike, taskState.id, {
+        status,
+      });
 
-    expect(daemonLike.queueManager.cancelQueuedTask).toHaveBeenCalledWith(taskState.id);
-    expect(daemonLike.finishQueueSlot).toHaveBeenCalledWith(taskState.id);
-  });
+      expect(daemonLike.taskRepo.update).toHaveBeenCalledWith(
+        taskState.id,
+        expect.objectContaining({ status }),
+      );
+      expect(daemonLike.queueManager.cancelQueuedTask).toHaveBeenCalledWith(taskState.id);
+      expect(daemonLike.finishQueueSlot).toHaveBeenCalledWith(taskState.id);
+      expect(daemonLike.finishQueueSlot).toHaveBeenCalledTimes(1);
+      expect(daemonLike.queueManager.cancelQueuedTask).toHaveBeenCalledBefore(
+        daemonLike.finishQueueSlot,
+      );
+    },
+  );
 
   it("reopens a terminal task when a follow-up starts a new run", () => {
     const reopenedTask = {
@@ -75,19 +104,21 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
       terminalStatus: undefined,
       lastRunDurationMs: undefined,
     };
+    const previous = {
+      id: "task-follow-up",
+      status: "completed",
+      completedAt: 10_000,
+      terminalStatus: "ok",
+      lastRunDurationMs: 9_000,
+    };
+    let current: unknown = previous;
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      attemptStore: { openForTask: () => [] },
       taskRepo: {
-        findById: vi
-          .fn()
-          .mockReturnValueOnce({
-            id: "task-follow-up",
-            status: "completed",
-            completedAt: 10_000,
-            terminalStatus: "ok",
-            lastRunDurationMs: 9_000,
-          })
-          .mockReturnValueOnce(reopenedTask),
-        update: vi.fn(),
+        findById: vi.fn(() => current),
+        update: vi.fn(() => {
+          current = reopenedTask;
+        }),
       },
       clearRetryState: vi.fn(),
       clearTimelineTaskState: vi.fn(),
@@ -158,7 +189,7 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
     expect(durationMs).toBe(324_000);
   });
 
-  it("wraps up a paused task as completed when the user accepts current progress", async () => {
+  it("keeps a paused task partial when the user accepts current progress", async () => {
     const cancel = vi.fn().mockResolvedValue(undefined);
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       taskRepo: {
@@ -211,9 +242,9 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
       expect.objectContaining({
         status: "completed",
         error: null,
-        terminalStatus: "ok",
-        failureClass: undefined,
-        resultSummary: "Draft and analysis are already usable.",
+        terminalStatus: "partial_success",
+        failureClass: "user_blocker",
+        resultSummary: expect.stringContaining("Draft and analysis are already usable."),
       }),
     );
     expect(daemonLike.logEvent).toHaveBeenCalledWith(
@@ -221,7 +252,7 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
       "task_completed",
       expect.objectContaining({
         message: "Task stopped by user; current progress accepted.",
-        terminalStatus: "ok",
+        terminalStatus: "partial_success",
         terminalStatusReason: "user_accepted_current_progress",
       }),
     );
@@ -388,7 +419,7 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
       }),
     );
     expect(daemonLike.logEvent).toHaveBeenNthCalledWith(
-      1,
+      2,
       "task-cancelled",
       "task_status",
       expect.objectContaining({
@@ -397,7 +428,7 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
       }),
     );
     expect(daemonLike.logEvent).toHaveBeenNthCalledWith(
-      2,
+      1,
       "task-cancelled",
       "task_cancelled",
       expect.objectContaining({

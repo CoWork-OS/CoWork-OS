@@ -3,7 +3,7 @@
  */
 
 import type { ChannelType } from "../gateway/channels/types";
-import type { AgentConfig, SensitiveSourceRef } from "../../shared/types";
+import type { AgentConfig, SensitiveSourceRef, TaskProviderStop } from "../../shared/types";
 import type { AccessProfileId } from "../../shared/access-profiles";
 import type { CronOutcomeCountMap, CronOutcomeCounts } from "../../shared/cron-outcomes";
 
@@ -42,6 +42,7 @@ export interface CronRunHistoryEntry {
   runAtMs: number;
   durationMs: number;
   status: CronJobStatus;
+  outcomeDetail?: string;
   error?: string;
   taskId?: string;
   taskStillRunning?: boolean;
@@ -87,8 +88,8 @@ export interface CronJobState {
   lastTaskId?: string;
   // Run history (most recent first, limited to maxHistoryEntries)
   runHistory?: CronRunHistoryEntry[];
-  // Legacy execution stats. `successfulRuns` counts partial and needs-action runs
-  // too; new consumers must read `outcomeCounts` instead.
+  // Legacy writers counted partial and needs-action runs as successful.
+  // Derive the totals below from outcomeCounts when recording/reloading.
   totalRuns?: number;
   successfulRuns?: number;
   failedRuns?: number;
@@ -194,6 +195,7 @@ export interface CronOutboxEntry {
   channelId: string;
   summaryOnly?: boolean;
   resultText?: string;
+  outcomeDetail?: string;
   error?: string;
   taskId?: string;
   idempotencyKey: string;
@@ -225,6 +227,7 @@ export interface CronEvent {
   runAtMs?: number;
   durationMs?: number;
   status?: CronJobStatus;
+  outcomeDetail?: string;
   error?: string;
   taskId?: string; // ID of the created task
   taskStillRunning?: boolean;
@@ -314,9 +317,14 @@ export interface CronServiceBaseDeps {
   }>;
   // Optional task status hooks (enables waiting for completion + delivering final output)
   getTaskStatus?: (taskId: string) => Promise<{
+    runId?: string;
+    runRevision?: number;
     status: string;
     error?: string | null;
     resultSummary?: string | null;
+    outcomeReason?: string | null;
+    providerStop?: TaskProviderStop | null;
+    verificationVerdict?: string | null;
     terminalStatus?:
       | "ok"
       | "partial_success"
@@ -346,7 +354,10 @@ export interface CronServiceBaseDeps {
       duplicatesBlocked: number;
     } | null;
   } | null>;
-  getTaskResultText?: (taskId: string) => Promise<string | undefined>;
+  getTaskResultText?: (
+    taskId: string,
+    expected?: { runId?: string; runRevision?: number },
+  ) => Promise<string | undefined>;
   findTaskForRun?: (params: {
     jobId: string;
     workspaceId: string;
@@ -367,6 +378,7 @@ export interface CronServiceBaseDeps {
     jobName: string;
     status: CronJobStatus;
     taskId?: string;
+    outcomeDetail?: string;
     error?: string;
     summaryOnly?: boolean;
     resultText?: string;
@@ -421,7 +433,7 @@ export interface CronRunHistoryResult {
   jobId: string;
   jobName: string;
   entries: CronRunHistoryEntry[];
-  /** Legacy aggregates, kept with their legacy semantics. */
+  /** Only observed ok runs count toward successfulRuns. Other categories are separate. */
   totalRuns: number;
   successfulRuns: number;
   failedRuns: number;

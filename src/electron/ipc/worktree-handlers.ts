@@ -1,3 +1,8 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  describeOutcomeFollowUp,
+  currentRunStartEvent,
+} from "../../shared/run-outcome-presentation";
 import { ipcMain } from "electron";
 import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
 import { IPC_CHANNELS, type MergeReview, type WorktreeWorkspaceInfo } from "../../shared/types";
@@ -95,6 +100,20 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
           "git base repository",
         );
       }
+      const current = agentDaemon.getTask(validatedTaskId);
+      if (!current) return { success: false, error: "Task unavailable. Reopen the build review." };
+      const outcome = classifyRunOutcome(current);
+      if (!outcome.canAdvance)
+        return {
+          success: false,
+          error: [
+            outcome.label,
+            describeOutcomeFollowUp(current, outcome),
+            "A verified build is required before merging.",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        };
       return await worktreeManager.mergeToBase(validatedTaskId);
     } catch (error: Any) {
       console.error(`[Worktree] Merge failed for task ${validatedTaskId}:`, error);
@@ -177,6 +196,13 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
             1,
           );
           if (!latest) return undefined;
+          const task = agentDaemon.getTask(taskId);
+          if (!task) return undefined;
+          if (task.runId && task.runId !== task.id) {
+            const starts = await events.findByTaskIdAndTypes(taskId, ["task_resumed"]);
+            const start = currentRunStartEvent(task, starts);
+            if (!start || latest.timestamp < start.timestamp) return undefined;
+          }
           const type = latest.legacyType || latest.type;
           const message =
             typeof latest.payload?.message === "string"

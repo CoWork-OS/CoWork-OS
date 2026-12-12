@@ -42,6 +42,7 @@ import {
 } from "./browser-host-sql";
 import { ComposerDraftStore } from "./composer-draft-repository";
 import { FollowUpRecoveryStore } from "./follow-up-recovery-sql";
+import { TaskSubmissionStore } from "./task-submission-sql";
 import { ToolAttemptStore } from "./tool-attempt-sql";
 import { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import { ResourceClaimStore } from "./resource-claims-sql";
@@ -159,10 +160,63 @@ export const STORAGE_UNITS = {
   toolAttempt_finish: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "finish", {
     readonly: false,
   }),
+  toolAttempt_markDispatched: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "markDispatched",
+    { readonly: false },
+  ),
+  toolAttempt_bindJob: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "bindJob", {
+    readonly: false,
+  }),
+  toolAttempt_hasPendingJob: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "hasPendingJob",
+    { readonly: true },
+  ),
+  toolAttempt_settleJob: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "settleJob",
+    { readonly: false },
+  ),
+  toolAttempt_settleApplication: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "settleApplication",
+    { readonly: false },
+  ),
+  toolAttempt_reconcileApplications: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "reconcileApplications",
+    { readonly: false },
+  ),
   toolAttempt_listForTask: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
     "listForTask",
     { readonly: true },
+  ),
+  toolAttempt_unresolvedTaskIds: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "unresolvedTaskIds",
+    { readonly: true },
+  ),
+  toolAttempt_inFlightAt: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "inFlightAt",
+    { readonly: true },
+  ),
+  toolAttempt_openForTask: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "openForTask",
+    { readonly: true },
+  ),
+  toolAttempt_confirmFile: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "confirmFile",
+    { readonly: false },
+  ),
+  toolAttempt_resolveAttempt: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "resolveAttempt",
+    { readonly: false },
   ),
   toolAttempt_markStartedUnknown: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
@@ -264,6 +318,16 @@ export const STORAGE_UNITS = {
     (db: Database.Database) => new WorkspaceProjectStore(db),
     "overviewRecords",
     { readonly: true },
+  ),
+  workspaceProject_revisionContext: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "revisionContext",
+    { readonly: true },
+  ),
+  workspaceProject_acceptRevision: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "acceptRevision",
+    { readonly: false },
   ),
   // Startup follow-up recovery: reads every follow-up receipt, so it runs on the reader.
   taskEvent_findUnstartedFollowUpTaskIds: storeUnit(
@@ -1215,6 +1279,12 @@ export const STORAGE_UNITS = {
     { readonly: true },
   ),
   task_create: storeUnit((db: Database.Database) => new TaskStore(db), "create", {
+    readonly: false,
+  }),
+  task_createOnce: storeUnit((db: Database.Database) => new TaskSubmissionStore(db), "createOnce", {
+    readonly: false,
+  }),
+  task_transition: storeUnit((db: Database.Database) => new TaskStore(db), "transition", {
     readonly: false,
   }),
   task_update: storeUnit((db: Database.Database) => new TaskStore(db), "update", {

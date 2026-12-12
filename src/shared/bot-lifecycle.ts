@@ -1,3 +1,5 @@
+import { classifyRunOutcome, type RunSnapshot } from "./run-outcome";
+import { canRespondToTaskRequest, describeOutcomeFollowUp } from "./run-outcome-presentation";
 import type { Task, TaskEvent } from "./types";
 import {
   compareBotHandoffEventOrder,
@@ -222,29 +224,22 @@ function normalizeHandoffState(value: unknown): BotHandoffState {
   return "accepted";
 }
 
-function stateFromTask(
-  task: Pick<Task, "status" | "error" | "resultSummary" | "terminalStatus">,
-): BotConversationState {
-  switch (task.status) {
-    case "pending":
-    case "queued":
-    case "planning":
-    case "executing":
-      return "working";
-    case "paused":
-    case "blocked":
+function stateFromTask(task: RunSnapshot): BotConversationState {
+  switch (classifyRunOutcome(task).kind) {
+    case "verified":
+      return "completed";
+    case "needs_action":
+    case "partial":
+    case "legacy":
+      return "partial";
+    case "waiting":
+      return canRespondToTaskRequest(task) ? "needs_input" : "working";
     case "interrupted":
       return "needs_input";
-    case "failed":
-      return "failed";
-    case "completed":
-      if (task.terminalStatus === "partial_success") return "partial";
-      if (task.terminalStatus === "failed") return "failed";
-      return "completed";
-    case "cancelled":
-      return task.resultSummary ? "completed" : "failed";
+    case "active":
+      return "working";
     default:
-      return task.error ? "failed" : "ready";
+      return "failed";
   }
 }
 
@@ -256,33 +251,12 @@ export function hasWaitingForReplyError(error: unknown): boolean {
   return typeof error === "string" && WAITING_FOR_REPLY_RE.test(error.replace(/\s+/g, " ").trim());
 }
 
-function teammateStateFromTask(
-  task: Pick<Task, "status" | "error" | "resultSummary">,
-  events: TaskEvent[] = [],
-): BotTeammateState {
-  const latestEvent = [...events].sort(compareEventOrder).at(-1);
-  const latestEventType = latestEvent ? getEventType(latestEvent) : "";
-  if (latestEventType === "agent_completed") return "completed";
-  if (latestEventType === "agent_failed") return "failed";
-
-  switch (task.status) {
-    case "pending":
-    case "queued":
-    case "planning":
-    case "executing":
-      return "working";
-    case "paused":
-    case "blocked":
-    case "interrupted":
-      return hasWaitingForReplyError(task.error) ? "waiting" : "needs_input";
-    case "failed":
-      return "failed";
-    case "completed":
-    case "cancelled":
-      return "completed";
-    default:
-      return task.error ? "failed" : "working";
-  }
+function teammateStateFromTask(task: RunSnapshot & Pick<Task, "error">): BotTeammateState {
+  const state = stateFromTask(task);
+  if (state === "completed" || state === "failed") return state;
+  if (state === "partial") return "needs_input";
+  if (state === "needs_input") return hasWaitingForReplyError(task.error) ? "waiting" : state;
+  return "working";
 }
 
 function getTeammateDetail(state: BotTeammateState): string {
@@ -359,7 +333,11 @@ function getStateToneDetail(state: BotConversationState): string {
   }
 }
 
-function getActivityLabel(event: TaskEvent, fallbackBotName: string): string {
+function getActivityLabel(
+  event: TaskEvent,
+  fallbackBotName: string,
+  childTasks: readonly (RunSnapshot & { id: string })[],
+): string {
   const payload = asRecord(event.payload);
   const type = getEventType(event);
   const recipient =
@@ -396,7 +374,13 @@ function getActivityLabel(event: TaskEvent, fallbackBotName: string): string {
   }
   if (type === "agent_spawn_requested") return `Asking ${agent}`;
   if (type === "agent_spawned") return `${agent} is starting`;
-  if (type === "agent_completed") return `${agent} finished`;
+  if (type === "agent_completed") {
+    const childId = readString(payload, "childTaskId", "child_task_id") || event.taskId;
+    const child = childTasks.find((row) => row.id === childId);
+    if (!child) return `${agent} reported back`;
+    const outcome = classifyRunOutcome(child);
+    return outcome.successful ? `${agent} finished` : `${agent} · ${outcome.label}`;
+  }
   if (type === "agent_failed") return `${agent} needs recovery`;
   if (type === "agent_follow_up_scheduled") return `Follow-up queued for ${recipient}`;
   if (type === "agent_follow_up_started") return `Follow-up started for ${recipient}`;
@@ -534,11 +518,12 @@ function latestMessageAnswered(events: TaskEvent[]): boolean {
 }
 
 export function deriveBotConversationProjection(input: {
-  task: Pick<Task, "status" | "error" | "resultSummary" | "terminalStatus"> & { id?: string };
+  task: RunSnapshot & Pick<Task, "status" | "error" | "resultSummary"> & { id?: string };
   botName?: string;
   events?: TaskEvent[];
   childTasks?: Array<
-    Pick<Task, "id" | "title" | "status" | "assignedAgentRoleId"> &
+    RunSnapshot &
+      Pick<Task, "id" | "title" | "status" | "assignedAgentRoleId"> &
       Partial<Pick<Task, "createdAt">> &
       Partial<Pick<Task, "error" | "resultSummary">>
   >;
@@ -751,14 +736,12 @@ export function deriveBotConversationProjection(input: {
         handoff.state === "delivered") &&
       (handoff.replyState === undefined || handoff.replyState === "pending"),
   );
+  const result = classifyRunOutcome(input.task);
+  const guidance = describeOutcomeFollowUp(input.task, result);
+  const automaticWait = result.kind === "waiting" && !canRespondToTaskRequest(input.task);
   const isWaitingOnHandoff = Boolean(pendingBotHandoff) || hasScopedPendingHandoff;
   const state: BotConversationState =
-    baseState !== "failed" &&
-    baseState !== "partial" &&
-    input.task.status !== "cancelled" &&
-    isWaitingOnHandoff
-      ? "waiting"
-      : baseState;
+    result.exitCode === null && !automaticWait && isWaitingOnHandoff ? "waiting" : baseState;
   const latestParentEvent = parentEvents[parentEvents.length - 1];
   // `handoffs` already excludes stale messages unless they have a correlated
   // reply. Keep a replied handoff visible even when its receiver receipt is
@@ -769,14 +752,19 @@ export function deriveBotConversationProjection(input: {
     latestCollaborationEvent ? readTimestamp(latestCollaborationEvent) : 0,
     latestHandoff?.timestamp || 0,
   );
-  const attention = getAttention(input.task, handoffs, latestCollaborationEvent, handoffScopeStart);
+  const attention =
+    result.nextAction === "reconcile"
+      ? { kind: "blocked" as const, title: "Check the result", detail: guidance }
+      : automaticWait || result.kind === "cancelled"
+        ? null
+        : getAttention(input.task, handoffs, latestCollaborationEvent, handoffScopeStart);
   const teammates = scopedChildTasks.map((childTask) => {
-    const childTaskEvents = childEvents.filter((event) => event.taskId === childTask.id);
-    const childState = teammateStateFromTask(childTask, childTaskEvents);
+    const childState = teammateStateFromTask(childTask);
+    const childResult = classifyRunOutcome(childTask);
     const detail =
-      childState === "completed" &&
-      childTaskEvents.some((event) => getEventType(event) === "user_message")
-        ? "Finished"
+      (childResult.exitCode !== null && !childResult.successful) ||
+      (childResult.kind === "waiting" && !canRespondToTaskRequest(childTask))
+        ? childResult.label
         : getTeammateDetail(childState);
     return {
       id: childTask.id,
@@ -790,30 +778,36 @@ export function deriveBotConversationProjection(input: {
     state === "partial"
       ? {
           state: "partial" as const,
-          summary: resultSummary || "Partial progress was preserved; review it before continuing.",
+          summary: resultSummary || guidance || result.label,
         }
       : state === "completed" && resultSummary
         ? { state: "completed" as const, summary: resultSummary }
         : state === "failed"
           ? {
               state: "failed" as const,
-              summary: resultSummary || attention?.detail || "The bot run failed.",
+              summary: resultSummary || guidance || attention?.detail || result.label,
             }
           : null;
 
   return {
     state,
-    stateLabel: getStateLabel(state),
-    stateDetail: getStateToneDetail(state),
+    stateLabel: result.exitCode !== null || automaticWait ? result.label : getStateLabel(state),
+    stateDetail: automaticWait
+      ? input.task.outcomeReason === "cancelling"
+        ? "Waiting for work to stop."
+        : "Checking the available work."
+      : result.kind === "cancelled" && !guidance
+        ? "This run was cancelled."
+        : guidance || getStateToneDetail(state),
     activityLabel:
-      state === "partial"
-        ? "Partial progress saved — review the result"
+      automaticWait || (result.exitCode !== null && !result.successful)
+        ? guidance || result.label
         : latestHandoff?.replyState === "received"
           ? `Reply received from ${latestHandoff.recipientLabel}`
           : latestHandoff?.replyState === "timed_out"
             ? `No reply from ${latestHandoff.recipientLabel}; partial result available`
             : latestCollaborationEvent
-              ? getActivityLabel(latestCollaborationEvent, botName)
+              ? getActivityLabel(latestCollaborationEvent, botName, scopedChildTasks)
               : state === "waiting"
                 ? "Waiting for a teammate"
                 : stateDetailForState(state),

@@ -32,25 +32,29 @@ export function useContextualConnectorSetup() {
     callback?.(proceed);
   }, []);
 
-  const prepareSubmission = useCallback(async (prompt: string): Promise<boolean> => {
-    const connectors = findContextualConnectors(prompt);
-    if (!connectors.length) return true;
-    // A second click cannot replace or resolve the first submission.
-    if (busy.current) return false;
-    busy.current = true;
-    try {
-      const readiness = await Promise.all(connectors.map(readConnectorReadiness));
-      if (!mounted.current) return false;
-      const missing = connectors.filter((_, index) => !readiness[index].connected);
-      if (!missing.length) return true;
-      return await new Promise<boolean>((done) => {
-        resolver.current = done;
-        setRequest({ prompt, connectors: missing });
-      });
-    } finally {
-      busy.current = false;
-    }
-  }, []);
+  const prepareSubmission = useCallback(
+    async (prompt: string, isCurrent: () => boolean = () => true): Promise<boolean> => {
+      if (!isCurrent()) return false;
+      const connectors = findContextualConnectors(prompt);
+      if (!connectors.length) return true;
+      // A second click cannot replace or resolve the first submission.
+      if (busy.current) return false;
+      busy.current = true;
+      try {
+        const readiness = await Promise.all(connectors.map(readConnectorReadiness));
+        if (!mounted.current || !isCurrent()) return false;
+        const missing = connectors.filter((_, index) => !readiness[index].connected);
+        if (!missing.length) return true;
+        return await new Promise<boolean>((done) => {
+          resolver.current = done;
+          setRequest({ prompt, connectors: missing });
+        });
+      } finally {
+        busy.current = false;
+      }
+    },
+    [],
+  );
 
   return { request, prepareSubmission, resolve };
 }

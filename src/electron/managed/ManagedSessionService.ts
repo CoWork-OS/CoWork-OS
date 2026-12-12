@@ -71,9 +71,9 @@ import type {
   ManagedSessionStatus,
   RequirementEvidenceManifest,
   Task,
-  TaskEvent,
 } from "../../shared/types";
-import { deriveCanonicalTaskStatus } from "../../shared/task-status";
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { matchesRunEvent, taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { ManagedSessionRequirementCorrectionEventSchema } from "../../shared/managed-session-schemas";
 import {
   ManagedSessionSuccessCriteriaSchema,
@@ -338,33 +338,34 @@ export function sanitizeManagedEventPayload(value: unknown, depth = 0, key?: str
 
 function toManagedSessionStatus(task?: Task, hasPendingInput = false): ManagedSessionStatus {
   if (!task) return "failed";
-  if (hasPendingInput) return "awaiting_input";
-  switch (deriveCanonicalTaskStatus(task)) {
-    case "pending":
-    case "queued":
-    case "planning":
-      return "pending";
-    case "paused":
-    case "blocked":
-      return "awaiting_input";
-    case "executing":
-      return "running";
-    case "interrupted":
-      return "interrupted";
-    case "completed":
+  const outcome = classifyRunOutcome(task);
+  switch (outcome.kind) {
+    case "verified":
       return "completed";
-    case "failed":
-      return "failed";
+    case "legacy":
+      return "unverified";
+    case "partial":
+      return "partial_success";
+    case "needs_action":
+      return "needs_user_action";
+    case "verification_failed":
+    case "interrupted":
     case "cancelled":
-      return "cancelled";
-    default:
-      return "pending";
+    case "failed":
+      return outcome.kind;
+    case "waiting":
+      return outcome.nextAction === "wait" &&
+        (task.terminalStatus === "awaiting_verification" || task.outcomeReason === "cancelling")
+        ? "running"
+        : "awaiting_input";
+    case "active":
+      if (hasPendingInput) return "awaiting_input";
+      return task.status === "executing" ? "running" : "pending";
   }
 }
 
-function mapTaskEventType(event: TaskEvent): ManagedSessionEventType {
-  const effectiveType = event.legacyType || event.type;
-  switch (effectiveType) {
+function mapTaskEventType(type: string): ManagedSessionEventType {
+  switch (type) {
     case "assistant_message":
       return "assistant.message";
     case "tool_call":
@@ -373,9 +374,14 @@ function mapTaskEventType(event: TaskEvent): ManagedSessionEventType {
       return "tool.result";
     case "input_request_created":
       return "input.requested";
+    // The durable refresh publishes session.completed after checking the whole result.
     case "task_completed":
-      return "session.completed";
+    case "follow_up_completed":
     case "task_status":
+    case "task_paused":
+    case "task_resumed":
+    case "task_cancelled":
+    case "task_interrupted":
       return "status.changed";
     case "error":
       return "session.failed";
@@ -2071,13 +2077,15 @@ export class ManagedSessionService {
     const sessions = await this.managedSessionRepo.list(params);
     return Promise.all(
       sessions.map(async (session) => {
-        if (
-          session.status === "completed" ||
-          session.status === "failed" ||
-          session.status === "cancelled"
-        ) {
-          return session;
+        if (session.status === "completed") {
+          // A cached completion may come from an older client or a previous turn.
+          const task = session.backingTaskId
+            ? await this.taskRepo.findById(session.backingTaskId)
+            : undefined;
+          if (!task) return { ...session, status: "unverified" as const };
+          if (classifyRunOutcome(task).successful) return session;
         }
+        if (session.status === "failed" || session.status === "cancelled") return session;
         return (await this.refreshSession(session.id)) || session;
       }),
     );
@@ -2695,7 +2703,11 @@ export class ManagedSessionService {
     let approvalResolved = 0;
 
     for (const session of sessions) {
-      if (session.status === "failed" || session.status === "cancelled") {
+      if (
+        session.status === "failed" ||
+        session.status === "cancelled" ||
+        session.status === "verification_failed"
+      ) {
         recentErrors.push({
           id: session.id,
           message: session.latestSummary || session.status,
@@ -2759,7 +2771,9 @@ export class ManagedSessionService {
       totalRuns: sessions.length,
       uniqueUsers: userKeys.size,
       successCount: sessions.filter((session) => session.status === "completed").length,
-      failureCount: sessions.filter((session) => session.status === "failed").length,
+      failureCount: sessions.filter(
+        (session) => session.status === "failed" || session.status === "verification_failed",
+      ).length,
       cancelledCount: sessions.filter((session) => session.status === "cancelled").length,
       averageCompletionTimeMs:
         completedDurations.length > 0 ? Math.round(totalDuration / completedDurations.length) : 0,
@@ -2811,7 +2825,16 @@ export class ManagedSessionService {
     const slackRuns = (await this.listRoutineRunsForAgent(agentId))
       .filter((row) => row.surface === "slack")
       .map((row) => row.run);
-    const lastSuccessful = slackRuns.find((run) => this.isSuccessfulSlackRun(run));
+    let lastSuccessful: (typeof slackRuns)[number] | undefined;
+    for (const run of slackRuns) {
+      if (run.status !== "completed" || run.outputStatus === "failed") continue;
+      if (run.backingTaskId) {
+        const task = await this.taskRepo.findById(run.backingTaskId);
+        if (!task || !classifyRunOutcome(task).successful) continue;
+      }
+      lastSuccessful = run;
+      break;
+    }
     const failedRun = slackRuns.find(
       (run) => run.status === "failed" || run.outputStatus === "failed",
     );
@@ -3089,10 +3112,15 @@ export class ManagedSessionService {
     ) {
       return { session: (await this.refreshSession(session.id)) || session };
     }
+    if (isRecord(taskEvent.payload) && taskEvent.payload.runRevision !== undefined) {
+      const current = await this.taskRepo.findById(taskId);
+      if (!current || !matchesRunEvent(current, taskEvent.payload))
+        return { session: (await this.refreshSession(session.id)) || session };
+    }
     const appended = await this.managedSessionEventRepo.create({
       sessionId: session.id,
       timestamp: taskEvent.timestamp || Date.now(),
-      type: this.mapDaemonTaskEvent(taskEvent.type),
+      type: mapTaskEventType(taskEvent.type),
       payload: normalizeManagedSessionEventPayload(taskEvent.payload),
       sourceTaskId: taskId,
       sourceTaskEventId: taskEvent.eventId,
@@ -3161,11 +3189,12 @@ export class ManagedSessionService {
           type:
             updates.status === "completed"
               ? "session.completed"
-              : updates.status === "failed"
+              : updates.status === "failed" || updates.status === "verification_failed"
                 ? "session.failed"
                 : "status.changed",
           payload: {
             status: updates.status,
+            ...(task ? taskRunSummaryFields(task) : {}),
             latestSummary: updates.latestSummary || latestSummary,
           },
         });
@@ -3182,7 +3211,7 @@ export class ManagedSessionService {
       await this.managedSessionEventRepo.create({
         sessionId: session.id,
         timestamp: event.timestamp,
-        type: mapTaskEventType(event),
+        type: mapTaskEventType(event.legacyType || event.type),
         payload: normalizeManagedSessionEventPayload(event.payload),
         sourceTaskId: session.backingTaskId,
         sourceTaskEventId: event.id,
@@ -3404,31 +3433,6 @@ export class ManagedSessionService {
     const teamOrchestrator = this.agentDaemon.getTeamOrchestrator();
     if (teamOrchestrator?.cancelRun) {
       await teamOrchestrator.cancelRun(teamRunId);
-    }
-  }
-
-  private mapDaemonTaskEvent(type: string): ManagedSessionEventType {
-    switch (type) {
-      case "assistant_message":
-        return "assistant.message";
-      case "tool_call":
-        return "tool.call";
-      case "tool_result":
-        return "tool.result";
-      case "input_request_created":
-        return "input.requested";
-      case "task_completed":
-        return "session.completed";
-      case "error":
-        return "session.failed";
-      case "task_status":
-      case "task_paused":
-      case "task_resumed":
-      case "task_cancelled":
-      case "task_interrupted":
-        return "status.changed";
-      default:
-        return "task.event.bridge";
     }
   }
 
@@ -3726,11 +3730,6 @@ export class ManagedSessionService {
       runs.push({ run, definition, surface });
     }
     return runs;
-  }
-
-  private isSuccessfulSlackRun(run: import("../routines/types").RoutineRun): boolean {
-    if (run.outputStatus === "sent" || run.outputStatus === "responded") return true;
-    return run.status === "completed" || run.status === "partial_success";
   }
 
   private extractUserKeysFromPayload(payload: unknown): string[] {

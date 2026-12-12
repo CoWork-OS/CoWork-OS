@@ -109,11 +109,12 @@ export function formatSpawnRecapLine(input: {
  * "working" marks a burst of agents starting; the rest mark a burst ending,
  * split by outcome so a failure never reads as "finished".
  */
-export type AgentRosterState = "working" | "finished" | "failed" | "stopped";
+export type AgentRosterState = "working" | "finished" | "failed" | "stopped" | "review";
 
 const ROSTER_STATE_VERB: Record<AgentRosterState, string> = {
   working: "started working",
   finished: "finished",
+  review: "left work for review",
   failed: "failed",
   stopped: "stopped",
 };

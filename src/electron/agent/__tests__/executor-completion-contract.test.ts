@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ExcelJS from "exceljs";
+import { PDFDocument } from "pdf-lib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { FileMutationVerifier } from "../file-mutation-verifier";
@@ -9,6 +11,7 @@ import {
   buildCompletionGuidancePrompt,
   detectReadOnlyConstraint,
   extractExplicitOutputExtensions,
+  extractExplicitOutputRequirements,
   getFinalOutcomeGuardError,
   hasUnrecoveredBlockingPlanFailureForAssistantOutput,
   hasUnrecoveredToolFailureForAssistantOutput,
@@ -21,6 +24,31 @@ import {
   responseLooksOperationalOnly,
   responseHasExecutionReportEvidenceSignal,
 } from "../executor-completion-utils";
+
+describe("verification of referenced material", () => {
+  it.each([
+    ["Read the schedule and verify the launch date.", true],
+    ["Read schedule.md and verify the launch date.", true],
+    ["Read the schedule. Then verify the launch date.", true],
+    ["Verify the launch date against the attached schedule.", true],
+    ["Read this text and verify the launch date: Launch is on 12 May.", false],
+    ["Read the schedule below and verify the launch date.\nLaunch is on 12 May.", false],
+    ["Read the schedule and verify the launch date:\nLaunch is on 12 May.", false],
+    ["Read “Launch is on 12 May” and verify the date.", false],
+    ["How can I read the schedule and verify the launch date?", false],
+    ["Do not read the schedule or verify the launch date.", false],
+  ] as const)("infers inspection requirements for %s", (taskPrompt, expected) => {
+    const contract = buildCompletionContract({
+      taskTitle: "Reply in chat",
+      taskPrompt,
+      requiresDirectAnswer: true,
+      requiresDecisionSignal: false,
+      isWatchSkipRecommendationTask: false,
+    });
+    expect(contract.requiresVerificationEvidence).toBe(expected);
+    expect(contract.requiresArtifactEvidence).toBe(false);
+  });
+});
 
 type HarnessOptions = {
   prompt: string;
@@ -56,6 +84,7 @@ function createExecuteHarness(options: HarnessOptions) {
     logEvent: vi.fn(),
     updateTaskStatus: vi.fn(),
     updateTask: vi.fn(),
+    failTask: vi.fn().mockReturnValue(true),
     completeTask: vi.fn(),
     getTaskEvents: vi.fn().mockReturnValue([]),
     handleTransientTaskFailure: vi.fn().mockReturnValue(false),
@@ -125,6 +154,7 @@ function createExecuteHarness(options: HarnessOptions) {
       logEvent: ReturnType<typeof vi.fn>;
       updateTaskStatus: ReturnType<typeof vi.fn>;
       updateTask: ReturnType<typeof vi.fn>;
+      failTask: ReturnType<typeof vi.fn>;
       completeTask: ReturnType<typeof vi.fn>;
       getTaskEvents: ReturnType<typeof vi.fn>;
     };
@@ -458,6 +488,36 @@ describe("TaskExecutor completion contract integration", () => {
       ),
     ).toEqual([".md"]);
   });
+
+  it.each([
+    ["Make a PDF.", ".pdf"],
+    ["Prepare a PDF report.", ".pdf"],
+    ["Save the findings as PDF.", ".pdf"],
+    ["Export the table as Excel.", ".xlsx"],
+    ["Create a Word document.", ".docx"],
+  ])("recognizes an actual artifact request in %s", (prompt, extension) => {
+    expect(extractExplicitOutputExtensions("", prompt)).toEqual([extension]);
+  });
+
+  it.each([
+    "Build a PDF viewer.",
+    "Create a PDF exporter.",
+    "Generate a spreadsheet parser.",
+    "Can the plan export to PDF?",
+    "Please explain how to make a PDF.",
+    "Do not create a PDF. Explain the export settings.",
+  ])("keeps factual and software requests free of implicit documents in %s", (prompt) => {
+    expect(extractExplicitOutputExtensions("", prompt)).toEqual([]);
+  });
+
+  it.each(['"Q4 Analysis.pdf"', "`Q4 Analysis.pdf`", "“Q4 Analysis.pdf”"])(
+    "keeps the complete quoted destination in %s",
+    (filename) => {
+      expect(
+        extractExplicitOutputRequirements("", "Read prior.csv and create " + filename),
+      ).toEqual({ extensions: [".pdf"], paths: ["Q4 Analysis.pdf"] });
+    },
+  );
 
   it("answers a summary of a named file inline without demanding a new file", async () => {
     const answer =
@@ -1181,57 +1241,22 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     expect((executor as Any).cancelReason).toBe("user");
   });
 
-  it("discards an unchanged provisional bootstrap artifact when cancelled", async () => {
+  it("does not delete a pre-existing file that happens to contain old scaffolding on cancel", async () => {
     const executor = createExecuteHarness({
-      title: "Cancellable artifact task",
+      title: "Cancel a report",
       prompt: "Create a Markdown report.",
       lastOutput: "",
     });
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-bootstrap-cancel-"));
-    const targetPath = path.join(tempDir, "report.md");
-    (executor as Any).workspace.path = tempDir;
-    (executor as Any).provisionalBootstrapArtifacts = new Map();
-
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-cancel-"));
+    const target = path.join(dir, "report.md");
+    (executor as Any).workspace.path = dir;
     try {
-      const step: Any = {
-        id: "bootstrap-cancel",
-        description: "Create `report.md`",
-        status: "pending",
-      };
-      const contract: Any = {
-        requiredTools: new Set(["write_file"]),
-        mode: "mutation_required",
-        requiresMutation: true,
-        requiresArtifactEvidence: true,
-        targetPaths: ["report.md"],
-        requiredExtensions: [".md"],
-        enforcementLevel: "strict",
-        contractReason: "step_requires_artifact_mutation",
-        verificationMode: "none",
-        artifactKind: "file",
-      };
-
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        contract,
-      );
-      expect(bootstrap.succeeded).toBe(true);
-      expect(fs.existsSync(targetPath)).toBe(true);
-
+      const original = "# Draft\n\nBootstrap artifact stub.\n";
+      fs.writeFileSync(target, original);
       await executor.cancel("user");
-
-      expect(fs.existsSync(targetPath)).toBe(false);
-      expect((executor as Any).daemon.logEvent).toHaveBeenCalledWith(
-        "task-1",
-        "log",
-        expect.objectContaining({
-          metric: "artifact_bootstrap_discarded",
-          path: targetPath,
-          reason: "user",
-        }),
-      );
+      expect(fs.readFileSync(target, "utf8")).toEqual(original);
     } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -1464,12 +1489,10 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing direct answer"),
-      }),
+      expect.stringContaining("missing direct answer"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1506,12 +1529,10 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing direct answer"),
-      }),
+      expect.stringContaining("missing direct answer"),
+      expect.anything(),
     );
   });
 
@@ -1552,16 +1573,16 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     expect((executor as Any).emitEvent).toHaveBeenCalledWith("assistant_message", {
       message: finalAnswer,
     });
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing direct answer"),
-      }),
+      expect.stringContaining("missing direct answer"),
+      expect.anything(),
     );
   });
 
-  it("synthesizes a grounded result instead of persisting a contradicted unavailable-tools claim", async () => {
+  it("synthesizes a grounded result instead of persisting a contradicted unavailable-tools claim", async ({
+    onTestFinished,
+  }) => {
     const unavailableResponse =
       "PENDING_USER_ACTION — Created `attendee-summary.xlsx` successfully. `get_file_info` was not available in this execution context, so verification could not be performed.";
     const finalAnswer =
@@ -1573,6 +1594,23 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
       lastOutput: unavailableResponse,
       createdFiles: ["attendee-summary.xlsx"],
       planStepDescription: "Create and verify the attendee spreadsheet.",
+    });
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-summary-"));
+    onTestFinished(() => fs.rmSync(workspace, { recursive: true, force: true }));
+    const runtime = executor as Any;
+    runtime.workspace.path = workspace;
+    const completeStep = runtime.executePlan;
+    runtime.executePlan = vi.fn(async () => {
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet("Attendees").addRows([
+        ["Source", "Attendees"],
+        ["A", 18],
+        ["B", 25],
+      ]);
+      const destination = path.join(workspace, "attendee-summary.xlsx");
+      await workbook.xlsx.writeFile(destination);
+      runtime.nativeOutputCheck.outputs.observeWrite(destination);
+      await completeStep.call(runtime);
     });
     executor.task.agentConfig = { executionMode: "execute" };
     (executor as Any).successfulToolUsageCounts = new Map([
@@ -1610,7 +1648,7 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     expect(executor.daemon.completeTask).toHaveBeenCalledWith(
       "task-1",
       finalAnswer,
-      expect.any(Object),
+      expect.objectContaining({ terminalStatus: "ok" }),
     );
   });
 
@@ -1626,12 +1664,10 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1724,17 +1760,15 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
-  it("keeps the inline-answer exemption only for inferred artifact contracts", () => {
-    const guard = (prompt: string, bestCandidate: string, createdFiles: string[] = []) => {
+  it("allows an inline summary, but prose cannot satisfy a file request", () => {
+    const guard = (prompt: string, bestCandidate: string) => {
       const contract = buildCompletionContract({
         taskTitle: "Report",
         taskPrompt: prompt,
@@ -1744,15 +1778,12 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
       });
       return getFinalOutcomeGuardError({
         contract,
-        preferBestEffortCompletion: false,
-        softDeadlineTriggered: false,
-        cancelReason: null,
         bestCandidate,
         hasExecutionEvidence: true,
         hasArtifactEvidence: false,
-        createdFiles,
-        responseDirectlyAddressesPrompt: () => true,
-        fallbackContainsDirectAnswer: () => true,
+        responseDirectlyAddressesPrompt: (text, contract) =>
+          responseDirectlyAddressesPrompt({ text, contract }),
+        fallbackContainsDirectAnswer: () => false,
         hasVerificationEvidence: () => true,
       });
     };
@@ -1760,16 +1791,56 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
       "Revenue grew 12% quarter over quarter, led by the enterprise tier; churn held at 3%.";
 
     expect(guard("Write a summary report of the launch feedback.", longAnswer)).toBeNull();
+    expect(guard("Write a summary report of the launch feedback.", "No complaints.")).toBeNull();
+    expect(guard("Create a file with the launch feedback.", longAnswer)).toMatch(
+      /missing artifact evidence/,
+    );
+    expect(guard("Write a summary report of the launch feedback.", "Saved: report.txt")).toMatch(
+      /missing direct answer/,
+    );
     expect(guard("Export the summary to summary.md", longAnswer)).toMatch(
       /missing artifact evidence.*\.md/,
     );
     expect(guard("Create a spreadsheet of the open invoices.", longAnswer)).toMatch(
       /missing artifact evidence.*\.xlsx/,
     );
-    expect(
-      guard("Write a summary report of the launch feedback.", longAnswer, ["notes.txt"]),
-    ).toMatch(/missing artifact evidence/);
   });
+
+  it.each([
+    ["timeout", "execution", false, false, false, true, []],
+    ["deadline", "artifact", true, false, false, true, []],
+    ["deadline", "direct answer", true, true, false, true, []],
+    ["timeout", "verification", true, true, true, false, []],
+    ["normal", "verification", true, true, true, false, ["unrelated.log"]],
+    ["normal", "verification", true, true, false, false, []],
+  ] as const)(
+    "keeps %s subject to mandatory %s checks",
+    (mode, missing, execution, artifact, answer, verification, files) => {
+      const contract = buildCompletionContract({
+        taskTitle: "",
+        taskPrompt: "Create a PDF, verify it, and tell me whether the content is complete.",
+        requiresDirectAnswer: true,
+        requiresDecisionSignal: false,
+        isWatchSkipRecommendationTask: false,
+      });
+      expect(contract.requiresVerificationEvidence).toBe(true);
+      // Historical callers used these fields to skip otherwise mandatory checks.
+      const opts = {
+        contract,
+        bestCandidate: "The draft is ready.",
+        preferBestEffortCompletion: mode !== "normal",
+        softDeadlineTriggered: mode === "deadline",
+        cancelReason: mode === "timeout" ? "timeout" : null,
+        hasExecutionEvidence: execution,
+        hasArtifactEvidence: artifact,
+        createdFiles: [...files],
+        responseDirectlyAddressesPrompt: () => answer,
+        fallbackContainsDirectAnswer: () => mode === "normal" && !answer,
+        hasVerificationEvidence: () => verification,
+      };
+      expect(getFinalOutcomeGuardError(opts)).toContain(`Task missing ${missing}`);
+    },
+  );
 
   it("fails web-app shipping tasks before Playwright QA when artifact evidence is missing", async () => {
     const executor = createExecuteHarness({
@@ -1784,12 +1855,10 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1806,12 +1875,10 @@ Saved to scratchpad under \`repo-state-recent-commits-alt-log\`.`;
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1832,12 +1899,10 @@ relationship_memory:
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.anything(),
     );
   });
 
@@ -1858,12 +1923,10 @@ DOCUMENT CREATION BEST PRACTICES:
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing artifact evidence"),
-      }),
+      expect.stringContaining("missing artifact evidence"),
+      expect.anything(),
     );
   });
 
@@ -1880,12 +1943,10 @@ DOCUMENT CREATION BEST PRACTICES:
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing required tool evidence"),
-      }),
+      expect.stringContaining("missing required tool evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1905,12 +1966,10 @@ DOCUMENT CREATION BEST PRACTICES:
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing required tool evidence"),
-      }),
+      expect.stringContaining("missing required tool evidence"),
+      expect.anything(),
     );
   });
 
@@ -1926,12 +1985,10 @@ DOCUMENT CREATION BEST PRACTICES:
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -1976,12 +2033,10 @@ Blocks release: no, based on these build surfaces.`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.anything(),
     );
   });
 
@@ -2047,19 +2102,15 @@ Verification complete: this routine produced a review-backed build-health conclu
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing direct answer"),
-      }),
+      expect.stringContaining("missing direct answer"),
+      expect.anything(),
     );
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.anything(),
     );
   });
 
@@ -2075,12 +2126,10 @@ Verification complete: this routine produced a review-backed build-health conclu
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2102,12 +2151,10 @@ Verification complete: this routine produced a review-backed build-health conclu
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2186,12 +2233,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.anything(),
     );
   });
 
@@ -2208,12 +2253,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2232,12 +2275,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.anything(),
     );
   });
 
@@ -2273,12 +2314,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2330,12 +2369,10 @@ End with a final section titled "Verification Evidence".`,
     });
     await (timedOut as Any).execute();
     expect(timedOut.daemon.completeTask).not.toHaveBeenCalled();
-    expect(timedOut.daemon.updateTask).toHaveBeenCalledWith(
+    expect(timedOut.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2400,12 +2437,10 @@ End with a final section titled "Verification Evidence".`,
 
     expect((executor as Any).createMessageWithTimeout).toHaveBeenCalledTimes(1);
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2460,12 +2495,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.anything(),
     );
   });
 
@@ -2488,12 +2521,10 @@ End with a final section titled "Verification Evidence".`,
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2514,12 +2545,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing verification evidence"),
-      }),
+      expect.stringContaining("missing verification evidence"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2542,12 +2571,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing direct answer"),
-      }),
+      expect.stringContaining("missing direct answer"),
+      expect.anything(),
     );
   });
 
@@ -2579,12 +2606,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing source validation"),
-      }),
+      expect.stringContaining("missing source validation"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2620,12 +2645,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing source validation"),
-      }),
+      expect.stringContaining("missing source validation"),
+      expect.anything(),
     );
   });
 
@@ -2641,12 +2664,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
 
     await (executor as Any).execute();
 
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).not.toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing source validation"),
-      }),
+      expect.stringContaining("missing source validation"),
+      expect.anything(),
     );
   });
 
@@ -2677,12 +2698,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing source coverage"),
-      }),
+      expect.stringContaining("missing source coverage"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -2757,12 +2776,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
         failureClass: "contract_error",
       }),
     );
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({
-        status: "failed",
-      }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("does not downgrade source-validation failures when no fetched source evidence exists", async () => {
@@ -2788,12 +2802,10 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",
-      expect.objectContaining({
-        status: "failed",
-        error: expect.stringContaining("missing source validation"),
-      }),
+      expect.stringContaining("missing source validation"),
+      expect.objectContaining({ expectedRunId: "task-1" }),
     );
   });
 
@@ -3082,10 +3094,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
         failureClass: "contract_error",
       }),
     );
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("pauses interruption resume when the final candidate is still a required-input request", async () => {
@@ -3107,10 +3116,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     expect(executor.daemon.updateTaskStatus).toHaveBeenCalledWith("task-1", "paused");
     expect((executor as Any).saveConversationSnapshot).toHaveBeenCalled();
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("applies source-validation fallback during manual continuation finalization", async () => {
@@ -3181,10 +3187,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
         failureClass: "contract_error",
       }),
     );
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("downgrades output-backed mutation checkpoint failures to partial success for manual tasks", async () => {
@@ -3231,13 +3234,12 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
         failureClass: "contract_unmet_write_required",
       }),
     );
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
-  it("completes only when the completion contract requirements are satisfied", async () => {
+  it("completes only when the completion contract requirements are satisfied", async ({
+    onTestFinished,
+  }) => {
     const executor = createExecuteHarness({
       title: "Video review",
       prompt:
@@ -3247,14 +3249,26 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
       createdFiles: ["video_review.pdf"],
       planStepDescription: "Verify: review transcript and provide recommendation",
     });
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-review-"));
+    onTestFinished(() => fs.rmSync(workspace, { recursive: true, force: true }));
+    const runtime = executor as Any;
+    runtime.workspace.path = workspace;
+    runtime.toolResultMemory = [{ tool: "web_fetch", summary: "Fetched the transcript" }];
+    const completeStep = runtime.executePlan;
+    runtime.executePlan = vi.fn(async () => {
+      const report = await PDFDocument.create();
+      report.addPage().drawText("The video is an introduction to this topic.");
+      const destination = path.join(workspace, "video_review.pdf");
+      fs.writeFileSync(destination, await report.save());
+      runtime.nativeOutputCheck.outputs.observeWrite(destination);
+      await completeStep.call(runtime);
+    });
 
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.completeTask.mock.calls[0][2].terminalStatus).toBe("ok");
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("allows watch/skip recommendation tasks without creating an artifact when no file is generated", async () => {
@@ -3274,10 +3288,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(executor.daemon.completeTask).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("routes provider request-cancelled errors through timeout recovery instead of failing", async () => {
@@ -3297,10 +3308,7 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     await (executor as Any).execute();
 
     expect(recoverySpy).toHaveBeenCalledTimes(1);
-    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
   it("does not invent missing tools when planning times out before execution", async () => {
@@ -3494,6 +3502,13 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     expect(contract.requiresArtifactEvidence).toBe(false);
     expect(contract.requiredArtifactExtensions).toEqual([]);
     expect(contract.artifactKind).toBe("none");
+    const runtime = executor as Any;
+    const quoted = "Verify this answer. Original assignment: Create a presentation for tomorrow.";
+    runtime.beginNativeOutputCheck(quoted);
+    expect(
+      runtime.checkNativeOutput("VERDICT: PASS\nThe answer is correct.", "ok").terminalStatus,
+    ).toBe("ok");
+    expect(runtime.turnOutputEvidence(quoted).required).toBe(false);
   });
 
   it("does not require tool-observed verification evidence from a synthesizer", () => {
@@ -3771,9 +3786,25 @@ describe("decision requirement for structured deliverables", () => {
       responseDirectlyAddressesPrompt({
         text: launchPlan,
         contract: decisionContract,
-        minResultSummaryLength: 20,
       }),
     ).toBe(true);
+  });
+
+  it("accepts concise decisions and checks commitments independently of Markdown length", () => {
+    expect(
+      responseDirectlyAddressesPrompt({
+        text: "Yes.",
+        contract: decisionContract,
+      }),
+    ).toBe(true);
+    expect(
+      responseIsStructuredRecommendation("## Next steps\n- [ ] Book room\n- [ ] Confirm dates"),
+    ).toBe(true);
+    expect(
+      responseIsStructuredRecommendation(
+        ["## Plan", "## History", "## Risks", filler.repeat(25)].join("\n"),
+      ),
+    ).toBe(false);
   });
 
   it("does not treat short or unstructured text as a structured recommendation", () => {
@@ -3794,18 +3825,13 @@ describe("decision requirement for structured deliverables", () => {
     ].join("\n");
     const error = getFinalOutcomeGuardError({
       contract: decisionContract,
-      preferBestEffortCompletion: false,
-      softDeadlineTriggered: false,
-      cancelReason: null,
       bestCandidate: analysis,
       hasExecutionEvidence: true,
       hasArtifactEvidence: true,
-      createdFiles: [],
       responseDirectlyAddressesPrompt: (text, contract) =>
-        responseDirectlyAddressesPrompt({ text, contract, minResultSummaryLength: 20 }),
+        responseDirectlyAddressesPrompt({ text, contract }),
       fallbackContainsDirectAnswer: () => false,
       hasVerificationEvidence: () => true,
-      minResultSummaryLength: 20,
     });
     expect(error).toBe(
       "Task missing direct answer: the request asks for a decision or recommendation, but the final response does not state one.",
@@ -3816,15 +3842,11 @@ describe("decision requirement for structured deliverables", () => {
   it("keeps the operational-status message for status-only answers", () => {
     const error = getFinalOutcomeGuardError({
       contract: decisionContract,
-      preferBestEffortCompletion: false,
-      softDeadlineTriggered: false,
-      cancelReason: null,
       bestCandidate: "Created report.pdf.",
       hasExecutionEvidence: true,
       hasArtifactEvidence: true,
-      createdFiles: [],
       responseDirectlyAddressesPrompt: (text, contract) =>
-        responseDirectlyAddressesPrompt({ text, contract, minResultSummaryLength: 20 }),
+        responseDirectlyAddressesPrompt({ text, contract }),
       fallbackContainsDirectAnswer: () => false,
       hasVerificationEvidence: () => true,
     });

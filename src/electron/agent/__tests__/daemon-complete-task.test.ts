@@ -34,6 +34,7 @@ function createDaemonLike() {
     approvalStore: {
       update: vi.fn(),
     },
+    attemptStore: { openForTask: vi.fn().mockReturnValue([]) },
     clearRetryState: vi.fn(),
     activeTasks: new Map(),
     pendingApprovals: new Map(),
@@ -161,7 +162,13 @@ describe("application operation completion gate", () => {
     daemon.updateTask = vi.fn();
     daemon.workSessionContractService = { beginWait: vi.fn() };
     daemon.applicationExecutionService = {
-      repository: { list: vi.fn().mockResolvedValue([{ id: "operation" }]) },
+      repository: {
+        list: vi
+          .fn()
+          .mockResolvedValue([
+            { id: "operation", request: { taskId: "task-1", workspaceId: "workspace-1" } },
+          ]),
+      },
       projection: vi
         .fn()
         .mockReturnValue({ operationId: "operation", status, objective: "Requested work" }),
@@ -222,8 +229,7 @@ describe("unknown tool outcome completion gate", () => {
 
   it("ends needing the user and names the unverified call", async () => {
     const daemon = createDaemonLike();
-    daemon.getToolAttemptRepository = () => ({ listForTask: async () => [unknownWrite] });
-    daemon.noteToolOutcomeUnknown("task-1");
+    daemon.attemptStore.openForTask.mockReturnValue([unknownWrite]);
     await daemon.completeTask("task-1", "Report written.");
     expect(daemon.taskRepo.update).toHaveBeenCalledWith(
       "task-1",
@@ -236,10 +242,7 @@ describe("unknown tool outcome completion gate", () => {
 
   it("completes normally once the call was read back", async () => {
     const daemon = createDaemonLike();
-    daemon.getToolAttemptRepository = () => ({
-      listForTask: async () => [{ ...unknownWrite, status: "checked" }],
-    });
-    daemon.noteToolOutcomeUnknown("task-1");
+    daemon.attemptStore.openForTask.mockReturnValue([]);
     await daemon.completeTask("task-1", "Report written.");
     expect(daemon.taskRepo.update).not.toHaveBeenCalledWith(
       "task-1",
@@ -310,7 +313,7 @@ describe("AgentDaemon.completeTask", () => {
       120_000,
       { explicit: true },
     );
-    expect(result).toMatchObject({ verdict: "PARTIAL", incomplete: true, shouldBlock: false });
+    expect(result).toMatchObject({ verdict: "PARTIAL", incomplete: true, shouldBlock: true });
     expect(daemonLike.logEvent).toHaveBeenCalledWith(
       "task-1",
       "verification_failed",
@@ -450,7 +453,7 @@ describe("AgentDaemon.completeTask", () => {
     (PersonalityManager.recordTaskCompleted as Any).mockClear();
   });
 
-  it("does not fail a finished task when the required verifier times out", async () => {
+  it("retains useful work and blocks success if the required verifier times out", async () => {
     const daemonLike = createDaemonLike();
     daemonLike.taskRepo.findById.mockReturnValue({
       id: "task-1",
@@ -504,8 +507,10 @@ describe("AgentDaemon.completeTask", () => {
     expect(daemonLike.taskRepo.update).toHaveBeenLastCalledWith(
       "task-1",
       expect.objectContaining({
-        status: "completed",
-        terminalStatus: "partial_success",
+        status: "failed",
+        terminalStatus: "failed",
+        resultSummary: "Deployed and checked.",
+        outcomeReason: "verification_unavailable",
         failureClass: "required_verification",
         verificationVerdict: "PARTIAL",
         verificationReport: expect.stringContaining("timed out"),
@@ -514,8 +519,7 @@ describe("AgentDaemon.completeTask", () => {
     const completionPayload = daemonLike.logEvent.mock.calls.find(
       (call: unknown[]) => call[1] === "task_completed",
     )?.[2];
-    expect(completionPayload).toBeDefined();
-    expect(completionPayload).not.toHaveProperty("memoryExecutionReceipt");
+    expect(completionPayload).toBeUndefined();
     (PersonalityManager.recordTaskCompleted as Any).mockClear();
   });
 
@@ -2032,7 +2036,7 @@ describe("AgentDaemon.completeTask", () => {
     );
   });
 
-  it("auto-waives unresolved failures when partial_success already has substantive outputs", () => {
+  it("keeps a failed required mutation failed even when another artifact is present", () => {
     const daemonLike = createDaemonLike();
     daemonLike.getUnresolvedFailedSteps.mockReturnValue(["step:build"]);
     daemonLike.eventRepo.findByTaskId.mockReturnValue([
@@ -2076,24 +2080,16 @@ describe("AgentDaemon.completeTask", () => {
     expect(daemonLike.taskRepo.update).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({
-        status: "completed",
-        terminalStatus: "partial_success",
-        failureClass: "contract_unmet_write_required",
-      }),
-    );
-    expect(daemonLike.taskRepo.update).not.toHaveBeenCalledWith(
-      "task-1",
-      expect.objectContaining({
         status: "failed",
+        terminalStatus: "failed",
+        failureClass: "contract_unmet_write_required",
+        resultSummary: expect.stringContaining("main deliverables"),
       }),
     );
-    expect(daemonLike.logEvent).toHaveBeenCalledWith(
+    expect(daemonLike.logEvent).not.toHaveBeenCalledWith(
       "task-1",
-      "log",
-      expect.objectContaining({
-        metric: "completion_gate_auto_waive_evidence_backed_steps",
-        blocked: false,
-      }),
+      "task_completed",
+      expect.anything(),
     );
   });
 
@@ -2287,6 +2283,195 @@ describe("AgentDaemon.completeTask", () => {
       expect.objectContaining({
         parentSummary: "done",
       }),
+    );
+  });
+});
+
+describe("run decisions across asynchronous boundaries", () => {
+  function strictDaemon() {
+    const daemon = createDaemonLike();
+    const task = {
+      id: "task-1",
+      runId: "run-1",
+      runRevision: 0,
+      title: "Check the report",
+      prompt: "Review the report",
+      status: "executing",
+      workspaceId: "workspace-1",
+      agentType: "main",
+      agentConfig: { verificationAgent: true, reviewPolicy: "strict" },
+    };
+    daemon.taskRepo.findById.mockReturnValue(task);
+    daemon.taskRepo.update.mockImplementation((_id: string, updates: object) =>
+      Object.assign(task, updates, { runRevision: task.runRevision + 1 }),
+    );
+    return { daemon, task };
+  }
+  it.each([159, 160, 800])(
+    "keeps a failed required write at %i characters, including with a previous result",
+    async (length) => {
+      const daemon = createDaemonLike();
+      daemon.taskRepo.findById.mockReturnValue({
+        id: "task-1",
+        status: "executing",
+        title: "Report",
+        bestKnownOutcome: {
+          resultSummary: "previous".repeat(80),
+          outputSummary: { created: ["old.pdf"], outputCount: 1 },
+        },
+      });
+      const result = "a".repeat(length);
+      await daemon.completeTask("task-1", result, {
+        terminalStatus: "partial_success",
+        failedMutationRequiredStepIds: ["step:write"],
+        waiveFailedStepIds: ["step:write"],
+      });
+      expect(daemon.taskRepo.update).toHaveBeenLastCalledWith(
+        "task-1",
+        expect.objectContaining({
+          status: "failed",
+          resultSummary: result,
+          failureClass: "contract_unmet_write_required",
+        }),
+      );
+      expect(daemon.logEvent).not.toHaveBeenCalledWith(
+        "task-1",
+        "task_completed",
+        expect.anything(),
+      );
+    },
+  );
+  it.each(["missing", "throw", "blocking", "missing-report"] as const)(
+    "withholds success on %s required verification",
+    async (mode) => {
+      const { daemon, task } = strictDaemon();
+      if (mode === "throw")
+        daemon.runPostCompletionVerification.mockRejectedValue(new Error("worker unavailable"));
+      if (mode === "blocking")
+        daemon.runPostCompletionVerification.mockResolvedValue({
+          status: "completed",
+          gated: true,
+          ran: true,
+          verdict: "PARTIAL",
+          shouldBlock: true,
+          report: "Insufficient evidence",
+        });
+      if (mode === "missing-report")
+        daemon.runPostCompletionVerification.mockResolvedValue({
+          status: "completed",
+          gated: true,
+          ran: true,
+          verdict: "PASS",
+          shouldBlock: false,
+          report: " ",
+        });
+      await daemon.completeTask(task.id, "Usable report");
+      expect(task).toMatchObject({
+        status: "failed",
+        terminalStatus: "failed",
+        failureClass: "required_verification",
+        resultSummary: "Usable report",
+        outcomeReason: mode === "blocking" ? "verification_failed" : "verification_unavailable",
+      });
+      expect(daemon.logEvent).not.toHaveBeenCalledWith(
+        task.id,
+        "task_completed",
+        expect.anything(),
+      );
+      expect(daemon.runPostTaskEntropySweep).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["application", "verification"] as const)(
+    "honors a cancellation while awaiting %s",
+    async (boundary) => {
+      const { daemon, task } = strictDaemon();
+      const result = Promise.withResolvers<unknown>();
+      if (boundary === "application")
+        daemon.applicationExecutionService = { repository: { list: vi.fn(() => result.promise) } };
+      else daemon.runPostCompletionVerification.mockReturnValue(result.promise);
+      const completion = daemon.completeTask(task.id, "finished");
+      daemon.cancelTaskRecord(task.id, "Stopped");
+      result.resolve(
+        boundary === "application"
+          ? []
+          : {
+              gated: true,
+              status: "completed",
+              ran: true,
+              verdict: "PASS",
+              report: "VERDICT: PASS",
+              shouldBlock: false,
+            },
+      );
+      await completion;
+      expect(task.status).toBe("cancelled");
+      expect(daemon.logEvent).not.toHaveBeenCalledWith(
+        task.id,
+        "task_completed",
+        expect.anything(),
+      );
+      expect(daemon.runPostTaskEntropySweep).not.toHaveBeenCalled();
+      expect(daemon.worktreeManager.commitTaskChanges).not.toHaveBeenCalled();
+    },
+  );
+  it("allows only one concurrent completion to claim the verifier", async () => {
+    const { daemon, task } = strictDaemon();
+    daemon.applicationExecutionService = { repository: { list: vi.fn().mockResolvedValue([]) } };
+    daemon.runPostCompletionVerification.mockResolvedValue({
+      gated: true,
+      status: "completed",
+      ran: true,
+      verdict: "PASS",
+      report: "VERDICT: PASS",
+      shouldBlock: false,
+    });
+    await Promise.all([daemon.completeTask(task.id, "one"), daemon.completeTask(task.id, "two")]);
+    expect(daemon.runPostCompletionVerification).toHaveBeenCalledOnce();
+    expect(
+      daemon.logEvent.mock.calls.filter(([, type]: string[]) => type === "task_completed"),
+    ).toHaveLength(1);
+    expect(daemon.finishQueueSlot).toHaveBeenCalledOnce();
+  });
+  it("distinguishes ledger failure from an empty ledger even in chat", async () => {
+    const daemon = createDaemonLike();
+    daemon.taskRepo.findById.mockReturnValue({
+      id: "task-1",
+      title: "Chat",
+      workspaceId: "w",
+      status: "executing",
+      agentConfig: { executionMode: "chat", executionModeSource: "user" },
+    });
+    daemon.attemptStore.openForTask.mockImplementation(() => {
+      throw new Error("offline");
+    });
+    await daemon.completeTask("task-1", "42");
+    expect(daemon.taskRepo.update).toHaveBeenLastCalledWith(
+      "task-1",
+      expect.objectContaining({
+        terminalStatus: "needs_user_action",
+        outcomeReason: "ledger_unavailable",
+      }),
+    );
+  });
+  it("accepts a short factual answer without a tool or verification", async () => {
+    const daemon = createDaemonLike();
+    await daemon.completeTask("task-1", "42");
+    expect(daemon.taskRepo.update).toHaveBeenLastCalledWith(
+      "task-1",
+      expect.objectContaining({ status: "completed", terminalStatus: "ok", resultSummary: "42" }),
+    );
+    expect(daemon.runPostCompletionVerification).not.toHaveBeenCalled();
+  });
+  it("never treats a provider safety stop or incomplete plan as verified", async () => {
+    const { daemon, task } = strictDaemon();
+    Object.assign(task, { providerStop: "refusal", agentConfig: { reviewPolicy: "off" } });
+    await daemon.completeTask(task.id, "I can't complete that");
+    expect(task).toMatchObject({ status: "failed", outcomeReason: "provider_refusal" });
+    const other = createDaemonLike();
+    await other.completeTask("task-1", "Draft", { incompleteStepIds: ["remaining"] });
+    expect(other.taskRepo.update).toHaveBeenLastCalledWith(
+      "task-1",
+      expect.objectContaining({ terminalStatus: "partial_success" }),
     );
   });
 });

@@ -10,6 +10,7 @@ import {
   getAnthropicModelCapabilities,
   isFable52Model,
 } from "../../../shared/anthropic-model-capabilities";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import { AnthropicCompatibleProvider } from "./anthropic-compatible-provider";
 import {
   LLMProvider,
@@ -17,7 +18,6 @@ import {
   LLMProviderError,
   LLMRequest,
   LLMResponse,
-  LLMContent,
   LLMTool,
 } from "./types";
 import { getOpenRouterAttributionHeaders } from "./openrouter-attribution";
@@ -25,13 +25,12 @@ import {
   applyAnthropicExplicitCacheControl,
   applyExplicitSystemBlockMarker,
   convertSystemBlocksToTextParts,
-  extractOpenAICompatibleCacheUsage,
   isPromptCacheRequestUnsupportedError,
   normalizeSystemBlocks,
 } from "./prompt-cache";
 import {
   buildOpenAICompatibleSystemMessages,
-  parseOpenAICompatibleToolArguments,
+  fromOpenAICompatibleResponse,
   toOpenAICompatibleMessages,
 } from "./openai-compatible";
 import { createLogger } from "../../utils/logger";
@@ -234,7 +233,7 @@ export class OpenRouterProvider implements LLMProvider {
         signal: request.signal,
       });
       const result = this.convertResponse(data);
-      if (replaysReasoning) {
+      if (replaysReasoning && result.stopReason !== "refusal") {
         const message = data.choices?.[0]?.message;
         const details = reasoningFromOpenRouterMessage(message, model);
         const reasoning =
@@ -245,6 +244,7 @@ export class OpenRouterProvider implements LLMProvider {
       }
       return result;
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       // Handle abort errors gracefully
       if (error.name === "AbortError" || error.message?.includes("aborted")) {
         logger.info("Request aborted");
@@ -639,74 +639,7 @@ export class OpenRouterProvider implements LLMProvider {
   }
 
   private convertResponse(response: Any): LLMResponse {
-    const content: LLMContent[] = [];
-    const choice = response.choices?.[0];
-
-    if (!choice) {
-      return {
-        content: [{ type: "text", text: "" }],
-        stopReason: "end_turn",
-      };
-    }
-
-    const message = choice.message;
-
-    // Handle text content
-    if (message.content) {
-      content.push({
-        type: "text",
-        text: message.content,
-      });
-    }
-
-    // Handle tool calls
-    if (message.tool_calls) {
-      for (const toolCall of message.tool_calls) {
-        if (toolCall.type === "function") {
-          const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.function?.arguments);
-          content.push({
-            type: "tool_use",
-            id: toolCall.id,
-            name: toolCall.function.name,
-            input: parsedArguments.input,
-            ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
-          });
-        }
-      }
-    }
-
-    // If no content was parsed, return empty text
-    if (content.length === 0) {
-      content.push({ type: "text", text: "" });
-    }
-
-    return {
-      content,
-      stopReason: this.mapStopReason(choice.finish_reason),
-      usage: response.usage
-        ? {
-            inputTokens: response.usage.prompt_tokens || response.usage.input_tokens || 0,
-            outputTokens: response.usage.completion_tokens || response.usage.output_tokens || 0,
-            ...extractOpenAICompatibleCacheUsage(response.usage),
-          }
-        : undefined,
-    };
-  }
-
-  private mapStopReason(finishReason?: string): LLMResponse["stopReason"] {
-    switch (finishReason) {
-      case "stop":
-        return "end_turn";
-      case "length":
-        return "max_tokens";
-      case "tool_calls":
-        return "tool_use";
-      case "content_filter":
-      case "refusal":
-        return "refusal";
-      default:
-        return "end_turn";
-    }
+    return fromOpenAICompatibleResponse(response);
   }
 
   /**

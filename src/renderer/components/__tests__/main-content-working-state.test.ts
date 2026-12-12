@@ -203,6 +203,17 @@ describe("completion summary delivery", () => {
     expect(isCompletionSummaryCoveredByAssistantEvent(completionEvent, assistantEvent)).toBe(false);
   });
 
+  it("keeps a reconciliation warning even if the assistant claims the same result", () => {
+    const message = "A".repeat(350);
+    const assistant = makeEvent("assistant-final", 100, "assistant_message", { message });
+    const completion = makeEvent("completion-final", 200, "task_completed", {
+      resultSummary: message,
+      terminalStatus: "ok",
+      outcomeReason: "tool_outcome_unknown",
+    });
+    expect(isCompletionSummaryCoveredByAssistantEvent(completion, assistant)).toBe(false);
+  });
+
   it("does not pair completion and assistant events from different tasks", () => {
     const fullResponse = `${"A".repeat(350)}\nFinal conclusion: the report is complete.`;
     const assistantEvent = makeEvent("assistant-final", 100, "assistant_message", {

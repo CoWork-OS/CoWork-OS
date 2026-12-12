@@ -144,6 +144,7 @@ describe("MCP write receipts", () => {
       tool: "jira.create_issue",
       serverName: "Jira",
       receipt,
+      attemptId: "attempt-1",
       idempotencyKey: KEY,
     });
   });
@@ -157,6 +158,65 @@ describe("MCP write receipts", () => {
     });
     await registry.tryExecuteMCPTool("mcp_jira.create_issue", {}, {});
     expect(recordToolReceipt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...receipt, status: "unavailable" },
+    { ...receipt, status: "contradicted" },
+    { ...receipt, status: "verified", evidence: [] },
+    { ...receipt, expiresAt: 1 },
+    { status: "done" },
+  ])(
+    "does not turn a created response with unconfirmed readback into success %#",
+    async (proof) => {
+      const { registry, recordToolReceipt, callTool } = setup({
+        result: {
+          content: [{ type: "text", text: "Created" }],
+          structuredContent: { status: "created", receipt: proof },
+        },
+      });
+      await expect(
+        registry.tryExecuteMCPTool(
+          "mcp_jira.create_issue",
+          {},
+          {
+            toolAttempt: { idempotencyKey: KEY, attemptId: "attempt-1" },
+          },
+        ),
+      ).resolves.toMatchObject({ success: false, status: "unknown", retryable: false });
+      expect(callTool).toHaveBeenCalledOnce();
+      if (proof.status === "unavailable" || proof.status === "contradicted") {
+        expect(recordToolReceipt).toHaveBeenCalledWith(
+          "task-1",
+          expect.objectContaining({ receipt: proof }),
+        );
+      } else {
+        expect(recordToolReceipt).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    [{ content: [] }, "unknown"],
+    [{ content: [{ type: "text", text: '{"success":false}' }] }, "error"],
+    [{ content: [{ type: "text", text: '{"status":"blocked"}' }] }, "blocked"],
+    [{ content: [{ type: "text", text: '{"status":"queued","jobId":"write-1"}' }] }, "queued"],
+    [
+      { content: [{ type: "text", text: "Created" }], structuredContent: { status: "preview" } },
+      "unknown",
+    ],
+  ] as const)("checks the connector reply before display formatting %#", async (result, status) => {
+    const { registry, callTool } = setup({ result });
+    await expect(
+      registry.tryExecuteMCPTool(
+        "mcp_jira.create_issue",
+        {},
+        {
+          toolAttempt: { idempotencyKey: KEY, attemptId: "attempt-1" },
+        },
+      ),
+    ).resolves.toMatchObject({ status, success: false });
+    expect(callTool).toHaveBeenCalledOnce();
   });
 
   it("the daemon records a receipt as task evidence", () => {
@@ -195,6 +255,10 @@ describe("MCP write receipts", () => {
       idempotencyKey: "mcp_receipt:jira.create_issue:1000",
     });
     expect(logEvent).toHaveBeenCalledWith("task-1", "tool_receipt_recorded", {
+      taskRunId: "task-1",
+      source: "mcp:Jira:jira.create_issue",
+      checkedAt: 1_000,
+      observed: true,
       tool: "jira.create_issue",
       status: "verified",
       summary: "Created Jira issue OPS-1",

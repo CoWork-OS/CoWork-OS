@@ -1,3 +1,8 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  canRespondToTaskRequest,
+  describeOutcomeFollowUp,
+} from "../../shared/run-outcome-presentation";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -619,8 +624,16 @@ export function deriveTaskStatusStrip(args: {
   /** Full event history to look for a pending model retry in; defaults to `events`. */
   retryEvents?: TaskEvent[];
 }): TaskStatusStripViewModel {
-  const blocking = deriveBlockingState(args.events);
-  let state = stripState(args.task);
+  const outcome = args.task ? classifyRunOutcome(args.task) : undefined;
+  const stopped = !!outcome && outcome.exitCode !== null;
+  const automaticWait =
+    !!args.task && outcome?.kind === "waiting" && !canRespondToTaskRequest(args.task);
+  // A stale request in paged history cannot reopen an approval after the run has stopped.
+  const blocking = stopped || automaticWait ? null : deriveBlockingState(args.events);
+  let state = automaticWait ? ("working" as const) : stripState(args.task);
+  if (outcome?.kind === "failed" || outcome?.kind === "verification_failed") state = "failed";
+  const guidance =
+    outcome && stopped && args.task ? describeOutcomeFollowUp(args.task, outcome) : "";
   // A task queued to rerun after a provider error is still the user's running work.
   const taskRetryLabel = taskProviderRetryLabel(args.task, args.retryEvents ?? args.events);
   if (taskRetryLabel) state = "working";
@@ -651,7 +664,8 @@ export function deriveTaskStatusStrip(args: {
       ? Math.max(latest, event.timestamp)
       : latest;
   }, 0);
-  const recentlyCompleted = state !== "completed" || lastTerminalAt >= lastUserAt;
+  const recentlyCompleted =
+    state !== "completed" || Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt;
   const visible =
     state === "working" ||
     state === "paused" ||
@@ -663,7 +677,8 @@ export function deriveTaskStatusStrip(args: {
     (state === "completed" && recentlyCompleted);
 
   let primaryLabel = "Working";
-  if (state === "waiting_for_approval") primaryLabel = "Needs approval";
+  if (outcome && (stopped || automaticWait)) primaryLabel = outcome.label;
+  else if (state === "waiting_for_approval") primaryLabel = "Needs approval";
   else if (state === "waiting_for_input") primaryLabel = "Waiting for input";
   else if (state === "failed") primaryLabel = "Failed";
   else if (state === "cancelled") primaryLabel = "Cancelled";
@@ -684,36 +699,38 @@ export function deriveTaskStatusStrip(args: {
   return {
     visible,
     state,
-    tone: toneForState(state),
+    tone: state === "completed" && !outcome?.successful ? "warning" : toneForState(state),
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
     // The strip already shows `primaryLabel`; a phase label that reads the same (a running
     // group whose latest event resolves to "Working") would print the state twice.
-    ...(failureLabel
-      ? {}
-      : retryLabel
-        ? { phaseLabel: retryLabel }
-        : currentGroup?.latestActivityLabel &&
-            !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-            (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
-          ? { phaseLabel: currentGroup.latestActivityLabel }
-          : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
-            ? {
-                phaseLabel:
-                  state === "working"
-                    ? planStepLabel(activeStep.description)
-                    : // "Running …" would read as still running next to "Paused".
-                      plainStepDescription(activeStep.description),
-              }
-            : {}),
-    compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, 2),
+    ...(guidance
+      ? { phaseLabel: guidance }
+      : failureLabel || automaticWait
+        ? {}
+        : retryLabel
+          ? { phaseLabel: retryLabel }
+          : currentGroup?.latestActivityLabel &&
+              !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
+              (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
+            ? { phaseLabel: currentGroup.latestActivityLabel }
+            : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
+              ? {
+                  phaseLabel:
+                    state === "working"
+                      ? planStepLabel(activeStep.description)
+                      : // "Running …" would read as still running next to "Paused".
+                        plainStepDescription(activeStep.description),
+                }
+              : {}),
+    compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, guidance ? 1 : 2),
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),
     ...(ordinalIndex >= 0 ? { activeStepOrdinal: ordinalIndex + 1 } : {}),
     totalPlanSteps,
     ...(currentGroup ? { currentActivityGroupId: currentGroup.id } : {}),
     outputs: args.outputSummary,
-    ...(verificationLabel(args.events)
+    ...(!stopped && !automaticWait && verificationLabel(args.events)
       ? { verificationLabel: verificationLabel(args.events) }
       : {}),
     ...(blocking ? { blockingLabel: blocking.label, blockingEventId: blocking.eventId } : {}),

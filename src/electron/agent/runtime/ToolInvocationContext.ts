@@ -23,13 +23,4 @@ export interface ToolInvocationContext {
   emitEvent?: (type: string, payload: Any) => void;
   beginHeartbeat?: (toolName: string, toolTimeoutMs: number, input: unknown) => (() => void) | void;
   timeoutMsResolver?: (toolName: string, input: unknown) => number;
-  workspaceRecovery?: (args: {
-    toolName: string;
-    input: Any;
-    errorMessage: string;
-    toolTimeoutMs: number;
-    stepId?: string;
-    targetPaths?: string[];
-    followUp?: boolean;
-  }) => Promise<{ recovered: boolean; result?: Any; input?: Any }>;
 }

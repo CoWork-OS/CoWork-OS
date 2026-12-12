@@ -1,3 +1,7 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("better-sqlite3", () => {
@@ -345,6 +349,95 @@ describe("MessageRouter WhatsApp task updates", () => {
     expect(texts.slice(1).join("\n")).toMatch(/paused/i);
   });
 
+  it.each(stoppedRunCases)(
+    "uses the durable result for completion delivery ($label)",
+    async ({ snapshot, kind, label }) => {
+      const { router, adapter } = createRouterWithPendingWhatsAppTask("task-1");
+      (router as Any).taskRepo.findById = vi
+        .fn()
+        .mockResolvedValue({ ...snapshot, id: "task-1", runId: "new", runRevision: 6 });
+      const feedback = ((router as Any).maybeSendTaskFeedbackControls = vi.fn());
+      const publish = ((router as Any).sendTaskArtifacts = vi.fn());
+      await router.handleTaskCompletion("task-1", "Stale", { runId: "old", runRevision: 3 });
+      expect(adapter.sendMessage).not.toHaveBeenCalled();
+      await Promise.all([
+        router.handleTaskCompletion("task-1", "Draft saved"),
+        router.handleTaskCompletion("task-1", "Draft saved"),
+      ]);
+      if (snapshot.status !== "completed") expect(adapter.sendMessage).not.toHaveBeenCalled();
+      else {
+        expect(adapter.sendMessage).toHaveBeenCalledOnce();
+        expect(sentTexts(adapter)[0]).toContain("Draft saved");
+        if (kind !== "verified") expect(sentTexts(adapter)[0]).toContain(label);
+      }
+      expect(feedback).toHaveBeenCalledTimes(kind === "verified" ? 1 : 0);
+      expect(publish).toHaveBeenCalledTimes(kind === "verified" ? 1 : 0);
+    },
+  );
+
+  it("preserves the reply slot if the task resumes while progress is cleared", async () => {
+    const { router, adapter } = createRouterWithPendingWhatsAppTask("task-1");
+    const slot = (router as Any).pendingTaskResponses.get("task-1");
+    let row = {
+      status: "completed",
+      terminalStatus: "ok",
+      runId: "current",
+      runRevision: 3,
+      id: "task-1",
+    };
+    (router as Any).taskRepo.findById = async () => row;
+    (router as Any).clearProgressRelayMessage = vi.fn().mockImplementationOnce(async () => {
+      row = { ...row, status: "executing", runId: "next", runRevision: 4 };
+    });
+    await router.handleTaskCompletion("task-1", "Old text");
+    expect(adapter.sendMessage).not.toHaveBeenCalled();
+    expect((router as Any).pendingTaskResponses.get("task-1")).toBe(slot);
+    row = { ...row, status: "completed", terminalStatus: "partial_success", runRevision: 5 };
+    await router.handleTaskCompletion("task-1", "Current draft");
+    expect(sentTexts(adapter)).toEqual([expect.stringContaining("Current draft")]);
+  });
+
+  it("publishes only artifacts created during the verified turn and fails closed on a missing start", async () => {
+    const { router, adapter } = createRouterWithPendingWhatsAppTask("task-1");
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-channel-fixture-"));
+    try {
+      const row = {
+        id: "task-1",
+        runId: "current",
+        runRevision: 5,
+        createdAt: 100,
+        completedAt: 400,
+        status: "completed",
+        terminalStatus: "ok",
+      };
+      const paths = ["old", "current", "later"].map((name) => path.join(directory, name + ".md"));
+      for (const file of paths) fs.writeFileSync(file, "Test draft");
+      (router as Any).taskRepo.findById = async () => row;
+      (router as Any).artifactRepo.findByTaskId = async () =>
+        paths.map((file, i) => ({ path: file, createdAt: [150, 300, 450][i] }));
+      const events = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([
+          {
+            type: "timeline_step_updated",
+            taskId: "task-1",
+            timestamp: 250,
+            payload: { legacyType: "task_resumed", runId: "current", newRunStarted: true },
+          },
+        ]);
+      (router as Any).taskEventReplayRepo = { findByTaskIdAndTypes: events };
+      adapter.sendDocument = vi.fn();
+      await router.sendArtifacts("task-1");
+      expect(adapter.sendDocument).not.toHaveBeenCalled();
+      await router.sendArtifacts("task-1");
+      expect(adapter.sendDocument).toHaveBeenCalledOnce();
+      expect(adapter.sendDocument.mock.calls[0][1]).toBe(paths[1]);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("uses the final result text directly for channel completion messages", async () => {
     const richSummary = "Almarion,\n\nBu adim icin en dogru sonuc bu.";
 
@@ -360,6 +453,9 @@ describe("MessageRouter WhatsApp task updates", () => {
       (router as Any).messageRepo.create = vi.fn();
       (router as Any).maybeSendTaskFeedbackControls = vi.fn().mockResolvedValue(undefined);
       (router as Any).sendTaskArtifacts = vi.fn().mockResolvedValue(undefined);
+      (router as Any).taskRepo.findById = vi
+        .fn()
+        .mockResolvedValue({ status: "completed", terminalStatus: "ok" });
       (router as Any).pendingTaskResponses.set(`task-complete-${channelType}`, {
         adapter,
         channelId: `${channelType}-1`,

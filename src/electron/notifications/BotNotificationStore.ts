@@ -1,3 +1,8 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  canRespondToTaskRequest,
+  describeOutcomeFollowUp,
+} from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -33,6 +38,57 @@ interface Intent {
   reason: string | null;
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+type Delivery = BotNotificationReceipt & { outcomeLabel?: string; guidance?: string };
+type TaskRow = Record<string, unknown>;
+
+// Use the same signed-off result during discovery, claim, final publication and explicit
+// retry. Do not retain task contents in a notification or its public receipt.
+const RESULT_FIELDS = `t.id,t.workspace_id,t.assigned_agent_role_id,t.status,t.updated_at,t.completed_at,
+  t.terminal_status,t.failure_class,t.outcome_reason,t.provider_stop,t.run_id,t.run_revision,
+  SUBSTR(t.result_summary,1,512) summary,t.verification_verdict,
+  (SELECT a.sha256 FROM work_session_artifact_revisions a WHERE a.task_id=t.id AND a.status='committed' ORDER BY created_at DESC,id DESC LIMIT 1) artifact`;
+
+function botResult(task: TaskRow) {
+  const snapshot = {
+    status: String(task.status),
+    terminalStatus: task.terminal_status,
+    failureClass: task.failure_class,
+    verificationVerdict: task.verification_verdict,
+    outcomeReason: task.outcome_reason,
+    providerStop: task.provider_stop,
+  };
+  const outcome = classifyRunOutcome(snapshot);
+  const allowDecision = canRespondToTaskRequest(snapshot);
+  let kind: BotNotificationReceipt["kind"] | undefined;
+  if (outcome.successful && (task.summary || task.artifact)) kind = "result";
+  if (outcome.kind === "failed" || outcome.kind === "verification_failed") kind = "failure";
+  if (outcome.kind === "partial" || outcome.kind === "needs_action") kind = "review";
+  const revision =
+    task.run_id || task.run_revision ? `:${task.run_id ?? task.id}:${task.run_revision}` : "";
+  const source =
+    kind === "failure"
+      ? `failure:${task.id}:${task.completed_at ?? ""}:${hash(String(task.summary ?? ""))}`
+      : `${kind}:${task.id}:${hash(JSON.stringify([task.completed_at, task.summary, task.artifact, task.verification_verdict]))}`;
+  return {
+    kind,
+    allowDecision,
+    source: source + revision,
+    outcomeLabel: outcome.label,
+    guidance: describeOutcomeFollowUp(snapshot, outcome),
+  };
+}
+
+function matchesIntent(row: Intent, task: TaskRow, route: BotNotificationRoute): boolean {
+  const result = botResult(task);
+  if (row.kind === "decision") return route.onInputRequired && result.allowDecision;
+  return (
+    result.kind === row.kind &&
+    (row.kind === "failure" || route.onFinish) &&
+    row.source_key === result.source
+  );
+}
+
 export class BotNotificationStore {
   constructor(private db: Database.Database) {}
   private scope(raw: unknown): BotNotificationScope {
@@ -191,7 +247,7 @@ export class BotNotificationStore {
           if (!route.enabled) throw Error("Notification routing is disabled");
           const task = this.db
             .prepare(
-              `SELECT t.*,SUBSTR(t.result_summary,1,512) summary,(SELECT a.sha256 FROM work_session_artifact_revisions a WHERE a.task_id=t.id AND a.status='committed' ORDER BY created_at DESC,id DESC LIMIT 1) artifact FROM tasks t JOIN agent_roles b ON b.id=t.assigned_agent_role_id WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND b.is_active=1 AND COALESCE(t.source,'manual')<>'side_chat' AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)`,
+              `SELECT ${RESULT_FIELDS} FROM tasks t JOIN agent_roles b ON b.id=t.assigned_agent_role_id WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND b.is_active=1 AND COALESCE(t.source,'manual')<>'side_chat' AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)`,
             )
             .get(row.task_id, row.workspace_id, row.agent_role_id) as
             | Record<string, unknown>
@@ -200,7 +256,7 @@ export class BotNotificationStore {
           if (row.kind === "decision") {
             const [kind, key] = row.source_key.split(":");
             if (
-              !route.onInputRequired ||
+              !matchesIntent(row, task, route) ||
               !this.db
                 .prepare(
                   kind === "approval"
@@ -211,15 +267,7 @@ export class BotNotificationStore {
             )
               throw Error("Decision is no longer pending");
           } else {
-            const source =
-              row.kind === "failure"
-                ? `failure:${task.id}:${task.completed_at ?? ""}:${hash(String(task.summary ?? ""))}`
-                : `result:${task.id}:${hash(JSON.stringify([task.completed_at, task.summary, task.artifact, task.verification_verdict]))}`;
-            if (
-              source !== row.source_key ||
-              (row.kind === "result" && (!route.onFinish || task.status !== "completed")) ||
-              (row.kind === "failure" && task.status !== "failed")
-            )
+            if (!matchesIntent(row, task, route))
               throw Error("Notification result or policy changed");
             if (row.kind === "result") {
               const outcome = this.db
@@ -267,16 +315,15 @@ export class BotNotificationStore {
         const dueByRoute = new Map<string, number>();
         // Discover from durable state, not renderer broadcasts. Skip old history on route activation.
         const tasks = this.db
-          .prepare(`WITH candidates AS (SELECT t.id,t.workspace_id,t.assigned_agent_role_id,t.status,t.updated_at,t.completed_at,SUBSTR(t.result_summary,1,512) summary,t.verification_verdict,
+          .prepare(`WITH candidates AS (SELECT ${RESULT_FIELDS},
     (SELECT a.id FROM approvals a WHERE a.task_id=t.id AND a.status='pending' ORDER BY requested_at DESC LIMIT 1) approval,
     (SELECT i.id FROM input_requests i WHERE i.task_id=t.id AND i.status='pending' ORDER BY requested_at DESC LIMIT 1) input,
-    (SELECT a.sha256 FROM work_session_artifact_revisions a WHERE a.task_id=t.id AND a.status='committed' ORDER BY created_at DESC,id DESC LIMIT 1) artifact,
     o.signature previous
     FROM tasks t JOIN bot_notification_routes r ON r.workspace_id=t.workspace_id AND r.agent_role_id=t.assigned_agent_role_id JOIN agent_roles b ON b.id=r.agent_role_id
     LEFT JOIN bot_notification_observations o ON o.task_id=t.id
     WHERE json_extract(r.options_json,'$.enabled')=1 AND b.is_active=1 AND (t.updated_at>=r.activated_at OR t.status NOT IN ('completed','failed','cancelled')) AND COALESCE(t.source,'manual')<>'side_chat'
     AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)
-    ), versioned AS (SELECT *,json_array(status,completed_at,summary,verification_verdict,approval,input,artifact) signature FROM candidates) SELECT * FROM versioned WHERE previous IS NULL OR previous<>signature ORDER BY updated_at,id LIMIT 100`)
+    ), versioned AS (SELECT *,json_array(status,completed_at,summary,verification_verdict,approval,input,artifact,terminal_status,failure_class,outcome_reason,provider_stop,run_id,run_revision) signature FROM candidates) SELECT * FROM versioned WHERE previous IS NULL OR previous<>signature ORDER BY updated_at,id LIMIT 100`)
           .all() as Array<Record<string, unknown>>;
         for (const task of tasks) {
           const scope = {
@@ -290,17 +337,16 @@ export class BotNotificationStore {
             )
             .run(task.id, String(task.signature));
           const candidates: Array<{ kind: BotNotificationReceipt["kind"]; key: string }> = [];
-          if (route.onInputRequired) {
+          const result = botResult(task);
+          if (route.onInputRequired && result.allowDecision) {
             if (task.approval)
               candidates.push({ kind: "decision", key: `approval:${task.approval}` });
             if (task.input) candidates.push({ kind: "decision", key: `input:${task.input}` });
           }
-          if (task.status === "failed")
-            candidates.push({
-              kind: "failure",
-              key: `failure:${task.id}:${task.completed_at ?? ""}:${hash(String(task.summary ?? ""))}`,
-            });
-          if (route.onFinish && task.status === "completed" && (task.summary || task.artifact)) {
+          if (result.kind === "failure" || (result.kind === "review" && route.onFinish)) {
+            candidates.push({ kind: result.kind, key: result.source });
+          }
+          if (route.onFinish && result.kind === "result") {
             const outcome = this.db
               .prepare("SELECT 1 FROM sqlite_master WHERE name='automation_run_outcomes'")
               .get()
@@ -319,7 +365,7 @@ export class BotNotificationStore {
             )
               candidates.push({
                 kind: "result",
-                key: `result:${task.id}:${hash(JSON.stringify([task.completed_at, task.summary, task.artifact, task.verification_verdict]))}`,
+                key: result.source,
               });
           }
           for (const candidate of candidates) {
@@ -353,7 +399,7 @@ export class BotNotificationStore {
       })
       .immediate();
   }
-  claim(now: number, fence: SchedulerFence): BotNotificationReceipt[] {
+  claim(now: number, fence: SchedulerFence): Delivery[] {
     return this.db
       .transaction(() => {
         assertSchedulerFence(this.db, fence);
@@ -391,7 +437,7 @@ export class BotNotificationStore {
             !task ||
             task.assigned_agent_role_id !== scope.agentRoleId ||
             task.workspace_id !== scope.workspaceId ||
-            (first.kind === "result" && !route.onFinish) ||
+            ((first.kind === "result" || first.kind === "review") && !route.onFinish) ||
             (first.kind === "decision" && !route.onInputRequired)
           ) {
             this.db
@@ -420,19 +466,18 @@ export class BotNotificationStore {
                     first.due_at,
                   ) as Intent[])
               : [first];
+          const labels = new Map<string, Pick<Delivery, "outcomeLabel" | "guidance">>();
           rows = rows.filter((row) => {
             const current = this.db
               .prepare(
-                "SELECT t.status FROM tasks t WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND COALESCE(t.source,'manual')<>'side_chat' AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)",
+                `SELECT ${RESULT_FIELDS} FROM tasks t WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND COALESCE(t.source,'manual')<>'side_chat' AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)`,
               )
-              .get(row.task_id, scope.workspaceId, scope.agentRoleId) as
-              | { status: string }
-              | undefined;
-            let valid =
-              !!current &&
-              (row.kind !== "result" || (route.onFinish && current.status === "completed")) &&
-              (row.kind !== "failure" || current.status === "failed") &&
-              (row.kind !== "decision" || route.onInputRequired);
+              .get(row.task_id, scope.workspaceId, scope.agentRoleId) as TaskRow | undefined;
+            let valid = !!current && matchesIntent(row, current, route);
+            if (valid && current && row.kind !== "decision") {
+              const { outcomeLabel, guidance } = botResult(current);
+              labels.set(row.id, { outcomeLabel, guidance });
+            }
             if (valid && row.kind === "decision") {
               const [kind, id] = row.source_key.split(":");
               valid = !!this.db
@@ -467,9 +512,10 @@ export class BotNotificationStore {
               )
               .run(notificationId, row.id);
           assertSchedulerFence(this.db, fence);
-          return rows.map((row) =>
-            this.map({ ...row, state: "delivering", notification_id: notificationId }),
-          );
+          return rows.map((row) => ({
+            ...this.map({ ...row, state: "delivering", notification_id: notificationId }),
+            ...labels.get(row.id),
+          }));
         }
         return [];
       })
@@ -495,17 +541,15 @@ export class BotNotificationStore {
       const route = this.get({ workspaceId: row.workspace_id, agentRoleId: row.agent_role_id });
       const task = this.db
         .prepare(
-          "SELECT t.status FROM tasks t JOIN agent_roles b ON b.id=t.assigned_agent_role_id WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND b.is_active=1 AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)",
+          `SELECT ${RESULT_FIELDS} FROM tasks t JOIN agent_roles b ON b.id=t.assigned_agent_role_id WHERE t.id=? AND t.workspace_id=? AND t.assigned_agent_role_id=? AND b.is_active=1 AND NOT EXISTS(SELECT 1 FROM task_session_metadata m WHERE m.session_id=COALESCE(NULLIF(t.session_id,''),t.id) AND m.archived_at IS NOT NULL)`,
         )
-        .get(row.task_id, row.workspace_id, row.agent_role_id) as { status: string } | undefined;
+        .get(row.task_id, row.workspace_id, row.agent_role_id) as TaskRow | undefined;
       if (
         !task ||
         !route.enabled ||
         route.version !== row.route_version ||
         inBotQuietHours(route, Date.now()) ||
-        (row.kind === "result" && (!route.onFinish || task.status !== "completed")) ||
-        (row.kind === "failure" && task.status !== "failed") ||
-        (row.kind === "decision" && !route.onInputRequired)
+        !matchesIntent(row, task, route)
       )
         throw Error("Notification policy or task scope changed");
       if (row.kind === "decision") {

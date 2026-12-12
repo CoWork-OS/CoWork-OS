@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import "../electron/utils/node-tls-bootstrap";
+import "../electron/utils/direct-run-stdio";
 import { presentApprovalRevision } from "../electron/agent/approval-revision";
 import { toPlainAnswerText } from "../shared/answer-surfaces/blocks";
 import { formatApproval } from "./format";
@@ -58,12 +59,14 @@ import {
   getEnvSettingsImportModeFromArgsOrEnv,
   shouldImportEnvSettingsFromArgsOrEnv,
 } from "../electron/utils/runtime-mode";
+import { canRespondToTaskRequest } from "../shared/run-outcome-presentation";
+import { classifyRunOutcome } from "../shared/run-outcome";
 import { isTerminalTaskStatus } from "../shared/task-status";
 import type { AgentConfig, CliTaskOwnership, LLMProviderType, Task } from "../shared/types";
 import { DEFAULT_WORKSPACE_PERMISSIONS } from "../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
 import { secretReferenceSourceLabel } from "../shared/secret-references";
-import { buildTaskTitle } from "./format";
+import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
 import { NumbatService } from "../electron/security/numbat";
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
@@ -78,11 +81,17 @@ import {
   resolveRunModelPin,
   resolveSupportedProviderType,
 } from "./run-model-pin";
-import { describeUserActionStop, validateRunTimeoutMs } from "./run-wait";
+import {
+  clientStopOutcome,
+  describeUserActionStop,
+  followedTaskOutcome,
+  formatCliTaskOutcome,
+  validateRunTimeoutMs,
+  type CliTaskOutcome,
+} from "./run-wait";
 import { startDatabaseWorker, stopDatabaseWorker } from "../electron/database/async/runtime";
 import { FtsWorkerClient } from "../electron/database/FtsWorkerClient";
 import {
-  EXIT_NEEDS_USER_ACTION,
   describePactSignInPause,
   runPactDirectCommand,
   type PactDirectAction,
@@ -255,6 +264,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let activeCliRunId: string | null = null;
   let activeInterruptPolicy: CliTaskOwnership["interruptPolicy"] = "cancel";
   let cliHeartbeat: ReturnType<typeof setInterval> | null = null;
+  let ownershipWrite = Promise.resolve();
   let done = false;
   // Set by onSignal, which then finishes the run itself: cancel, shut down, exit 130.
   let interrupted = false;
@@ -406,57 +416,41 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await writeDetachedReadyFile(args.readyFile, task);
     }
 
-    daemon.on("assistant_message", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
-      // Interactive answer components print as their text version.
-      const message = toPlainAnswerText(
-        stringifyMessage(payload.message || payload.text || payload.content),
-      );
-      if (message)
-        writeEvent(args, { type: "assistant_message", taskId: task.id, message }, message);
-    });
+    const answers = observeTaskAnswers(daemon, task.id, args, () => done);
     daemon.on("task_status", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
+      if (done || payload?.taskId !== task.id) return;
+      // Terminal events can precede a fresh snapshot or belong to an older run.
+      if (["completed", "failed", "cancelled", "interrupted"].includes(String(payload.status)))
+        return;
       const message = stringifyMessage(payload.message || payload.status);
       if (message) writeEvent(args, { type: "task_status", taskId: task.id, message }, message);
     });
-    daemon.on("task_completed", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
-      const message = stringifyMessage(
-        payload.message || payload.resultSummary || "Task completed.",
-      );
-      if (message) writeEvent(args, { type: "task_completed", taskId: task.id, message }, message);
-      done = true;
-    });
 
     await daemon.startTask(task);
-
-    const status = await waitForTerminalTask(daemon, task.id, args, () => interrupted);
-    if (status === "interrupted") return await untilSignalExit();
-    if (status === "timed_out") {
-      await daemon.cancelTask(task.id).catch(() => {
-        // Best-effort: the run still ends at its limit.
-      });
-      writeError(args, `Timed out after ${args.timeoutMs} ms. The task was cancelled.`, task.id);
-    }
-    const exitCode =
-      status === "needs_user_action"
-        ? EXIT_NEEDS_USER_ACTION
-        : status === "failed" || status === "cancelled" || status === "timed_out"
-          ? 1
-          : 0;
-    await updateActiveCliOwnership({
-      endedAt: Date.now(),
-      exitCode: status === "completed" ? 0 : exitCode,
-    });
+    const outcome = await waitForTerminalTask(daemon, task.id, args, () => interrupted, answers);
+    if (interrupted) return await untilSignalExit();
+    done = true;
     stopCliHeartbeat();
+    if (outcome.outcome === "timed_out") {
+      await daemon.cancelTask(task.id).catch(() => {
+        // Best effort only. A timeout is a client result, independent of successful cancellation.
+      });
+      writeError(
+        args,
+        `Timed out after ${args.timeoutMs} ms. Check the task before retrying.`,
+        task.id,
+      );
+    }
+    await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: outcome.exitCode });
     activeTaskId = null;
     activeCliRunId = null;
-    done = true;
-    return exitCode;
+    return printTaskOutcome(args, outcome);
   } catch (error) {
     // After a signal the runtime is shut down under the run, so its errors aren't the run's.
     if (interrupted) return await untilSignalExit();
+    done = true;
+    stopCliHeartbeat();
+    await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 1 }).catch(() => {});
     writeError(args, formatError(error));
     return 1;
   } finally {
@@ -465,6 +459,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     stopCliHeartbeat();
     hostPerfMonitor?.stop({ flush: true });
     await shutdownRuntime();
+    await flushCliOutput();
     restoreConsole();
   }
 
@@ -472,15 +467,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (done) return;
     done = true;
     interrupted = true;
+    stopCliHeartbeat();
+    const taskId = activeTaskId;
     const shouldCancel =
       activeInterruptPolicy === "cancel" || signal === "SIGTERM" || signal === "SIGHUP";
     const settle = shouldCancel
       ? cancelActiveTask()
       : updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
-    void settle.finally(() => {
-      stopCliHeartbeat();
-      void shutdownRuntime().finally(() => process.exit(130));
-    });
+    void settle
+      .catch(() => {})
+      .finally(() => {
+        if (taskId) printTaskOutcome(args, clientStopOutcome(taskId, "client_interrupted"));
+        void shutdownRuntime().finally(async () => {
+          await flushCliOutput();
+          process.exit(130);
+        });
+      });
   }
 
   /** Parks the run while onSignal finishes it; it exits the process, so this never settles. */
@@ -493,10 +495,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (!daemon || !taskId) return;
     try {
       await daemon.cancelTask(taskId);
-      await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
     } catch {
       // Best-effort: SIGINT should still tear down the direct runner.
     } finally {
+      await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
       activeTaskId = null;
       activeCliRunId = null;
     }
@@ -505,7 +507,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   function startCliHeartbeat(): void {
     stopCliHeartbeat();
     cliHeartbeat = setInterval(() => {
-      void updateActiveCliOwnership({ lastSeenAt: Date.now() });
+      void updateActiveCliOwnership({ lastSeenAt: Date.now() }).catch(() => {});
     }, 5000);
   }
 
@@ -516,22 +518,23 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
   }
 
-  async function updateActiveCliOwnership(updates: Partial<CliTaskOwnership>): Promise<void> {
+  // Serialize metadata-only writes. An in-flight heartbeat must not erase the exit code.
+  function updateActiveCliOwnership(updates: Partial<CliTaskOwnership>): Promise<void> {
     const taskId = activeTaskId;
     const runId = activeCliRunId;
-    if (!taskRepo || !taskId || !runId) return;
-    const task = await taskRepo.findById(taskId);
-    const cli = getCliOwnership(task);
-    if (!task || !cli || cli.runId !== runId) return;
-    await taskRepo.update(taskId, {
-      agentConfig: {
-        ...task.agentConfig,
-        cli: {
-          ...cli,
-          ...updates,
-        },
-      },
-    });
+    const repo = taskRepo;
+    if (!repo || !taskId || !runId) return Promise.resolve();
+    ownershipWrite = ownershipWrite
+      .catch(() => {})
+      .then(async () => {
+        const task = await repo.findById(taskId);
+        const cli = getCliOwnership(task);
+        if (!task || !cli || cli.runId !== runId) return;
+        await repo.update(taskId, {
+          agentConfig: { ...task.agentConfig, cli: { ...cli, ...updates } },
+        });
+      });
+    return ownershipWrite;
   }
 
   async function shutdownRuntime(): Promise<void> {
@@ -581,57 +584,97 @@ async function resolveWorkspace(daemon: AgentDaemon, args: DirectRunArgs) {
   return daemon.createWorkspace(path.basename(cwd) || "Workspace", cwd);
 }
 
-async function waitForTerminalTask(
+function printTaskOutcome(args: DirectRunArgs, outcome: CliTaskOutcome): number {
+  writeEvent(args, { ...outcome }, formatCliTaskOutcome(outcome));
+  return outcome.exitCode;
+}
+
+export function observeTaskAnswers(
+  daemon: Pick<AgentDaemon, "on">,
+  taskId: string,
+  args: DirectRunArgs,
+  isDone: () => boolean,
+) {
+  const print = (message: string) => {
+    if (!isDone()) writeEvent(args, { type: "assistant_message", taskId, message }, message);
+  };
+  const answers = new CliAnswerDisplay(taskId, print);
+  daemon.on("assistant_message", (payload: Payload) => {
+    if (isDone() || payload?.taskId !== taskId) return;
+    const raw = stringifyMessage(payload.message || payload.text || payload.content);
+    if (answers.deferPreview(payload, raw, true)) return;
+    answers.flushPreview();
+    const message = toPlainAnswerText(raw);
+    if (!message) return;
+    answers.assistant(message, payload.taskRunId ?? payload.runId);
+    print(message);
+  });
+  return answers;
+}
+
+export async function waitForTerminalTask(
   daemon: AgentDaemon,
   taskId: string,
   args: DirectRunArgs,
   isInterrupted: () => boolean = () => false,
-): Promise<Task["status"] | "needs_user_action" | "timed_out" | "interrupted"> {
+  answers = new CliAnswerDisplay(taskId),
+): Promise<CliTaskOutcome> {
   let lastStatus = "";
   let announcedSignIn = "";
   const deadline = args.timeoutMs ? Date.now() + args.timeoutMs : Number.POSITIVE_INFINITY;
   while (true) {
-    // A signal shuts the runtime down under this loop; stop before reading the closing database.
-    if (isInterrupted()) return "interrupted";
+    // A signal shuts the runtime down under this loop. Don't read the closing database.
+    if (isInterrupted()) return clientStopOutcome(taskId, "client_interrupted");
     const task = await daemon.getTaskById(taskId);
-    if (isInterrupted()) return "interrupted";
-    if (!task) throw new Error(`Task disappeared: ${taskId}`);
-    if (task.status !== lastStatus) {
-      lastStatus = task.status;
-      if (task.status !== "pending" && task.status !== "executing") {
-        writeEvent(args, { type: "status", taskId, status: task.status }, `Status: ${task.status}`);
+    if (isInterrupted()) return clientStopOutcome(taskId, "client_interrupted");
+    if (!task || task.id !== taskId) throw new Error(`Task disappeared: ${taskId}`);
+    const final = followedTaskOutcome(task);
+    if (final) {
+      answers.flushPreview(task.resultSummary, task.runId);
+      if (task.resultSummary) {
+        const summary = toPlainAnswerText(task.resultSummary);
+        if (args.json || answers.summary(summary, task.runId))
+          writeEvent(args, { type: "result_summary", taskId, message: summary }, summary);
+      }
+      if (task.error) writeError(args, task.error, taskId);
+      return final;
+    }
+    const display = classifyRunOutcome(task);
+    if (task.status === "paused" || task.status === "blocked") {
+      answers.flushPreview(task.resultSummary, task.runId);
+    }
+    const status = display.kind === "waiting" ? display.label : task.status;
+    if (status !== lastStatus) {
+      lastStatus = status;
+      if (status !== "pending" && status !== "executing") {
+        writeEvent(
+          args,
+          { type: "status", taskId, status: task.status, terminalStatus: task.terminalStatus },
+          `Status: ${status}`,
+        );
       }
     }
-    if (task.status === "paused" || task.status === "blocked") {
-      // A PACT sign-in: show the business's own login link to the owner at this terminal.
+    if ((task.status === "paused" || task.status === "blocked") && canRespondToTaskRequest(task)) {
+      // A PACT sign-in shows the business's own login link to the owner at this terminal.
       const signIn = await describePactSignInPause(daemon, taskId).catch(() => null);
       if (signIn && signIn.authorizationId !== announcedSignIn) {
         announcedSignIn = signIn.authorizationId;
         writeEvent(args, signIn.payload, signIn.text);
-        // Unattended runs stop here (exit 3); a detached worker keeps waiting in the background.
         if (args.exitOnInput || (!process.stdout.isTTY && !args.detachedWorker)) {
-          return "needs_user_action";
+          return followedTaskOutcome(task, "pact_authorization")!;
         }
       }
     }
     const userAction = describeUserActionStop(task, { exitOnInput: args.exitOnInput === true });
     if (userAction) {
       writeEvent(args, userAction.payload, userAction.text);
-      return "needs_user_action";
-    }
-    if (isTerminalTaskStatus(task.status)) {
-      if (task.resultSummary) {
-        writeEvent(
-          args,
-          { type: "result_summary", taskId, message: task.resultSummary },
-          task.resultSummary,
-        );
-      }
-      if (task.error) writeError(args, task.error, taskId);
-      return task.status;
+      return followedTaskOutcome(task, String(userAction.payload.reason))!;
     }
     const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) return "timed_out";
+    if (remainingMs <= 0) {
+      answers.flushPreview(task.resultSummary, task.runId);
+      return clientStopOutcome(taskId, "timed_out");
+    }
     await new Promise((resolve) => setTimeout(resolve, Math.min(500, remainingMs)));
   }
 }
@@ -1326,7 +1369,7 @@ async function runLocalMetadataCommand(
         args,
         { type: "task_events", task, events },
         events.length
-          ? events.map(formatTaskEventLine).join("\n")
+          ? events.map((event) => formatTaskEventLine(event)).join("\n")
           : `No events found for task ${args.taskId}.`,
       );
       return 0;
@@ -1398,13 +1441,13 @@ async function runLocalMetadataCommand(
     case "tasks-list":
       return listCliTasks(tasks, args);
     case "tasks-cancel":
-      return cancelCliTask(tasks, new TaskEventRepository(db), args);
+      return cancelCliTask(tasks, args);
     case "tasks-attach":
       return await attachCliTask(tasks, new TaskEventRepository(db), args);
     case "tasks-stale":
       return listStaleCliTasks(tasks, args);
     case "tasks-cleanup":
-      return cleanupStaleCliTasks(tasks, new TaskEventRepository(db), args);
+      return cleanupStaleCliTasks(tasks, args);
     case "logs-latest":
     case "logs-tail":
     case "logs-grep":
@@ -1522,7 +1565,7 @@ async function showSession(
       ...(metadata?.archivedAt ? [`Archived: ${formatDate(metadata.archivedAt)}`] : []),
       ...rows.map(
         (task) =>
-          `${formatDate(task.updatedAt || task.createdAt)}  ${task.status}  ${task.id}  ${task.title}`,
+          `${formatDate(task.updatedAt || task.createdAt)}  ${cliTaskStatus(task)}  ${task.id}  ${task.title}`,
       ),
     ].join("\n"),
   );
@@ -1630,11 +1673,13 @@ export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetent
 }
 
 function formatSessionSummaryLine(session: TaskSessionSummary): string {
+  const label =
+    session.latestOutcome.kind === "active" ? session.latestStatus : session.latestOutcome.label;
   const archived = session.archivedAt ? "  archived" : "";
   const pinned = session.pinned ? "  pinned" : "";
   const tokenPart = session.totalTokens > 0 ? `  tokens=${session.totalTokens}` : "";
   const costPart = session.totalCost > 0 ? `  cost=${session.totalCost.toFixed(4)}` : "";
-  return `${session.id}  ${session.title || "Untitled"}  tasks=${session.count}  latest=${session.latestStatus}  updated=${formatDate(session.updatedAt)}${tokenPart}${costPart}${pinned}${archived}`;
+  return `${session.id}  ${session.title || "Untitled"}  tasks=${session.count}  latest=${label}  updated=${formatDate(session.updatedAt)}${tokenPart}${costPart}${pinned}${archived}`;
 }
 
 async function pruneSessions(
@@ -1673,7 +1718,7 @@ async function pruneSessions(
 
 async function listCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Promise<number> {
   const rows = (await taskRepo.findAll(args.limit || 1000))
-    .filter((task) => !args.activeOnly || !isTerminalTaskStatus(task.status))
+    .filter((task) => !args.activeOnly || classifyRunOutcome(task).exitCode === null)
     .filter((task) => !args.cliOnly || Boolean(getCliOwnership(task)))
     .slice(0, args.limit || 50);
   writeEvent(
@@ -1684,9 +1729,8 @@ async function listCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Prom
   return 0;
 }
 
-async function cancelCliTask(
+export async function cancelCliTask(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   const taskId = (args.taskId || args.name || args.prompt || "").trim();
@@ -1697,7 +1741,7 @@ async function cancelCliTask(
     writeEvent(
       args,
       { type: "task_cancel_noop", task },
-      `Task ${task.id} is already ${task.status}.`,
+      `Task ${task.id} has ended. ${classifyRunOutcome(task).label}.`,
     );
     return 0;
   }
@@ -1706,56 +1750,71 @@ async function cancelCliTask(
       "Local task cancellation is limited to CLI-owned tasks. Use `cowork tasks cancel <taskId> --remote` to cancel a task owned by the desktop app.",
     );
   }
+  if (!(await markTaskCancelled(taskRepo, task, "Task was stopped by CLI command", 130))) {
+    writeError(args, "The run changed before cancellation. Check its current status.", taskId);
+    return 1;
+  }
   terminateCliOwner(task);
-  await markTaskCancelled(taskRepo, eventRepo, task, "Task was stopped by CLI command", 130);
   writeEvent(args, { type: "task_cancelled", taskId: task.id }, `Cancelled task ${task.id}.`);
   return 0;
 }
 
-async function attachCliTask(
+export async function attachCliTask(
   taskRepo: TaskRepository,
   eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   const taskId = (args.taskId || args.name || args.prompt || "").trim();
   if (!taskId) throw new Error("Usage: cowork tasks attach <taskId>");
-  const task = await taskRepo.findById(taskId);
-  if (!task) throw new Error(`Task not found: ${taskId}`);
   const seen = new Set<string>();
+  const answers = CliAnswerDisplay.forAttachment(taskId, args.json === true, (payload, text) =>
+    writeEvent(args, payload, text),
+  );
   const printNewEvents = () => {
     const events = eventRepo.findRecentByTaskId(taskId, args.limit || 200);
     for (const event of events) {
+      if (event.taskId && event.taskId !== taskId) continue;
       const key =
         event.id || `${event.timestamp}:${event.type}:${JSON.stringify(event.payload || {})}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      writeEvent(args, { type: "task_event", taskId, event }, formatTaskEventLine(event));
+      if (seen.size > (args.limit || 200) * 2) seen.delete(seen.values().next().value!);
+      const data = payloadRecord(event.payload);
+      const kind =
+        typeof data.legacyType === "string" ? data.legacyType : event.legacyType || event.type;
+      const answer = answers.event(kind, data);
+      if (args.json || answer !== null)
+        writeEvent(
+          args,
+          { type: "task_event", taskId, event },
+          args.json ? "" : formatTaskEventLine(event, answer ?? undefined),
+        );
     }
   };
-  printNewEvents();
-  if (isTerminalTaskStatus(task.status))
-    return task.status === "failed" || task.status === "cancelled" ? 1 : 0;
-
-  return await new Promise((resolve) => {
-    const interval = setInterval(() => {
-      printNewEvents();
-      void taskRepo.findById(taskId).then(
-        (latest) => {
-          if (!latest || isTerminalTaskStatus(latest.status)) {
-            clearInterval(interval);
-            resolve(!latest || latest.status === "failed" || latest.status === "cancelled" ? 1 : 0);
-          }
-        },
-        () => undefined,
-      );
-    }, 1000);
-    const onSignal = () => {
-      clearInterval(interval);
-      resolve(130);
-    };
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
+  let interrupted = false;
+  const removeSignals = onFirstStopSignal(() => {
+    interrupted = true;
   });
+  try {
+    while (!interrupted) {
+      printNewEvents();
+      const task = await taskRepo.findById(taskId);
+      if (interrupted) break;
+      if (!task || task.id !== taskId) throw new Error(`Task not found: ${taskId}`);
+      const action = describeUserActionStop(task, { exitOnInput: args.exitOnInput === true });
+      const outcome = followedTaskOutcome(task, action ? String(action.payload.reason) : undefined);
+      if (outcome) {
+        printNewEvents();
+        answers.finishAttachment(action ? undefined : task.resultSummary, task.runId);
+        if (action) writeEvent(args, action.payload, action.text);
+        return printTaskOutcome(args, outcome);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return printTaskOutcome(args, clientStopOutcome(taskId, "client_interrupted"));
+  } finally {
+    removeSignals();
+  }
 }
 
 async function listStaleCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Promise<number> {
@@ -1770,7 +1829,6 @@ async function listStaleCliTasks(taskRepo: TaskRepository, args: DirectRunArgs):
 
 async function cleanupStaleCliTasks(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   if (!args.interruptedCli) {
@@ -1787,20 +1845,16 @@ async function cleanupStaleCliTasks(
     );
     return rows.length ? 1 : 0;
   }
+  const taskIds: string[] = [];
   for (const task of rows) {
-    await markTaskCancelled(
-      taskRepo,
-      eventRepo,
-      task,
-      "CLI task owner exited before completion",
-      130,
-    );
+    if (await markTaskCancelled(taskRepo, task, "CLI task owner exited before completion", 130))
+      taskIds.push(task.id);
   }
   writeEvent(
     args,
-    { type: "stale_cli_tasks_cleaned", taskIds: rows.map((task) => task.id) },
-    rows.length
-      ? `Cancelled ${rows.length} stale attached CLI task(s).`
+    { type: "stale_cli_tasks_cleaned", taskIds },
+    taskIds.length
+      ? `Cancelled ${taskIds.length} stale attached CLI task(s).`
       : "No stale attached CLI tasks found.",
   );
   return 0;
@@ -2737,51 +2791,46 @@ async function findStaleCliTasks(taskRepo: TaskRepository, limit: number): Promi
 
 async function markTaskCancelled(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   task: Task,
   message: string,
   exitCode: number,
-): Promise<void> {
+): Promise<boolean> {
   const completedAt = Date.now();
   const cli = getCliOwnership(task);
-  await taskRepo.update(task.id, {
-    status: "cancelled",
-    completedAt,
-    lastRunDurationMs: Math.max(0, completedAt - (task.createdAt || completedAt)),
-    error: null,
-    terminalStatus: undefined,
-    failureClass: undefined,
-    ...(cli
-      ? {
-          agentConfig: {
-            ...task.agentConfig,
-            cli: {
-              ...cli,
-              endedAt: completedAt,
-              exitCode,
+  return taskRepo.transition(
+    task,
+    {
+      status: "cancelled",
+      completedAt,
+      lastRunDurationMs: Math.max(0, completedAt - (task.createdAt || completedAt)),
+      error: null,
+      terminalStatus: "failed",
+      outcomeReason: "cancelled",
+      failureClass: undefined,
+      ...(cli
+        ? {
+            agentConfig: {
+              ...task.agentConfig,
+              cli: {
+                ...cli,
+                endedAt: completedAt,
+                exitCode,
+              },
             },
-          },
-        }
-      : {}),
-  });
-  eventRepo.create({
-    taskId: task.id,
-    timestamp: completedAt,
-    type: "task_status",
-    legacyType: "task_status",
-    schemaVersion: 2,
-    status: "cancelled",
-    payload: { status: "cancelled", message },
-  });
-  eventRepo.create({
-    taskId: task.id,
-    timestamp: completedAt,
-    type: "task_cancelled",
-    legacyType: "task_cancelled",
-    schemaVersion: 2,
-    status: "cancelled",
-    payload: { message },
-  });
+          }
+        : {}),
+    },
+    {
+      id: randomUUID(),
+      taskId: task.id,
+      timestamp: completedAt,
+      type: "task_cancelled",
+      legacyType: "task_cancelled",
+      schemaVersion: 2,
+      status: "cancelled",
+      payload: { message, status: "cancelled", runId: task.runId },
+    },
+  );
 }
 
 function terminateCliOwner(task: Task): void {
@@ -2806,11 +2855,16 @@ function isPidAlive(pid: unknown): boolean {
   }
 }
 
+function cliTaskStatus(task: Task): string {
+  const outcome = classifyRunOutcome(task);
+  return outcome.kind === "active" ? task.status : outcome.label;
+}
+
 function formatCliTaskLine(task: Task): string {
   const cli = getCliOwnership(task);
   const mode = cli ? `cli:${cli.mode}` : "app";
   const updatedAt = formatDate(task.updatedAt || task.createdAt);
-  return `${task.id}  ${task.status}  ${mode}  updated=${updatedAt}  ${task.title}`;
+  return `${task.id}  ${cliTaskStatus(task)}  ${mode}  updated=${updatedAt}  ${task.title}`;
 }
 
 function requireSessionId(args: DirectRunArgs): string {
@@ -3466,16 +3520,19 @@ function formatDoctor(payload: Record<string, unknown>): string {
   ].join("\n");
 }
 
-function formatTaskEventLine(event: {
-  timestamp?: number;
-  ts?: number;
-  type: string;
-  legacyType?: string;
-  payload?: unknown;
-}): string {
+function formatTaskEventLine(
+  event: {
+    timestamp?: number;
+    ts?: number;
+    type: string;
+    legacyType?: string;
+    payload?: unknown;
+  },
+  answer?: string,
+): string {
   const at = new Date(event.ts || event.timestamp || Date.now()).toISOString();
   const type = event.legacyType || event.type;
-  return `${at}  ${type}  ${summarizeEventPayload(event.payload)}`;
+  return `${at}  ${type}  ${answer ?? summarizeEventPayload(event.payload)}`;
 }
 
 function summarizeEventPayload(payload: unknown): string {
@@ -3503,6 +3560,12 @@ function summarizeEventPayload(payload: unknown): string {
 
 function truncate(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, Math.max(0, max - 1))}...` : value;
+}
+
+/** Both entry points exit explicitly. Drain large task histories and the final record first. */
+async function flushCliOutput(): Promise<void> {
+  if (process.stdout.destroyed || !process.stdout.writableLength) return;
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
 }
 
 function writeLine(args: DirectRunArgs, message: string): void {

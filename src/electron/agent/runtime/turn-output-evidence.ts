@@ -1,0 +1,126 @@
+import path from "node:path";
+import { projectFilePathSchema } from "../../../shared/project-delivery";
+import type { Workspace } from "../../../shared/types";
+import { assertProjectFileContents, readProjectFile } from "../../projects/project-delivery";
+import { WorkspaceArtifactEvidenceInspector } from "../../sessions/WorkspaceArtifactEvidenceInspector";
+import { hasMp4Header, MAX_VIDEO_BYTES } from "../skills/video-file";
+import {
+  detectReadOnlyConstraint,
+  extractExplicitOutputRequirements,
+  normalizePromptForContracts,
+} from "../executor-completion-utils";
+
+const videoInspector = new WorkspaceArtifactEvidenceInspector({ maxBytes: MAX_VIDEO_BYTES });
+
+// Only direct, complete imperatives qualify. A document mentioned as the
+// source, a quoted example, a question or a negated instruction is not an output.
+const documentTarget = String.raw`([\p{L}\p{N}_-]+(?:[./][\p{L}\p{N}_-]+)*\.)?(pdf|docx|xlsx)`;
+const directDocumentCommands = [
+  new RegExp(
+    String.raw`^(?:(?:por favor|s'il vous plaît),?\s+)?(?:crie|gere|crea|genera|crée|génère)\s+` +
+      String.raw`(?:(?:um|un|o|el|le)\s+)?(?:(?:arquivo|ficheiro|archivo|documento|fichier|document)\s+)?${documentTarget}[.!]?$`,
+    "iu",
+  ),
+  new RegExp(
+    String.raw`^(?:lütfen\s+)?(?:bir\s+)?${documentTarget}(?:\s+dosyası)?\s+oluştur(?:un)?[.!]?$`,
+    "iu",
+  ),
+  new RegExp(
+    String.raw`^(?:请)?(?:生成|创建)(?:一份|一个)?\s*${documentTarget}\s*(?:文件|文档)?[。！!]?$`,
+    "iu",
+  ),
+];
+
+function directDocumentRequest(prompt: string) {
+  for (const command of directDocumentCommands) {
+    const match = command.exec(prompt);
+    if (!match) continue;
+    const [, stem, format] = match;
+    return {
+      paths: stem ? [stem + format] : [],
+      extensions: ["." + format!.toLowerCase()],
+    };
+  }
+  return undefined;
+}
+
+/**
+ * File evidence belongs to a single user turn, including that turn's continuations.
+ * Never consult the previous answer, headings, cached workspace listings or a tool's
+ * success flag alone. Check the written bytes again immediately before completing.
+ */
+export class TurnOutputEvidence {
+  private readonly paths: Set<string>;
+  private readonly extensions: Set<string>;
+  private readonly writes = new Map<string, string>();
+
+  constructor(
+    private readonly workspace: Workspace,
+    request: string,
+  ) {
+    const prompt = normalizePromptForContracts(request);
+    const outputs = detectReadOnlyConstraint(prompt)
+      ? { paths: [], extensions: [] }
+      : (directDocumentRequest(prompt) ?? extractExplicitOutputRequirements("", prompt));
+    this.paths = new Set(outputs.paths.map((file) => this.key(file)));
+    this.extensions = new Set(outputs.extensions);
+  }
+
+  get required(): boolean {
+    return this.extensions.size > 0;
+  }
+
+  private key(filename: string): string {
+    return path.resolve(this.workspace.path, filename);
+  }
+
+  private digest(filename: string, since?: number): string | undefined {
+    const relative = path.relative(this.workspace.path, filename).split(path.sep).join("/");
+    const parsed = projectFilePathSchema.safeParse(relative);
+    if (!parsed.success) return undefined;
+    try {
+      if (/\.mp4$/i.test(parsed.data)) {
+        const media = videoInspector.inspectWithHeader(this.workspace, parsed.data);
+        if (media.status !== "present" || !media.header || !hasMp4Header(media.header, media.size))
+          return undefined;
+        if (since !== undefined && !(Math.ceil(media.modifiedAtMs ?? 0) >= since)) return undefined;
+        return media.sha256;
+      }
+      const spec = { version: 1, kind: "file", path: parsed.data } as const;
+      const snapshot = readProjectFile(this.workspace, spec);
+      if (since !== undefined && !(Math.ceil(snapshot.modifiedAtMs ?? 0) >= since))
+        return undefined;
+      assertProjectFileContents(snapshot.bytes, spec);
+      return snapshot.sha256;
+    } catch {
+      return undefined;
+    }
+  }
+
+  observeWrite(filename: string, registeredSha256?: string, since?: number): void {
+    if (!this.extensions.has(path.extname(filename).toLowerCase())) return;
+    const target = path.resolve(this.workspace.path, filename);
+    const digest = this.digest(target, since);
+    if (!digest || (registeredSha256 !== undefined && registeredSha256 !== digest)) {
+      this.writes.delete(target);
+      return;
+    }
+    this.writes.set(target, digest);
+  }
+
+  missing(): string[] {
+    const missingPaths = new Set(this.paths);
+    const missingExtensions = new Set(this.extensions);
+    for (const [filename, digest] of this.writes) {
+      if (this.digest(filename) !== digest) continue;
+      missingPaths.delete(this.key(filename));
+      missingExtensions.delete(path.extname(filename).toLowerCase());
+    }
+    // When the user named a file, report its path instead of repeating its format.
+    const labels = [...missingPaths].map((filename) => {
+      missingExtensions.delete(path.extname(filename).toLowerCase());
+      return path.relative(this.workspace.path, filename);
+    });
+    return [...labels, ...missingExtensions];
+  }
+}

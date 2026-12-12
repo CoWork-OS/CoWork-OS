@@ -10,6 +10,8 @@
  * Settings are stored encrypted in the database using SecureSettingsRepository.
  */
 
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { channelResultText, matchesRunEvent } from "../../shared/run-outcome-presentation";
 import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
 import { toPlainAnswerText } from "../../shared/answer-surfaces/blocks";
 import {
@@ -413,41 +415,37 @@ export class TrayManager {
       },
     );
 
-    // Listen for task completion
-    this.agentDaemon.on(
-      "task_completed",
-      (event: { taskId: string; message?: string; result?: string }) => {
-        if (event.taskId !== this.currentQuickTaskId) return;
-        // Show the accumulated response as complete (without step prefix)
-        const finalContent =
-          this.quickTaskAccumulatedResponse ||
-          event.result ||
-          event.message ||
-          "Task completed successfully";
-        this.quickInputWindow?.updateResponse(this.formatResponseWithQuestion(finalContent), true);
-        this.currentQuickTaskId = null;
-        this.quickTaskAccumulatedResponse = "";
-        this.currentStepInfo = "";
-      },
-    );
-
-    // Listen for errors
-    this.agentDaemon.on("error", (event: { taskId: string; message?: string }) => {
+    // A tool or step error can be recoverable. Only close quick input when the
+    // current run has actually stopped, preserving any work streamed so far.
+    const onStop = (event: {
+      taskId: string;
+      runId?: unknown;
+      runRevision?: unknown;
+      message?: string;
+      result?: string;
+    }) => {
       if (event.taskId !== this.currentQuickTaskId) return;
-      const question = this.quickInputWindow?.getCurrentQuestion() || "";
-      const questionHtml = question
-        ? `<div class="user-question"><strong>You:</strong> ${escapeHtml(question)}</div>`
-        : "";
-      this.quickInputWindow?.updateResponse(
-        `${questionHtml}<div class="error-message">Error: ${escapeHtml(
-          event.message || "An error occurred",
-        )}</div>`,
-        true,
-      );
+      const task = this.agentDaemon?.getTask(event.taskId);
+      if (!task || !matchesRunEvent(task, event)) return;
+      const outcome = classifyRunOutcome(task);
+      if (outcome.exitCode === null) return;
+      const text =
+        this.quickTaskAccumulatedResponse ||
+        task.resultSummary ||
+        event.result ||
+        (outcome.successful ? event.message || outcome.label : "");
+      const finalContent = channelResultText(task, text);
+      this.quickInputWindow?.updateResponse(this.formatResponseWithQuestion(finalContent), true);
       this.currentQuickTaskId = null;
       this.quickTaskAccumulatedResponse = "";
       this.currentStepInfo = "";
-    });
+    };
+    this.agentDaemon.on("task_completed", onStop);
+    this.agentDaemon.on("task_status", onStop);
+    this.agentDaemon.on("task_cancelled", onStop);
+    this.agentDaemon.on("task_paused", onStop);
+    this.agentDaemon.on("task_interrupted", onStop);
+    this.agentDaemon.on("error", onStop);
 
     // Listen for step started (show what step is being executed)
     this.agentDaemon.on(

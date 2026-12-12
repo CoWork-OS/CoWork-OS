@@ -142,7 +142,6 @@ function createExecutorForEarlyCompletion(prompt: string) {
   executor.buildUserMessageAttachmentEventPayload = vi.fn(() => ({}));
   executor.shouldHandleInitialPromptAsCompanion = vi.fn(() => false);
   executor.isAcpxExternalRuntimeTask = vi.fn(() => false);
-  executor.maybeHandleExplicitClaudeCodeDelegation = vi.fn().mockResolvedValue(false);
   executor.getEffectiveExecutionMode = vi.fn(() => "execute");
   executor.getFinalResponseGuardError = vi.fn(() => null);
   executor.buildCompletionContract = vi.fn(() => ({ requiresDirectAnswer: true }));
@@ -160,6 +159,39 @@ function createExecutorForEarlyCompletion(prompt: string) {
 }
 
 describe("TaskExecutor terminal finalization state", () => {
+  it.each(["strict", "best effort", "explicit success"])(
+    "keeps the native result partial when no requested file was written (%s)",
+    async (mode) => {
+      const executor = createExecutorForEarlyCompletion("Create a PDF report named export.pdf.");
+      const answer = "I prepared a draft based on the 3 sources.";
+      executor.getBestFinalResponseCandidate = vi.fn(() => answer);
+      executor.maybeHandleSkillSlashCommandOrInlineChain = vi.fn(() => {
+        if (mode === "strict") executor.finalizeTask(answer);
+        else
+          executor.finalizeTaskBestEffort(
+            answer,
+            "Done",
+            mode === "explicit success" ? createTerminalState("success") : undefined,
+          );
+        executor.paused = true;
+        return true;
+      });
+
+      await executor.execute();
+
+      expect(executor.daemon.completeTask).toHaveBeenCalledWith(
+        executor.task.id,
+        expect.stringContaining(answer),
+        expect.objectContaining({
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        }),
+      );
+      expect(executor.task.resultSummary).toContain("export.pdf");
+      expect(executor.daemon.completeTask.mock.calls[0][2].terminalKind).not.toBe("success");
+      expect(executor.capturePlaybookOutcome).not.toHaveBeenCalledWith("success");
+    },
+  );
   it("persists the substantive response candidate validated by the completion guard", () => {
     const answer =
       "Shared team inbox ranked first with 42 votes; total feature votes were 132. Active teams rose from 128 to 149, a change of 21 or 16.4% based on the observed baseline and latest week.";
@@ -390,7 +422,8 @@ describe("TaskExecutor terminal finalization state", () => {
       const answer = "The runtime evidence confirms all three inspected services are healthy.";
       const executor = createExecutorForEarlyCompletion(prompt);
       executor.verificationOutcomeV2Enabled = true;
-      executor.isAcpxExternalRuntimeTask.mockReturnValue(true);
+      executor.task.agentConfig.externalRuntime = { kind: "acpx", agent: "codex" };
+      delete executor.isAcpxExternalRuntimeTask;
       executor.getAcpxRuntimeAgentDisplayName = vi.fn(() => "Codex");
       const verificationMetadata = verificationOutcome
         ? {
@@ -449,6 +482,11 @@ describe("TaskExecutor terminal finalization state", () => {
     "routes %s through deterministic completion with the substantive answer and projections",
     async (command) => {
       const executor = createExecutorForEarlyCompletion(command);
+      executor.daemon.completeTask.mockResolvedValue({
+        ...executor.task,
+        status: "completed",
+        terminalStatus: "ok",
+      });
 
       await executor.execute();
 

@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { stripBuildInstructions } from "../calm/build-task";
 import type { Task, TaskEvent, ExecutionMode } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
@@ -81,21 +82,29 @@ export const getCompletionSummaryText = (event: TaskEvent): string => {
 };
 
 export const getAssistantBubbleStatusLabel = (
-  task: Pick<Task, "status" | "terminalStatus" | "awaitingUserInputReasonCode">,
+  task: Pick<
+    Task,
+    | "status"
+    | "terminalStatus"
+    | "awaitingUserInputReasonCode"
+    | "outcomeReason"
+    | "verificationVerdict"
+    | "failureClass"
+  >,
   blockedApprovalLabel = "Needs approval",
   context?: { event: TaskEvent; events: TaskEvent[] },
 ): string => {
   // A follow-up can be cancelled or paused before it produces any answer.
   // Its status must not relabel the last successful answer from an older turn.
   if (context && !isAssistantMessageInLatestTurn(context.event, context.events)) return "";
-  if (task.status === "completed") {
-    if (task.terminalStatus === "needs_user_action") return "Completed - action required";
-    if (task.terminalStatus === "partial_success") return "Completed - partial success";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.exitCode !== null) {
     // A successful answer should stand on its own. Decorating it with persona
     // copy such as "All set." breaks exact-output requests and makes the label
     // look like part of the assistant response.
-    return "";
+    return outcome.successful ? "" : outcome.label;
   }
+  if (task.terminalStatus === "awaiting_verification") return outcome.label;
   if (task.status === "paused") {
     return task.awaitingUserInputReasonCode === "skill_parameters"
       ? "Waiting for your skill answer"
@@ -105,14 +114,7 @@ export const getAssistantBubbleStatusLabel = (
     if (task.terminalStatus === "awaiting_approval") {
       return blockedApprovalLabel || "Needs approval";
     }
-    if (task.terminalStatus === "awaiting_verification") {
-      return "Verifying before completion";
-    }
     return "Waiting for your input";
-  }
-  if (task.status === "cancelled") return "Cancelled";
-  if (task.status === "interrupted" && task.terminalStatus === "resume_available") {
-    return "Interrupted - resume available";
   }
   return "";
 };

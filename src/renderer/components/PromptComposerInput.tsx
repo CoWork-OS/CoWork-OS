@@ -11,18 +11,13 @@ import type {
   ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import type { IntegrationMentionSelection } from "../../shared/types";
+import type { ComposerDraftMentionSpan } from "../../shared/composer-drafts";
 import {
   IntegrationMentionIcon,
   renderIntegrationMentionIconContent,
 } from "./IntegrationMentionIcon";
 
-export type IntegrationMentionSpan = {
-  spanId: string;
-  start: number;
-  end: number;
-  mention: IntegrationMentionSelection;
-};
+export type IntegrationMentionSpan = ComposerDraftMentionSpan;
 
 export type PromptComposerInputHandle = {
   focus: () => void;
@@ -75,7 +70,8 @@ type ComposerLinkSpan = {
   session?: boolean;
 };
 
-const canonicalMentionText = (mention: IntegrationMentionSelection): string => `@${mention.label}`;
+const canonicalMentionText = (mention: IntegrationMentionSpan["mention"]): string =>
+  `@${mention.label}`;
 const markdownLinkPattern =
   /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|cowork:\/\/tasks\/[0-9a-f-]{36})\)/gi;
 const SESSION_LINK_RE =

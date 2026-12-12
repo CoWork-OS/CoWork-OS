@@ -104,6 +104,7 @@ describe("TaskExecutor plan parsing", () => {
     const executor = createPlanExecutor({ content: [] });
     const prompt =
       "Have separate agents investigate each option using official sources. Save a comparison spreadsheet.";
+    executor.userAuthoredTaskText = prompt;
     executor.task.prompt = prompt;
     executor.task.rawPrompt = prompt;
     executor.getContractPrompt = vi.fn().mockReturnValue(prompt);
@@ -121,6 +122,8 @@ describe("TaskExecutor plan parsing", () => {
       ],
     });
     expect(result.steps[0].description).toContain("Use orchestrate_agents");
+    expect(result.steps[1].description).toContain("Create the final Excel workbook");
+    expect(result.steps[2].description).toBe("Verify the comparison spreadsheet");
     expect(result.steps.at(-1).description).toContain("Summarize completed work");
     expect(executor.ensureRequiredPlanSteps(result).steps).toHaveLength(result.steps.length);
   });

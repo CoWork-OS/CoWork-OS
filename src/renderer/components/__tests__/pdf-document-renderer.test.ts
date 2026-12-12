@@ -48,17 +48,57 @@ function makeRenderer(pages = [makePage()]) {
   };
   const onPages = vi.fn<(pages: PdfPageRender[]) => void>();
   const onError = vi.fn();
+  const onPageRendered = vi.fn();
   const renderer = createPdfDocumentRenderer({
     openDocument: vi.fn(async () => loadingTask as unknown as PDFDocumentLoadingTask),
     onPages,
     onError,
+    onPageRendered,
   });
-  return { renderer, loadingTask, onPages, onError, pages, getPage };
+  return { renderer, loadingTask, onPages, onError, onPageRendered, pages, getPage };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("PDF document rendering lifecycle", () => {
+  it("reports actual rendered pages independently of page metadata", async () => {
+    const { renderer, onPages, pages, onPageRendered } = makeRenderer([makePage(), makePage()]);
+    await renderer.ready;
+    const [first, second] = onPages.mock.calls[0][0];
+    first.mountCanvas(makeCanvas());
+    second.mountCanvas(makeCanvas());
+    expect(onPageRendered).not.toHaveBeenCalled();
+    pages[1].draw.resolve();
+    await pages[1].draw.promise;
+    expect(onPageRendered.mock.calls).toEqual([[1, 2]]);
+    pages[0].draw.resolve();
+    await pages[0].draw.promise;
+    expect(onPageRendered.mock.calls).toEqual([
+      [1, 2],
+      [0, 2],
+    ]);
+    renderer.dispose();
+  });
+
+  it.each(["unmount", "dispose"])("ignores late draw callbacks after %s", async (action) => {
+    const { renderer, onPages, pages, onPageRendered, onError } = makeRenderer([
+      makePage(),
+      makePage(),
+    ]);
+    await renderer.ready;
+    const cleanups = onPages.mock.calls[0][0].map((page) => page.mountCanvas(makeCanvas()));
+    // Simulate an adapter that acknowledges cancellation but still resolves/rejects later.
+    for (const page of pages) page.cancel.mockImplementation(() => {});
+    if (action === "dispose") renderer.dispose();
+    else for (const cleanup of cleanups) cleanup?.();
+    pages[0].draw.resolve();
+    pages[1].draw.reject(new Error("Late rendering failure"));
+    await Promise.allSettled(pages.map((page) => page.draw.promise));
+    expect(onPageRendered).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    renderer.dispose();
+  });
+
   it("waits for the canvas mount before drawing a loaded page", async () => {
     const { renderer, onPages, pages, onError } = makeRenderer();
     await renderer.ready;

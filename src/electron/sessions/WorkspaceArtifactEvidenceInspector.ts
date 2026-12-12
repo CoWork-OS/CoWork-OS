@@ -107,15 +107,23 @@ export class WorkspaceArtifactEvidenceInspector {
   snapshot(
     workspace: Pick<Workspace, "path" | "permissions">,
     rawPath: string,
-  ): WorkspaceArtifactInspection & { data?: Buffer } {
+  ): WorkspaceArtifactInspection & { data?: Buffer; modifiedAtMs?: number } {
     return this.read(workspace, rawPath, true);
+  }
+
+  /** Hash the whole file, retaining just its first 12 bytes for a file-signature check. */
+  inspectWithHeader(
+    workspace: Pick<Workspace, "path" | "permissions">,
+    rawPath: string,
+  ): WorkspaceArtifactInspection & { header?: Buffer; modifiedAtMs?: number } {
+    return this.read(workspace, rawPath, "header");
   }
 
   private read(
     workspace: Pick<Workspace, "path" | "permissions">,
     rawPath: string,
-    retainBytes: boolean,
-  ): WorkspaceArtifactInspection & { data?: Buffer } {
+    retainBytes: boolean | "header",
+  ): WorkspaceArtifactInspection & { data?: Buffer; header?: Buffer; modifiedAtMs?: number } {
     const maxBytes = Math.max(1, Math.floor(this.options.maxBytes ?? DEFAULT_MAX_BYTES));
     const io = this.options.io || systemIo;
     let workspaceRoot = "";
@@ -202,6 +210,7 @@ export class WorkspaceArtifactEvidenceInspector {
 
       const digest = createHash("sha256");
       const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+      const header = retainBytes === "header" ? Buffer.alloc(12) : undefined;
       const previewMaxChars = Number.isSafeInteger(this.options.previewMaxChars)
         ? Math.min(2000, Math.max(0, this.options.previewMaxChars!))
         : 0;
@@ -213,10 +222,13 @@ export class WorkspaceArtifactEvidenceInspector {
       while (true) {
         const read = io.readSync(fd, buffer, 0, buffer.length, bytesRead);
         if (read === 0) break;
+        if (header && bytesRead < header.length) {
+          buffer.copy(header, bytesRead, 0, Math.min(read, header.length - bytesRead));
+        }
         bytesRead += read;
         if (bytesRead > maxBytes) return unavailable("too_large", rawPath);
         digest.update(buffer.subarray(0, read));
-        if (retainBytes) dataChunks.push(Buffer.from(buffer.subarray(0, read)));
+        if (retainBytes === true) dataChunks.push(Buffer.from(buffer.subarray(0, read)));
         if (previewMaxChars && previewBytes < previewByteLimit) {
           const count = Math.min(read, previewByteLimit - previewBytes);
           previewChunks.push(Buffer.from(buffer.subarray(0, count)));
@@ -267,7 +279,14 @@ export class WorkspaceArtifactEvidenceInspector {
         sha256: digest.digest("hex"),
         size: bytesRead,
         ...(preview ? { preview } : {}),
-        ...(retainBytes ? { data: Buffer.concat(dataChunks, bytesRead) } : {}),
+        ...(retainBytes
+          ? {
+              ...(header
+                ? { header: header.subarray(0, bytesRead) }
+                : { data: Buffer.concat(dataChunks, bytesRead) }),
+              modifiedAtMs: Number(finalFdStats.mtimeNs) / 1e6,
+            }
+          : {}),
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {

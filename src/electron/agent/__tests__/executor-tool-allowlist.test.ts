@@ -208,10 +208,15 @@ describe("TaskExecutor tool allow-list semantics", () => {
       agentConfig: { botConversation: true, executionMode: "execute", taskIntent: "execution" },
     };
     executor.lastUserMessage = "Read my notes yourself and give a sourced answer.";
+    executor.userAuthoredTaskText = executor.task.prompt;
+    executor.lastUserTypedText = executor.lastUserMessage;
     executor.daemon = { logEvent: vi.fn() };
     expect(executor.getAvailableTools().map((tool: Any) => tool.name)).toContain("read_file");
     expect(executor.hasExplicitBotTeamDelegationRequest("Delegate work to a teammate")).toBe(false);
     executor.lastUserMessage = "Please delegate this research to another bot.";
+    executor.lastUserTypedText = "";
+    expect(executor.hasExplicitBotTeamDelegationRequest()).toBe(false);
+    executor.lastUserTypedText = executor.lastUserMessage;
     expect(executor.hasExplicitBotTeamDelegationRequest()).toBe(true);
   });
 

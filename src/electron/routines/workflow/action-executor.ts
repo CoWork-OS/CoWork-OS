@@ -1,4 +1,13 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
+import { toolIdempotencyKey } from "../../agent/runtime/tool-attempts";
+import { normalizeMcpWriteOutcome } from "../../agent/runtime/mcp-tool-outcome";
 import {
+  normalizeStructuredWriteOutcome,
+  normalizeToolOutcome,
+} from "../../agent/runtime/tool-outcome";
+import {
+  WorkflowActionUnconfirmedError,
   WorkflowChatDeliveryUnconfirmedError,
   type RoutineWorkflowActionExecutorParams,
 } from "./engine";
@@ -21,7 +30,7 @@ import {
 } from "../../../shared/google-workspace";
 import { RoutineWorkflowSecretStore } from "./secret-store";
 import { executeSignedWebhook } from "./signed-webhook";
-import type { Routine } from "../types";
+import type { Routine, RoutineTaskSnapshot } from "../types";
 
 export interface RoutineWorkflowActionExecutorDeps {
   /**
@@ -39,20 +48,9 @@ export interface RoutineWorkflowActionExecutorDeps {
   }) => Promise<{ id: string }>;
   assertAutomationOwner?: () => Promise<void>;
   getTaskReply?: (taskId: string) => Promise<string | undefined>;
-  getTaskSnapshot: (taskId: string) =>
-    | Promise<{
-        status: string;
-        resultSummary?: string | null;
-        semanticSummary?: string | null;
-        error?: string | null;
-      } | null>
-    | {
-        status: string;
-        resultSummary?: string | null;
-        semanticSummary?: string | null;
-        error?: string | null;
-      }
-    | null;
+  getTaskSnapshot: (
+    taskId: string,
+  ) => Promise<RoutineTaskSnapshot | null> | RoutineTaskSnapshot | null;
   cancelAgentTask?: (taskId: string) => Promise<void>;
   now?: () => number;
   sleep?: (delayMs: number) => Promise<void>;
@@ -76,8 +74,15 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
       };
     }
 
-    if (params.node.operation === "ai.recap_unread_emails") {
+    const assertActive = async () => {
+      throwIfAborted(params.signal);
       await deps.assertAutomationOwner?.();
+      await params.assertActive?.();
+      throwIfAborted(params.signal);
+    };
+    await assertActive();
+    const actionId = [params.node.id, ...(params.iterationPath || [])].join(":");
+    if (params.node.operation === "ai.recap_unread_emails") {
       const settings = resolveGoogleSettings(
         params.workflow.accountBindings?.["google-workspace"],
         true,
@@ -97,6 +102,7 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
         params.input,
         resolveGoogleSettings(params.workflow.accountBindings?.["google-workspace"]),
         params.signal,
+        assertActive,
       );
     }
 
@@ -105,6 +111,7 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
         params.input,
         resolveGoogleSettings(params.workflow.accountBindings?.["google-workspace"]),
         params.signal,
+        assertActive,
       );
     }
 
@@ -115,20 +122,34 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
         method: typeof params.input.method === "string" ? params.input.method : undefined,
         body: params.input.body,
         secret: secretStore.resolve(secretRef),
-        idempotencyKey: `${params.runId}:${params.node.id}`,
+        idempotencyKey: `${params.runId}:${actionId}`,
+        beforeSend: assertActive,
         timeoutMs: params.node.timeoutMs,
         signal: params.signal,
       });
+      const verdict = isRecord(result.body)
+        ? normalizeStructuredWriteOutcome(result.body)
+        : undefined;
+      if (
+        result.status === 202 ||
+        verdict?.status === "unknown" ||
+        verdict?.status === "cancelled"
+      ) {
+        throw new WorkflowActionUnconfirmedError(
+          "Webhook delivery is unconfirmed. Check the original request before retrying.",
+        );
+      }
+      if (verdict && !verdict.success) throw new Error("Webhook reported a failed action.");
       return { ...result };
     }
 
     if (isDirectGoogleWorkspaceOperation(params.node.operation)) {
-      if (params.node.operation === "chat.notify") await deps.assertAutomationOwner?.();
       return executeGoogleWorkspaceAction(
         params.node.operation,
         params.input,
         resolveGoogleSettings(params.workflow.accountBindings?.["google-workspace"]),
         params.signal,
+        assertActive,
         params.deliveryRequestId,
       );
     }
@@ -146,8 +167,40 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
           ? requireRecord(params.input.arguments, "arguments")
           : normalizeMcpArguments(params.node.operation, params.input);
       validateMcpToolArguments(manager, toolName, args);
-      const result = await manager.callTool(toolName, args);
+      const serverId = manager.getServerIdForTool(toolName);
+      if (!serverId) throw new Error(`Tool ${toolName} is not connected.`);
+      const attemptId = `${params.stepId}:${actionId}`;
+      let sending = false;
+      const result = await manager
+        .callTool(toolName, args, {
+          signal: params.signal,
+          attemptId,
+          idempotencyKey: toolIdempotencyKey(params.runId, params.stepId, toolName, args, actionId),
+          beforeSend: async () => {
+            await assertActive();
+            if (serverId !== manager.getServerIdForTool(toolName)) {
+              throw new Error("The workflow connector changed before delivery.");
+            }
+            assertConnectorPolicyAllowsTool(params.routine, manager, toolName);
+            validateMcpToolArguments(manager, toolName, args);
+            sending = true;
+          },
+        })
+        .catch((error: unknown) => {
+          if (!sending) throw error;
+          throw new WorkflowActionUnconfirmedError(
+            "Connector delivery is unconfirmed. Check the original action before retrying.",
+          );
+        });
       throwIfAborted(params.signal);
+      const verdict = normalizeMcpWriteOutcome(result);
+      if (verdict.status === "unknown" || verdict.status === "cancelled") {
+        throw new WorkflowActionUnconfirmedError(
+          "Connector delivery is unconfirmed. Check the original action before retrying.",
+        );
+      }
+      if (!verdict.success)
+        throw new Error(`The connector reported a failed action (${toolName}).`);
       return normalizeMcpResult(result);
     }
 
@@ -182,7 +235,9 @@ async function executeAgentBackedAction(
     workspaceId: params.routine.workspaceId,
     agentConfig: deps.stepAgentConfig({
       ...(params.accessProfileId ? { accessProfileId: params.accessProfileId } : {}),
-      ...(inboxBrief ? { readOnlySummary: true } : {}),
+      ...(getWorkflowOperation(params.node.operation)?.risk === "read"
+        ? { readOnlySummary: true }
+        : {}),
       textFrom,
     }),
   });
@@ -197,8 +252,10 @@ async function executeAgentBackedAction(
     while (now() < deadline) {
       throwIfAborted(params.signal);
       const snapshot = await deps.getTaskSnapshot(task.id);
-      if (!snapshot) throw new Error(`Workflow action task disappeared: ${task.id}`);
-      if (snapshot.status === "completed") {
+      if (!snapshot)
+        throw new WorkflowActionUnconfirmedError(`Workflow action task disappeared: ${task.id}`);
+      const outcome = classifyRunOutcome(snapshot);
+      if (outcome.canAdvance) {
         const reply = inboxBrief ? await deps.getTaskReply?.(task.id) : undefined;
         const text = reply || snapshot.resultSummary || "";
         if (inboxBrief && !text.trim()) {
@@ -224,12 +281,19 @@ async function executeAgentBackedAction(
         }
         return { taskId: task.id, text, ...(isRecord(parsed) ? { json: parsed } : {}) };
       }
-      if (snapshot.status === "failed" || snapshot.status === "cancelled") {
-        throw new Error(snapshot.error || `Workflow action task ${snapshot.status}.`);
+      if (outcome.exitCode !== null) {
+        const message = [outcome.label, describeOutcomeFollowUp(snapshot, outcome), snapshot.error]
+          .filter(Boolean)
+          .join(" · ");
+        if (outcome.nextAction === "reconcile") throw new WorkflowActionUnconfirmedError(message);
+        throw new Error(message);
       }
       await abortableSleep(sleep, 750, params.signal);
     }
-    throw new Error(`${params.node.name} did not complete before its workflow timeout.`);
+    await deps.cancelAgentTask?.(task.id).catch(() => undefined);
+    throw new WorkflowActionUnconfirmedError(
+      `${params.node.name} did not complete before its workflow timeout.`,
+    );
   } finally {
     params.signal.removeEventListener("abort", onAbort);
   }
@@ -347,11 +411,31 @@ async function readUnreadInbox(
   );
 }
 
+function requireGoogleReceipt(confirmed: boolean): void {
+  if (!confirmed)
+    throw new WorkflowActionUnconfirmedError(
+      "Google Workspace did not confirm the requested change. Check the original action before retrying.",
+    );
+}
+
+function requireGoogleId(result: { status: number; data?: unknown }, expected?: string): string {
+  const id = isRecord(result.data) ? result.data.id : undefined;
+  requireGoogleReceipt(
+    result.status !== 202 &&
+      typeof id === "string" &&
+      !!id.trim() &&
+      (expected === undefined || id === expected) &&
+      normalizeToolOutcome(result.data, undefined, { effect: "write" }).success,
+  );
+  return id as string;
+}
+
 async function executeGmailAction(
   operation: string,
   input: Record<string, unknown>,
   settings: ReturnType<typeof GoogleWorkspaceSettingsManager.loadSettings>,
   signal: AbortSignal,
+  beforeSend: () => Promise<void>,
 ): Promise<Record<string, unknown>> {
   if (!settings.enabled) throw new Error("Google Workspace is not connected.");
 
@@ -363,13 +447,14 @@ async function executeGmailAction(
         path: "/users/me/messages/send",
         body: { raw },
         signal,
+        beforeSend,
       });
-      return { messageId: result.data?.id, threadId: result.data?.threadId };
+      return { messageId: requireGoogleId(result), threadId: result.data?.threadId };
     }
     case "gmail.draft_email": {
-      const result = await createGmailDraft(settings, input, { signal });
+      const result = await createGmailDraft(settings, input, { signal, beforeSend });
       return {
-        draftId: result.data?.id,
+        draftId: requireGoogleId(result),
         messageId: result.data?.message?.id,
         threadId: result.data?.message?.threadId,
       };
@@ -381,6 +466,7 @@ async function executeGmailAction(
         path: `/users/me/messages/${encodeURIComponent(messageId)}`,
         query: { format: "metadata" },
         signal,
+        beforeSend,
       });
       const threadId = String(message.data?.threadId || "");
       const raw = buildRawEmail({ ...input, subject: input.subject || "Re:" });
@@ -389,18 +475,20 @@ async function executeGmailAction(
         path: "/users/me/drafts",
         body: { message: { raw, threadId } },
         signal,
+        beforeSend,
       });
-      return { draftId: result.data?.id, messageId: result.data?.message?.id, threadId };
+      return { draftId: requireGoogleId(result), messageId: result.data?.message?.id, threadId };
     }
     case "gmail.archive": {
       const threadId = requireString(input.threadId, "threadId");
-      await gmailRequest(settings, {
+      const result = await gmailRequest(settings, {
         method: "POST",
         path: `/users/me/threads/${encodeURIComponent(threadId)}/modify`,
         body: { removeLabelIds: ["INBOX"] },
         signal,
+        beforeSend,
       });
-      return { threadId };
+      return { threadId: requireGoogleId(result, threadId) };
     }
     case "gmail.add_labels":
     case "gmail.remove_labels": {
@@ -410,7 +498,7 @@ async function executeGmailAction(
         requireStringArray(input.labels, "labels"),
         signal,
       );
-      await gmailRequest(settings, {
+      const result = await gmailRequest(settings, {
         method: "POST",
         path: "/users/me/messages/batchModify",
         body: {
@@ -420,7 +508,10 @@ async function executeGmailAction(
             : { removeLabelIds: labels }),
         },
         signal,
+        beforeSend,
       });
+      // Gmail batchModify confirms with an empty HTTP 204.
+      requireGoogleReceipt(result.status === 204 || (result.status === 200 && !result.data?.error));
       return { messageIds, labels };
     }
     case "gmail.mark_read":
@@ -429,7 +520,7 @@ async function executeGmailAction(
       const enabled =
         operation === "gmail.mark_read" ? Boolean(input.read) : Boolean(input.starred);
       const label = operation === "gmail.mark_read" ? "UNREAD" : "STARRED";
-      await gmailRequest(settings, {
+      const result = await gmailRequest(settings, {
         method: "POST",
         path: "/users/me/messages/batchModify",
         body: {
@@ -443,7 +534,10 @@ async function executeGmailAction(
               : { removeLabelIds: [label] }),
         },
         signal,
+        beforeSend,
       });
+      // Gmail batchModify confirms with an empty HTTP 204.
+      requireGoogleReceipt(result.status === 204 || (result.status === 200 && !result.data?.error));
       return { messageIds, [operation === "gmail.mark_read" ? "read" : "starred"]: enabled };
     }
     default:
@@ -473,6 +567,7 @@ async function executeGoogleWorkspaceAction(
   input: Record<string, unknown>,
   settings: ReturnType<typeof GoogleWorkspaceSettingsManager.loadSettings>,
   signal: AbortSignal,
+  beforeSend: () => Promise<void>,
   deliveryRequestId?: string,
 ): Promise<Record<string, unknown>> {
   if (!settings.enabled) throw new Error("Google Workspace is not connected.");
@@ -496,6 +591,7 @@ async function executeGoogleWorkspaceAction(
           query: { requestId: deliveryRequestId },
           body: { text },
           signal,
+          beforeSend,
         });
       } catch (error) {
         const status = isRecord(error) ? error.status : undefined;
@@ -505,11 +601,15 @@ async function executeGoogleWorkspaceAction(
           "Google Chat did not return a delivery receipt.",
         );
       }
-      if (typeof result.name !== "string" || !result.name.startsWith(`${spaceName}/messages/`)) {
+      if (
+        typeof result.name !== "string" ||
+        !result.name.startsWith(`${spaceName}/messages/`) ||
+        !result.name.slice(`${spaceName}/messages/`.length).trim()
+      ) {
         const message = "Google Chat did not return a message ID.";
         throw deliveryRequestId
           ? new WorkflowChatDeliveryUnconfirmedError(message)
-          : new Error(message);
+          : new WorkflowActionUnconfirmedError(message);
       }
       return { message: result };
     }
@@ -524,20 +624,25 @@ async function executeGoogleWorkspaceAction(
         query: { valueInputOption: "USER_ENTERED", insertDataOption: "INSERT_ROWS" },
         body: { values },
         signal,
+        beforeSend,
       });
+      requireGoogleReceipt(result.updates?.updatedRows === values.length);
       return { updates: result.updates, tableRange: result.tableRange, spreadsheetId };
     }
     case "sheets.update_rows": {
       const spreadsheetId = requireString(input.spreadsheetId, "spreadsheetId");
       const range = requireString(input.range, "range");
+      const values = normalizeRows(input.values);
       const result = await googleJsonRequest(settings, {
         method: "PUT",
         baseUrl: "https://sheets.googleapis.com/v4",
         path: `/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`,
         query: { valueInputOption: "USER_ENTERED" },
-        body: { values: normalizeRows(input.values) },
+        body: { values },
         signal,
+        beforeSend,
       });
+      requireGoogleReceipt(result.updatedRows === values.length);
       return { ...result };
     }
     case "sheets.clear_rows": {
@@ -549,7 +654,11 @@ async function executeGoogleWorkspaceAction(
         path: `/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:clear`,
         body: {},
         signal,
+        beforeSend,
       });
+      requireGoogleReceipt(
+        typeof result.clearedRange === "string" && result.clearedRange.trim().length > 0,
+      );
       return { ...result };
     }
     case "sheets.get_contents": {
@@ -560,6 +669,7 @@ async function executeGoogleWorkspaceAction(
         baseUrl: "https://sheets.googleapis.com/v4",
         path: `/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`,
         signal,
+        beforeSend,
       });
       return {
         range: result.range,
@@ -580,7 +690,9 @@ async function executeGoogleWorkspaceAction(
             : {}),
         },
         signal,
+        beforeSend,
       });
+      requireGoogleId(result);
       return { ...requireRecord(result.data, "Drive folder response") };
     }
     case "calendar.block_time": {
@@ -599,7 +711,9 @@ async function executeGoogleWorkspaceAction(
           end: normalizeCalendarTime(input.end, timeZone),
         },
         signal,
+        beforeSend,
       });
+      requireGoogleId(result);
       return { event: result.data };
     }
     case "docs.create": {
@@ -609,16 +723,22 @@ async function executeGoogleWorkspaceAction(
         path: "/documents",
         body: { title: requireString(input.title, "title") },
         signal,
+        beforeSend,
       });
-      const documentId = requireString(document.documentId, "documentId");
+      requireGoogleReceipt(
+        typeof document.documentId === "string" && document.documentId.trim().length > 0,
+      );
+      const documentId = document.documentId;
       if (typeof input.content === "string" && input.content) {
-        await googleJsonRequest(settings, {
+        const update = await googleJsonRequest(settings, {
           method: "POST",
           baseUrl: "https://docs.googleapis.com/v1",
           path: `/documents/${encodeURIComponent(documentId)}:batchUpdate`,
           body: { requests: [{ insertText: { location: { index: 1 }, text: input.content } }] },
           signal,
+          beforeSend,
         });
+        requireGoogleReceipt(Array.isArray(update.replies) && update.replies.length > 0);
       }
       return { documentId, documentUrl: `https://docs.google.com/document/d/${documentId}/edit` };
     }
@@ -629,6 +749,7 @@ async function executeGoogleWorkspaceAction(
         baseUrl: "https://docs.googleapis.com/v1",
         path: `/documents/${encodeURIComponent(documentId)}`,
         signal,
+        beforeSend,
       });
       const content = Array.isArray(document.body?.content) ? document.body.content : [];
       const lastEndIndex = Number(content.at(-1)?.endIndex || 1);
@@ -647,8 +768,10 @@ async function executeGoogleWorkspaceAction(
           ],
         },
         signal,
+        beforeSend,
       });
-      return { documentId, replies: result.replies || [] };
+      requireGoogleReceipt(Array.isArray(result.replies) && result.replies.length > 0);
+      return { documentId, replies: result.replies };
     }
     case "tasks.create": {
       const tasklistId =
@@ -665,7 +788,9 @@ async function executeGoogleWorkspaceAction(
           due: typeof input.due === "string" && input.due ? input.due : undefined,
         },
         signal,
+        beforeSend,
       });
+      requireGoogleReceipt(typeof task.id === "string" && task.id.trim().length > 0);
       return { task };
     }
     default:
@@ -677,6 +802,7 @@ async function saveGmailAttachmentsToDrive(
   input: Record<string, unknown>,
   settings: ReturnType<typeof GoogleWorkspaceSettingsManager.loadSettings>,
   signal: AbortSignal,
+  beforeSend: () => Promise<void>,
 ): Promise<Record<string, unknown>> {
   if (!settings.enabled) throw new Error("Google Workspace is not connected.");
   const messageId = requireString(input.messageId, "messageId");
@@ -686,6 +812,7 @@ async function saveGmailAttachmentsToDrive(
     path: `/users/me/messages/${encodeURIComponent(messageId)}`,
     query: { format: "full" },
     signal,
+    beforeSend,
   });
   const attachments = collectAttachmentParts(message.data?.payload);
   const files: Array<Record<string, unknown>> = [];
@@ -694,6 +821,7 @@ async function saveGmailAttachmentsToDrive(
       method: "GET",
       path: `/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.attachmentId)}`,
       signal,
+      beforeSend,
     });
     const bytes = decodeBase64Url(String(body.data?.data || ""));
     const metadata = await googleDriveRequest(settings, {
@@ -706,15 +834,18 @@ async function saveGmailAttachmentsToDrive(
         parents: [folderId],
       },
       signal,
+      beforeSend,
     });
-    const fileId = requireString(metadata.data?.id, "created Drive file ID");
-    await googleDriveUpload(
+    const fileId = requireGoogleId(metadata);
+    const upload = await googleDriveUpload(
       settings,
       fileId,
       bytes,
       attachment.mimeType || "application/octet-stream",
       signal,
+      beforeSend,
     );
+    requireGoogleId(upload, fileId);
     files.push({
       id: fileId,
       name: attachment.filename,
@@ -770,9 +901,18 @@ function normalizeMcpResult(result: Any): Record<string, unknown> {
     : [];
   const text = textParts.join("\n").trim();
   const parsed = parsePotentialJson(text);
-  if (isRecord(parsed)) return { ...parsed, text };
-  if (Array.isArray(parsed)) return { items: parsed, text };
-  return { text, content: result?.content || [] };
+  const output: Record<string, unknown> = {
+    ...(isRecord(parsed)
+      ? parsed
+      : Array.isArray(parsed)
+        ? { items: parsed }
+        : { content: result?.content || [] }),
+    ...(isRecord(result?.structuredContent) ? result.structuredContent : {}),
+    text,
+  };
+  // A connector cannot select an outgoing branch by returning a reserved control field.
+  delete output.__port;
+  return output;
 }
 
 async function googleJsonRequest(
@@ -784,6 +924,7 @@ async function googleJsonRequest(
     query?: Record<string, string | number | boolean | undefined>;
     body?: Record<string, unknown>;
     signal?: AbortSignal;
+    beforeSend: () => Promise<void>;
   },
 ): Promise<Record<string, Any>> {
   const params = new URLSearchParams();
@@ -792,6 +933,7 @@ async function googleJsonRequest(
   }
   const url = `${options.baseUrl}${options.path}${params.size ? `?${params.toString()}` : ""}`;
   const requestOnce = async (accessToken: string) => {
+    await options.beforeSend();
     options.signal?.throwIfAborted();
     const controller = new AbortController();
     const timeoutMs = Math.min(Math.max(Number(settings.timeoutMs) || 20_000, 1_000), 60_000);
@@ -818,6 +960,13 @@ async function googleJsonRequest(
         throw Object.assign(new Error(`Google Workspace API error ${response.status}: ${detail}`), {
           status: response.status,
         });
+      }
+      if (options.method !== "GET") {
+        requireGoogleReceipt(
+          response.status !== 202 &&
+            isRecord(data) &&
+            normalizeToolOutcome(data, undefined, { effect: "write" }).success,
+        );
       }
       return isRecord(data) ? data : {};
     } catch (error: Any) {

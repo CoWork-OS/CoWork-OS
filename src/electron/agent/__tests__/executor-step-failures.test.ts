@@ -3,13 +3,16 @@
  */
 
 import { FileTools } from "../tools/file-tools";
+import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { GENERATED_HANDOFF_STEP_DESCRIPTION } from "../executor-verification-repair-utils";
 import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import ExcelJS from "exceljs";
+import { PDFDocument } from "pdf-lib";
 import { checkpointCrashRoundTrip } from "../../../../tests/helpers/checkpoint-crash-roundtrip";
 import { AwaitingUserInputError, CANVAS_EXPORT_STEP_DESCRIPTION, TaskExecutor } from "../executor";
 import type { LLMMessage, LLMResponse } from "../llm";
@@ -67,6 +70,24 @@ function multiToolUseResponse(
   };
 }
 
+const factualAnswers = [
+  [
+    "Which export formats does this plan support?",
+    "The plan only supports CSV. PDF is not supported.",
+  ],
+  ["How can I create a PDF with this plan?", "The plan only supports CSV. PDF is not supported."],
+  ["Can this plan create a PDF?", "The plan only supports CSV. PDF is not supported."],
+  ["Explain the instruction “Create a PDF report named export.pdf.”", "It asks for a PDF export."],
+  ["Do not create a PDF. Which formats are available?", "The plan only supports CSV."],
+  ["Que formatos este plano suporta?", "O plano só permite CSV. PDF não está disponível."],
+  ["Hangi biçimler destekleniyor?", "Plan yalnızca CSV'yi destekliyor. PDF desteklenmiyor."],
+  ["Quote the limitation as written.", "The guide says “I cannot run this in this environment.”"],
+] as const;
+const unsupportedActionAnswers = [
+  ...factualAnswers.map(([, answer]) => answer),
+  "# Export options\n## Constraints\n" + "Only CSV is supported. PDF is not supported. ".repeat(24),
+];
+
 function textResponse(text: string): LLMResponse {
   return {
     stopReason: "end_turn",
@@ -80,6 +101,8 @@ function textResponse(text: string): LLMResponse {
 }
 
 function applyExecutorFieldDefaults(executor: Any): void {
+  const store = testToolAttemptStore();
+  executor.daemon.getToolAttemptRepository = () => store;
   executor.testRunObserved = false;
   executor.executionToolRunObserved = false;
   executor.executionToolAttemptObserved = false;
@@ -183,6 +206,7 @@ function createExecutorWithStubs(responses: LLMResponse[], toolResults: Record<s
     logEvent: vi.fn(),
     getTaskEvents: vi.fn().mockReturnValue([]),
     updateTask: vi.fn(),
+    failTask: vi.fn().mockReturnValue(true),
     updateTaskStatus: vi.fn(),
   };
   applyExecutorFieldDefaults(executor);
@@ -401,6 +425,163 @@ describe("TaskExecutor executeStep failure handling", () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    ["Call the video generation tool and capture the returned job ID.", "completed"],
+    ["Use the video generation tool to generate a short video and save clip.mp4.", "failed"],
+  ] as const)(
+    "distinguishes an accepted request from a saved video for %s",
+    async (description, expected) => {
+      const { VideoTools } = await import("../tools/video-tools");
+      const runtime = createExecutorWithStubs(
+        [
+          toolUseResponse("generate_video", { provider: "gemini", prompt: "A sailboat at dusk" }),
+          textResponse(
+            expected === "completed" ? "The submitted video has job ID job-12." : "Saved clip.mp4.",
+          ),
+        ],
+        {
+          generate_video: {
+            success: false,
+            pending: true,
+            status: "queued",
+            provider: "gemini",
+            jobId: "job-12",
+          },
+        },
+      ) as Any;
+      runtime.getAvailableTools = () => VideoTools.getToolDefinitions();
+      const step: Any = { id: "video", description, status: "pending" };
+      await runtime.executeStep(step);
+      expect(step.status, String(step.error)).toBe(expected);
+      expect(runtime.recordFileOperation).not.toHaveBeenCalled();
+      expect([...runtime.daemon.getToolAttemptRepository().rows.values()]).toMatchObject([
+        { toolName: "generate_video", status: "unknown", reason: "awaiting_receipt" },
+      ]);
+    },
+  );
+
+  it("keeps a video job pollable through the executor and records only the final local download", async () => {
+    const { VideoTools } = await import("../tools/video-tools");
+    const { ToolExecutionCoordinator } = await import("../runtime/ToolExecutionCoordinator");
+    const { LLMProviderFactory } = await import("../llm/provider-factory");
+    const { DatabaseManager } = await import("../../database/schema");
+    const { WorkspaceStore, TaskStore } = await import("../../database/repositories");
+    const { ToolAttemptRepository } = await import("../../database/repository-facades");
+    const pinnedTransport = await import("../../security/pinned-fetch");
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "video-receipt-step-")));
+    const manager = new DatabaseManager({ dbPath: path.join(dir, "test.db") });
+    const provider = "openai-compatible";
+    const jobId = "job-567";
+    const poll = { provider, jobId, filename: "clip.mp4" };
+    const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      videoGeneration: {
+        defaultProvider: provider,
+        openaiCompatible: {
+          apiKey: "fake",
+          baseUrl: "https://video.example.com/v1",
+          model: "test",
+        },
+      },
+    } as never);
+    const runningPolls = 6;
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: jobId, status: "queued" }));
+    for (let i = 0; i < runningPolls; i++) {
+      fetch.mockResolvedValueOnce(Response.json({ id: jobId, status: "running" }));
+    }
+    fetch
+      .mockResolvedValueOnce(Response.json({ id: jobId, status: "completed" }))
+      .mockResolvedValueOnce(
+        new Response(Uint8Array.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const mediaFetch = vi.spyOn(pinnedTransport, "pinnedFetch").mockImplementation(fetch);
+    try {
+      const description =
+        "Use the video generation tool to generate a short video and save clip.mp4.";
+      const workspace = new WorkspaceStore(manager.getDatabase()).create("Video", dir, {
+        read: true,
+        write: true,
+        delete: false,
+        network: true,
+        shell: false,
+      });
+      const task = new TaskStore(manager.getDatabase()).create({
+        title: "Video",
+        prompt: description,
+        workspaceId: workspace.id,
+        status: "executing",
+      });
+      const store = new ToolAttemptRepository(manager.getDatabase());
+      const runtime = createExecutorWithStubs(
+        [
+          toolUseResponse("generate_video", { provider, prompt: "A sailboat at dusk" }),
+          ...Array.from({ length: runningPolls + 1 }, () =>
+            toolUseResponse("get_video_generation_job", poll),
+          ),
+          textResponse("Saved the completed video to clip.mp4."),
+        ],
+        {},
+      ) as Any;
+      runtime.workspace = workspace;
+      runtime.task = task;
+      runtime.daemon.getToolAttemptRepository = () => store;
+      runtime.fileOperationTracker = new FileOperationTracker();
+      runtime.recordFileOperation = (TaskExecutor.prototype as Any).recordFileOperation;
+      runtime.toolCallDeduplicator = new ToolCallDeduplicator();
+      runtime.getAvailableTools = () => VideoTools.getToolDefinitions();
+      const video = new VideoTools(workspace, runtime.daemon, task.id, () => runtime.toolAttempts);
+      runtime.toolExecutionCoordinator = new ToolExecutionCoordinator({
+        executeToolWithRuntime: async (name: string, input: Any, context: Any) => ({
+          result:
+            name === "generate_video"
+              ? await video.generateVideo(input, context.toolAttempt)
+              : await video.getVideoGenerationJob(input, context),
+        }),
+      } as never);
+      const step: Any = { id: "video", description, status: "pending" };
+      await runtime.executeStep(step);
+      expect(fetch).toHaveBeenCalledTimes(runningPolls + 3);
+      expect(
+        runtime.daemon.logEvent.mock.calls.filter(([, type]: Any[]) => type === "tool_error"),
+      ).toEqual([]);
+      expect(step.status, String(step.error)).toBe("completed");
+      const results = runtime.conversationHistory.flatMap((message: Any) =>
+        Array.isArray(message.content)
+          ? message.content.filter((part: Any) => part.type === "tool_result")
+          : [],
+      );
+      expect(results).toHaveLength(runningPolls + 2);
+      for (const result of results.slice(0, -1)) {
+        expect(result.is_error).toBe(false);
+        expect(result.content).toContain(jobId);
+        expect(result.content).toContain(provider);
+      }
+      const outputPath = path.join(dir, "clip.mp4");
+      expect(fs.existsSync(outputPath)).toBe(true);
+      expect(runtime.fileOperationTracker.getCreatedFiles()).toEqual([outputPath]);
+      expect(await store.listForTask(task.id)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolName: "generate_video",
+            status: "completed",
+            resolution: "job_receipt",
+          }),
+          expect.objectContaining({
+            toolName: "write_file",
+            target: outputPath,
+            status: "completed",
+          }),
+        ]),
+      );
+    } finally {
+      mediaFetch.mockRestore();
+      settings.mockRestore();
+      vi.unstubAllGlobals();
+      manager.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps retry budgets finite when a retry callback omits its attempt number", () => {
     const executor = createExecutorWithStubs([], {});
     const timeout = (executor as Any).getRetryTimeoutMs(120_000, undefined, false, 8_192);
@@ -511,6 +692,31 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(step.status).toBe("failed");
     expect(step.error).toBeDefined();
   });
+
+  it.each(factualAnswers)(
+    "accepts a factual answer without artificial tool use for %s",
+    async (question, answer) => {
+      executor = createExecutorWithStubs([textResponse(answer)], {});
+      Object.assign((executor as Any).task, { title: "Export options", prompt: question });
+      const step: Any = { id: "facts", description: question, status: "pending" };
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+      expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(unsupportedActionAnswers)(
+    "requires a PDF even if the answer contains limitations %#",
+    async (answer) => {
+      executor = createExecutorWithStubs([textResponse(answer)], {});
+      const prompt = "Create a PDF report named export.pdf.";
+      Object.assign((executor as Any).task, { title: "Export", prompt });
+      const step: Any = { id: "pdf", description: prompt, status: "pending" };
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).not.toMatch(/limitation statement/i);
+    },
+  );
 
   it("ends the step on a provider safety refusal instead of re-asking until the loop budget", async () => {
     executor = createExecutorWithStubs([], {});
@@ -691,7 +897,6 @@ describe("TaskExecutor executeStep failure handling", () => {
     );
     const tempDir = fs.mkdtempSync("/tmp/cowork-dup-bypass-");
     (executor as Any).workspace.path = tempDir;
-    (executor as Any).reliabilityV2DisableBootstrapWrite = true;
     (executor as Any).toolCallDeduplicator.checkDuplicate = vi
       .fn()
       .mockReturnValue({ isDuplicate: true, reason: "duplicate_call" });
@@ -940,9 +1145,6 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(contract.requiresArtifactEvidence).toBe(false);
     expect(Array.from(contract.requiredTools)).not.toContain("write_file");
     expect(contract.targetPaths).toEqual([packFile]);
-    expect((executor as Any).shouldPerformDeterministicArtifactBootstrap(contract, step)).toBe(
-      false,
-    );
   });
 
   // Live 2026-10-19 (task 34ca9a3e): the contract forced a write and the model
@@ -1048,8 +1250,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
     const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-ws-"));
     const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork outside-"));
-    // Unrestricted access lets the filesystem policy allow outside writes, so
-    // only the bootstrap's own workspace check keeps the stub out.
+    // Even broad workspace grants never authorize implicit scaffolding.
     (executor as Any).workspace.path = workspaceDir;
     (executor as Any).workspace.permissions.unrestrictedFileAccess = true;
     const escapedName = `${path.basename(workspaceDir)}-escaped.md`;
@@ -1064,11 +1265,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     try {
       const contract = (executor as Any).resolveStepExecutionContract(step);
       expect(contract.targetPaths).toEqual([outsideFile]);
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(step, {
-        ...contract,
-        targetPaths: [...contract.targetPaths, `../${escapedName}`],
-      });
-      expect(bootstrap.succeeded).toBe(false);
+      await (executor as Any).executeStep(step);
       expect(fs.readdirSync(workspaceDir)).toEqual([]);
       expect(fs.readdirSync(outsideDir)).toEqual([]);
       expect(fs.existsSync(escapedFile)).toBe(false);
@@ -2815,6 +3012,7 @@ relationship_memory:
     ]);
     (executor as Any).lastNonVerificationOutput =
       "Recommendation: Skip this video unless you are new to creator-economy basics; it is likely not worth your time.";
+    (executor as Any).toolResultMemory = [{ tool: "web_fetch", summary: "Fetched the transcript" }];
     (executor as Any).plan = {
       description: "Plan",
       steps: [{ id: "1", description: "Review transcript and recommend", status: "completed" }],
@@ -2842,6 +3040,9 @@ relationship_memory:
       "Create exactly one file at /tmp/result.txt containing ok. Report whether the operation succeeded.";
     (executor as Any).fileOperationTracker.getCreatedFiles.mockReturnValue(["/tmp/result.txt"]);
     (executor as Any).lastNonVerificationOutput = "The file was successfully created and verified.";
+    (executor as Any).toolResultMemory = [
+      { tool: "read_file", summary: "Read back /tmp/result.txt: ok" },
+    ];
     (executor as Any).plan = {
       description: "Plan",
       steps: [{ id: "1", description: "Create and verify the file", status: "completed" }],
@@ -4562,42 +4763,51 @@ relationship_memory:
     }
   });
 
-  it("does not count deterministic bootstrap as success when target file already exists and is non-empty", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-existing-");
-    (executor as Any).workspace.path = tempDir;
-    fs.writeFileSync(path.join(tempDir, "styles.css"), "body { color: red; }\n");
-
-    const step: Any = {
-      id: "bootstrap-existing",
-      description: "Style interactions",
-      status: "pending",
-    };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["styles.css"],
-      requiredExtensions: [".css"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
+  it.each([
+    ["report.txt", undefined],
+    ["report.md", undefined],
+    ["styles.css", ""],
+    ["styles.css", "body {color:red}"],
+    ["data.json", undefined],
+    ["data.csv", undefined],
+    ["page.html", undefined],
+    ["src/index.ts", undefined],
+    ["src/view.tsx", undefined],
+    ["analysis.py", undefined],
+    ["settings.yaml", undefined],
+    ["report.sql", undefined],
+  ] as const)(
+    "never creates, overwrites or credits %s from a text-only claim",
+    async (name, before) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-write-proof-"));
+      executor = createExecutorWithStubs(
+        Array.from({ length: 10 }, () => textResponse("Created and checked " + name)),
+        {},
       );
-      expect(bootstrap.attempted).toBe(true);
-      expect(bootstrap.succeeded).toBe(false);
-      expect(bootstrap.error).toBe("target_already_exists_nonempty");
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
+      const runtime = executor as Any;
+      runtime.workspace.path = dir;
+      const target = path.join(dir, name);
+      if (before !== undefined) fs.writeFileSync(target, before);
+      const step: Any = {
+        id: "missing-write",
+        description: "Create `" + name + "` containing the requested report. Read it back.",
+        status: "pending",
+      };
+      try {
+        await runtime.executeStep(step);
+        expect(fs.readdirSync(dir)).toEqual(before === undefined ? [] : [name]);
+        if (before !== undefined) expect(fs.readFileSync(target, "utf8")).toBe(before);
+        expect(Object.keys(runtime.artifactMutationLedger ?? {})).toHaveLength(0);
+        expect(runtime.daemon.logEvent).not.toHaveBeenCalledWith(
+          expect.anything(),
+          "file_created",
+          expect.anything(),
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("does not bootstrap a future file while executing a structural folder step", () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
@@ -4612,7 +4822,6 @@ relationship_memory:
     expect(contract.requiresMutation).toBe(true);
     expect(contract.requiresArtifactEvidence).toBe(false);
     expect(contract.requiredTools.has("create_directory")).toBe(true);
-    expect((executor as Any).shouldPerformDeterministicArtifactBootstrap(contract)).toBe(false);
   });
 
   it("does not pre-create a file when the step defers its write until after a wait", () => {
@@ -4627,22 +4836,7 @@ relationship_memory:
 
     expect(contract.requiresMutation).toBe(true);
     expect(contract.requiresArtifactEvidence).toBe(true);
-    expect(
-      (executor as Any).shouldPerformDeterministicArtifactBootstrap(contract, delayedStep),
-    ).toBe(false);
-
-    const immediateStep: Any = {
-      ...delayedStep,
-      id: "immediate-write",
-      description: "Write `qa-cancel-mid-shell.txt`, then wait 55 seconds before reading it.",
-    };
-    const immediateContract = (executor as Any).resolveStepExecutionContract(immediateStep);
-    expect(
-      (executor as Any).shouldPerformDeterministicArtifactBootstrap(
-        immediateContract,
-        immediateStep,
-      ),
-    ).toBe(true);
+    expect(contract.targetPaths).toContain("qa-cancel-mid-shell.txt");
   });
 
   it("leaves a delayed-write target absent when no write tool has run", async () => {
@@ -4722,126 +4916,9 @@ relationship_memory:
     expect(contract.requiresMutation).toBe(false);
     expect(contract.requiresArtifactEvidence).toBe(false);
     expect(contract.requiredTools.has("write_file")).toBe(false);
-    expect((executor as Any).shouldPerformDeterministicArtifactBootstrap(contract)).toBe(false);
   });
 
-  it("bootstraps missing css artifacts and records prior-mutation ledger evidence", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-css-");
-    (executor as Any).workspace.path = tempDir;
-
-    const step: Any = { id: "bootstrap-css", description: "Style interactions", status: "pending" };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["styles.css"],
-      requiredExtensions: [".css"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      expect(bootstrap.attempted).toBe(true);
-      expect(bootstrap.succeeded).toBe(true);
-
-      const written = fs.readFileSync(path.join(tempDir, "styles.css"), "utf8");
-      expect(written).toContain("bootstrap artifact stub");
-
-      const normalizedTarget = path
-        .resolve(tempDir, "styles.css")
-        .replace(/\\/g, "/")
-        .toLowerCase();
-      expect((executor as Any).artifactMutationLedger[normalizedTarget]).toBeTruthy();
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it("captures the change baseline before the stub and removes the unchanged stub on failure", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-baseline-");
-    (executor as Any).workspace.path = tempDir;
-    const target = path.join(tempDir, "notes.md");
-    const existedAtBaseline: boolean[] = [];
-    (executor as Any).daemon.captureTaskMutationBaseline = vi.fn(async (_taskId, file) => {
-      existedAtBaseline.push(fs.existsSync(file));
-    });
-
-    const step: Any = { id: "bootstrap-md", description: "Write notes", status: "pending" };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["notes.md"],
-      requiredExtensions: [".md"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      expect(bootstrap.succeeded).toBe(true);
-      expect(existedAtBaseline).toEqual([false]);
-      expect(fs.existsSync(target)).toBe(true);
-      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toEqual({
-        previousContent: null,
-      });
-
-      (executor as Any).discardProvisionalBootstrapArtifacts("failed");
-      expect(fs.existsSync(target)).toBe(false);
-      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toBeNull();
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it("stops treating the stub as scaffolding once the agent writes over it", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-written-");
-    (executor as Any).workspace.path = tempDir;
-    const step: Any = { id: "bootstrap-md", description: "Write notes", status: "pending" };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["notes.md"],
-      requiredExtensions: [".md"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      fs.writeFileSync(bootstrap.path, "# Real notes\n");
-      expect(executor.getUnchangedProvisionalBootstrapArtifact(bootstrap.path)).toBeNull();
-      (executor as Any).discardProvisionalBootstrapArtifacts("failed");
-      expect(fs.readFileSync(bootstrap.path, "utf8")).toBe("# Real notes\n");
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it("prefers synthesized directory+basename target for deterministic bootstrap", async () => {
+  it("suggests the right directory and basename without writing either", async () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
     const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-synth-");
     (executor as Any).workspace.path = tempDir;
@@ -4869,99 +4946,7 @@ relationship_memory:
       const preferred = (executor as Any).getPreferredMutationTargetPath(step, stepContract);
       expect(preferred).toBe(path.join("server/src/chokepoints", "chokepointMonitor.ts"));
 
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      expect(bootstrap.attempted).toBe(true);
-      expect(bootstrap.succeeded).toBe(true);
-      expect(bootstrap.path).toBe(
-        path.resolve(tempDir, "server/src/chokepoints/chokepointMonitor.ts"),
-      );
-      expect(fs.existsSync(path.join(tempDir, "server/src/chokepoints/chokepointMonitor.ts"))).toBe(
-        true,
-      );
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it("falls back to second candidate when first target already exists and is non-empty", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-fallback-existing-");
-    (executor as Any).workspace.path = tempDir;
-    fs.writeFileSync(path.join(tempDir, "styles.css"), "body { color: red; }\n");
-
-    const step: Any = {
-      id: "bootstrap-existing-fallback",
-      description: "Update styles in `styles.css` and `alt/styles.css`.",
-      status: "pending",
-    };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["styles.css", "alt/styles.css"],
-      requiredExtensions: [".css"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      expect(bootstrap.attempted).toBe(true);
-      expect(bootstrap.succeeded).toBe(true);
-      expect(bootstrap.path).toBe(path.resolve(tempDir, "alt/styles.css"));
-      expect(fs.readFileSync(path.join(tempDir, "alt/styles.css"), "utf8")).toContain(
-        "bootstrap artifact stub",
-      );
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it("skips unsupported extensions and succeeds on later supported candidate", async () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-fallback-ext-");
-    (executor as Any).workspace.path = tempDir;
-
-    const step: Any = {
-      id: "bootstrap-ext-fallback",
-      description: "Write `notes.unsupported` and `server/src/chokepoints/chokepointMonitor.ts`.",
-      status: "pending",
-    };
-    const stepContract: Any = {
-      requiredTools: new Set(["write_file"]),
-      mode: "mutation_required",
-      requiresMutation: true,
-      requiresArtifactEvidence: true,
-      targetPaths: ["notes.unsupported", "server/src/chokepoints/chokepointMonitor.ts"],
-      requiredExtensions: [".unsupported", ".ts"],
-      enforcementLevel: "strict",
-      contractReason: "step_requires_artifact_mutation",
-      verificationMode: "none",
-      artifactKind: "file",
-    };
-
-    try {
-      const bootstrap = await (executor as Any).performDeterministicArtifactBootstrap(
-        step,
-        stepContract,
-      );
-      expect(bootstrap.attempted).toBe(true);
-      expect(bootstrap.succeeded).toBe(true);
-      expect(bootstrap.path).toBe(
-        path.resolve(tempDir, "server/src/chokepoints/chokepointMonitor.ts"),
-      );
-      expect(fs.existsSync(path.join(tempDir, "server/src/chokepoints/chokepointMonitor.ts"))).toBe(
-        true,
-      );
+      expect(fs.readdirSync(tempDir)).toEqual([]);
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
@@ -5541,7 +5526,6 @@ relationship_memory:
     );
     const runtime = executor as Any;
     runtime.workspace.path = tempDir;
-    runtime.reliabilityV2DisableBootstrapWrite = true;
     runtime.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
       if (name !== "edit_file") return { success: true };
       const filePath = path.join(tempDir, String(input.file_path));
@@ -7406,6 +7390,79 @@ describe("TaskExecutor step loop control", () => {
     return executor;
   }
 
+  it.each(["valid", "stale", "replaced", "digest mismatch", "other case", "other path"])(
+    "checks the initial native write and the exact bytes at finalization (%s)",
+    async (kind) => {
+      const filename =
+        kind === "other case"
+          ? "Result.txt"
+          : kind === "other path"
+            ? "unrelated.txt"
+            : "result.txt";
+      const request = "Create result.txt with the answer.";
+      const executor: Any = createCodeStepExecutor(
+        [
+          toolUseResponse("write_file", { path: filename, content: "42" }),
+          textResponse("I saved the answer."),
+        ],
+        {
+          write_file: () => {
+            const target = path.join(executor.workspace.path, filename);
+            fs.writeFileSync(target, "42");
+            if (kind === "stale") {
+              const stale = new Date(Date.now() - 150);
+              fs.utimesSync(target, stale, stale);
+            }
+            return {
+              success: true,
+              path: filename,
+              ...(kind === "digest mismatch" ? { sha256: "0".repeat(64) } : {}),
+            };
+          },
+        },
+      );
+      executor.task.prompt = request;
+      executor.beginNativeOutputCheck(request);
+      await executor.executeStep({ id: "save", description: request, status: "pending" });
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledOnce();
+      if (kind === "replaced") fs.writeFileSync(path.join(executor.workspace.path, filename), "12");
+      const result = executor.checkNativeOutput("I saved the answer.", "ok");
+      expect(result.terminalStatus).toBe(kind === "valid" ? "ok" : "partial_success");
+      if (kind !== "valid") expect(result.summary).toContain("result.txt");
+    },
+  );
+
+  it.each(["current", "unscoped", "previous run", "changed bytes", "newest write"])(
+    "only restores native output evidence pinned to the current run and bytes (%s)",
+    (kind) => {
+      const executor: Any = createCodeStepExecutor([]);
+      executor.task.createdAt = Date.now() - 3_600_000;
+      executor.task.runId = "active";
+      fs.writeFileSync(path.join(executor.workspace.path, "result.txt"), "42");
+      const event = (contents: string, timestamp: number) => ({
+        type: "file_created",
+        timestamp,
+        payload: {
+          path: "result.txt",
+          projectWrite: {
+            taskRunId:
+              kind === "previous run" ? "previous" : kind === "unscoped" ? undefined : "active",
+            sha256: createHash("sha256").update(contents).digest("hex"),
+          },
+        },
+      });
+      executor.daemon.getTaskEvents = vi.fn(() => [
+        ...(kind === "newest write" ? [event("original", Date.now() - 1000)] : []),
+        event(kind === "changed bytes" ? "12" : "42", Date.now()),
+      ]);
+      executor.beginNativeOutputCheck("Create result.txt", true);
+      const result = executor.checkNativeOutput("I saved the answer.", "ok");
+      expect(result.terminalStatus).toBe(
+        ["current", "newest write"].includes(kind) ? "ok" : "partial_success",
+      );
+    },
+  );
+
   const userTexts = (executor: Any): string[] =>
     ((executor.conversationHistory || []) as Any[])
       .filter((entry) => entry.role === "user")
@@ -7807,6 +7864,156 @@ describe("TaskExecutor step loop control", () => {
       executor.sendMessageUnified(message, undefined, undefined, {
         suppressUserMessageEvent: true,
       });
+
+    it.each(factualAnswers)(
+      "accepts the factual follow-up answer for %s",
+      async (question, answer) => {
+        const executor = createFollowUpExecutor([textResponse(answer)]);
+        await sendFollowUp(executor, question);
+        expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+        expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["empty", "malformed", "refusal"] as const)(
+      "stops on %s without executing a rejected payload or reusing the prior answer",
+      async (stopReason) => {
+        const executor = createFollowUpExecutor([]);
+        executor.lastAssistantOutput = "# Prior work\n" + "Old answer ".repeat(80);
+        executor.lastNonVerificationOutput = executor.lastAssistantOutput;
+        executor.refreshProviderIfSettingsChanged = vi.fn();
+        executor.isKnownContextInformationalFollowUp = () => false;
+        executor.emitEvent = vi.fn();
+        executor.daemon.beginFollowUpRun = () => ({
+          ...executor.task,
+          runId: "new-run",
+          status: "executing",
+        });
+        executor.daemon.failTask = vi.fn(() => true);
+        executor.callLLMWithRetry = (TaskExecutor.prototype as Any).callLLMWithRetry;
+        executor.createMessageWithTimeout = vi.fn().mockResolvedValue({
+          content:
+            stopReason === "empty"
+              ? []
+              : toolUseResponse("write_file", { path: "export.pdf" }).content,
+          stopReason,
+          providerStopReason: stopReason === "refusal" ? "SAFETY" : stopReason,
+        });
+        await sendFollowUp(executor, "Which export formats are supported?");
+        expect(executor.createMessageWithTimeout).toHaveBeenCalledOnce();
+        expect(executor.task.providerStop).toBe(stopReason);
+        expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+        expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+        expect(executor.daemon.failTask).toHaveBeenCalledWith(
+          executor.task.id,
+          expect.any(String),
+          expect.objectContaining({ expectedRunId: "new-run" }),
+        );
+        expect(executor.daemon.updateTaskStatus).not.toHaveBeenCalledWith(
+          executor.task.id,
+          "completed",
+        );
+        expect(executor.emitEvent).toHaveBeenCalledWith("follow_up_failed", expect.anything());
+      },
+    );
+
+    it.each(["cancelled", "interrupted", "replaced", "cancelling"])(
+      "ignores a late refusal after the run is %s",
+      async (status) => {
+        const executor = createFollowUpExecutor([]);
+        executor.refreshProviderIfSettingsChanged = vi.fn();
+        executor.isKnownContextInformationalFollowUp = () => false;
+        executor.emitEvent = vi.fn();
+        executor.daemon.beginFollowUpRun = () => ({
+          ...executor.task,
+          runId: "first",
+          status: "executing",
+        });
+        executor.daemon.failTask = vi.fn(() => true);
+        executor.daemon.updateTask = vi.fn();
+        executor.callLLMWithRetry = (TaskExecutor.prototype as Any).callLLMWithRetry;
+        executor.createMessageWithTimeout = vi.fn(async () => {
+          executor.daemon.getTask = () => ({
+            ...executor.task,
+            status: status === "replaced" || status === "cancelling" ? "executing" : status,
+            runId: status === "replaced" ? "second" : "first",
+            outcomeReason: status === "cancelling" ? "cancelling" : undefined,
+          });
+          return { stopReason: "refusal", content: [], providerStopReason: "SAFETY" };
+        });
+        await sendFollowUp(executor, "Which export formats are supported?");
+        expect(executor.createMessageWithTimeout).toHaveBeenCalledOnce();
+        expect(executor.daemon.failTask).not.toHaveBeenCalled();
+        expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+          executor.task.id,
+          expect.objectContaining({ providerStop: "refusal" }),
+        );
+        expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+        expect(executor.emitEvent).not.toHaveBeenCalledWith("follow_up_failed", expect.anything());
+      },
+    );
+
+    it.each(unsupportedActionAnswers)("requires a fresh PDF on follow-up %#", async (answer) => {
+      const executor = createFollowUpExecutor([textResponse(answer)]);
+      executor.finalizeFollowUpCompletion = vi.fn();
+      executor.fileOperationTracker.getCreatedFiles.mockReturnValue(["export.pdf"]);
+      await sendFollowUp(executor, "Create a PDF report named export.pdf.");
+      expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+      expect(executor.finalizeFollowUpCompletion).toHaveBeenCalledWith(
+        expect.stringMatching(/pdf/i),
+        expect.objectContaining({
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        }),
+      );
+    });
+
+    it.each(["valid", "stale", "corrupt", "wrong path", "wrong case", "wrong digest"])(
+      "checks a follow-up PDF write against the user's request (%s)",
+      async (kind) => {
+        const document = await PDFDocument.create();
+        document.addPage();
+        const bytes = await document.save();
+        const filename =
+          kind === "wrong path"
+            ? "unrelated.pdf"
+            : kind === "wrong case"
+              ? "Export.pdf"
+              : "export.pdf";
+        const executor = createFollowUpExecutor(
+          [
+            toolUseResponse("write_file", { path: filename, content: "document" }),
+            textResponse("The PDF is ready."),
+          ],
+          {
+            write_file: () => {
+              if (kind !== "stale") {
+                fs.writeFileSync(
+                  path.join(executor.workspace.path, filename),
+                  kind === "corrupt" ? "not a PDF" : bytes,
+                );
+              }
+              return {
+                success: true,
+                path: filename,
+                ...(kind === "wrong digest" ? { sha256: "0".repeat(64) } : {}),
+              };
+            },
+          },
+        );
+        if (kind === "stale") {
+          const stale = path.join(executor.workspace.path, filename);
+          fs.writeFileSync(stale, bytes);
+          const old = new Date(Date.now() - 3_600_000);
+          fs.utimesSync(stale, old, old);
+        }
+        executor.finalizeFollowUpCompletion = vi.fn();
+        await sendFollowUp(executor, "Create a PDF report named export.pdf.");
+        expect(executor.toolRegistry.executeTool).toHaveBeenCalledOnce();
+        expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledTimes(kind === "valid" ? 1 : 0);
+        expect(executor.finalizeFollowUpCompletion).toHaveBeenCalledTimes(kind === "valid" ? 0 : 1);
+      },
+    );
 
     const workbookSortPrompt = "Sort the rows by Due date, earliest first.";
 
@@ -8260,9 +8467,14 @@ describe("TaskExecutor step loop control", () => {
 
     await expect(executor.resumeAfterPause()).resolves.toBeUndefined();
 
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       executor.task.id,
-      expect.objectContaining({ status: "failed", error: "provider exploded" }),
+      "provider exploded",
+      expect.objectContaining({ expectedRunId: executor.task.runId ?? executor.task.id }),
+    );
+    expect(executor.daemon.updateTask).not.toHaveBeenCalledWith(
+      executor.task.id,
+      expect.objectContaining({ status: "failed" }),
     );
   });
 

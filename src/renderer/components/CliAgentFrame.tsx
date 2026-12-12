@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { describeAgentStatus } from "../utils/agent-lifecycle-rows";
 import { useMemo, useState } from "react";
 import {
   Check,
@@ -284,14 +286,19 @@ function classifyEvent(event: TaskEvent, agentName: string, task?: Task): FrameE
         label: "Plan created",
         timestamp: event.timestamp,
       };
-    case "task_completed":
+    case "task_completed": {
+      const outcome = classifyRunOutcome({ ...event.payload, status: "completed" });
+      const summary = typeof p?.resultSummary === "string" ? p.resultSummary.trim() : "";
       return {
         id: event.id,
         type: effectiveType,
-        icon: "check",
-        label: buildTaskCompletionLabel(event),
+        icon: outcome.successful ? "check" : "message",
+        label: outcome.successful
+          ? buildTaskCompletionLabel(event)
+          : [outcome.label, summary].filter(Boolean).join(" · "),
         timestamp: event.timestamp,
       };
+    }
     case "task_cancelled":
       return {
         id: event.id,
@@ -353,28 +360,22 @@ function EventIcon({ icon }: { icon: FrameEvent["icon"] }) {
   }
 }
 
-function StatusChip({ status }: { status: Task["status"] }) {
-  const isTerminal = status === "completed" || status === "failed" || status === "cancelled";
-  const isExecuting = status === "executing" || status === "planning";
-
+function StatusChip({ task }: { task: Task }) {
+  const { tone, label } = describeAgentStatus(task);
+  const badge =
+    tone === "done"
+      ? "completed"
+      : tone === "running"
+        ? "executing"
+        : tone === "failed"
+          ? "failed"
+          : "pending";
   return (
-    <span
-      className={`cli-status-chip ${isTerminal ? (status === "completed" ? "cli-status-completed" : "cli-status-failed") : isExecuting ? "cli-status-executing" : "cli-status-pending"}`}
-    >
-      {isExecuting && <Loader2 size={11} strokeWidth={2.5} className="cli-status-spinner" />}
-      {status === "completed" && <Check size={11} strokeWidth={2.5} />}
-      {status === "failed" && <X size={11} strokeWidth={2.5} />}
-      <span>
-        {status === "executing"
-          ? "Running"
-          : status === "completed"
-            ? "Done"
-            : status === "failed"
-              ? "Failed"
-              : status === "cancelled"
-                ? "Cancelled"
-                : "Pending"}
-      </span>
+    <span className={`cli-status-chip cli-status-${badge}`}>
+      {tone === "running" && <Loader2 size={11} strokeWidth={2.5} className="cli-status-spinner" />}
+      {tone === "done" && <Check size={11} strokeWidth={2.5} />}
+      {tone === "failed" && <X size={11} strokeWidth={2.5} />}
+      <span>{label}</span>
     </span>
   );
 }
@@ -386,8 +387,8 @@ export function CliAgentFrame({
   defaultExpanded,
   onOpenAgent,
 }: CliAgentFrameProps) {
-  const isTerminal =
-    task.status === "completed" || task.status === "failed" || task.status === "cancelled";
+  const outcome = classifyRunOutcome(task);
+  const isTerminal = outcome.exitCode !== null;
   const [expanded, setExpanded] = useState(defaultExpanded ?? !isTerminal);
   const displayInfo = getCliAgentDisplayInfo(agentType);
   const agentName = displayInfo.name;
@@ -445,7 +446,7 @@ export function CliAgentFrame({
           </span>
         </div>
         <div className="cli-agent-frame-header-right">
-          <StatusChip status={task.status} />
+          <StatusChip task={task} />
           {firstEventTime && <span className="cli-agent-time">{firstEventTime}</span>}
           {duration && <span className="cli-agent-duration">{duration}</span>}
         </div>
@@ -456,8 +457,14 @@ export function CliAgentFrame({
         <div className="cli-agent-frame-body">
           {frameEvents.length === 0 ? (
             <div className="cli-event-row cli-event-empty">
-              <Loader2 size={13} className="cli-event-icon cli-event-icon-loader" />
-              <span>{agentName} is warming up...</span>
+              {outcome.kind === "active" ? (
+                <>
+                  <Loader2 size={13} className="cli-event-icon cli-event-icon-loader" />
+                  <span>{agentName} is warming up...</span>
+                </>
+              ) : (
+                <span>{outcome.label}</span>
+              )}
             </div>
           ) : (
             frameEvents.map((fe, idx) => {
@@ -475,7 +482,7 @@ export function CliAgentFrame({
               return (
                 <div
                   key={fe.id}
-                  className={`cli-event-row ${fe.type === "step_failed" || fe.type === "error" ? "cli-event-error" : ""} ${fe.type === "step_completed" || fe.type === "task_completed" ? "cli-event-success" : ""}`}
+                  className={`cli-event-row ${fe.type === "step_failed" || fe.type === "error" ? "cli-event-error" : ""} ${fe.type === "step_completed" || (fe.type === "task_completed" && fe.icon === "check") ? "cli-event-success" : ""}`}
                 >
                   <EventIcon icon={effectiveIcon} />
                   <span className="cli-event-label">{fe.label}</span>

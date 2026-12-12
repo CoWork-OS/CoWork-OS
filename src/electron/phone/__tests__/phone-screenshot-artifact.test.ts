@@ -44,11 +44,33 @@ async function fixture() {
     imageBase64: bytes.toString("base64"),
   };
   const service = { capturePath: () => source };
-  const publish = () =>
-    publishPhoneScreenshot(daemon as never, "task", service as never, observation as never);
+  const publish = (assertCurrent?: () => void) =>
+    publishPhoneScreenshot(
+      daemon as never,
+      "task",
+      service as never,
+      observation as never,
+      assertCurrent,
+    );
   return { root, workspace, source, bytes, daemon, observation, publish };
 }
 describe("approved phone screenshot deliverables", () => {
+  it("checks the original run after authorization before publishing any file", async () => {
+    const f = await fixture();
+    let active = true;
+    authorize.mockImplementationOnce(async (path) => {
+      active = false;
+      return path;
+    });
+    await expect(
+      f.publish(() => {
+        if (!active) throw new Error("Run changed");
+      }),
+    ).rejects.toThrow("Run changed");
+    expect(await fs.readdir(f.workspace)).toEqual([]);
+    expect(f.daemon.registerArtifact).not.toHaveBeenCalled();
+    expect(f.daemon.logEvent).not.toHaveBeenCalled();
+  });
   it("publishes a linkable workspace PNG with file evidence and survives an identical repeated result", async () => {
     const f = await fixture();
     const result = await f.publish();

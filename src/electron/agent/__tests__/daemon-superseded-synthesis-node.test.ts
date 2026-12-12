@@ -6,7 +6,7 @@ import type { AgentTeamItem } from "../../../shared/types";
 
 afterEach(() => vi.restoreAllMocks());
 
-function makeDaemon(title: string) {
+function makeDaemon(title: string, terminalStatus = "ok") {
   const item: AgentTeamItem = {
     id: "item-1",
     teamRunId: "run-1",
@@ -30,6 +30,7 @@ function makeDaemon(title: string) {
       // The node's owner is looked up to carry what its task read (nothing, here).
       findSnapshotByRunId: async () => ({ run: { rootTaskId: "root-1" }, nodes: [], edges: [] }),
     }),
+    taskRepo: { findById: () => ({ status: "completed", terminalStatus }) },
     dbManager: { getDatabase: () => ({}) },
     emitTeamRunEvent: vi.fn(),
     teamOrchestrator: { tickRun: vi.fn(async () => undefined) },
@@ -54,6 +55,23 @@ describe("orchestration node notifications for synthesis attempts", () => {
     expect(update).not.toHaveBeenCalled();
     expect(daemon.teamOrchestrator.tickRun).not.toHaveBeenCalled();
   });
+
+  it.each(["partial_success", "needs_user_action"])(
+    "blocks a synthesis with %s",
+    async (terminal) => {
+      const { daemon, update } = makeDaemon("Synthesis", terminal);
+      await daemon.handleOrchestrationNodeNotification({
+        runId: "run-1",
+        nodeId: "node-1",
+        status: "completed",
+        summary: "Incomplete",
+        target: "native_child_task",
+      });
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "item-1", status: "blocked" }),
+      );
+    },
+  );
 
   it("still updates the current synthesis attempt", async () => {
     const { daemon, update } = makeDaemon("Synthesis");

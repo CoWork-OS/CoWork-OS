@@ -267,4 +267,63 @@ describe("ImageGenerator OpenAI OAuth", () => {
     expect(fs.existsSync(path.join(tempDir, "poster_1.png"))).toBe(false);
     expect(fs.existsSync(path.join(tempDir, "poster_2.png"))).toBe(false);
   });
+
+  it.each(["delta", "part", "error", "final"])(
+    "discards partial images and stops automatic routing on a %s refusal",
+    async (stage) => {
+      const sensitive = "private refusal 503 service unavailable";
+      const part = { type: "refusal", refusal: sensitive };
+      streamFactory = () => ({
+        async *[Symbol.asyncIterator]() {
+          yield {
+            type: "response.image_generation_call.partial_image",
+            partial_image_b64: Buffer.from("preview").toString("base64"),
+          };
+          if (stage === "final") return;
+          if (stage === "delta") yield { type: "response.refusal.delta", delta: sensitive };
+          if (stage === "part") yield { type: "response.content_part.done", part };
+          if (stage === "error")
+            yield { type: "error", code: "content_filter", message: sensitive };
+          throw new Error("network timeout");
+        },
+        finalResponse: vi.fn().mockResolvedValue({
+          output: [{ type: "message", content: [part] }],
+        }),
+      });
+      loadSettingsMock.mockReturnValue({
+        providerType: "openai",
+        openai: {
+          apiKey: "test-fallback",
+          accessToken: createAccessToken("acct_test_oauth"),
+          tokenExpiresAt: Date.now() + 600_000,
+          authMethod: "oauth",
+        },
+        imageGeneration: { defaultProvider: "openai-codex" },
+      });
+      loadPiAiModuleMock.mockResolvedValue({ getModels: () => [{ id: "gpt-5.2" }] });
+      const generator = new ImageGenerator({
+        path: tempDir,
+        permissions: { read: true, write: true, delete: true, network: true, shell: false },
+      } as Any);
+      const fallback = vi.fn().mockResolvedValue({ success: true, images: [] });
+      (generator as Any).generateWithOpenAI = fallback;
+      const onProgress = vi.fn();
+      const result = await generator.generate({
+        prompt: "draw a poster",
+        provider: "auto",
+        filename: "poster",
+        onProgress,
+      });
+      expect(result).toMatchObject({
+        success: false,
+        images: [],
+        provider: "openai-codex",
+        providerStop: "refusal",
+      });
+      expect(responseStreamParams).toHaveLength(1);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(JSON.stringify([result, onProgress.mock.calls])).not.toContain(sensitive);
+      expect(fs.readdirSync(tempDir)).toEqual([]);
+    },
+  );
 });

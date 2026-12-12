@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { selectedAgentMentions } from "../../../shared/composer-drafts";
 import {
   PromptComposerInput,
   applyComposerTextReplacement,
@@ -14,6 +15,30 @@ import {
 } from "../PromptComposerInput";
 
 describe("PromptComposerInput", () => {
+  it("keeps the explicit agent chip across edits and drops its authority on plain text replacement", () => {
+    const mention = { id: "agent", label: "QA", source: "agent", iconKey: "agent" } as const;
+    const value = "Ask @QA now";
+    const mentions = [{ spanId: "agent-1", start: 4, end: 7, mention }];
+    const markup = renderToStaticMarkup(
+      React.createElement(PromptComposerInput, {
+        value,
+        mentions,
+        className: "input-field",
+        ariaLabel: "Message",
+        onChange: vi.fn(),
+        onKeyDown: vi.fn(),
+        onPaste: vi.fn(),
+        onCursorChange: vi.fn(),
+      }),
+    );
+    expect(markup).toContain('data-integration-mention-id="agent-1"');
+    const before = applyComposerTextReplacement(value, mentions, 0, 0, "Please ");
+    expect(selectedAgentMentions(before.value, before.mentions)).toEqual([mention]);
+    const replacement = applyComposerTextReplacement(value, mentions, 5, 6, "@QA");
+    expect(replacement.value).toBe(value);
+    expect(selectedAgentMentions(replacement.value, replacement.mentions)).toEqual([]);
+  });
+
   it("shows only the suggestion in the empty composer, without a visible acceptance hint", () => {
     const prediction = "Show me the tradeoffs.";
     const markup = renderToStaticMarkup(

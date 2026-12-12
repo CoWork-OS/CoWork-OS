@@ -5,10 +5,57 @@ import {
   buildComposerDraftKey,
   createEmptyComposerDraft,
   normalizeComposerDraft,
+  selectedAgentMentions,
 } from "../composer-drafts";
 import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "../connectors-off";
 
 describe("composer draft bounds", () => {
+  it("restores selected roles only for the local new task and only over exact, visible labels", () => {
+    const owner = { scope: "local" as const, workspaceId: "workspace" };
+    const base = createEmptyComposerDraft(owner);
+    const agent = { id: "agent-1", label: "QA", source: "agent", iconKey: "agent" } as const;
+    const everyone = {
+      id: "everyone",
+      label: "everybody",
+      source: "everyone",
+      iconKey: "agent",
+    } as const;
+    const integration = {
+      id: "mail",
+      label: "Mail",
+      source: "builtin",
+      iconKey: "mail",
+      providerKey: "mail",
+      tools: ["mail"],
+      promptHint: "Read a message.",
+    } as const;
+    const text = "@QA @everybody @QA @Mail";
+    const mentions = [
+      { spanId: "first", start: 0, end: 3, mention: agent },
+      { spanId: "second", start: 4, end: 14, mention: everyone },
+      { spanId: "third", start: 15, end: 18, mention: agent },
+      { spanId: "fourth", start: 19, end: 24, mention: { ...integration, tools: ["mail"] } },
+    ];
+    const draft = normalizeComposerDraft(JSON.parse(JSON.stringify({ ...base, text, mentions })));
+    expect(draft?.mentions).toEqual(mentions);
+    expect(selectedAgentMentions(text, draft!.mentions)).toEqual([agent, everyone]);
+    expect(selectedAgentMentions(text, [])).toEqual([]);
+    expect(selectedAgentMentions("plain text", mentions)).toEqual([]);
+    expect(
+      selectedAgentMentions(text, [mentions[0], { ...mentions[0], spanId: "duplicate" }]),
+    ).toEqual([]);
+    expect(normalizeComposerDraft({ ...draft, text: "@IT" })?.mentions).toEqual([]);
+    for (const other of [
+      { ...owner, surface: "side-chat" as const },
+      { ...owner, scope: "remote" as const, remoteDeviceId: "phone" },
+      { ...owner, taskId: "existing" },
+    ]) {
+      expect(
+        normalizeComposerDraft({ ...createEmptyComposerDraft(other), text, mentions })?.mentions,
+      ).toEqual([mentions[3]]);
+    }
+  });
+
   it("persists normalized connector choices only for a local new-task composer", () => {
     const owner = { scope: "local" as const, workspaceId: "workspace" };
     const base = createEmptyComposerDraft(owner);

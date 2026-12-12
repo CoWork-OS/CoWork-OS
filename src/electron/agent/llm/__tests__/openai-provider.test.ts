@@ -373,6 +373,53 @@ describe("OpenAIProvider structured errors", () => {
     );
   });
 
+  it.each([
+    { status: "incomplete", expected: "max_tokens" },
+    { status: "failed", expected: "malformed" },
+    { status: "completed", itemStatus: "incomplete", expected: "malformed" },
+  ])(
+    "does not expose a function call from a non-final Responses result %#",
+    async ({ status, itemStatus, expected }) => {
+      responsesCreateMock.mockResolvedValue({
+        status,
+        output: [
+          {
+            type: "function_call",
+            status: itemStatus,
+            name: "write_file",
+            call_id: "write",
+            arguments: "{}",
+          },
+        ],
+      });
+      const provider = new OpenAIProvider({
+        type: "openai",
+        model: "gpt-5.5",
+        openaiApiKey: "sk-test",
+      });
+      const response = await provider.createMessage({ ...makeRequest(), model: "gpt-5.5" });
+      expect(response.stopReason).toBe(expected);
+      expect(response.content.some((block) => block.type === "tool_use")).toBe(false);
+    },
+  );
+
+  it("stops a structured error on a failed Responses envelope before tool use", async () => {
+    responsesCreateMock.mockResolvedValue({
+      status: "failed",
+      error: { code: "content_filter" },
+      output: [{ type: "function_call", name: "write_file", call_id: "write", arguments: "{}" }],
+    });
+    const provider = new OpenAIProvider({
+      type: "openai",
+      model: "gpt-5.5",
+      openaiApiKey: "sk-test",
+    });
+    await expect(
+      provider.createMessage({ ...makeRequest(), model: "gpt-5.5" }),
+    ).rejects.toMatchObject({ code: "model_refusal", retryable: false });
+    expect(responsesCreateMock).toHaveBeenCalledOnce();
+  });
+
   it("reports content-filtered Responses output as a refusal", async () => {
     responsesCreateMock.mockResolvedValue({
       status: "incomplete",
@@ -1012,6 +1059,19 @@ describe("OpenAIProvider structured errors", () => {
       retryable: true,
       phase: "oauth",
     });
+  });
+
+  it("preserves an OAuth provider's typed refusal before mapping the transport error", async () => {
+    completeMock.mockResolvedValue({
+      stopReason: "error",
+      code: "content_filter",
+      errorMessage: "fetch failed",
+      content: [],
+    });
+    await expect(
+      new OpenAIProvider(makeConfig()).createMessage(makeRequest()),
+    ).rejects.toMatchObject({ code: "model_refusal", retryable: false });
+    expect(completeMock).toHaveBeenCalledOnce();
   });
 
   it("marks OAuth fetch transport failures as retryable", async () => {

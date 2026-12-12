@@ -1,5 +1,6 @@
 import path from "path";
-import { Worker } from "worker_threads";
+import type { Worker } from "worker_threads";
+import { startDatabaseThread } from "./worker-thread";
 import { MigrationLockTimeoutError, UnsupportedSchemaVersionError } from "./profile-lifecycle";
 
 /**
@@ -34,7 +35,7 @@ export function runSchemaBootstrap(
   return new Promise<void>((resolve, reject) => {
     let worker: Worker;
     try {
-      worker = new Worker(workerPath, { workerData: { dbPath } });
+      worker = startDatabaseThread(workerPath, { dbPath });
     } catch (error) {
       reject(unavailable(`Cannot start the schema bootstrap worker: ${String(error)}`));
       return;

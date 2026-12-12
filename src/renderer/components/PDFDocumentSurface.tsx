@@ -14,6 +14,9 @@ type PDFDocumentSurfaceProps = {
   readOnly?: boolean;
   visiblePageIndex?: number | null;
   onPageCountChange?: (pageCount: number) => void;
+  /** Called after a mounted page has actually finished drawing. */
+  onPageRendered?: (pageIndex: number, pageCount: number) => void;
+  onRenderError?: (message: string) => void;
 };
 
 type DraftSelection = {
@@ -49,11 +52,15 @@ export function PDFDocumentSurface({
   readOnly = false,
   visiblePageIndex = null,
   onPageCountChange,
+  onPageRendered,
+  onRenderError,
 }: PDFDocumentSurfaceProps) {
   const pageLayers = useRef<Array<HTMLDivElement | null>>([]);
   const pageTextItems = useRef<Array<PdfTextItem[]>>([]);
   const onPageCountChangeRef = useRef(onPageCountChange);
   onPageCountChangeRef.current = onPageCountChange;
+  const renderCallbacks = useRef({ onPageRendered, onRenderError });
+  renderCallbacks.current = { onPageRendered, onRenderError };
   const dragStartRef = useRef<{ pageIndex: number; x: number; y: number } | null>(null);
   const [pageRenders, setPageRenders] = useState<PdfPageRender[]>([]);
   const [draftSelection, setDraftSelection] = useState<DraftSelection | null>(null);
@@ -82,9 +89,11 @@ export function PDFDocumentSurface({
         setLoading(false);
         onPageCountChangeRef.current?.(pages.length);
       },
+      onPageRendered: (index, count) => renderCallbacks.current.onPageRendered?.(index, count),
       onError: (message) => {
         setError(message);
         setLoading(false);
+        renderCallbacks.current.onRenderError?.(message);
       },
     });
     return renderer.dispose;

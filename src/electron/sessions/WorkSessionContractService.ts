@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { matchesRunEvent } from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import type {
   Artifact,
@@ -127,15 +129,10 @@ function waitReason(type: string, payload: Record<string, unknown>): string {
 function taskOutcome(
   task: Pick<Task, "status" | "terminalStatus" | "verificationVerdict" | "failureClass">,
 ): "complete" | "partial" | "failed" | undefined {
-  if (task.verificationVerdict === "FAIL" && task.failureClass === "required_verification") {
-    return "failed";
-  }
-  if (task.status === "completed") {
-    return task.terminalStatus === "partial_success" || task.verificationVerdict === "PARTIAL"
-      ? "partial"
-      : "complete";
-  }
-  if (task.status === "failed" || task.status === "cancelled") return "failed";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.successful) return "complete";
+  if (["legacy", "partial", "needs_action"].includes(outcome.kind)) return "partial";
+  if (["failed", "verification_failed", "cancelled"].includes(outcome.kind)) return "failed";
   return undefined;
 }
 
@@ -143,9 +140,11 @@ function childStatusForTask(
   task: Pick<Task, "status" | "terminalStatus" | "verificationVerdict" | "failureClass">,
 ): "pending" | "running" | "completed" | "partial" | "failed" | "cancelled" {
   if (task.status === "cancelled") return "cancelled";
-  if (taskOutcome(task) === "partial") return "partial";
-  if (taskOutcome(task) === "complete") return "completed";
-  if (task.status === "failed") return "failed";
+  const outcome = taskOutcome(task);
+  if (outcome === "partial") return "partial";
+  if (outcome === "complete") return "completed";
+  if (outcome === "failed") return "failed";
+  if (classifyRunOutcome(task).kind === "waiting") return "running";
   if (
     task.status === "executing" ||
     task.status === "planning" ||
@@ -263,7 +262,11 @@ export class WorkSessionContractService {
       });
     }
     this.seedTaskConstraints(task, session);
-    this.reconcilePersistedWaits(task.id, session.id);
+    if (taskOutcome(task)) {
+      this.closeTaskRequests(task.id, session.id);
+    } else {
+      this.reconcilePersistedWaits(task.id, session.id);
+    }
     if (contract) {
       contract = this.reconcileOutcomeContract(task as Task, session.id, contract);
     }
@@ -608,6 +611,7 @@ export class WorkSessionContractService {
     if (!task) return;
     const type = eventType(event);
     const payload = payloadRecord(event);
+    if (event.taskId !== task.id || !matchesRunEvent(task, payload)) return;
     const eventKey = event.eventId || event.id || `${taskId}:${event.timestamp}:${type}`;
 
     if (type === "approval_requested") {
@@ -754,7 +758,12 @@ export class WorkSessionContractService {
     event?: TaskEvent,
   ): WorkSessionTaskTerminalResult {
     const task = this.taskRepo.findById(typeof taskOrId === "string" ? taskOrId : taskOrId.id);
-    if (!task) return {};
+    if (
+      !task ||
+      !taskOutcome(task) ||
+      (event && (event.taskId !== task.id || !matchesRunEvent(task, payloadRecord(event))))
+    )
+      return {};
     const result = this.getForTask(task.id);
     if (!result) return {};
     // Waits that only make sense while the task runs end with it: a wait_for_event wait (its
@@ -1189,6 +1198,14 @@ export class WorkSessionContractService {
         metadata: { source: "agent_config" },
         idempotencyKey: `task:${task.id}:constraint:allowed_tools`,
       });
+    }
+  }
+
+  private closeTaskRequests(taskId: string, sessionId: string): void {
+    for (const wait of this.repository.listWaitStates(sessionId, { status: "pending" })) {
+      if (wait.taskId === taskId && (wait.kind === "approval" || wait.kind === "input")) {
+        this.repository.resolveWaitState(wait.id, "cancelled", { reason: "task_ended" });
+      }
     }
   }
 

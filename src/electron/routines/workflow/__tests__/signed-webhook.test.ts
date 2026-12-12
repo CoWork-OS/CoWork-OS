@@ -1,12 +1,47 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { lookup } from "dns/promises";
+import { request } from "https";
 import {
+  executeSignedWebhook,
   isDisallowedWebhookAddress,
   normalizeWebhookMethod,
   signWebhookBody,
   validateSignedWebhookUrl,
 } from "../signed-webhook";
 
+vi.mock("dns/promises", () => ({
+  lookup: vi.fn(async () => [{ address: "203.0.113.10", family: 4 }]),
+}));
+vi.mock("https", () => ({ request: vi.fn() }));
+vi.mock("../../../security/network-policy", () => ({ assertNetworkPolicyAllowed: vi.fn() }));
+
 describe("signed webhook security", () => {
+  it("never opens a request when dispatch loses ownership or is cancelled after lookup", async () => {
+    const controller = new AbortController();
+    const input = {
+      url: "https://hooks.example.invalid/action",
+      idempotencyKey: "run:step",
+      secret: "fixture",
+      signal: controller.signal,
+    };
+    const changed = vi.fn(async () => {
+      throw new Error("Run changed");
+    });
+    await expect(executeSignedWebhook({ ...input, beforeSend: changed })).rejects.toThrow(
+      "Run changed",
+    );
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    await expect(
+      executeSignedWebhook({
+        ...input,
+        beforeSend: async () => controller.abort(new Error("Run cancelled")),
+      }),
+    ).rejects.toThrow("Run cancelled");
+    await expect(executeSignedWebhook(input)).rejects.toThrow("Run cancelled");
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(request).not.toHaveBeenCalled();
+  });
   it("requires HTTPS and rejects URL credentials and local hosts", () => {
     expect(() => validateSignedWebhookUrl("http://example.com/hook")).toThrow(/HTTPS/);
     expect(() => validateSignedWebhookUrl("https://user:pass@example.com/hook")).toThrow(

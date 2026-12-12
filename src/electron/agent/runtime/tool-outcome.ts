@@ -1,3 +1,8 @@
+import {
+  ApplicationVerificationSchema,
+  projectApplicationOperation,
+  type ApplicationOperation,
+} from "../../../shared/application-execution";
 import type {
   ToolAttemptEffect,
   ToolCoverage,
@@ -11,6 +16,8 @@ export interface CanonicalToolOutcome {
   success: boolean;
   blocked: boolean;
   retryable: boolean;
+  /** A queue or running process acknowledged a job. Its final effect is still outstanding. */
+  pending?: { state: "queued" | "running"; id: string };
   result?: unknown;
   error?: unknown;
   reason?: string;
@@ -46,10 +53,12 @@ const TIMEOUT_STATUSES = new Set(["timeout", "timed_out", "timed-out"]);
  * connection or transport, or an abort that arrived while the call was running.
  */
 const OUTCOME_UNKNOWN_FAILURE =
-  /timed out|timeout|etimedout|econnreset|econnaborted|epipe|socket hang up|connection (?:closed|reset|lost)|transport (?:closed|error)|network error|aborted|outcome unknown/i;
+  /timed out|timeout|etimedout|econnreset|econnaborted|epipe|socket hang up|connection (?:closed|reset|lost)|transport (?:closed|error|failed|failure)|network error|aborted|outcome unknown/i;
 
 /** What the caller knows about the call beyond its result. */
 export interface ToolOutcomeContext {
+  /** Supplied by the host, never from result fields. */
+  toolName?: string;
   /** Whether the tool can change something; only `read` keeps the old timeout handling. */
   effect?: ToolAttemptEffect;
   /** The call's abort signal fired while it was running. */
@@ -91,6 +100,127 @@ function messageFrom(value: unknown): string | undefined {
   return undefined;
 }
 
+/** An application command can persist a plan without dispatching the planned effect. */
+function applicationCommandOutcome(value: unknown): CanonicalToolOutcome | undefined {
+  const row = asRecord(value);
+  const operation = asRecord(row?.operation);
+  if (!row) return;
+  // Alternate registry callers may already have projected an unsuccessful
+  // command. Keep that status when the coordinator wraps it for the model.
+  if (
+    row.success === false &&
+    ["error", "blocked", "unknown", "cancelled", "running", "queued"].includes(String(row.status))
+  )
+    return;
+  if (!operation) {
+    if (row.operationId || row.applicationAction || row.status === "complete") {
+      return outcomeUnknown("The application operation receipt is missing.");
+    }
+    return;
+  }
+  const action = row.applicationAction;
+  const projection = asRecord(row.projection);
+  if (
+    typeof operation.id !== "string" ||
+    !operation.id ||
+    operation.id !== row.operationId ||
+    projection?.operationId !== operation.id ||
+    projection.status !== row.status
+  ) {
+    return outcomeUnknown("The application operation receipt is missing or inconsistent.");
+  }
+  const failure = (reason: string): CanonicalToolOutcome => ({
+    status: "error",
+    success: false,
+    blocked: false,
+    retryable: false,
+    reason,
+    result: value,
+  });
+  if (row.success === false || row.ok === false || row.isError === true) {
+    return failure(messageFrom(row.error) ?? "Application command failed.");
+  }
+  if (row.status === "cancelled") {
+    return { status: "cancelled", success: false, blocked: false, retryable: false, result: value };
+  }
+  if (row.status === "failed" || row.status === "superseded") {
+    return failure(messageFrom(row.error) ?? "Application operation did not complete.");
+  }
+  if (
+    action === "cancel" &&
+    (operation.cancellation === "unsupported" ||
+      (operation.cancellation === "requested" && operation.pendingAction !== "cancel"))
+  ) {
+    return {
+      status: "blocked",
+      success: false,
+      blocked: true,
+      retryable: false,
+      result: value,
+      reason:
+        operation.cancellation === "unsupported"
+          ? "The application does not support cancellation. Check the original operation."
+          : "Cancellation requested. Check the original operation for confirmation.",
+    };
+  }
+  if (row.status === "unknown")
+    return outcomeUnknown(messageFrom(row.error) ?? "Check the original application operation.");
+  if (row.error) return failure(messageFrom(row.error) ?? "Application command failed.");
+  if (
+    (action === "create" || action === "prepare" || action === "review") &&
+    ((action === "create" && operation.execution === "planned") ||
+      (operation.execution === "prepared" && operation.prepared)) &&
+    (row.status === "in_progress" || row.status === "needs_decision")
+  ) {
+    return { status: "success", success: true, blocked: false, retryable: false, result: value };
+  }
+  if (
+    row.status === "needs_decision" ||
+    (row.status === "in_progress" &&
+      (operation.execution === "planned" || operation.execution === "prepared"))
+  ) {
+    return {
+      status: "blocked",
+      success: false,
+      blocked: true,
+      retryable: false,
+      result: value,
+      reason:
+        row.status === "needs_decision"
+          ? "Review the prepared application action."
+          : "The application operation has not been executed.",
+    };
+  }
+  if (row.status === "in_progress") {
+    return {
+      ...outcomeUnknown("Waiting for the application's final receipt."),
+      result: value,
+      pending: { state: "running", id: operation.id },
+    };
+  }
+  if (row.status === "partial" || row.status === "unverified") {
+    if (action === "execute")
+      return outcomeUnknown(
+        "The application write could not be verified. Check the original operation before continuing.",
+      );
+    return failure(
+      "The application result is " +
+        row.status +
+        ". Check the original operation before continuing.",
+    );
+  }
+  if (
+    row.status !== "complete" ||
+    !row.result ||
+    !asRecord(operation.route) ||
+    !asRecord(operation.request) ||
+    projectApplicationOperation(operation as unknown as ApplicationOperation).status !== "complete"
+  ) {
+    return outcomeUnknown("The application result has no verified receipt.");
+  }
+  return { status: "success", success: true, blocked: false, retryable: false, result: value };
+}
+
 function statusFrom(value: unknown): CanonicalToolOutcomeStatus | null {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (BLOCKED_STATUSES.has(normalized)) return "blocked";
@@ -125,7 +255,14 @@ export function normalizeToolOutcome(
   const mayHaveEffect = context.effect !== undefined && context.effect !== "read";
   if (thrownError !== undefined) {
     const message = messageFrom(thrownError);
-    if (mayHaveEffect && (context.aborted || OUTCOME_UNKNOWN_FAILURE.test(message ?? ""))) {
+    const error = asRecord(thrownError);
+    if (
+      mayHaveEffect &&
+      error?.dispatched !== false &&
+      (context.aborted ||
+        OUTCOME_UNKNOWN_FAILURE.test(message ?? "") ||
+        OUTCOME_UNKNOWN_FAILURE.test(String(error?.code ?? "")))
+    ) {
       return outcomeUnknown(message, thrownError);
     }
     return {
@@ -134,194 +271,250 @@ export function normalizeToolOutcome(
       blocked: false,
       retryable: false,
       error: thrownError,
-      reason: messageFrom(thrownError),
+      reason: message,
     };
   }
 
+  if (context.toolName === "application_operation") {
+    const command = applicationCommandOutcome(value);
+    if (command) return command;
+  }
   const outer = asRecord(value);
-  const envelope = outer ? asRecord(outer.envelope) : null;
-  const sources = [outer, envelope].filter(
-    (candidate): candidate is Record<string, unknown> => !!candidate,
-  );
-  const nestedResult =
-    outer && Object.prototype.hasOwnProperty.call(outer, "result")
-      ? outer.result
-      : envelope && Object.prototype.hasOwnProperty.call(envelope, "structuredData")
-        ? envelope.structuredData
-        : value;
-  const hasResultProperty = !!outer && Object.prototype.hasOwnProperty.call(outer, "result");
-  const missingWrappedResult =
-    !!outer &&
-    ((hasResultProperty && (outer.result === undefined || outer.result === null)) ||
-      (!hasResultProperty &&
-        !Object.prototype.hasOwnProperty.call(outer, "structuredData") &&
-        !Object.prototype.hasOwnProperty.call(outer, "content") &&
-        (Object.prototype.hasOwnProperty.call(outer, "tool") ||
-          Object.prototype.hasOwnProperty.call(outer, "toolUseId") ||
-          Object.prototype.hasOwnProperty.call(outer, "tool_use_id") ||
-          outer.type === "tool_result" ||
-          outer.type === "tool_error")));
-  const resultRecord = asRecord(nestedResult);
+  const envelope = asRecord(outer?.envelope);
+  const wrapped = !!outer && Object.prototype.hasOwnProperty.call(outer, "result");
+  const result = wrapped
+    ? outer.result
+    : envelope && Object.prototype.hasOwnProperty.call(envelope, "structuredData")
+      ? envelope.structuredData
+      : value;
+  const nested = asRecord(result);
+  // Inspect the connector's structured status before formatting its text for display.
+  const records = [
+    ...new Set(
+      [
+        outer,
+        envelope,
+        nested,
+        asRecord(outer?.structuredContent),
+        asRecord(nested?.structuredContent),
+        asRecord(envelope?.structuredData),
+      ].filter((record): record is Record<string, unknown> => !!record),
+    ),
+  ];
+  // Connectors may report a completed POST while their own read-back is missing
+  // or contradictory. A declared verification receipt must support the write.
+  if (mayHaveEffect) {
+    for (const record of records) {
+      const structured = asRecord(record.structuredContent);
+      if (!structured || !("receipt" in structured)) continue;
+      const receipt = ApplicationVerificationSchema.safeParse(structured.receipt);
+      if (
+        !receipt.success ||
+        receipt.data.status !== "verified" ||
+        !receipt.data.evidence.length ||
+        receipt.data.checkedAt > Date.now() ||
+        (receipt.data.expiresAt !== undefined && receipt.data.expiresAt <= Date.now()) ||
+        receipt.data.result?.unmetCriteria.length
+      ) {
+        return outcomeUnknown(
+          "The connector did not verify the write. Check the original action before retrying.",
+        );
+      }
+    }
+  }
+  const statuses = records.map((record) => statusFrom(record.status));
+  const explicitError = records.find(
+    (record) => record.error != null && record.error !== false && record.error !== "",
+  )?.error;
+  const reason =
+    messageFrom(explicitError) ||
+    records
+      .map((record) => messageFrom(record.reason) ?? messageFrom(record.message))
+      .find(Boolean);
+  const retryable = records.some((record) => record.retryable === true);
+  const blocked = statuses.includes("blocked") || records.some((record) => record.blocked === true);
+  if (blocked || statuses.includes("cancelled"))
+    return {
+      status: blocked ? "blocked" : "cancelled",
+      success: false,
+      blocked,
+      retryable: !blocked && retryable,
+      result,
+      error: explicitError,
+      reason,
+    };
+  const failed =
+    explicitError !== undefined ||
+    statuses.includes("error") ||
+    records.some(
+      (record) =>
+        record.isError === true ||
+        record.is_error === true ||
+        record.success === false ||
+        record.ok === false,
+    );
+  const rawStatus = (record: Record<string, unknown>) =>
+    String(record.status ?? "")
+      .trim()
+      .toLowerCase();
+  const dispatched = !records.some((record) => record.dispatched === false);
   if (
-    mayHaveEffect &&
-    [...sources.map((candidate) => candidate.status), resultRecord?.status].some(
-      (candidate) =>
-        typeof candidate === "string" && TIMEOUT_STATUSES.has(candidate.trim().toLowerCase()),
+    records.some(
+      (record) =>
+        TIMEOUT_STATUSES.has(rawStatus(record)) ||
+        record.timedOut === true ||
+        record.timed_out === true,
     )
   ) {
-    return outcomeUnknown("timeout");
-  }
-  const statuses = [
-    ...sources.map((candidate) => statusFrom(candidate.status)),
-    statusFrom(resultRecord?.status),
-  ].filter((candidate): candidate is CanonicalToolOutcomeStatus => candidate !== null);
-  const status =
-    statuses.find((candidate) => candidate === "blocked") ||
-    statuses.find((candidate) => candidate === "cancelled") ||
-    statuses.find((candidate) => candidate === "error") ||
-    statuses.find((candidate) => candidate === "unknown") ||
-    statuses.find((candidate) => candidate === "success") ||
-    null;
-  const blocked =
-    sources.some((candidate) => candidate.blocked === true) ||
-    resultRecord?.blocked === true ||
-    status === "blocked";
-  const explicitError =
-    sources.find((candidate) => candidate.error !== undefined && candidate.error !== false)
-      ?.error ?? resultRecord?.error;
-  const failed =
-    blocked ||
-    status === "error" ||
-    status === "cancelled" ||
-    status === "unknown" ||
-    sources.some(
-      (candidate) =>
-        candidate.isError === true ||
-        candidate.is_error === true ||
-        candidate.success === false ||
-        candidate.ok === false,
-    ) ||
-    resultRecord?.success === false ||
-    resultRecord?.ok === false ||
-    typeof explicitError === "string" ||
-    (explicitError !== undefined && explicitError !== null);
-
-  if (blocked) {
-    return {
-      status: "blocked",
-      success: false,
-      blocked: true,
-      retryable: false,
-      result: nestedResult,
-      error: explicitError,
-      reason:
-        messageFrom(explicitError) ||
-        messageFrom(resultRecord?.reason) ||
-        messageFrom(resultRecord?.message) ||
-        sources
-          .map((candidate) => messageFrom(candidate.reason) || messageFrom(candidate.message))
-          .find(Boolean),
-    };
-  }
-  if (status === "cancelled") {
-    return {
-      status,
-      success: false,
-      blocked: false,
-      retryable: sources.some((candidate) => candidate.retryable === true),
-      result: nestedResult,
-      error: explicitError,
-      reason:
-        messageFrom(explicitError) ||
-        messageFrom(resultRecord?.reason) ||
-        messageFrom(resultRecord?.message) ||
-        sources
-          .map((candidate) => messageFrom(candidate.reason) || messageFrom(candidate.message))
-          .find(Boolean),
-    };
-  }
-  const hasExplicitFailureSignal =
-    explicitError !== undefined && explicitError !== null && explicitError !== false;
-  const hasBooleanFailureSignal =
-    sources.some(
-      (candidate) =>
-        candidate.isError === true ||
-        candidate.is_error === true ||
-        candidate.success === false ||
-        candidate.ok === false,
-    ) ||
-    resultRecord?.success === false ||
-    resultRecord?.ok === false;
-  if (status === "unknown" && !hasExplicitFailureSignal && !hasBooleanFailureSignal) {
-    return {
-      status: "unknown",
-      success: false,
-      blocked: false,
-      retryable: sources.some((candidate) => candidate.retryable === true),
-      result: nestedResult,
-      reason:
-        messageFrom(resultRecord?.reason) ||
-        sources.map((candidate) => messageFrom(candidate.reason)).find(Boolean) ||
-        "Tool is still in progress.",
-    };
-  }
-  if (failed) {
+    if (mayHaveEffect && dispatched) return outcomeUnknown("timeout");
     return {
       status: "error",
       success: false,
       blocked: false,
-      retryable: sources.some((candidate) => candidate.retryable === true),
-      result: nestedResult,
-      error:
-        explicitError ||
-        resultRecord?.reason ||
-        resultRecord?.message ||
-        sources
-          .map((candidate) => candidate.reason ?? candidate.message)
-          .find((candidate) => candidate !== undefined),
-      reason:
-        messageFrom(explicitError) ||
-        messageFrom(resultRecord?.reason) ||
-        messageFrom(resultRecord?.message) ||
-        sources
-          .map((candidate) => messageFrom(candidate.reason) || messageFrom(candidate.message))
-          .find(Boolean),
+      retryable,
+      result,
+      reason: reason || "Tool timed out.",
     };
   }
-
-  if (missingWrappedResult) {
+  if (mayHaveEffect && dispatched) {
+    if (
+      records.some((record) => rawStatus(record) === "unknown") ||
+      (failed &&
+        (context.aborted ||
+          OUTCOME_UNKNOWN_FAILURE.test(reason ?? "") ||
+          records.some((record) => OUTCOME_UNKNOWN_FAILURE.test(String(record.code ?? "")))))
+    ) {
+      return outcomeUnknown(reason, explicitError);
+    }
+  }
+  const pendingFlag = records.some((record) => record.pending === true || record.queued === true);
+  if ((mayHaveEffect || pendingFlag) && dispatched) {
+    if (
+      !failed ||
+      (pendingFlag &&
+        !explicitError &&
+        !statuses.includes("error") &&
+        !records.some(
+          (record) => record.isError === true || record.is_error === true || record.ok === false,
+        ))
+    ) {
+      for (const record of records) {
+        const status = rawStatus(record);
+        const id = record.jobId ?? record.job_id ?? record.operationId ?? record.process_id;
+        const running =
+          record.running === true || ["running", "in_progress", "in-progress"].includes(status);
+        if (
+          (record.pending === true ||
+            record.queued === true ||
+            running ||
+            ["accepted", "queued", "pending"].includes(status)) &&
+          (typeof id === "string" || typeof id === "number") &&
+          String(id).trim()
+        ) {
+          return {
+            ...outcomeUnknown("Waiting for a final receipt."),
+            result,
+            pending: { state: running ? "running" : "queued", id: String(id).slice(0, 4096) },
+          };
+        }
+        // The proof verifier uses "accepted" for a completed kernel verdict.
+        // No other connector may turn a job acknowledgement into a final receipt.
+        const proofVerdict =
+          context.toolName === "proof_lab_verify" &&
+          record.success === true &&
+          (record.verdict === "proved" || record.verdict === "disproved") &&
+          typeof record.statementSha256 === "string" &&
+          /^[a-f0-9]{64}$/.test(record.statementSha256);
+        if (status === "accepted" && !proofVerdict)
+          return outcomeUnknown("Waiting for a final receipt.");
+      }
+      if (pendingFlag) return outcomeUnknown("Waiting for a final receipt.");
+    }
+  }
+  if (failed)
+    return {
+      status: "error",
+      success: false,
+      blocked: false,
+      retryable,
+      result,
+      error: explicitError || reason,
+      reason,
+    };
+  if (
+    mayHaveEffect &&
+    dispatched &&
+    records.some((record) =>
+      ["partial", "unverified", "needs_decision"].includes(rawStatus(record)),
+    )
+  ) {
+    return outcomeUnknown("The change has no final confirmation.");
+  }
+  if (statuses.includes("unknown"))
     return {
       status: "unknown",
+      success: false,
+      blocked: false,
+      retryable: !mayHaveEffect && retryable,
+      result,
+      reason: reason || "Tool is still in progress.",
+    };
+  const wrapperOnly =
+    !!outer &&
+    !wrapped &&
+    !("structuredData" in outer) &&
+    !("content" in outer) &&
+    ("tool" in outer ||
+      "toolUseId" in outer ||
+      "tool_use_id" in outer ||
+      outer.type === "tool_result" ||
+      outer.type === "tool_error") &&
+    !envelope?.structuredData;
+  if (result == null || wrapperOnly) {
+    return {
+      status: context.effect === "read" || !dispatched ? "error" : "unknown",
       success: false,
       blocked: false,
       retryable: false,
       reason: "Tool returned no result.",
     };
   }
-
-  if (value === undefined || value === null) {
-    return {
-      status: "unknown",
-      success: false,
-      blocked: false,
-      retryable: false,
-      reason: "Tool returned no result.",
-    };
-  }
-
-  return {
-    status: "success",
-    success: true,
-    blocked: false,
-    retryable: sources.some((candidate) => candidate.retryable === true),
-    result: nestedResult,
-  };
+  return { status: "success", success: true, blocked: false, retryable, result };
 }
 
-function recordOf(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+/** A write may return a structured receipt directly or inside the connector envelope. */
+export function normalizeStructuredWriteOutcome(value: unknown): CanonicalToolOutcome {
+  const context = { effect: "unknown" } as const;
+  const direct = normalizeToolOutcome(value, undefined, context);
+  if (!direct.success) return direct;
+  const wrapped = normalizeToolOutcome({ structuredContent: value }, undefined, context);
+  if (!wrapped.success) return wrapped;
+  const record = asRecord(value);
+  if (
+    record?.running === true ||
+    ["partial", "preview", "unverified", "needs_decision"].includes(
+      String(record?.status).trim().toLowerCase(),
+    )
+  ) {
+    return outcomeUnknown("Waiting for a final receipt.");
+  }
+  return direct;
+}
+
+/** The model and direct callers see the same verdict even if a connector said success as well. */
+export function projectToolResult(value: unknown, outcome: CanonicalToolOutcome): unknown {
+  if (outcome.success) return value;
+  const original = asRecord(value);
+  const payload = {
+    ...original,
+    success: false,
+    ...(original && "ok" in original ? { ok: false } : {}),
+    status: outcome.pending?.state ?? outcome.status,
+    retryable: outcome.retryable && outcome.status !== "unknown",
+  };
+  if (outcome.pending)
+    return { ...payload, pending: true, jobId: outcome.pending.id, message: outcome.reason };
+  return { ...payload, error: outcome.reason ?? String(outcome.error ?? outcome.status) };
 }
 
 function textOf(value: unknown): string | undefined {
@@ -334,9 +527,9 @@ function textOf(value: unknown): string | undefined {
  * `complete` only when the tool says it was not truncated; absent when the tool does not say.
  */
 export function deriveToolCoverage(toolName: string, result: unknown): ToolCoverage | undefined {
-  const record = recordOf(result);
+  const record = asRecord(result);
   if (!record || record.success === false) return undefined;
-  const explicit = recordOf(record.coverage);
+  const explicit = asRecord(record.coverage);
   if (
     explicit &&
     (explicit.status === "complete" ||
@@ -364,7 +557,7 @@ export function deriveToolCoverage(toolName: string, result: unknown): ToolCover
           : "results were cut off at the tool's limit"),
     };
   }
-  const metadata = recordOf(record.metadata);
+  const metadata = asRecord(record.metadata);
   const filteredOut = Number(metadata?.filteredOutCount ?? record.filteredOutCount);
   if (Number.isFinite(filteredOut) && filteredOut > 0) {
     return {
@@ -386,7 +579,7 @@ export function deriveToolCoverage(toolName: string, result: unknown): ToolCover
 
 /** When the data a result describes was last updated, if the tool reports it. */
 export function deriveToolDataAsOf(result: unknown): number | undefined {
-  const record = recordOf(result);
+  const record = asRecord(result);
   if (!record) return undefined;
   for (const key of ["dataAsOf", "lastModified", "modifiedTime", "updatedAt", "modified"]) {
     const value = record[key];
@@ -409,8 +602,9 @@ export function toToolEnvelopeStatus(status: CanonicalToolOutcomeStatus): ToolRe
       return "blocked";
     case "cancelled":
       return "cancelled";
-    case "error":
     case "unknown":
+      return "unknown";
+    case "error":
     default:
       return "error";
   }

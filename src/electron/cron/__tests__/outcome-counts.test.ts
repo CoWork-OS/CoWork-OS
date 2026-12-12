@@ -1,3 +1,5 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
+import { formatCronChannelMessage } from "../task-result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { summarizeCronRunSuccess } from "../../../shared/cron-outcomes";
 import {
@@ -41,16 +43,16 @@ describe("versioned cron outcome counts", () => {
     const summary = summarizeCronRunSuccess(state.outcomeCounts!.counts);
     expect(summary.knownAttempts).toBe(6);
     expect(summary.ratePercent).toBe(17);
-    // Legacy fields keep legacy semantics for existing callers.
+    // Compatibility fields use observed successes and failures alone.
     expect(state.totalRuns).toBe(7);
-    expect(state.successfulRuns).toBe(3);
-    expect(state.failedRuns).toBe(4);
+    expect(state.successfulRuns).toBe(1);
+    expect(state.failedRuns).toBe(2);
   });
 
   it("100 needs-action runs are 0% run success, not 100%", () => {
     const state: CronJobState = {};
     for (let i = 0; i < 100; i++) record(state, "needs_user_action", i + 1, 10);
-    expect(state.successfulRuns).toBe(100);
+    expect(state.successfulRuns).toBe(0);
     expect(summarizeCronRunSuccess(state.outcomeCounts!.counts).ratePercent).toBe(0);
   });
 
@@ -146,7 +148,7 @@ describe("versioned cron outcome counts", () => {
 // Service-level behavior: classification of the durable task result.
 vi.mock("electron", () => ({ app: { getPath: vi.fn().mockReturnValue("/mock/user/data") } }));
 vi.mock("../store", () => ({
-  loadCronStore: vi.fn().mockResolvedValue({ version: 1, jobs: [] }),
+  loadCronStore: vi.fn().mockImplementation(async () => ({ version: 1, jobs: [] })),
   saveCronStore: vi.fn().mockResolvedValue(undefined),
   resolveCronStorePath: vi.fn().mockImplementation((p) => p || "/mock/cron/jobs.json"),
 }));
@@ -198,6 +200,107 @@ describe("CronService run outcome classification", () => {
     await service.stop();
     return history!;
   }
+
+  it.each(stoppedRunCases)(
+    "records and delivers $label consistently",
+    async ({ snapshot, kind, label }) => {
+      const deliverToChannel = vi.fn().mockResolvedValue(undefined);
+      const history = await runOnce(
+        { ...snapshot, resultSummary: "Draft saved", error: "private diagnostic" },
+        { deliverToChannel },
+        { delivery: { enabled: true, channelType: "slack", channelId: "C1" } },
+      );
+      const expected = {
+        verified: "ok",
+        legacy: "unknown",
+        needs_action: "needs_user_action",
+        partial: "partial_success",
+        cancelled: "cancelled",
+        interrupted: "error",
+        failed: "error",
+        verification_failed: "error",
+      };
+      expect(history.entries[0].status).toBe(expected[kind]);
+      expect(history.successfulRuns).toBe(kind === "verified" ? 1 : 0);
+      expect(history.outcomeCounts.ok).toBe(history.successfulRuns);
+      expect(deliverToChannel).toHaveBeenCalledOnce();
+      const delivery = deliverToChannel.mock.calls[0][0];
+      const message = formatCronChannelMessage(delivery);
+      if (kind !== "verified") expect(message).toContain(label);
+      if (["verified", "partial", "needs_action"].includes(kind))
+        expect(message).toContain("Draft saved");
+      expect(message).not.toContain("private diagnostic");
+      expect(formatCronChannelMessage({ ...delivery, summaryOnly: true })).not.toContain(
+        "Draft saved",
+      );
+    },
+  );
+
+  it("leaves unobserved submission outcomes unknown", async () => {
+    const history = await runOnce({}, { getTaskStatus: undefined });
+    expect(history.entries[0].status).toBe("unknown");
+    expect(history.outcomeCounts.ok).toBe(0);
+  });
+
+  it("holds the poll for automatic verification until its durable result", async () => {
+    vi.useFakeTimers();
+    try {
+      const getTaskStatus = vi
+        .fn()
+        .mockResolvedValueOnce({ status: "blocked", terminalStatus: "awaiting_verification" })
+        .mockResolvedValue({ status: "completed", terminalStatus: "ok" });
+      const pending = runOnce({}, { getTaskStatus });
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect((await pending).entries[0].status).toBe("ok");
+      expect(getTaskStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["partial_success", "needs_user_action"])(
+    "does not send %s to success-only destinations",
+    async (terminalStatus) => {
+      const deliverToChannel = vi.fn();
+      await runOnce(
+        { status: "completed", terminalStatus, resultSummary: "Draft saved" },
+        { deliverToChannel },
+        {
+          delivery: {
+            enabled: true,
+            channelType: "slack",
+            channelId: "fixture",
+            deliverOnSuccess: true,
+            deliverOnError: false,
+          },
+        },
+      );
+      expect(deliverToChannel).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ summaryOnly: true }, { deliverOnSuccess: false }])(
+    "withholds draft contents from %j destinations",
+    async (options) => {
+      const deliverToChannel = vi.fn();
+      await runOnce(
+        { status: "completed", terminalStatus: "partial_success", resultSummary: "Private draft" },
+        { deliverToChannel },
+        {
+          delivery: {
+            enabled: true,
+            channelType: "slack",
+            channelId: "fixture",
+            deliverOnError: true,
+            ...options,
+          },
+        },
+      );
+      expect(deliverToChannel).toHaveBeenCalledOnce();
+      expect(deliverToChannel.mock.calls[0][0].resultText).toBeUndefined();
+      expect(formatCronChannelMessage(deliverToChannel.mock.calls[0][0])).toContain("Partly done");
+    },
+  );
 
   it("keeps cancellation distinct from failure", async () => {
     const history = await runOnce({ status: "cancelled" });

@@ -443,6 +443,8 @@ export type StreamProgressCallback = (progress: StreamProgress) => void;
 export interface LLMRequest {
   model: string;
   maxTokens: number;
+  /** Hard output ceiling including hidden reasoning. Do not send as a separate wire parameter. */
+  outputTokenCap?: number;
   system: string;
   systemBlocks?: LLMSystemBlock[];
   promptCache?: LLMPromptCacheConfig;
@@ -470,7 +472,17 @@ export interface LLMResponse {
    * (Anthropic refusal, OpenAI/Azure content_filter, Gemini SAFETY and similar,
    * Bedrock guardrails). Repeating the request will not produce an answer.
    */
-  stopReason: "end_turn" | "tool_use" | "max_tokens" | "stop_sequence" | "refusal";
+  stopReason:
+    | "end_turn"
+    | "tool_use"
+    | "max_tokens"
+    | "stop_sequence"
+    | "refusal"
+    | "malformed"
+    | "empty";
+  /** A known vendor enum value only. Never copy a vendor message into diagnostics. */
+  providerStopReason?: string;
+  providerBlock?: "prompt" | "response";
   /**
    * Usage contract shared by every adapter: `inputTokens` counts every prompt
    * token the provider processed, including tokens read from and written to its
@@ -507,6 +519,11 @@ export interface LLMProviderError extends Error {
  */
 export interface LLMProvider {
   readonly type: LLMProviderType;
+  /** Limits learned on the actual deployment, scoped to this route and model. */
+  getOutputBudgetSettings?(modelId: string): {
+    endpointMaxOutputTokens?: number;
+    reasoningEffort?: string;
+  };
 
   /**
    * Send a message to the LLM and get a response

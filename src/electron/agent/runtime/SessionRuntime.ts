@@ -63,6 +63,7 @@ import {
   isContextCapacityError,
   parseContextOverflowTokenCounts,
 } from "../executor-helpers";
+import type { OutputBudgetLimits } from "../llm/output-token-policy";
 import { requestLLMResponseWithAdaptiveBudget as requestLLMResponseWithAdaptiveBudgetUtil } from "../executor-llm-turn-utils";
 import { filterToolsByPolicy, isUserIntentOnlyTool } from "../tool-policy-engine";
 import { DeferredToolCatalog } from "./DeferredToolCatalog";
@@ -469,6 +470,7 @@ export interface SessionRuntimeDeps {
     systemPrompt: string;
     tools: LLMTool[];
   }) => Partial<Pick<LLMRequest, "systemBlocks" | "promptCache">>;
+  getOutputBudgetLimits?: () => OutputBudgetLimits;
   getModelMetadata: () => {
     providerType: string;
     modelId: string;
@@ -560,7 +562,7 @@ export interface SessionRuntimeDeps {
   pruneOldSnapshots: () => void;
   getPlanSummary: () => Any;
   getBudgetUsage: () => Task["budgetUsage"];
-  updateTask: (updates: Record<string, unknown>) => void;
+  updateTask: (updates: Record<string, unknown>) => boolean | void;
   updateTaskStatus: (status: Task["status"]) => void;
   executePlan: () => Promise<void>;
   verifySuccessCriteria: () => Promise<{ success: boolean; message: string }>;
@@ -2135,6 +2137,8 @@ export class SessionRuntime {
       llmTimeoutMs: 120_000,
       providerType: this.deps.getModelMetadata().providerType,
       modelId: this.deps.getModelMetadata().modelId,
+      getRoute: () => this.deps.getModelMetadata(),
+      getBudgetLimits: this.deps.getOutputBudgetLimits,
       systemPrompt: this.deps.getSystemPrompt(),
       getTaskMaxTokens: () => {
         const maxTokens = this.deps.getTask()?.agentConfig?.maxTokens;
@@ -3718,13 +3722,13 @@ export class SessionRuntime {
         };
         errorPayload.errorCode = TASK_ERROR_CODES.TURN_LIMIT_EXCEEDED;
       }
-      this.deps.updateTask({
+      const committed = this.deps.updateTask({
         status: "failed",
         error: error?.message || String(error),
         completedAt: Date.now(),
         ...this.projectTaskState(),
       });
-      this.deps.emitTerminalFailureOnce(errorPayload);
+      if (committed !== false) this.deps.emitTerminalFailureOnce(errorPayload);
     } finally {
       await this.deps.cleanupTools().catch(() => {});
     }

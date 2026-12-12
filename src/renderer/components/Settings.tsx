@@ -4940,7 +4940,7 @@ export function Settings({
           <p className="settings-hint jev-settings-control-hint">
             {jevEnabled
               ? jevToolReviewMode === "active"
-                ? "Active harness mode also lets Jev choose bounded single-agent, team, multitask, verification, and lane decisions for eligible tasks."
+                ? "Jev can suggest a team. After you select Collab or /multitask, Jev can choose roles and divide the work."
                 : "Used when CoWork starts a collaborative task with multiple agents."
               : "Enable Jev decision support to turn on automatic team selection."}
           </p>
@@ -5017,7 +5017,7 @@ export function Settings({
             disabled={!jevEnabled || !jevHarnessEnabled}
             onChange={(event) => setJevAdaptiveStrategyEnabled(event.target.checked)}
           />
-          Adaptive task strategy (single-agent, team, multitask, or verification)
+          Adaptive task strategy (single-agent, verification, and team suggestions)
         </label>
         <label className="settings-label" style={{ display: "flex", gap: "8px" }}>
           <input

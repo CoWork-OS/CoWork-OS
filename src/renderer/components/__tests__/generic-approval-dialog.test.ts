@@ -34,6 +34,71 @@ function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest
 }
 
 describe("GenericApprovalDialog", () => {
+  function renderHandoff(tool: string, text?: string) {
+    const external = tool === "spawn_agent";
+    return renderToStaticMarkup(
+      React.createElement(GenericApprovalDialog, {
+        approval: makeApproval({
+          type: external ? "data_export" : "external_service",
+          description: external
+            ? "Send the brief to Codex?"
+            : "Send to remote agent (example.test)?",
+          details: {
+            tool,
+            ...(external
+              ? {
+                  params: { runtime: "acpx" },
+                  approvalReviewPermissions: ["Start Codex in /work with Full access."],
+                }
+              : { host: "example.test", promptChars: text?.length }),
+            approvalPreview:
+              text === undefined
+                ? undefined
+                : { label: external ? "External agent brief" : "Remote agent brief", text },
+            permissionPrompt: {
+              suggestedActions: ["once", "session", "workspace"].flatMap((scope) => [
+                { action: "deny_" + scope, label: "Deny " + scope },
+                { action: "allow_" + scope, label: "Allow " + scope },
+              ]),
+            },
+          },
+        }),
+        onRespond: vi.fn(),
+        onApproveAllSession: vi.fn(),
+      }),
+    );
+  }
+
+  it.each(["spawn_agent", "acp_remote"])(
+    "shows the full %s brief as literal text with one-time consent only",
+    (tool) => {
+      const text = "start <script>\n".padEnd(19_996, "X") + "\nend";
+      const html = renderHandoff(tool, text);
+      expect(html).toContain(text.replace("<script>", "&lt;script&gt;"));
+      expect(html).toContain(
+        tool === "spawn_agent" ? "External agent brief" : "Remote agent brief",
+      );
+      expect(html).toContain(
+        tool === "spawn_agent" ? "Start Codex in /work with Full access." : "example.test",
+      );
+      expect(html).toContain("Deny once");
+      expect(html).toContain("Approve once");
+      expect(html).not.toMatch(/Remember for|>Session<|Advanced permission|Approve all/);
+    },
+  );
+
+  it.each(["spawn_agent", "acp_remote"])(
+    "allows denial only if the %s brief cannot be shown in full",
+    (tool) => {
+      for (const text of [undefined, "  ", "a".repeat(20_001)]) {
+        const html = renderHandoff(tool, text);
+        expect(html).toContain("Deny once");
+        expect(html).not.toContain("session-approval-btn-allow");
+        expect(html).toContain("brief");
+      }
+    },
+  );
+
   it("keeps persistent policy scopes behind the advanced control", () => {
     const approval = makeApproval();
     const details = approval.details as Any;

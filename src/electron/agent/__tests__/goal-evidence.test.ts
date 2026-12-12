@@ -41,12 +41,18 @@ const goal: PersistentTaskGoalConfig = {
 function readback(overrides: Partial<ApplicationOperation> = {}): ApplicationOperation {
   return {
     request: { taskId: "task", workspaceId: "work", capability: "reports.read" },
-    result: { unmetCriteria: [] },
+    result: {
+      kind: "record",
+      summary: "Found the requested report.",
+      resources: [{ kind: "remote_entity", system: "reports", identity: "report" }],
+      unmetCriteria: [],
+    },
     id: "actual-operation",
     route: { id: "reports.connector" },
     verification: "verified",
     verificationResult: {
       status: "verified",
+      summary: "Read back the saved report.",
       checkedAt: 1000,
       evidence: [{ source: "readback", claim: "Recorded report exists" }],
     },
@@ -171,6 +177,12 @@ describe("persistent goal evidence", () => {
     const evaluate = (operations: ApplicationOperation[]) =>
       evaluateGoalChecks(goal, "task", workspace, new GoalCommandEvidence(), operations, now)[2];
     expect(evaluate([older, foreign, expired, superseded]).passed).toBe(false);
+    expect(evaluate([readback({ result: undefined })]).passed).toBe(false);
+    expect(
+      evaluate([
+        readback({ verificationResult: { ...readback().verificationResult!, evidence: [] } }),
+      ]).passed,
+    ).toBe(false);
     expect(evaluate([readback(), pending])).toMatchObject({ passed: false, operationId: "latest" });
   });
 });

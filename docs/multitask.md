@@ -2,6 +2,10 @@
 
 `/multitask` starts a bounded collaborative run from one prompt. It is for work that can be split into independent lanes, run in parallel, and synthesized into one answer.
 
+Enter the command at the start of your request or choose **Collab**. A request
+such as “spawn 3 agents” can suggest collaboration. Wording, a generated
+title and a Jev recommendation cannot turn an ordinary task into a team run.
+
 ## Syntax
 
 ```text
@@ -41,13 +45,11 @@ decision; the configured chat model still runs child tasks and synthesizes the
 result. With the JEV harness set to **Active**, Jev also selects bounded lane
 candidates and avoids the extra generative LLM lane-planning call.
 
-Without Active adaptive strategy, Jev team selection is skipped when a run is
-already capped at one agent. With the JEV harness set to **Active**, an
-eligible foreground root task may still receive a bounded task-strategy
-decision while it is a single-agent candidate; Jev can keep it single agent or
-promote it when confidence, cost guards, and eligible roles permit. Explicit
-collaborative/multitask/verification work, child tasks, and background work
-keep their existing route.
+With the JEV harness set to **Active**, Jev may suggest a team for an eligible
+foreground task. The suggestion appears in the task timeline. To use it, choose
+**Collab** or start a new request with `/multitask`. Explicit collaborative,
+multitask and verification work, child tasks, and background work keep their
+existing route.
 
 If Jev is disabled, unavailable, times out, or returns an unusable decision,
 Observe mode continues with the existing chat-model selector and then

@@ -317,6 +317,42 @@ describeWithSqlite("ControlPlaneCoreService", () => {
     expect(runEvents.some((event) => event.type === "task.completed")).toBe(true);
   });
 
+  it.each([
+    { terminalStatus: "ok", outcomeReason: "tool_outcome_unknown", expected: "review" },
+    { terminalStatus: "ok", outcomeReason: "ledger_unavailable", expected: "review" },
+    { terminalStatus: "ok", providerStop: "max_tokens", expected: "review" },
+    { terminalStatus: "ok", providerStop: "refusal", expected: "blocked" },
+    { terminalStatus: "needs_user_action", expected: "review" },
+    { terminalStatus: "partial_success", expected: "review" },
+    { terminalStatus: undefined, expected: "review" },
+    { terminalStatus: "ok", verificationVerdict: "FAIL", expected: "blocked" },
+  ] as const)("keeps incomplete issue results out of done ($terminalStatus)", async (row) => {
+    const workspace = insertWorkspace();
+    const company = await service.getDefaultCompany();
+    const issue = await service.createIssue({
+      companyId: company.id,
+      workspaceId: workspace.id,
+      title: "Review delivery",
+    });
+    const checkout = await service.checkoutIssue({ issueId: issue.id, workspaceId: workspace.id });
+    const task = taskRepo.create({
+      title: "Work",
+      prompt: "Check changes",
+      status: "planning",
+      workspaceId: workspace.id,
+    });
+    await service.attachTaskToRun(checkout.run.id, task.id);
+    taskRepo.update(task.id, { status: "blocked", terminalStatus: "awaiting_verification" });
+    await service.syncTaskLifecycle(task.id);
+    expect((await service.getRun(checkout.run.id))?.status).toBe("running");
+    const { expected, ...result } = row;
+    taskRepo.update(task.id, { status: "completed", ...result });
+    await service.syncTaskLifecycle(task.id);
+    expect((await service.getIssue(issue.id))?.status).toBe(expected);
+    expect((await service.getRun(checkout.run.id))?.status).toBe("failed");
+    expect((await service.getRunEvents(checkout.run.id)).at(-1)?.type).toBe("task.failed");
+  });
+
   it("rolls up project and agent cost usage and auto-pauses agents over budget", async () => {
     const workspace = insertWorkspace();
     const company = await service.getDefaultCompany();

@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { createPortal } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
 import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
@@ -2244,7 +2245,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   item.events.every((ev: TaskEvent) => {
                     const t = getEffectiveTaskEventType(ev);
                     const out = resolveTaskOutputSummaryFromCompletionEvent(ev, events);
-                    return t === "task_completed" && !hasTaskOutputs(out);
+                    return (
+                      t === "task_completed" &&
+                      classifyRunOutcome({ ...ev.payload, status: "completed" }).successful &&
+                      !hasTaskOutputs(out)
+                    );
                   });
                 if (isBlockOnlyMinimalCompletions) {
                   const indicatorPosition = stepFeedTimelineIndexPosition.get(timelineIndex);

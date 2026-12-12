@@ -1,3 +1,6 @@
+import { withRunEvidence } from "./runtime/run-evidence";
+import { belongsToTaskRun } from "../../shared/run-recovery";
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {
@@ -49,9 +52,19 @@ import {
   isToolOutcomeUnknownError,
   ToolAttemptTracker,
   type ToolAttemptPersistence,
+  type ToolAttemptHandle,
 } from "./runtime/tool-attempts";
 import { resolveToolEffect } from "./runtime/tool-effect";
-import { deriveToolCoverage } from "./runtime/tool-outcome";
+import {
+  executeWithWorkspaceRecovery,
+  mustStopRecovery,
+  type WorkspaceRecovery,
+} from "./runtime/workspace-recovery";
+import {
+  deriveToolCoverage,
+  normalizeToolOutcome,
+  toToolEnvelopeStatus,
+} from "./runtime/tool-outcome";
 import { NotCheckedLedger } from "./not-checked-ledger";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
@@ -115,6 +128,7 @@ import { classifyShellPermissionDecision } from "../../shared/shell-permission-i
 import {
   allowsClarifyingHumanInput,
   allowsHardBlockerHumanInput,
+  allowsProjectInput,
   allowsStructuredHumanInput,
   resolveHumanInputPolicy,
 } from "../../shared/human-input-policy";
@@ -131,7 +145,10 @@ import {
   GOAL_CHECK_HELP,
   parseLeadingGoalSlashCommand,
 } from "../../shared/goal-slash-command";
-import type { ApplicationOperation } from "../../shared/application-execution";
+import {
+  applicationBelongsToRun,
+  type ApplicationOperation,
+} from "../../shared/application-execution";
 import {
   evaluateGoalChecks,
   GoalCommandEvidence,
@@ -277,6 +294,15 @@ import {
 } from "./tool-result-spill";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
 import { buildTaskIdentityLine } from "../../shared/task-origin-refs";
+import { TurnOutputEvidence } from "./runtime/turn-output-evidence";
+import type { LLMResponse } from "./llm/types";
+import { normalizeExternalRuntimeAgent } from "../../shared/types";
+import {
+  assertOutputBudgetAvailable,
+  outputBudgetDiagnostics,
+  resolveOutputTokenBudget,
+  type OutputBudgetLimits,
+} from "./llm/output-token-policy";
 import { GuardrailManager } from "../guardrails/guardrail-manager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { isPackAllowed, loadPolicies } from "../admin/policies";
@@ -289,6 +315,13 @@ import {
   classifyProviderError,
   resolveProviderRetryDelayMs,
 } from "./llm/provider-error-classifier";
+import {
+  providerResponseStop,
+  providerErrorStop,
+  readBuiltInProviderRefusal,
+  ProviderResponseError,
+  type ProviderStopDiagnostic,
+} from "./llm/provider-outcome";
 import { getOllamaEffectiveContextWindow } from "./llm/ollama-provider";
 import {
   getProviderImageCaps,
@@ -425,7 +458,11 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
-import { classifyAcpPromptResult, type AcpPromptOutcome } from "./runtime/acp-prompt-outcome";
+import {
+  classifyAcpPromptResult,
+  safeAcpStopReason,
+  type AcpPromptOutcome,
+} from "./runtime/acp-prompt-outcome";
 
 import {
   AwaitingUserInputError,
@@ -518,6 +555,8 @@ const DEFAULT_FAILOVER_PRIMARY_RETRY_COOLDOWN_MS = 60_000;
 const VALID_LLM_PROVIDER_TYPES = new Set<string>(LLM_PROVIDER_TYPES as readonly string[]);
 const logger = createLogger("TaskExecutor");
 
+type ChatTurnResult = { text: string; warning?: string };
+
 /** Workspace memory settings read by the injection policy are re-read at most this often. */
 const MEMORY_POLICY_SETTINGS_TTL_MS = 10_000;
 /** External memory provider context is fetched once per task per this window (PROMPT-10). */
@@ -542,6 +581,8 @@ type TaskExecutorFollowUpOptions = Pick<
    * (open annotations quote the result they point at). Unset: the whole message.
    */
   typedText?: string;
+  /** Host-only admission check after an asynchronous wait. Never serialized. */
+  assertRunCurrent?: () => void;
   /** Called after transcript and queue state are durably persisted. */
   onAccepted?: () => void | Promise<void>;
   /** Called once the follow-up is admitted and the task has started processing it. */
@@ -669,6 +710,7 @@ import {
 } from "./executor-verification-repair-utils";
 import {
   CANONICAL_ARTIFACT_EXTENSION_REGEX,
+  artifactRequestClauses,
   deriveStepContractMode,
   isArtifactPathLikeToken,
   isLikelyCommandSnippet,
@@ -690,6 +732,7 @@ import {
   isReadOnlyConstraintOnlyStep,
   isReadOnlyInspectionStep,
   requestAsksForWorkspaceChange,
+  StepContractError,
   stripNegatedClauses,
   type StepContractEnforcementLevel,
   type StepContractMode,
@@ -748,6 +791,7 @@ import {
   isCompletedNonZeroExitCommandResult as isCompletedNonZeroExitCommandResultUtil,
   isEffectivelyIdempotentToolCall as isEffectivelyIdempotentToolCallUtil,
   isHardToolFailure as isHardToolFailureUtil,
+  isPendingVideoJob,
   buildDuplicateCallSuggestion as buildDuplicateCallSuggestionUtil,
   markCachedToolResult as markCachedToolResultUtil,
   normalizeToolUseName as normalizeToolUseNameUtil,
@@ -1047,14 +1091,6 @@ interface ArtifactMutationLedgerEntry {
   evidence: MutationEvidence;
 }
 
-interface ProvisionalBootstrapArtifact {
-  path: string;
-  expectedContent: string;
-  /** Bytes that existed before bootstrap, or null when the file was new. */
-  previousContent: Buffer | null;
-  stepId: string;
-}
-
 interface StepContractReconciliationEntry {
   originalFailure: string;
   reconciledBy: string;
@@ -1151,6 +1187,10 @@ interface ParallelBatchAttemptResult {
 }
 
 const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
+  // Keep asynchronous submission, polling and cancellation ordered for a given run.
+  "generate_video",
+  "get_video_generation_job",
+  "cancel_video_generation_job",
   "run_command",
   "run_applescript",
   "schedule_task",
@@ -1358,7 +1398,7 @@ export class TaskExecutor {
    * saved in snapshots, so after a restart only the task's own words (userAuthoredTaskText)
    * count until the user writes again. Read by getUserAuthoredToolIntentText.
    */
-  private lastUserTypedText = "";
+  private lastUserTypedText?: string;
   /**
    * The task's prompt as the user wrote it, captured when the executor starts, or "" when it
    * is not marked as typed by the user (Task.promptProvenance). Not read from task.prompt
@@ -1424,11 +1464,10 @@ export class TaskExecutor {
     { step: string; sizeBytes: number; mtimeMs?: number; fileSize?: number }
   >();
   private artifactMutationLedger: Record<string, ArtifactMutationLedgerEntry> = Object.create(null);
-  /**
-   * Bootstrap writes are only scaffolding for a mutation contract. They must
-   * not survive an explicit cancellation as a user-visible deliverable.
-   */
-  private provisionalBootstrapArtifacts = new Map<string, ProvisionalBootstrapArtifact>();
+  private nativeOutputCheck?: {
+    runId: string;
+    outputs: TurnOutputEvidence;
+  };
   private stepContractReconciliationLedger: Record<string, StepContractReconciliationEntry> =
     Object.create(null);
   private currentStepId: string | null = null;
@@ -1979,12 +2018,14 @@ export class TaskExecutor {
     toolCallCount = 0,
     exhaustedIterations = false,
     completedCorrelatedBotReply = false,
+    chatResult?: ChatTurnResult,
   ): Promise<void> {
     if (this.cancelled) return;
     if (
       previousStatus === "failed" ||
       previousStatus === "cancelled" ||
       previousStatus === "completed" ||
+      (chatResult && (!previousStatus || previousStatus === "executing")) ||
       // A session whose first message ran as a follow-up (a fork run in the background) was
       // never started: restoring "pending" left it waiting forever once its work was done.
       previousStatus === "pending" ||
@@ -1994,8 +2035,15 @@ export class TaskExecutor {
         this.task.error?.startsWith("Waiting for ") &&
         this.task.error.endsWith(" to reply before finishing this conversation."))
     ) {
-      await this.finalizeFollowUpCompletion("Completed via follow-up", {
-        clearTerminalFailure: true,
+      // Commit the current chat answer, even when it is a single word. The
+      // recovery heuristic for tool runs may otherwise pick an earlier answer.
+      await this.finalizeFollowUpCompletion(chatResult?.warning ?? "Completed via follow-up", {
+        ...(chatResult && { chatAnswer: chatResult.text }),
+        clearTerminalFailure: !chatResult?.warning,
+        ...(chatResult?.warning && {
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        }),
       });
     } else if (toolCallCount > 0 || exhaustedIterations) {
       await this.finalizeFollowUpCompletion(
@@ -2068,6 +2116,7 @@ export class TaskExecutor {
   private async finalizeFollowUpCompletion(
     message: string,
     opts?: {
+      chatAnswer?: string;
       clearError?: boolean;
       clearTerminalFailure?: boolean;
       skipGoalCompletion?: boolean;
@@ -2087,8 +2136,7 @@ export class TaskExecutor {
       this.emitEvent("assistant_message", { message: arithmeticWarning });
     }
     const runtimeProjection = this.applyRuntimeTaskProjectionToTask();
-    const completedAt = Date.now();
-    const clearError = opts?.clearError !== false;
+    const expectedRunId = this.task.runId;
     // A follow-up is a new terminal run. If the prior run was paused for an
     // approval/input request, that transient terminal marker must not survive
     // a completed follow-up (otherwise the row can read `completed` while
@@ -2096,7 +2144,9 @@ export class TaskExecutor {
     // Callers may opt out only when they intentionally need to preserve a
     // failure marker for a non-standard recovery path.
     const clearTerminalFailure = opts?.clearTerminalFailure !== false;
-    const answer = this.prepareFollowUpAnswer();
+    const answer = opts?.chatAnswer
+      ? this.prepareAnswerCitations(opts.chatAnswer)
+      : this.prepareFollowUpAnswer();
     const summary = [answer.text, arithmeticWarning].filter(Boolean).join("\n\n");
     let trimmedSummary = typeof summary === "string" ? summary.trim() : "";
 
@@ -2175,45 +2225,28 @@ export class TaskExecutor {
       }
     }
     trimmedSummary = withGoalOutcomeSummary(trimmedSummary, goalAgentConfig?.goalMode);
-    this.task.status = "completed";
-    this.task.completedAt = completedAt;
-    if (clearError) {
-      this.task.error = undefined;
-    }
-    if (clearFailureAfterGoal) {
-      this.task.terminalStatus = undefined;
-      this.task.failureClass = undefined;
-    } else if (opts?.terminalStatus) {
-      this.task.terminalStatus = opts.terminalStatus;
-      this.task.failureClass = opts.failureClass;
-    }
-    if (trimmedSummary) {
-      this.task.resultSummary = trimmedSummary;
-    }
-
-    this.daemon.updateTask(this.task.id, {
-      status: "completed",
-      completedAt,
-      ...(clearError ? { error: null } : {}),
-      ...(clearFailureAfterGoal ? { terminalStatus: undefined, failureClass: undefined } : {}),
-      ...(!clearFailureAfterGoal && opts?.terminalStatus
-        ? { terminalStatus: opts.terminalStatus, failureClass: opts.failureClass }
-        : {}),
-      ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
-      ...(this.bestKnownOutcome ? { bestKnownOutcome: this.bestKnownOutcome } : {}),
+    if (this.cancelled || this.task.runId !== expectedRunId) return;
+    const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
+      expectedRunId,
+      followUp: { message, userMessage: this.lastUserMessage },
+      terminalStatus: clearFailureAfterGoal
+        ? "ok"
+        : (opts?.terminalStatus ?? this.task.terminalStatus),
+      failureClass: clearFailureAfterGoal
+        ? undefined
+        : (opts?.failureClass ?? this.task.failureClass),
+      answerCitations: answer.sources,
       ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
       ...runtimeProjection,
       ...this.getCompletionProjectionFields(),
     });
-    this.emitEvent("task_completed", {
-      message,
-      ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
-      answerCitations: answer.sources,
-      ...(this.task.terminalStatus ? { terminalStatus: this.task.terminalStatus } : {}),
-      ...(this.task.failureClass ? { failureClass: this.task.failureClass } : {}),
-      ...runtimeProjection,
-      ...this.getCompletionProjectionFields(),
-    });
+    if (
+      committed &&
+      (expectedRunId === undefined || committed.runId === expectedRunId) &&
+      this.task.runId === expectedRunId
+    ) {
+      this.task = { ...this.task, ...committed };
+    }
   }
 
   private deferFollowUpCompletionToCollaborativeRun(): boolean {
@@ -2239,68 +2272,42 @@ export class TaskExecutor {
   }
 
   private prepareFollowUpAnswer(): { text: string; sources: AnswerCitationSource[] } {
-    const bestKnownSummary = String(this.bestKnownOutcome?.resultSummary || "").trim();
     const candidates = [
       this.getLatestAssistantConversationText(),
       this.lastAssistantText,
       this.lastNonVerificationOutput,
       this.lastAssistantOutput,
       this.getContentFallback(),
-      bestKnownSummary,
-      this.task.resultSummary,
     ];
 
-    for (const [index, candidate] of candidates.entries()) {
+    for (const candidate of candidates) {
       if (!candidate) continue;
       const trimmed = String(candidate).trim();
       if (!this.isUsefulResultSummaryCandidate(trimmed)) continue;
       // This value is persisted and rendered as the final answer. Keep it
       // lossless; only prompt-context copies are bounded below.
-      // A previous run's fallback summary can use a different source registry.
-      return this.prepareAnswerCitations(trimmed, { useRegistry: index < candidates.length - 2 });
+      return this.prepareAnswerCitations(trimmed);
     }
 
     return { text: "", sources: [] };
   }
 
-  /**
-   * Restore the status that preceded a failed follow-up unless the follow-up
-   * itself persisted a blocker or terminal outcome. Approval requests can
-   * update the task while their promise is pending; blindly restoring the
-   * previous status would turn a blocked task into `completed` and leave a
-   * stale `awaiting_approval` marker behind.
-   */
-  private restoreFollowUpStatusAfterFailure(previousStatus?: string): void {
-    const currentTask = this.daemon.getTask(this.task.id);
-    const currentTerminalStatus = currentTask?.terminalStatus;
-    const hasFollowUpTerminalOutcome = Boolean(
-      currentTask &&
-      (["paused", "blocked", "failed", "cancelled", "interrupted"] as Task["status"][]).includes(
-        currentTask.status,
-      ),
+  /** A delayed response has no authority over a later run or a cancelled turn. */
+  private isCurrentProviderRun(expectedRunId: string): boolean {
+    if (
+      this.cancelled ||
+      this.shutdownRequested ||
+      (this.task?.runId ?? this.task?.id) !== expectedRunId
+    )
+      return false;
+    const current = this.daemon?.getTask?.(this.task?.id);
+    if (!current) return !this.task?.runId || typeof this.daemon?.getTask !== "function";
+    return (
+      (current.runId ?? current.id) === expectedRunId &&
+      current.outcomeReason !== "cancelling" &&
+      current.status !== "cancelled" &&
+      current.status !== "interrupted"
     );
-    const hasFollowUpBlocker =
-      typeof currentTerminalStatus === "string" && currentTerminalStatus !== "ok";
-
-    if (hasFollowUpTerminalOutcome || hasFollowUpBlocker) {
-      logger.info(
-        `${this.logTag} Preserving follow-up terminal state after failure: ` +
-          `status=${currentTask?.status || "unknown"}, terminalStatus=${currentTerminalStatus || "none"}`,
-      );
-      return;
-    }
-
-    if (this.deferFollowUpCompletionToCollaborativeRun()) return;
-
-    // Never restore 'executing' (spinner stuck) or 'pending' (a never-started fork stays waiting)
-    const safeRestoreStatus =
-      previousStatus && previousStatus !== "executing" && previousStatus !== "pending"
-        ? previousStatus
-        : "completed";
-    this.daemon.updateTaskStatus(this.task.id, safeRestoreStatus as Any);
-    // The window learns a status change only from an event. Without one, a session whose
-    // follow-up failed kept "Working", Stop and "Running 1" until its next refresh.
-    this.emitEvent("task_status", { status: safeRestoreStatus });
   }
 
   private getLatestAssistantConversationText(): string {
@@ -2328,33 +2335,43 @@ export class TaskExecutor {
       .join("\n");
   }
 
-  private finalizeFollowUpFailure(error: Any): void {
-    this.discardProvisionalBootstrapArtifacts("failed");
+  private finalizeFollowUpFailure(
+    error: Any,
+    expectedRunId = this.task.runId ?? this.task.id,
+  ): boolean {
+    if (!this.isCurrentProviderRun(expectedRunId)) return false;
+    const current = this.daemon.getTask?.(this.task.id);
+    // Approvals and verification own their own transitions. A failed follow-up
+    // may explain a blocker but must not overwrite it or restore a prior success.
+    if (
+      current &&
+      (["paused", "blocked"].includes(current.status) ||
+        current.terminalStatus === "awaiting_verification")
+    )
+      return true;
+    if (current?.status === "completed" || current?.status === "failed") return false;
+    if (!this.task.providerStop && this.deferFollowUpCompletionToCollaborativeRun()) return true;
+
     const runtimeProjection = this.applyRuntimeTaskProjectionToTask();
     const completedAt = Date.now();
     const message = error?.message || String(error);
     const completionProjection = this.getCompletionProjectionFields();
-
-    this.task.status = "failed";
-    this.task.completedAt = completedAt;
-    this.task.error = message;
     const goalAgentConfig = this.applyGoalTerminalState(message, "failed");
-
-    this.daemon.failTask(this.task.id, message, {
+    const committed = this.daemon.failTask(this.task.id, message, {
+      expectedRunId,
       completedAt,
       ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
       ...(this.bestKnownOutcome ? { bestKnownOutcome: this.bestKnownOutcome } : {}),
       ...runtimeProjection,
       ...completionProjection,
     });
-    this.emitEvent("task_status", {
-      status: "failed",
-      message,
-      terminalStatus: "failed",
-      ...(this.bestKnownOutcome ? { bestKnownOutcome: this.bestKnownOutcome } : {}),
-      ...runtimeProjection,
-      ...completionProjection,
-    });
+    if (committed === false) return false;
+    // The daemon emits the single task_status event with its committed transition.
+    this.task.status = "failed";
+    this.task.terminalStatus = "failed";
+    this.task.completedAt = completedAt;
+    this.task.error = message;
+    return true;
   }
 
   /** Synchronous so a batch label never adds a model round-trip to tool execution. */
@@ -2570,6 +2587,9 @@ export class TaskExecutor {
       params.toolName,
       params.correlation,
       normalizedToolResult.toolResult.is_error ? "failed" : "completed",
+      isPendingVideoJob(params.toolName, params.result)
+        ? `Video job ${params.result.status}. Waiting for the final receipt.`
+        : undefined,
     );
 
     return this.keepToolResultAsAnswerData(params, normalizedToolResult.toolResult);
@@ -3569,64 +3589,25 @@ export class TaskExecutor {
         let envelope: Any;
         let policyTrace: Any;
         try {
-          const coordinated = await this.executeToolWithHeartbeat(
-            content.name,
-            content.input,
-            toolTimeoutMs,
+          const coordinated = await executeWithWorkspaceRecovery(
+            {
+              toolName: content.name,
+              input: content.input,
+              toolTimeoutMs,
+              stepId: params.stepId,
+              ...(params.phase === "step"
+                ? { targetPaths: params.targetPaths }
+                : { followUp: true }),
+            },
+            () => this.executeToolWithHeartbeat(content.name, content.input, toolTimeoutMs),
+            (request) => this.tryWorkspaceBoundaryRecovery(request),
           );
           result = coordinated.result;
           envelope = coordinated.envelope;
           policyTrace = coordinated.policyTrace;
-        } catch (toolError: Any) {
-          const recovery = await this.tryWorkspaceBoundaryRecovery({
-            toolName: content.name,
-            input: content.input,
-            errorMessage: String(toolError?.message || toolError || ""),
-            toolTimeoutMs,
-            ...(params.phase === "step"
-              ? {
-                  targetPaths: params.targetPaths,
-                  stepId: params.stepId,
-                }
-              : {
-                  stepId: params.stepId,
-                  followUp: true,
-                }),
-          });
-          if (!recovery.recovered) {
-            return {
-              error: recovery.failureHint ? new Error(recovery.failureHint) : toolError,
-              durationMs: Date.now() - startedAt,
-              resultJson: "",
-            };
-          }
-          result = recovery.result;
-          content.input = recovery.input ?? content.input;
-        }
-
-        const boundaryRecovery = await this.tryWorkspaceBoundaryRecovery({
-          toolName: content.name,
-          input: content.input,
-          errorMessage: String(result?.error || result?.message || ""),
-          toolTimeoutMs,
-          ...(params.phase === "step"
-            ? {
-                targetPaths: params.targetPaths,
-                stepId: params.stepId,
-              }
-            : {
-                stepId: params.stepId,
-                followUp: true,
-              }),
-        });
-        if (boundaryRecovery.recovered) {
-          result = boundaryRecovery.result;
-          content.input = boundaryRecovery.input ?? content.input;
-        } else if (boundaryRecovery.failureHint) {
-          result =
-            result && typeof result === "object"
-              ? { ...result, success: false, error: boundaryRecovery.failureHint }
-              : { success: false, error: boundaryRecovery.failureHint };
+          content.input = coordinated.recoveredInput ?? content.input;
+        } catch (error) {
+          return { error, durationMs: Date.now() - startedAt, resultJson: "" };
         }
 
         return {
@@ -4245,52 +4226,70 @@ export class TaskExecutor {
 
   private getAcpxRuntimeAgentDisplayName(): string {
     const runtime = this.getAcpxExternalRuntimeConfig();
-    return getAcpxAgentDisplayName(runtime?.agent || "codex");
+    return runtime ? getAcpxAgentDisplayName(runtime.agent) : "External agent";
   }
 
   private getAcpxRuntimeRunner(): AcpxRuntimeRunner {
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
     assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
+    const runtime = this.getAcpxExternalRuntimeConfig();
+    if (!runtime) throw new Error("Missing ACP runtime configuration.");
+    const scope = JSON.stringify([
+      this.workspace.id,
+      this.workspace.path,
+      runtime.agent,
+      runtime.permissionMode,
+      runtime.ttlSeconds,
+      runtime.sessionMode,
+      runtime.outputMode,
+    ]);
+    if (this.acpxRuntimeRunner && this.acpxRuntimeScope !== scope) {
+      throw new Error(
+        "The external agent or workspace changed. Start a new ACP session for this scope.",
+      );
+    }
     if (!this.acpxRuntimeRunner) {
+      this.acpxRuntimeScope = scope;
       this.acpxRuntimeRunner = new AcpxRuntimeRunner({
         taskId: this.task.id,
         cwd: this.workspace.path,
-        runtimeConfig: this.task.agentConfig!.externalRuntime!,
+        runtimeConfig: { ...runtime },
         emitEvent: (type, payload) => this.emitEvent(type, payload),
       });
     }
     return this.acpxRuntimeRunner;
   }
 
-  private disableExternalRuntimeForFallback(reason: string): void {
-    const existingConfig = this.task.agentConfig || {};
-    if (!existingConfig.externalRuntime) return;
-    const runtimeMetadata = {
-      runtime: existingConfig.externalRuntime.kind,
-      runtimeAgent: existingConfig.externalRuntime.agent,
-    };
-    this.emitEvent("progress_update", {
-      ...runtimeMetadata,
-      phase: "acpx_runtime",
-      message: reason,
-      state: "fallback",
-    });
-    this.emitEvent("log", {
-      ...runtimeMetadata,
-      message: reason,
-    });
-    const nextConfig: AgentConfig = {
-      ...existingConfig,
-    };
-    delete nextConfig.externalRuntime;
-    this.task = {
-      ...this.task,
-      agentConfig: nextConfig,
-    };
+  /** A selected runtime is part of the task's scope. Never silently reroute its work. */
+  private async runSelectedAcpx(
+    turn: "initial" | "follow_up",
+    dispatch: () => Promise<void>,
+  ): Promise<void> {
+    this.assertProviderTurnOpen();
+    const target = this.getAcpxExternalRuntimeConfig()?.agent;
+    if (!target || normalizeExternalRuntimeAgent(target) !== target) {
+      throw new Error("Missing or unsupported ACP agent.");
+    }
+    if (this.task.agentConfig?.interactionMode?.mode === "chat") {
+      throw new Error(
+        "This external runtime cannot enforce Chat mode. Use a native session for Chat.",
+      );
+    }
+    try {
+      await dispatch();
+    } catch (error) {
+      if (!(error instanceof AcpxRuntimeUnavailableError)) throw error;
+      const suffix = turn === "follow_up" ? " for follow-up" : "";
+      throw new Error(
+        `${this.getAcpxRuntimeAgentDisplayName()} acpx runtime unavailable${suffix}. This task explicitly requires ACP, so CoWork did not fall back. Ensure \`acpx\` is installed or that \`npx acpx@${ACPX_PINNED_VERSION}\` can run in this environment.`,
+      );
+    }
   }
 
   private async executeWithAcpxRuntime(initialPrompt: string): Promise<void> {
+    const expectedRunId = this.task.runId ?? this.task.id;
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
     const runner = this.getAcpxRuntimeRunner();
     const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
     this.daemon.updateTaskStatus(this.task.id, "executing");
@@ -4300,15 +4299,36 @@ export class TaskExecutor {
       await runner.createSession();
     } catch (error) {
       const message = String((error as Any)?.message || error);
-      if (/already exists|exists/i.test(message)) {
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      if (/already exists/i.test(message)) {
         await runner.ensureSession();
       } else {
         throw error;
       }
     }
 
-    const result = await runner.prompt(initialPrompt || this.getContractPrompt() || "");
-    this.applyAcpPromptResult(result, "initial");
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    this.getAcpxRuntimeRunner(); // Recheck the bound runtime and permissions after session setup.
+    const prompt = initialPrompt || this.getContractPrompt() || "";
+    const startedAt = Date.now();
+    const result = await runner.prompt(prompt);
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    this.applyAcpPromptResult(result, "initial", { prompt, startedAt });
+  }
+
+  private acceptFollowUpRun(current: Task): void {
+    if ((current.runId ?? current.id) !== (this.task.runId ?? this.task.id)) {
+      // Conversation and permissions survive a turn. Proof of the new work does not.
+      this.fileOperationTracker?.reset?.();
+      this.artifactMutationLedger = Object.create(null);
+      this.taskHadAnyToolSuccess = false;
+      this.bestKnownOutcome = undefined;
+      this.lastAssistantOutput = null;
+      this.lastNonVerificationOutput = null;
+      this.nativeOutputCheck = undefined;
+      this.windowStartEventCount = this.daemon.getTaskEvents?.(current.id)?.length ?? 0;
+    }
+    this.task = { ...this.task, ...current };
   }
 
   private async sendMessageWithAcpxRuntime(
@@ -4317,30 +4337,54 @@ export class TaskExecutor {
     quotedAssistantMessage?: QuotedAssistantMessage,
     options?: TaskExecutorFollowUpOptions,
   ): Promise<void> {
-    const runner = this.getAcpxRuntimeRunner();
-    const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
-    const followUpConversationMessage = this.buildQuotedAssistantContextMessage(
-      message,
-      quotedAssistantMessage,
-    );
-    this.daemon.updateTaskStatus(this.task.id, "executing");
-    this.emitEvent("executing", {
-      message: `Processing follow-up via ${runtimeAgentName} ACP runtime`,
-    });
-    if (!options?.suppressUserMessageEvent) {
-      this.emitEvent("user_message", {
-        message,
-        ...this.buildMessageProvenanceEventPayload(options),
-        ...this.buildIntegrationMentionEventPayload(),
-        ...this.buildUserMessageAttachmentEventPayload(_images),
-        ...(quotedAssistantMessage ? { quotedAssistantMessage } : {}),
-        ...this.buildAttachmentReceiptEventPayload(options?.attachmentReceipt),
-      });
+    options?.assertRunCurrent?.();
+    if (typeof this.daemon.beginFollowUpRun === "function") {
+      const current = this.daemon.beginFollowUpRun(
+        this.task.id,
+        this.daemon.getTask?.(this.task.id),
+      );
+      if (!current)
+        throw new Error("Run changed or has outstanding changes. Refresh before continuing.");
+      this.acceptFollowUpRun(current);
+    } else {
+      this.daemon.updateTaskStatus(this.task.id, "executing");
     }
-    await options?.onExecutionAccepted?.();
-    await runner.ensureSession();
-    const result = await runner.prompt(followUpConversationMessage);
-    this.applyAcpPromptResult(result, "follow_up");
+    const expectedRunId = this.task.runId ?? this.task.id;
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    try {
+      const runner = this.getAcpxRuntimeRunner();
+      const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
+      const followUpConversationMessage = this.buildQuotedAssistantContextMessage(
+        message,
+        quotedAssistantMessage,
+      );
+      this.emitEvent("executing", {
+        message: `Processing follow-up via ${runtimeAgentName} ACP runtime`,
+      });
+      if (!options?.suppressUserMessageEvent) {
+        this.emitEvent("user_message", {
+          message,
+          ...this.buildMessageProvenanceEventPayload(options),
+          ...this.buildIntegrationMentionEventPayload(),
+          ...this.buildUserMessageAttachmentEventPayload(_images),
+          ...(quotedAssistantMessage ? { quotedAssistantMessage } : {}),
+          ...this.buildAttachmentReceiptEventPayload(options?.attachmentReceipt),
+        });
+      }
+      await options?.onExecutionAccepted?.();
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      await runner.ensureSession();
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      this.getAcpxRuntimeRunner(); // Recheck scope after the asynchronous setup.
+      const startedAt = Date.now();
+      const result = await runner.prompt(followUpConversationMessage);
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      this.applyAcpPromptResult(result, "follow_up", { prompt: message, startedAt });
+    } catch (error) {
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      this.finalizeFollowUpFailure(error, expectedRunId);
+      throw error;
+    }
   }
 
   /**
@@ -4350,7 +4394,11 @@ export class TaskExecutor {
    * ACP completion is best-effort finalization: it keeps verification requirements and
    * never records Playbook success learning.
    */
-  private applyAcpPromptResult(result: AcpxPromptResult, phase: "initial" | "follow_up"): void {
+  private applyAcpPromptResult(
+    result: AcpxPromptResult,
+    phase: "initial" | "follow_up",
+    turn?: { prompt: string; startedAt: number },
+  ): void {
     // A local cancellation that raced the prompt wins; a late external result must not
     // replace it. The daemon's cancel path persists the cancelled state.
     if (this.cancelled) return;
@@ -4362,15 +4410,34 @@ export class TaskExecutor {
       this.lastAssistantText = assistantText;
       this.lastNonVerificationOutput = assistantText;
     }
-    const verifiedArtifactPaths = this.verifyAcpReportedArtifacts(result.changedPaths || []);
+    const verifiedArtifactPaths = this.verifyAcpReportedArtifacts(
+      result.changedPaths || [],
+      turn?.startedAt,
+    );
+    const outputs = this.turnOutputEvidence(turn?.prompt ?? this.task.prompt);
+    for (const filename of verifiedArtifactPaths)
+      outputs.observeWrite(filename, undefined, turn?.startedAt);
     const outcome = classifyAcpPromptResult({
       stopReason: result.stopReason,
       assistantText,
       verifiedArtifactPaths,
+      missingOutputs: outputs.missing(),
     });
+    if (result.stopReason === "refusal") {
+      this.recordProviderStop({
+        providerStop: "refusal",
+        providerStopReason: "refusal",
+        providerBlock: "response",
+      });
+    } else if (result.stopReason === "max_tokens" || result.stopReason === "max_turn_requests") {
+      this.recordProviderStop({
+        providerStop: "max_tokens",
+        providerStopReason: result.stopReason,
+      });
+    }
     this.emitEvent("log", {
       message: `${runtimeAgentName} via ACP ${phase === "initial" ? "turn" : "follow-up"} ended: ${outcome.kind}.`,
-      acpStopReason: result.stopReason ?? null,
+      acpStopReason: safeAcpStopReason(result.stopReason) ?? null,
       acpOutcome: outcome.kind,
       acpPhase: phase,
       ...(verifiedArtifactPaths.length > 0 ? { verifiedArtifactPaths } : {}),
@@ -4393,7 +4460,9 @@ export class TaskExecutor {
         return;
       }
       case "partial_success": {
-        this.emitEvent("log", { metric: "agent_budget_exhausted_total", value: 1 });
+        if (outcome.failureClass === "budget_exhausted") {
+          this.emitEvent("log", { metric: "agent_budget_exhausted_total", value: 1 });
+        }
         const terminalState = createTerminalState("partial_success", {
           reason: outcome.reason,
           failureClass: outcome.failureClass,
@@ -4417,7 +4486,7 @@ export class TaskExecutor {
   }
 
   /** Paths the ACP agent reported editing that exist as files inside the workspace. */
-  private verifyAcpReportedArtifacts(paths: readonly string[]): string[] {
+  private verifyAcpReportedArtifacts(paths: readonly string[], startedAt?: number): string[] {
     const root = path.resolve(this.workspace.path);
     const verified: string[] = [];
     for (const candidate of paths) {
@@ -4427,7 +4496,14 @@ export class TaskExecutor {
       const access = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "read");
       if (access.decision !== "allow") continue;
       try {
-        if (fs.statSync(access.path).isFile()) verified.push(relative.split(path.sep).join("/"));
+        const stat = fs.lstatSync(access.path);
+        if (
+          !stat.isFile() ||
+          !stat.size ||
+          (startedAt !== undefined && Math.ceil(stat.mtimeMs) < startedAt)
+        )
+          continue;
+        verified.push(relative.split(path.sep).join("/"));
       } catch {
         // Reported but absent: not evidence.
       }
@@ -4435,29 +4511,25 @@ export class TaskExecutor {
     return verified;
   }
 
-  /** A refused or contract-violating ACP turn: failed, with output and raw reason kept. */
+  /** A refused or contract-violating ACP turn: failed, with useful output and a safe reason. */
   private persistAcpPromptFailure(
     outcome: Extract<AcpPromptOutcome, { kind: "failed" }>,
     assistantText: string,
   ): void {
     this.stopProgressJournal();
     this.saveConversationSnapshot();
-    this.taskCompleted = true;
-    this.persistBestKnownOutcome(
-      assistantText || this.buildResultSummary() || "",
-      "failed",
-      outcome.failureClass,
-      outcome.reason,
-    );
-    this.daemon.updateTask(this.task.id, {
-      status: "failed",
-      error: outcome.reason,
+    const expectedRunId = this.task.runId ?? this.task.id;
+    this.persistBestKnownOutcome(assistantText, "failed", outcome.failureClass, outcome.reason);
+    const committed = this.daemon.failTask(this.task.id, outcome.reason, {
+      expectedRunId,
       completedAt: Date.now(),
       terminalStatus: "failed",
       failureClass: outcome.failureClass,
       bestKnownOutcome: this.bestKnownOutcome,
       ...this.applyRuntimeTaskProjectionToTask(),
     });
+    if (!committed) return;
+    this.taskCompleted = true;
     this.emitRunSummary(outcome.reason, "failed");
     this.emitTerminalFailureOnce({
       message: outcome.reason,
@@ -4479,7 +4551,9 @@ export class TaskExecutor {
       // Keep the partial answer reachable from the cancelled task.
       this.persistBestKnownOutcome(assistantText, undefined, undefined, reason);
     }
-    this.daemon.recordExternalTaskCancellation(this.task.id, reason);
+    if (this.task.runId)
+      this.daemon.recordExternalTaskCancellation(this.task.id, reason, this.task.runId);
+    else this.daemon.recordExternalTaskCancellation(this.task.id, reason);
     void this.closeAcpxRuntimeSession("external cancellation");
   }
 
@@ -7385,9 +7459,6 @@ ${transcript}
   private readonly reliabilityV2DisableStepToolScoping =
     process.env.COWORK_RELIABILITY_V2_DISABLE_STEP_TOOL_SCOPING === "1" ||
     process.env.COWORK_RELIABILITY_V2_DISABLE_STEP_TOOL_SCOPING === "true";
-  private readonly reliabilityV2DisableBootstrapWrite =
-    process.env.COWORK_RELIABILITY_V2_DISABLE_BOOTSTRAP_WRITE === "1" ||
-    process.env.COWORK_RELIABILITY_V2_DISABLE_BOOTSTRAP_WRITE === "true";
   private readonly reliabilityContractReconciliationV3Enabled =
     process.env.COWORK_RELIABILITY_CONTRACT_RECONCILIATION_V3 !== "0" &&
     process.env.COWORK_RELIABILITY_CONTRACT_RECONCILIATION_V3 !== "false";
@@ -7438,6 +7509,7 @@ ${transcript}
   private agentPolicyConfig: AgentPolicyConfig | null = null;
   private agentPolicyFilePath: string | null = null;
   private acpxRuntimeRunner: AcpxRuntimeRunner | null = null;
+  private acpxRuntimeScope?: string;
   private lastRoutingState: LLMRoutingRuntimeState | null = null;
   private cachedLlmSettings: ReturnType<typeof LLMProviderFactory.loadSettings> | null = null;
   private jevLoopDecisionService: DecisionService | null | undefined;
@@ -7538,6 +7610,7 @@ ${transcript}
       this.task.agentConfig?.gatewayContext,
       toolRestrictions,
     );
+    registry.setToolAttemptSource?.(() => this.toolAttempts);
     registry.setWorkspacePathAliasPolicy(this.getEffectiveWorkspacePathAliasPolicy());
     registry.setBotWorksOnSource(() => this.resolveBotWorksOn());
     registry.setExecutionModeSource(() => this.getEffectiveExecutionMode());
@@ -7833,6 +7906,7 @@ ${transcript}
       getSystemPrompt: () => this.systemPrompt,
       buildPromptCacheRequestExtras: (args: { systemPrompt: string; tools: LLMTool[] }) =>
         this.buildPromptCacheRequestExtras(args),
+      getOutputBudgetLimits: () => this.getOutputBudgetLimits(this.provider, this.modelId),
       getModelMetadata: () => ({
         providerType: this.getProviderTypeForRuntime(),
         modelId: String(this.modelId || ""),
@@ -7937,8 +8011,16 @@ ${transcript}
             }
           : undefined,
       getBudgetUsage: () => this.getBudgetUsage(),
-      updateTask: (updates: Record<string, unknown>) =>
-        this.daemon.updateTask(this.task.id, updates as Any),
+      updateTask: (updates: Record<string, unknown>) => {
+        if (updates.status === "failed") {
+          return this.daemon.failTask(this.task.id, String(updates.error ?? "Resume failed"), {
+            ...this.applyRuntimeTaskProjectionToTask(),
+            expectedRunId: this.task.runId ?? this.task.id,
+            failureClass: this.classifyFailure(updates.error),
+          });
+        }
+        this.daemon.updateTask(this.task.id, updates as Any);
+      },
       updateTaskStatus: (status: Task["status"]) =>
         this.daemon.updateTaskStatus?.(this.task.id, status),
       executePlan: () => this.executePlan(),
@@ -8808,10 +8890,16 @@ ${transcript}
     private daemon: AgentDaemon,
   ) {
     this.eventEmitter = new ExecutorEventEmitter((type, payload) => {
-      this.daemon.logEvent(this.task.id, type, payload);
+      this.daemon.logEvent(this.task.id, type, {
+        ...payload,
+        taskRunId: this.task.runId ?? this.task.id,
+      });
     });
     this.timelineEmitter = createTimelineEmitter(this.task.id, (type, payload) => {
-      this.daemon.logEvent(this.task.id, type, payload);
+      this.daemon.logEvent(this.task.id, type, {
+        ...payload,
+        taskRunId: this.task.runId ?? this.task.id,
+      });
     });
     const shortId = task.id.slice(0, 8);
     const roleName = task.assignedAgentRoleId
@@ -9336,9 +9424,7 @@ ${transcript}
 
     if (
       !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(
-        this.lastUserMessage || this.getContractPrompt(),
-      )
+      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest())
     ) {
       lines.push(
         "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
@@ -9983,7 +10069,9 @@ ${transcript}
     onProviderDispatchCompleted?: () => Promise<void>,
     transcriptAlreadyContainsMessage = false,
     onProviderDispatchStarted?: () => Promise<void>,
+    outputRequest = message,
   ): Promise<void> {
+    const expectedRunId = this.task.runId ?? this.task.id;
     const personalityIdOverride = this.task.agentConfig?.personalityId;
     const contextMode = detectContextMode(
       message,
@@ -10105,7 +10193,7 @@ ${transcript}
         onStreamProgress,
         emptyFallback,
       });
-      if (this.cancelled || this.shutdownRequested) return;
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
       const rawAssistantText = turnResult.assistantText;
       if (!rawAssistantText.trim()) {
         throw new Error(
@@ -10113,38 +10201,37 @@ ${transcript}
         );
       }
       const hasUnexecutedToolCall = this.responseLooksLikeUnexecutedToolCall(rawAssistantText);
-      const assistantText = hasUnexecutedToolCall
+      const answer = hasUnexecutedToolCall
         ? this.buildUnexecutedToolCallChatFallback()
         : await this.repairAnswerSurfaceText(rawAssistantText);
-      if (this.cancelled || this.shutdownRequested) return;
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      const chatResult = this.chatTurnResult(outputRequest, answer);
+      const assistantText = chatResult.text;
       this.emitEvent("assistant_message", { message: assistantText });
       this.lastAssistantOutput = assistantText;
       this.lastNonVerificationOutput = assistantText;
       this.lastAssistantText = assistantText;
-      const historyMessages = hasUnexecutedToolCall
-        ? [
-            ...messages,
-            {
-              role: "assistant" as const,
-              content: [{ type: "text" as const, text: assistantText }],
-            },
-          ]
-        : turnResult.messages;
+      const historyMessages =
+        hasUnexecutedToolCall || chatResult.warning
+          ? [
+              ...messages,
+              {
+                role: "assistant" as const,
+                content: [{ type: "text" as const, text: assistantText }],
+              },
+            ]
+          : turnResult.messages;
       this.updateConversationHistory(historyMessages);
       if (isExplicitChatMode) {
         this.completeExplicitChatCompaction(historyMessages);
       }
       if (this.saveConversationSnapshot()) await onProviderDispatchCompleted?.();
-      if (this.cancelled || this.shutdownRequested) return;
-      this.emitEvent("follow_up_completed", {
-        message: "Follow-up message processed (chat mode)",
-        followUpMessage: message,
-      });
-      await this.finalizeSuccessfulFollowUp(previousStatus);
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      await this.finalizeSuccessfulFollowUp(previousStatus, 0, false, false, chatResult);
     } catch (error: Any) {
       // Cancellation owns the terminal state, including when a provider ignores
       // the abort and settles after the user has stopped this turn.
-      if (this.cancelled || this.shutdownRequested) return;
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
       const fallback =
         error instanceof LLMRefusalError ? error.message : this.buildFollowUpFailureMessage(error);
       this.emitEvent("assistant_message", { message: fallback });
@@ -10159,12 +10246,8 @@ ${transcript}
         this.failExplicitChatCompaction(error);
       }
       if (this.saveConversationSnapshot()) await onProviderDispatchCompleted?.();
-      if (this.cancelled || this.shutdownRequested) return;
-      const currentTask = this.daemon.getTask?.(this.task.id);
-      const hasPersistedBlocker =
-        currentTask &&
-        ["paused", "blocked", "cancelled", "interrupted"].includes(currentTask.status);
-      if (!hasPersistedBlocker) this.finalizeFollowUpFailure(error);
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      if (this.finalizeFollowUpFailure(error, expectedRunId) === false) return;
       this.emitEvent("follow_up_failed", {
         error: error?.message || String(error),
         userMessage: fallback,
@@ -10189,6 +10272,47 @@ ${transcript}
     return this.getSessionRuntime().runTextLoop(opts);
   }
 
+  private recordProviderStop(stop?: ProviderStopDiagnostic): void {
+    if (stop) this.emitEvent("llm_provider_stop", stop);
+    if (!this.task || this.task.providerStop === stop?.providerStop) return;
+    this.task.providerStop = stop?.providerStop;
+    this.daemon?.updateTask?.(
+      this.task.id,
+      { providerStop: stop?.providerStop },
+      this.task.runId ?? this.task.id,
+    );
+  }
+
+  private requireUsableProviderResponse(response: LLMResponse): ProviderStopDiagnostic | undefined {
+    const stop = providerResponseStop(response);
+    if (
+      stop?.providerStop === "refusal" ||
+      stop?.providerStop === "malformed" ||
+      response.stopReason === "empty"
+    ) {
+      this.recordProviderStop(stop);
+      // The response will not reach the caller's normal usage accounting path.
+      if (response?.usage) {
+        this.updateTracking(
+          response.usage.inputTokens,
+          response.usage.outputTokens,
+          response.usage.cachedTokens,
+          response.usage.cacheWriteTokens,
+          response.usage.cacheWriteTtl,
+        );
+      }
+      if (stop?.providerStop === "refusal") throw new LLMRefusalError();
+      throw new ProviderResponseError(stop?.providerStop === "empty" ? "empty" : "malformed");
+    }
+    return stop;
+  }
+
+  private assertProviderTurnOpen(): void {
+    // Recovery, planning and critique can each make their own call after a failed turn.
+    // Once filtered, none may resubmit the same prompt, even on a different route.
+    if (this.task?.providerStop === "refusal") throw new LLMRefusalError();
+  }
+
   /**
    * Make an LLM API call with exponential backoff retry
    * @param requestFn - Function that returns the LLM request promise
@@ -10201,6 +10325,8 @@ ${transcript}
     maxRetries = 5,
     opts?: { requiresImageInput?: boolean },
   ): Promise<Any> {
+    const expectedRunId = this.task?.runId ?? this.task?.id;
+    this.assertProviderTurnOpen();
     this.ensureProviderFailoverSelectionsContext(
       opts?.requiresImageInput ?? this.providerFailoverRequiresImageInput,
     );
@@ -10259,12 +10385,12 @@ ${transcript}
           throw new Error("Request cancelled");
         }
 
+        if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+        this.assertProviderTurnOpen();
         const response = await requestFn(attempt);
-        if (response?.stopReason === "refusal") {
-          // A safety refusal or content filter is final for this request. Treating it
-          // as an unfinished turn made the loops re-ask until their budget ran out.
-          throw new LLMRefusalError();
-        }
+        if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+        this.assertProviderTurnOpen();
+        this.recordProviderStop(this.requireUsableProviderResponse(response));
         const elapsedMs = Date.now() - attemptStart;
         const stopReason = response?.stopReason;
         const contentBlocks = Array.isArray(response?.content) ? response.content.length : 0;
@@ -10304,11 +10430,13 @@ ${transcript}
         }
         return response;
       } catch (error: Any) {
+        if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
         lastError = error;
         const elapsedMs = Date.now() - attemptStart;
         const errorMessage = error?.message || "Unknown error";
         const isCancellation = errorMessage === "Request cancelled" || error.name === "AbortError";
 
+        if (error?.code === "output_budget_exhausted") throw error;
         // Don't retry on cancellation
         if (isCancellation || error.name === "AbortError") {
           logger.info(
@@ -10323,6 +10451,13 @@ ${transcript}
         const classification = classifyProviderError(error, {
           legacyRetrySemantics: !this.providerRetryV2Enabled,
         });
+        if (classification.reason === "refusal") {
+          if (!(error instanceof LLMRefusalError) || this.task?.providerStop !== "refusal") {
+            this.recordProviderStop(providerErrorStop(classification));
+          }
+          // Structured filtering errors may echo a rejected message. Never persist that payload.
+          throw new LLMRefusalError();
+        }
         providerRetryAfterMs = classification.retryAfterMs;
         providerRetryReason = classification.reason;
         const errorText = String(error?.message || "").toLowerCase();
@@ -10363,6 +10498,8 @@ ${transcript}
         }
 
         if (!isRetryable || attempt === maxAttempts - 1) {
+          const stop = providerErrorStop(classification);
+          if (stop) this.recordProviderStop(stop);
           logger.info(
             `${this.logTag}[LLM ${llmCallId}] terminal failure: ${operation} ` +
               `(attempt ${attemptNumber}/${maxAttempts}, ${elapsedMs}ms, retryable=${isRetryable}) -> ${errorMessage}`,
@@ -10547,6 +10684,44 @@ ${transcript}
     return Math.max(256, Math.min(128000, Math.floor(configured)));
   }
 
+  private getUsageBudgetChecks(providerType: string | undefined) {
+    const totalTokens =
+      (Number(this.getCumulativeInputTokens()) || 0) +
+      (Number(this.getCumulativeOutputTokens()) || 0);
+    const turnTokens = Math.max(0, totalTokens - (Number(this.tokenBudgetTurnStartTokens) || 0));
+    const tokenCheck = GuardrailManager.isTokenBudgetExceeded(turnTokens, {
+      taskBudget: this.task?.budgetTokens,
+      taskTokensUsed: totalTokens,
+    });
+    const costCheck = GuardrailManager.isCostBudgetExceeded(Number(this.getCumulativeCost()) || 0, {
+      taskBudget: this.task?.budgetCost,
+      subscriptionBilled: LLMProviderFactory.isSubscriptionBilledRoute(providerType),
+    });
+    return { tokenCheck, costCheck, totalTokens };
+  }
+
+  private getOutputBudgetLimits(
+    provider: LLMProvider | undefined,
+    modelId: string,
+  ): OutputBudgetLimits {
+    const { tokenCheck, costCheck } = this.getUsageBudgetChecks(provider?.type);
+    return {
+      ...provider?.getOutputBudgetSettings?.(modelId),
+      ...(tokenCheck.source !== "none" && {
+        remainingTokens: tokenCheck.limit - tokenCheck.used,
+        tokenCeilingSource: tokenCheck.source,
+      }),
+      ...(costCheck.source !== "none" && {
+        remainingCostUsd: costCheck.limit - costCheck.cost,
+        costCeilingSource: costCheck.source,
+        requirePricedRoute:
+          typeof this.task?.budgetCost === "number" &&
+          Number.isFinite(this.task.budgetCost) &&
+          this.task.budgetCost >= 0,
+      }),
+    };
+  }
+
   /**
    * Execute a provider request with a hard timeout that actively aborts
    * the in-flight LLM call to avoid orphaned long-running requests.
@@ -10564,6 +10739,7 @@ ${transcript}
       suppressStreaming?: boolean;
     },
   ): Promise<Any> {
+    const expectedRunId = this.task?.runId ?? this.task?.id;
     // Pace model calls while timeline projections in the database worker catch up.
     await this.daemon?.waitForTimelineCapacity?.();
     this.refreshProviderIfSettingsChanged();
@@ -10588,9 +10764,41 @@ ${transcript}
       const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
         this.emitEvent("log", { message }),
       );
+      // Also cover side calls, text-only turns and a route refreshed after planning.
+      let outputTokenCap = request.outputTokenCap;
+      if (outputTokenCap === undefined || effectiveModelId !== request.model || phaseRouting) {
+        const budget = resolveOutputTokenBudget({
+          ...this.getOutputBudgetLimits(effectiveProvider, effectiveModelId),
+          providerType: effectiveProvider.type,
+          modelId: String(effectiveModelId || ""),
+          messages: normalizedMessages,
+          system: request.system,
+          tools: request.tools,
+          contextManager: this.contextManager,
+          ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+          taskMaxTokens: this.task?.agentConfig?.maxTokens,
+          requestKind: "agentic_main",
+          phase: "initial",
+        });
+        if (budget.chosenBudget === 0) {
+          this.emitEvent("llm_output_budget", {
+            ...outputBudgetDiagnostics(budget),
+            phase: "preflight",
+            effectiveMaxTokens: 0,
+          });
+        }
+        assertOutputBudgetAvailable(budget);
+        if (budget.hardOutputLimit !== null) {
+          outputTokenCap = Math.min(outputTokenCap ?? Infinity, budget.hardOutputLimit);
+        }
+      }
+      if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      this.assertProviderTurnOpen();
       const response = await withTimeout(
         effectiveProvider.createMessage({
           ...request,
+          maxTokens: Math.min(request.maxTokens, outputTokenCap ?? Infinity),
+          outputTokenCap,
           messages: normalizedMessages,
           model: effectiveModelId,
           signal: requestAbort.signal,
@@ -10600,10 +10808,24 @@ ${transcript}
         operation,
         () => requestAbort.abort(),
       );
+      if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
       if (response && !response.usage) {
         this.recordLlmTurnWithoutUsage();
       }
+      // A side call can bypass the retry loop. Never let a filtered result reach a
+      // fallback handler as normal text, even when it contains a tool call.
+      this.assertProviderTurnOpen();
+      this.requireUsableProviderResponse(response);
       return response;
+    } catch (error) {
+      if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      if (error instanceof LLMRefusalError && this.task?.providerStop === "refusal") throw error;
+      const classification = classifyProviderError(error);
+      if (classification.reason === "refusal") {
+        this.recordProviderStop(providerErrorStop(classification));
+        throw new LLMRefusalError();
+      }
+      throw error;
     } finally {
       parentSignal.removeEventListener("abort", onParentAbort);
     }
@@ -10801,12 +11023,7 @@ ${transcript}
     // long thread is not stopped by what earlier messages used; the cumulative
     // cost cap below remains the lifetime spend guard. A task's own budgetTokens
     // still counts the whole task.
-    const totalTokens = this.getCumulativeInputTokens() + this.getCumulativeOutputTokens();
-    const turnTokens = Math.max(0, totalTokens - (Number(this.tokenBudgetTurnStartTokens) || 0));
-    const tokenCheck = GuardrailManager.isTokenBudgetExceeded(turnTokens, {
-      taskBudget: this.task.budgetTokens,
-      taskTokensUsed: totalTokens,
-    });
+    const { tokenCheck, costCheck, totalTokens } = this.getUsageBudgetChecks(this.provider?.type);
     if (tokenCheck.exceeded) {
       throw new Error(
         `Token budget exceeded: ${tokenCheck.used.toLocaleString()}/${tokenCheck.limit.toLocaleString()} tokens ` +
@@ -10816,10 +11033,6 @@ ${transcript}
     }
 
     // Check cost budget: the task's own budgetCost, else the global guardrail.
-    const costCheck = GuardrailManager.isCostBudgetExceeded(this.getCumulativeCost(), {
-      taskBudget: this.task.budgetCost,
-      subscriptionBilled: LLMProviderFactory.isSubscriptionBilledRoute(this.provider?.type),
-    });
     if (costCheck.exceeded) {
       const unpriced =
         this.unpricedModelIds.size > 0
@@ -11433,8 +11646,6 @@ ${transcript}
   private maybeFinalizeAsPartialSuccess(error: unknown): boolean {
     if (!this.shouldFinalizeAsPartialSuccess(error)) return false;
 
-    // An unchanged bootstrap stub is scaffolding, never part of what the task delivered.
-    this.discardProvisionalBootstrapArtifacts("partial_success");
     const partialText = this.getPartialSuccessSummary(error);
     const failureClass = this.classifyPartialSuccessFailureClass(error);
     this.terminalStatus = "partial_success";
@@ -12295,6 +12506,8 @@ ${transcript}
     toolTimeoutMs: number,
   ): Promise<Awaited<ReturnType<ToolExecutionCoordinator["executeTool"]>>> {
     return this.applyMatchingDocumentDecision(toolName, input, async () => {
+      this.assertProviderTurnOpen();
+      const expectedRunId = this.task.runId ?? this.task.id;
       const goal = this.task.agentConfig?.goalMode;
       const observe =
         goal?.status === "active" &&
@@ -12303,26 +12516,30 @@ ${transcript}
           this.workspace.path,
           toolName,
           input,
-          resolveToolEffect(toolName) !== "read",
+          resolveToolEffect(toolName, { input }) !== "read",
         );
       const execution = await this.runToolWithHeartbeat(toolName, input, toolTimeoutMs);
+      if (toolName === "generate_image") {
+        const stop = readBuiltInProviderRefusal(execution.result);
+        if (stop && this.isCurrentProviderRun(expectedRunId)) this.recordProviderStop(stop);
+      }
       if (observe) observe(execution.result);
       return execution;
     });
   }
 
-  /** Durable attempts for write and unknown-effect calls; a no-op without a store. */
+  /** Only read-only calls can proceed without a durable store. */
   private get toolAttempts(): ToolAttemptTracker {
-    if (!this.toolAttemptTracker) {
+    if (!this.toolAttemptTracker || this.toolAttemptTracker.runId !== this.task.runId) {
       let store: ToolAttemptPersistence | undefined;
       try {
         store = this.daemon.getToolAttemptRepository?.();
       } catch (error) {
         logger.debug(`${this.logTag} Tool attempts are not recorded:`, error);
       }
-      this.toolAttemptTracker = new ToolAttemptTracker(store, this.task.id, () =>
-        this.daemon.noteToolOutcomeUnknown?.(this.task.id),
-      );
+      const tracker = new ToolAttemptTracker(store, this.task.id, this.task.runId);
+      if (!store) return tracker;
+      this.toolAttemptTracker = tracker;
     }
     return this.toolAttemptTracker;
   }
@@ -12379,61 +12596,73 @@ ${transcript}
     const skillPackReadGrants = this.getAppliedSkillPackReadGrants();
     const runInToolFileScopes = <T>(fn: () => T): T =>
       runWithMemoryRepoAccess({ readAllowed: memoryRepoReadAllowed, swarmPrefix, botFile }, () =>
-        runWithSkillPackReadAccess(skillPackReadGrants, fn),
+        runWithSkillPackReadAccess(skillPackReadGrants, () => withRunEvidence(this.task, fn)),
       );
 
     // Written before dispatch, so a timeout, lost transport, stop or crash leaves a record of a
     // call whose effect is unknown instead of nothing.
-    const effect = resolveToolEffect(toolName);
-    const attempt = await this.toolAttempts.begin(
-      toolName,
-      input,
-      effect,
-      this.currentStepId || undefined,
-    );
+    const effect = resolveToolEffect(toolName, { input });
+    const tracker = this.toolAttempts;
+    let attempt: ToolAttemptHandle | null = null;
+    let recorded = false;
+    const toolUseId = `${toolName}:${Date.now()}`;
+    // A handler may have returned success just before storage failed. Hold its
+    // diagnostic until the same verdict is durable. Late results do not publish
+    // an optimistic trace after a timeout.
+    let trace: Record<string, unknown> | undefined;
     try {
-      const coordinated = await withTimeout(
-        runInToolFileScopes(() =>
-          this.toolExecutionCoordinator.executeTool(
-            toolName,
-            input as Any,
-            {
-              taskId: this.task.id,
-              stepId: this.currentStepId || undefined,
-              phase: "step",
-              targetPaths: undefined,
-              followUp: false,
-              ...(attempt
-                ? {
-                    toolAttempt: {
-                      idempotencyKey: attempt.attempt.idempotencyKey,
-                      attemptId: attempt.attempt.id,
-                    },
-                  }
-                : {}),
-              toolPolicyContext: this.getToolPolicyContext(),
-              signal: toolAbort.signal,
-              emitEvent: (type, payload) => this.emitEvent(type, payload),
-              beginHeartbeat: (name, timeoutMs, rawInput) =>
-                this.beginToolExecutionHeartbeat(name, timeoutMs, rawInput) || undefined,
-              timeoutMsResolver: () => toolTimeoutMs,
-              workspaceRecovery: async (args) =>
-                this.tryWorkspaceBoundaryRecovery({
-                  toolName: args.toolName,
-                  input: args.input,
-                  errorMessage: args.errorMessage,
-                  toolTimeoutMs: args.toolTimeoutMs,
-                  ...(args.stepId ? { stepId: args.stepId } : {}),
-                  ...(args.targetPaths ? { targetPaths: args.targetPaths } : {}),
-                  ...(args.followUp ? { followUp: args.followUp } : {}),
-                }),
+      toolAbort.signal.throwIfAborted();
+      attempt = await tracker.begin(toolName, input, effect, this.currentStepId || undefined);
+      if (toolAbort.signal.aborted) {
+        recorded = true;
+        await tracker.record(attempt, normalizeToolOutcome({ status: "cancelled" }));
+        toolAbort.signal.throwIfAborted();
+      }
+      const pending = runInToolFileScopes(() =>
+        this.toolExecutionCoordinator.executeTool(
+          toolName,
+          input as Any,
+          {
+            taskId: this.task.id,
+            stepId: this.currentStepId || undefined,
+            phase: "step",
+            targetPaths: undefined,
+            followUp: false,
+            ...(attempt
+              ? {
+                  toolAttempt: {
+                    idempotencyKey: attempt.attempt.idempotencyKey,
+                    attemptId: attempt.attempt.id,
+                  },
+                }
+              : {}),
+            toolPolicyContext: this.getToolPolicyContext(),
+            signal: toolAbort.signal,
+            emitEvent: (type, payload) => {
+              if (type === "log" && payload?.metric === "tool_runtime_trace") trace = payload;
+              else this.emitEvent(type, payload);
             },
-            `${toolName}:${Date.now()}`,
-          ),
+            beginHeartbeat: (name, timeoutMs, rawInput) =>
+              this.beginToolExecutionHeartbeat(name, timeoutMs, rawInput) || undefined,
+            timeoutMsResolver: () => toolTimeoutMs,
+          },
+          toolUseId,
         ),
+      );
+      const coordinated = await withTimeout(
+        pending,
         this.getOuterToolTimeoutMs(toolName, toolTimeoutMs),
         `Tool ${toolName}`,
-        () => toolAbort.abort(),
+        () => {
+          toolAbort.abort();
+          const timedOut = attempt;
+          if (timedOut) {
+            void pending.then(
+              (late) => tracker.lateReceipt(timedOut, late.outcome),
+              () => undefined,
+            );
+          }
+        },
         {
           // A tool can reach an approval prompt that its static approval type does
           // not predict (the permission engine asks for canvas tools, for example).
@@ -12443,16 +12672,43 @@ ${transcript}
           maxPauseMs: APPROVAL_WAIT_MAX_PAUSE_MS,
         },
       );
-      if (coordinated.error) {
-        throw coordinated.error;
-      }
-      const succeeded = coordinated.result?.success !== false;
-      if (attempt) await this.toolAttempts.completed(attempt, succeeded);
-      else if (effect === "read" && succeeded) await this.toolAttempts.readBack(toolName, input);
+      const outcome =
+        coordinated.outcome ??
+        normalizeToolOutcome(coordinated.result, coordinated.error, {
+          toolName,
+          effect,
+          aborted: toolAbort.signal.aborted,
+        });
+      recorded = true;
+      await tracker.record(attempt, outcome);
+      if (trace) this.emitEvent("log", trace);
+      if (coordinated.error) throw coordinated.error;
+      if (effect === "read" && outcome.success)
+        await tracker.readBack(toolName, input, coordinated.result);
       return coordinated;
     } catch (error) {
-      // A dispatched write that timed out or lost its transport may have had its effect.
-      throw await this.toolAttempts.failed(attempt, error, toolAbort.signal.aborted);
+      const failure = recorded
+        ? error
+        : await tracker.failed(attempt, error, toolAbort.signal.aborted);
+      if (isToolOutcomeUnknownError(failure)) {
+        const envelope = buildToolResultEnvelope({
+          toolUseId,
+          toolName,
+          status: "unknown",
+          retryable: false,
+          evidence: [],
+          result: { success: false, status: "unknown", error: failure.message },
+          userSummary: toolName + " outcome unknown",
+        });
+        this.emitEvent("log", {
+          metric: "tool_runtime_trace",
+          tool: toolName,
+          toolUseId,
+          envelope,
+          attemptId: failure.attemptId,
+        });
+      }
+      throw failure;
     } finally {
       parentSignal.removeEventListener("abort", onParentAbort);
     }
@@ -12668,15 +12924,17 @@ ${transcript}
       result: Record<string, unknown>,
       base?: CoordinatedToolExecutionResult,
     ): CoordinatedToolExecutionResult => {
+      const outcome = normalizeToolOutcome(result, undefined, { effect: "write" });
       const envelope = buildToolResultEnvelope({
         toolUseId: base?.envelope?.toolUseId || `${toolName}:${Date.now()}`,
         toolName,
-        status: "success",
+        status: toToolEnvelopeStatus(outcome.status),
         result,
         ...(base?.policyTrace ? { policyTrace: base.policyTrace } : {}),
       });
       return {
         result,
+        outcome,
         durationMs: base?.durationMs ?? 0,
         resultJson: envelope.modelPayload,
         envelope,
@@ -12854,9 +13112,15 @@ ${transcript}
         if (evidence.matched) this.fileOperationTracker.recordFileCreation(filename);
       }
     }
-    // Note: get_video_generation_job is a polling tool — only record a creation when
-    // generate_video completes and the result includes an output path.
-    const fileCreationTools = new Set(["write_file", "copy_file", "generate_video"]);
+    // Neither the requested filename nor a remote provider URI proves a local save.
+    const video = toolName === "generate_video" || toolName === "get_video_generation_job";
+    if (video && !result?.outputPaths?.length) return;
+    const fileCreationTools = new Set([
+      "write_file",
+      "copy_file",
+      "generate_video",
+      "get_video_generation_job",
+    ]);
     if (
       toolSucceeded &&
       (fileCreationTools.has(toolName) || isArtifactGenerationToolNameUtil(toolName))
@@ -13213,7 +13477,8 @@ ${transcript}
     targetPaths?: string[];
     stepId?: string;
     followUp?: boolean;
-  }): Promise<{ recovered: boolean; result?: Any; input?: Any; failureHint?: string }> {
+  }): Promise<WorkspaceRecovery> {
+    if (/outcome unknown|was not dispatched/i.test(opts.errorMessage)) return { recovered: false };
     const attemptedPath = typeof opts.input?.path === "string" ? opts.input.path.trim() : "";
     if (!attemptedPath) return { recovered: false };
     const taskId = this.task?.id || "unknown_task";
@@ -13328,7 +13593,22 @@ ${transcript}
           opts.toolTimeoutMs,
         );
         const retryResult = retryExecution.result;
-        const retrySucceeded = !(retryResult && retryResult.success === false);
+        const retryOutcome =
+          retryExecution.outcome ??
+          normalizeToolOutcome(retryResult, undefined, {
+            toolName: opts.toolName,
+            effect: resolveToolEffect(opts.toolName, { input: retryInput }),
+          });
+        const retrySucceeded = retryOutcome.success;
+        if (retryOutcome.status !== "error" && !retrySucceeded) {
+          // A pending job, block or cancellation belongs to this exact retry. Never advance to another candidate.
+          return {
+            recovered: true,
+            result: retryResult,
+            input: retryInput,
+            execution: retryExecution,
+          };
+        }
 
         if (boundaryRecoverable) {
           this.emitEvent("workspace_boundary_recovery", {
@@ -13382,9 +13662,22 @@ ${transcript}
           });
         }
         if (retrySucceeded) {
-          return { recovered: true, result: retryResult, input: retryInput };
+          return {
+            recovered: true,
+            result: retryResult,
+            input: retryInput,
+            execution: retryExecution,
+          };
         }
       } catch (retryError: Any) {
+        if (
+          mustStopRecovery(retryError) ||
+          this.abortController?.signal.aborted ||
+          normalizeToolOutcome(undefined, retryError, {
+            effect: resolveToolEffect(opts.toolName, { input: retryInput }),
+          }).status === "unknown"
+        )
+          throw retryError;
         if (boundaryRecoverable) {
           this.emitEvent("workspace_boundary_recovery", {
             tool: opts.toolName,
@@ -13924,6 +14217,7 @@ ${transcript}
     );
     const modifiedFiles = this.daemon
       .getTaskEvents(this.task.id, { types: ["file_modified"] })
+      .filter((event) => belongsToTaskRun(this.task, event))
       .map((event) => String(event.payload?.path || event.payload?.to || event.payload?.from || ""))
       .filter((file) => file.length > 0);
 
@@ -14106,6 +14400,12 @@ ${transcript}
     const priorHandoff = nextPlan.steps.find((step) => isGeneratedHandoffStep(step));
     if (priorHandoff) nextPlan.steps = nextPlan.steps.filter((step) => step !== priorHandoff);
 
+    // Keep trailing checks after the files they are supposed to verify.
+    const addArtifactStep = (step: PlanStep) => {
+      let index = nextPlan.steps.length;
+      while (index > 0 && this.isVerificationStep(nextPlan.steps[index - 1]!)) index--;
+      nextPlan.steps.splice(index, 0, step);
+    };
     const requiredArtifactExtensions = this.task
       ? this.buildCompletionContract().requiredArtifactExtensions.map((extension) =>
           String(extension || "").toLowerCase(),
@@ -14115,7 +14415,7 @@ ${transcript}
       requiredArtifactExtensions.includes(".xlsx") &&
       !this.planContainsXlsxArtifactStep(nextPlan.steps)
     ) {
-      nextPlan.steps.push({
+      addArtifactStep({
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildXlsxArtifactPlanStepDescription(),
         kind: "primary",
@@ -14126,7 +14426,7 @@ ${transcript}
       requiredArtifactExtensions.includes(".pptx") &&
       !this.planContainsPptxArtifactStep(nextPlan.steps)
     ) {
-      nextPlan.steps.push({
+      addArtifactStep({
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildPptxArtifactPlanStepDescription(),
         kind: "primary",
@@ -14137,7 +14437,7 @@ ${transcript}
       requiredArtifactExtensions.includes(".mp4") &&
       !this.planContainsVideoArtifactStep(nextPlan.steps)
     ) {
-      nextPlan.steps.push({
+      addArtifactStep({
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildVideoArtifactPlanStepDescription(),
         kind: "primary",
@@ -14171,12 +14471,7 @@ ${transcript}
         kind: "primary",
         status: "pending",
       };
-      const lastStep = nextPlan.steps[nextPlan.steps.length - 1];
-      if (lastStep && this.isVerificationStep(lastStep)) {
-        nextPlan.steps.splice(nextPlan.steps.length - 1, 0, exportStep);
-      } else {
-        nextPlan.steps.push(exportStep);
-      }
+      addArtifactStep(exportStep);
     }
 
     // A research answer the user asked to be linked or sourced ends with a
@@ -14220,7 +14515,7 @@ ${transcript}
     if (
       this.task &&
       !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(this.getContractPrompt()) &&
+      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest()) &&
       !nextPlan.steps.some((step) =>
         /\b(spawn_agent|orchestrate_agents)\b/.test(step.description),
       ) &&
@@ -15941,6 +16236,7 @@ ${transcript}
       types: ["file_created", "artifact_created", "file_modified"],
     });
     for (const event of fileEvents) {
+      if (!belongsToTaskRun(this.task, event)) continue;
       const ts =
         typeof event.timestamp === "number" && Number.isFinite(event.timestamp)
           ? event.timestamp
@@ -16262,7 +16558,7 @@ ${transcript}
    * generate_image failed, or null when none is available or one was already tried.
    */
   private findMcpImageGenerationFallbackTool(availableToolNames: Iterable<string>): string | null {
-    if (this.mcpImageGenerationAttempted) return null;
+    if (this.mcpImageGenerationAttempted || this.task?.providerStop === "refusal") return null;
     for (const name of availableToolNames || []) {
       if (this.isMcpImageGenerateToolName(name)) return name;
     }
@@ -17274,11 +17570,7 @@ ${transcript}
   }
 
   private responseDirectlyAddressesPrompt(text: string, contract: CompletionContract): boolean {
-    return responseDirectlyAddressesPromptUtil({
-      text,
-      contract,
-      minResultSummaryLength: TaskExecutor.MIN_RESULT_SUMMARY_LENGTH,
-    });
+    return responseDirectlyAddressesPromptUtil({ text, contract });
   }
 
   private fallbackContainsDirectAnswer(contract: CompletionContract): boolean {
@@ -17300,7 +17592,6 @@ ${transcript}
         ? null
         : this.lastAssistantOutput,
       buildResultSummary: () => this.buildResultSummary(),
-      minResultSummaryLength: TaskExecutor.MIN_RESULT_SUMMARY_LENGTH,
     });
   }
 
@@ -17327,6 +17618,7 @@ ${transcript}
     );
     const modifiedFiles = this.daemon
       .getTaskEvents(this.task.id, { types: ["file_modified"] })
+      .filter((event) => belongsToTaskRun(this.task, event))
       .map((event) => String(event.payload?.path || event.payload?.to || event.payload?.from || ""))
       .filter((file) => file.length > 0);
     const mutationFiles = Object.values(this.ensureArtifactMutationLedger())
@@ -17388,6 +17680,16 @@ ${transcript}
   }
 
   private hasVerificationEvidence(bestCandidate: string): boolean {
+    if (
+      this.task.parentTaskId &&
+      this.task.workerRole === "verifier" &&
+      this.task.agentConfig?.readOnlyExecution === true &&
+      this.task.agentConfig.verificationInput === "answer"
+    ) {
+      // The parent supplied the answer to check. A verdict with findings can
+      // evaluate it in place. The parent still parses and enforces the verdict.
+      return /^VERDICT:[ \t]*(PASS|FAIL|PARTIAL)[ \t]*\r?\n\s*\S/i.test(bestCandidate.trim());
+    }
     return hasVerificationEvidenceUtil({
       bestCandidate,
       planSteps: this.plan?.steps || [],
@@ -17754,19 +18056,14 @@ ${transcript}
 
     const baseGuardError = getFinalOutcomeGuardErrorUtil({
       contract,
-      preferBestEffortCompletion: this.shouldPreferBestEffortCompletion(),
-      softDeadlineTriggered: this.softDeadlineTriggered,
-      cancelReason: this.cancelReason,
       bestCandidate,
       hasExecutionEvidence: this.hasExecutionEvidence(),
       hasArtifactEvidence: this.hasArtifactEvidence(contract),
-      createdFiles,
       responseDirectlyAddressesPrompt: (text, completionContract) =>
         this.responseDirectlyAddressesPrompt(text, completionContract),
       fallbackContainsDirectAnswer: (completionContract) =>
         this.fallbackContainsDirectAnswer(completionContract),
       hasVerificationEvidence: (candidate) => this.hasVerificationEvidence(candidate),
-      minResultSummaryLength: TaskExecutor.MIN_RESULT_SUMMARY_LENGTH,
     });
     if (baseGuardError) {
       if (/Task missing artifact evidence/i.test(baseGuardError)) {
@@ -18006,9 +18303,75 @@ ${transcript}
       : [];
   }
 
+  private turnOutputEvidence(request: string): TurnOutputEvidence {
+    // Read-only workers receive the parent's assignment as quoted evidence.
+    // They cannot and must not be required to reproduce the parent's files.
+    return new TurnOutputEvidence(
+      this.workspace,
+      this.task.agentConfig?.readOnlyExecution === true ? "" : userTypedWords(request),
+    );
+  }
+
+  private chatTurnResult(request: string, answer: string): ChatTurnResult {
+    // Synthesis receives the original assignment for context. The parent owns delivery.
+    if (this.task.parentTaskId && this.task.workerRole === "synthesizer") return { text: answer };
+    // No tools are dispatched in Chat. Check only the current request, never
+    // previous files, quoted conversation history or the wording of the answer.
+    const missing = this.turnOutputEvidence(request).missing();
+    if (!missing.length) return { text: answer };
+    const warning = `No file was saved for ${missing.join(", ")}. Choose Do to create it.`;
+    return { text: `${answer}\n\n${warning}`, warning };
+  }
+
+  private finalizeCompanionAnswer({ text, warning }: ChatTurnResult): void {
+    if (warning) {
+      this.finalizeTaskBestEffort(text, warning, {
+        terminalStatus: "partial_success",
+        failureClass: "contract_error",
+      });
+      return;
+    }
+    this.finalizeTaskBestEffort(this.buildResultSummary() || text);
+  }
+
+  private beginNativeOutputCheck(request: string, restoring = false): void {
+    const outputs = this.turnOutputEvidence(
+      this.task.workerRole && !this.buildCompletionContract().requiresArtifactEvidence
+        ? ""
+        : request,
+    );
+    this.nativeOutputCheck = outputs.required
+      ? { runId: this.task.runId ?? this.task.id, outputs }
+      : undefined;
+    if (restoring && outputs.required) {
+      // Only durable digest events pinned to this run can survive a restart.
+      this.observeTurnOutputs(outputs, this.task.createdAt, null, undefined, true);
+    }
+  }
+
+  private checkNativeOutput(
+    summary: string,
+    terminalStatus: NonNullable<Task["terminalStatus"]>,
+    failureClass?: Task["failureClass"],
+  ) {
+    const check = this.nativeOutputCheck;
+    if (!check || check.runId !== (this.task.runId ?? this.task.id)) {
+      return { summary, terminalStatus, failureClass };
+    }
+    const missing = check.outputs.missing();
+    if (!missing.length) return { summary, terminalStatus, failureClass };
+    const warning = `I could not verify a saved output from this turn for ${missing.join(", ")}.`;
+    return {
+      summary: [summary, warning].filter(Boolean).join("\n\n"),
+      terminalStatus: terminalStatus === "ok" ? ("partial_success" as const) : terminalStatus,
+      failureClass: terminalStatus === "ok" ? ("contract_error" as const) : failureClass,
+      warning,
+    };
+  }
+
   private finalizeTask(resultSummary?: string): void {
     if (this.getEffectiveExecutionMode() === "chat") {
-      this.finalizeChatTurn();
+      this.finalizeChatTurn(resultSummary);
       return;
     }
     this.endDebugRuntimeSessionIfNeeded();
@@ -18053,7 +18416,14 @@ ${transcript}
       }
     }
     const answer = this.prepareAnswerCitations(this.selectFinalTaskSummary(resultSummary));
-    const summary = this.reconcileSummaryWithWorkspaceOutputs(answer.text);
+    const checked = this.checkNativeOutput(
+      this.reconcileSummaryWithWorkspaceOutputs(answer.text),
+      terminalStatus,
+      failureClass,
+    );
+    const summary = checked.summary;
+    terminalStatus = checked.terminalStatus;
+    failureClass = checked.failureClass;
     const goalAgentConfig = this.applyGoalTerminalState(summary, terminalStatus);
     const goalSummary = withGoalOutcomeSummary(summary, goalAgentConfig?.goalMode);
     if (terminalStatus === "ok" && goalAgentConfig?.goalMode?.status === "paused") {
@@ -18094,6 +18464,7 @@ ${transcript}
     }
     void Promise.resolve(
       this.daemon.completeTask(this.task.id, finalSummary, {
+        expectedRunId: this.task.runId,
         terminalStatus,
         answerCitations: answer.sources,
         failureClass: this.task.failureClass,
@@ -18123,17 +18494,24 @@ ${transcript}
           : {}),
         ...this.getCompletionProjectionFields(),
       }),
-    ).catch((error: unknown) => logger.error("Failed to complete task:", error));
-    this.emitRunSummary("completed", terminalStatus);
-    if (terminalStatus === "ok") {
-      void this.trackLearning(this.capturePlaybookOutcome("success")).catch(() => {
-        // Best-effort playbook learning.
-      });
-    }
-    // Fire-and-forget: generate a markdown report for deep work / workflow tasks
-    this.autoGenerateReport().catch(() => {
-      /* best-effort */
-    });
+    )
+      .then((winner) => {
+        if (!winner || this.cancelled || (winner.runId && this.task.runId !== winner.runId)) return;
+        const current = this.daemon.getTask?.(winner.id);
+        if (
+          current &&
+          (current.runRevision !== winner.runRevision || current.runId !== winner.runId)
+        )
+          return;
+        this.emitRunSummary(
+          winner.outcomeReason ?? winner.status,
+          winner.terminalStatus ?? "failed",
+        );
+        if (!classifyRunOutcome(winner).successful) return;
+        void this.trackLearning(this.capturePlaybookOutcome("success")).catch(() => {});
+        void this.trackLearning(this.autoGenerateReport()).catch(() => {});
+      })
+      .catch((error: unknown) => logger.error("Failed to complete task:", error));
     void this.closeAcpxRuntimeSession("completion");
   }
 
@@ -18148,9 +18526,12 @@ ${transcript}
     } & Partial<TerminalState>,
   ): void {
     if (this.getEffectiveExecutionMode() === "chat") {
-      // A child chat task (team synthesis) hands its answer to the parent through
-      // the result summary; an interactive chat turn keeps none.
-      this.finalizeChatTurn(reason, this.task.parentTaskId ? resultSummary : undefined);
+      const state = metadata?.terminalKind
+        ? createTerminalState(metadata.terminalKind, metadata)
+        : this.softDeadlineTriggered && !this.wrapUpRequested
+          ? createTerminalState("timed_out")
+          : metadata;
+      this.finalizeChatTurn(resultSummary, state);
       return;
     }
     this.stopProgressJournal();
@@ -18164,7 +18545,7 @@ ${transcript}
     const failedMutationRequiredStepIds = this.getFailedMutationRequiredStepIdsAtCompletion();
     const waivedVerificationStepIds = this.getVerificationStepIds(waivableFailedStepIds);
     const answer = this.prepareAnswerCitations(this.selectFinalTaskSummary(resultSummary));
-    const summary = this.reconcileSummaryWithWorkspaceOutputs(answer.text);
+    const proposedSummary = this.reconcileSummaryWithWorkspaceOutputs(answer.text);
     this.task.status = "completed";
     this.task.completedAt = Date.now();
     const fallbackTerminalStatus: NonNullable<Task["terminalStatus"]> =
@@ -18175,7 +18556,7 @@ ${transcript}
         : this.resolveWaiverFailureClass(waivableFailedStepIds) || "contract_error";
     const implicitExecutorStatus =
       this.terminalStatus && this.terminalStatus !== "ok" ? this.terminalStatus : undefined;
-    const explicitTerminalState = metadata?.terminalKind
+    let explicitTerminalState = metadata?.terminalKind
       ? createTerminalState(metadata.terminalKind, {
           terminalStatus: metadata.terminalStatus,
           failureClass: metadata.failureClass,
@@ -18217,6 +18598,21 @@ ${transcript}
       computedTerminalStatus = statusWithVerification.terminalStatus;
       computedFailureClass = statusWithVerification.failureClass;
     }
+    const checked = this.checkNativeOutput(
+      proposedSummary,
+      computedTerminalStatus,
+      computedFailureClass,
+    );
+    const summary = checked.summary;
+    if (checked.warning && computedTerminalStatus === "ok") {
+      reason = checked.warning;
+      explicitTerminalState = createTerminalState("partial_success", {
+        reason,
+        failureClass: checked.failureClass,
+      });
+    }
+    computedTerminalStatus = checked.terminalStatus;
+    computedFailureClass = checked.failureClass;
     const goalAgentConfig = this.applyGoalTerminalState(
       summary,
       computedTerminalStatus === "ok" ? "partial_success" : computedTerminalStatus,
@@ -18285,6 +18681,7 @@ ${transcript}
     }
     void Promise.resolve(
       this.daemon.completeTask(this.task.id, finalSummary, {
+        expectedRunId: this.task.runId,
         terminalStatus: this.task.terminalStatus,
         answerCitations: answer.sources,
         failureClass: this.task.failureClass,
@@ -18324,32 +18721,51 @@ ${transcript}
           : {}),
         ...this.getCompletionProjectionFields(),
       }),
-    ).catch((error: unknown) => logger.error("Failed to complete task:", error));
-    this.emitRunSummary(reason || "best_effort_finalized", this.task.terminalStatus || "ok");
+    )
+      .then((winner) => {
+        if (winner && !this.cancelled && (!winner.runId || winner.runId === this.task.runId))
+          this.emitRunSummary(reason || "best_effort_finalized", winner.terminalStatus || "failed");
+      })
+      .catch((error: unknown) => logger.error("Failed to complete task:", error));
     // Best-effort finalization — don't record as "success" in the playbook
     // since the task may have been partially completed or timed out.
     void this.closeAcpxRuntimeSession("best-effort completion");
   }
 
-  private finalizeChatTurn(reason?: string, handoffSummary?: string): void {
+  private finalizeChatTurn(
+    answer?: string,
+    outcome?: Pick<Task, "terminalStatus" | "failureClass"> & Partial<TerminalState>,
+  ): void {
     this.stopProgressJournal();
     this.saveConversationSnapshot();
     const runtimeProjection = this.applyRuntimeTaskProjectionToTask();
-    const summary = handoffSummary?.trim() || undefined;
+    const summary =
+      answer?.trim() || this.lastNonVerificationOutput?.trim() || this.lastAssistantOutput?.trim();
     this.taskCompleted = true;
-    this.task.status = "completed";
-    this.task.completedAt = Date.now();
-    this.task.error = null;
-    this.task.terminalStatus = undefined;
-    this.task.failureClass = undefined;
-    this.task.bestKnownOutcome = undefined;
-    this.task.resultSummary = summary;
-
+    const runId = this.task.runId ?? this.task.id;
     void Promise.resolve(
-      this.daemon.completeTask(this.task.id, summary || reason || "Chat turn completed", {
+      this.daemon.completeTask(this.task.id, summary, {
+        expectedRunId: runId,
         ...runtimeProjection,
+        terminalStatus: outcome?.terminalStatus,
+        failureClass: outcome?.failureClass,
+        terminalKind: outcome?.terminalKind,
+        terminalStatusReason: outcome?.reason,
+        failedStepIds: outcome?.failedStepIds,
+        incompleteStepIds: outcome?.incompleteStepIds,
       }),
-    ).catch((error: unknown) => logger.error("Failed to complete task:", error));
+    )
+      .then((winner) => {
+        if (
+          !winner ||
+          this.cancelled ||
+          (winner.runId ?? winner.id) !== runId ||
+          (this.task.runId ?? this.task.id) !== runId
+        )
+          return;
+        this.task = { ...this.task, ...winner };
+      })
+      .catch((error: unknown) => logger.error("Failed to complete task:", error));
     void this.closeAcpxRuntimeSession("chat completion");
   }
 
@@ -18359,6 +18775,7 @@ ${transcript}
    */
   private async autoGenerateReport(): Promise<void> {
     if (!this.task.agentConfig?.autoReportEnabled) return;
+    const reportRunId = this.task.runId;
     // Child lanes (collab members, verifiers, synthesis) hand their output to
     // the parent; writing a report file for each surfaced internal notes as
     // user deliverables. A user who asks to keep the answer in chat or not to
@@ -18490,6 +18907,13 @@ ${transcript}
         return;
       }
       const checkedReportPath = reportAccess.path;
+      const current = this.daemon.getTask?.(this.task.id);
+      if (
+        this.cancelled ||
+        this.task.runId !== reportRunId ||
+        (current && (!classifyRunOutcome(current).successful || current.runId !== reportRunId))
+      )
+        return;
       await fsPromises.mkdir(path.dirname(checkedReportPath), { recursive: true });
       await fsPromises.writeFile(checkedReportPath, reportText.trim(), "utf-8");
 
@@ -19341,6 +19765,7 @@ ${transcript}
       taskIntent: this.task.agentConfig?.taskIntent,
       shellEnabled: this.workspace.permissions.shell,
       humanInputPolicy: this.humanInputPolicy,
+      workspaceProjectInput: allowsProjectInput(this.task.agentConfig),
       botConversation: this.task.agentConfig?.botConversation === true,
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId,
       botMessagingAuthorized,
@@ -19382,6 +19807,7 @@ ${transcript}
       executionMode: this.getEffectiveExecutionMode(),
       taskDomain: this.getEffectiveTaskDomain(),
       humanInputPolicy: this.humanInputPolicy,
+      workspaceProjectInput: allowsProjectInput(this.task.agentConfig),
       taskIntent: this.task.agentConfig?.taskIntent || "",
       botConversation: this.task.agentConfig?.botConversation === true,
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId || "",
@@ -21146,9 +21572,7 @@ ${transcript}
     );
     if (
       !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(
-        this.lastUserMessage || this.getContractPrompt(),
-      )
+      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest())
     ) {
       for (const name of [
         "spawn_agent",
@@ -21650,13 +22074,18 @@ ${transcript}
     );
   }
 
+  private currentDelegationRequest(): string {
+    // An empty string is intentional for an automated follow-up. It must not
+    // revive a prior request or turn a teammate's report into an instruction.
+    return this.lastUserTypedText ?? this.userAuthoredTaskText ?? "";
+  }
+
   private hasExplicitBotTeamDelegationRequest(): boolean {
     if (this.task.agentConfig?.botConversation !== true) return false;
     // The latest user turn supersedes the original prompt. Step descriptions and
     // titles are model-authored or historical and cannot authorize a new handoff.
-    const delegationContext = this.lastUserMessage || this.task.userPrompt || this.task.prompt;
     return hasBotTeamDelegationRequest(
-      delegationContext,
+      this.currentDelegationRequest(),
       this.daemon.getBotTeamPromptContext?.(this.task.id),
     );
   }
@@ -23089,43 +23518,6 @@ You are continuing a previous conversation. The context from the previous conver
     return hasChangeVerb && referencesInternalSurface;
   }
 
-  private isCapabilityRefusal(text: string): boolean {
-    const lower = (text || "").toLowerCase();
-    return (
-      /\b(?:i do not have access|i don't have access|i can(?:not|'?t)\s+(?:use|launch|access|do)|there(?:'s| is)\s+no way|only\s+\w+\s+(?:options?|available)|not available to me|not supported)\b/.test(
-        lower,
-      ) ||
-      /\b(?:i can(?:not|'?t)|unable to)\s+(?:run|execute|perform|create|complete)\b/.test(lower) ||
-      (/\bin this environment\b/.test(lower) && /\b(?:cannot|can't|unable|no)\b/.test(lower)) ||
-      /\b(?:no|without)\s+(?:wallet keys?|solana cli|cli access|shell access)\b/.test(lower) ||
-      // Bare "without permission" is ordinary deliverable prose ("do not imply
-      // endorsement without permission"); only a first-person lack counts.
-      /\b(?:i\s+(?:have\s+no|lack|do\s+not\s+have|don['’]?t\s+have)|i(?:['’]m|\s+am)\s+without)\s+(?:the\s+)?(?:necessary\s+|required\s+)?permissions?\b/.test(
-        lower,
-      ) ||
-      /\b(?:only\s+supports?|supports?\s+only)\b/.test(lower) ||
-      /\bonly\s+(?:chromium|chrome|google chrome)\b/.test(lower) ||
-      /\b(?:chromium|chrome|google chrome)\s+(?:only|are\s+the\s+only)\b/.test(lower) ||
-      /\b(?:isn['’]?t|is not)\s+available(?:\s+as\s+an?\s+option)?\b/.test(lower) ||
-      /\bnot\s+available\s+as\s+an?\s+option\b/.test(lower)
-    );
-  }
-
-  /**
-   * A long, structured answer (headings, tables, lists) is the step's
-   * deliverable even when it carries caveats such as "prices not verified".
-   * The limitation gate exists for short refusals, so it must not fail a
-   * drafted plan or report that merely mentions a constraint.
-   */
-  private isSubstantiveDeliverableResponse(text: string): boolean {
-    const trimmed = String(text || "").trim();
-    if (trimmed.length < 800) return false;
-    const headings = (trimmed.match(/^#{1,6}\s+\S/gm) || []).length;
-    const tableRows = (trimmed.match(/^\|.*\|\s*$/gm) || []).length;
-    const listItems = (trimmed.match(/^\s*(?:[-*+]|\d+[.)])\s+\S/gm) || []).length;
-    return headings >= 2 || tableRows >= 3 || listItems >= 5;
-  }
-
   private followUpRequiresCommandExecution(message: string): boolean {
     if (!shouldRequireExecutionEvidenceForDomain(this.getEffectiveTaskDomain())) {
       return false;
@@ -23905,211 +24297,6 @@ You are continuing a previous conversation. The context from the previous conver
     );
   }
 
-  private async performDeterministicArtifactBootstrap(
-    step: PlanStep,
-    stepContract: StepExecutionContract,
-  ): Promise<{ attempted: boolean; succeeded: boolean; path?: string; error?: string }> {
-    const candidates = this.collectDeterministicMutationCandidates(step, stepContract);
-    if (candidates.length === 0) return { attempted: false, succeeded: false };
-
-    const textStubByExtension: Record<string, string> = {
-      ".md": "# Draft\n\nBootstrap artifact stub.\n",
-      ".txt": "Bootstrap artifact stub.\n",
-      ".json": '{\n  "status": "draft",\n  "note": "bootstrap artifact stub"\n}\n',
-      ".csv": "column,value\nstatus,draft\n",
-      ".html":
-        '<!doctype html><html><head><meta charset="utf-8"><title>Draft</title></head><body><p>Bootstrap artifact stub.</p></body></html>\n',
-      ".css": "/* bootstrap artifact stub */\n:root {\n  --bootstrap-draft: 1;\n}\n",
-      ".ts": "export const bootstrapDraft = true;\n",
-      ".tsx": "export const BootstrapDraft = () => null;\n",
-      ".js": "module.exports = { bootstrapDraft: true };\n",
-      ".jsx": "export default function BootstrapDraft(){ return null; }\n",
-      ".py": "bootstrap_draft = True\n",
-      ".yml": "status: draft\nnote: bootstrap artifact stub\n",
-      ".yaml": "status: draft\nnote: bootstrap artifact stub\n",
-      ".toml": 'status = "draft"\nnote = "bootstrap artifact stub"\n',
-      ".sql": "-- bootstrap artifact stub\n",
-    };
-
-    this.emitEvent("log", {
-      metric: "artifact_bootstrap_candidates",
-      stepId: step.id,
-      candidates: candidates.map((entry) => ({
-        path: entry.candidate,
-        source: entry.source,
-        synthesized: entry.synthesized,
-        likelyDirectory: entry.likelyDirectory,
-        score: entry.score,
-      })),
-    });
-
-    let lastFailureError = "no_writable_bootstrap_candidate";
-    let lastPath = candidates[0]?.resolved;
-    for (let idx = 0; idx < candidates.length; idx += 1) {
-      const candidate = candidates[idx];
-      const resolved = candidate.resolved;
-      const ext = String(path.extname(resolved || "")).toLowerCase();
-      lastPath = resolved;
-
-      this.emitEvent("log", {
-        metric: "artifact_bootstrap_attempted",
-        stepId: step.id,
-        path: resolved,
-        extension: ext || null,
-        candidateIndex: idx,
-        candidateCount: candidates.length,
-      });
-
-      if (candidate.likelyDirectory) {
-        lastFailureError = "directory_path_candidate";
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_candidate_skipped",
-          stepId: step.id,
-          path: resolved,
-          extension: ext || null,
-          reason: lastFailureError,
-          candidateIndex: idx,
-        });
-        continue;
-      }
-      if (!textStubByExtension[ext]) {
-        lastFailureError = "unsupported_extension";
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_candidate_skipped",
-          stepId: step.id,
-          path: resolved,
-          extension: ext || null,
-          reason: lastFailureError,
-          candidateIndex: idx,
-        });
-        continue;
-      }
-      const candidateAccess = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "write");
-      const candidateDirectoryAccess = evaluateWorkspaceFilesystemAccess(
-        this.workspace,
-        path.dirname(resolved),
-        "write",
-      );
-      if (candidateAccess.decision !== "allow" || candidateDirectoryAccess.decision !== "allow") {
-        lastFailureError = `filesystem_access_denied:${candidateAccess.reason}`;
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_candidate_skipped",
-          stepId: step.id,
-          path: resolved,
-          extension: ext || null,
-          reason: lastFailureError,
-          candidateIndex: idx,
-        });
-        continue;
-      }
-      const checkedPath = candidateAccess.path;
-      try {
-        fs.mkdirSync(path.dirname(checkedPath), { recursive: true });
-        const existedBefore = fs.existsSync(checkedPath);
-        if (!existedBefore || fs.statSync(checkedPath).size === 0) {
-          const previousContent = existedBefore ? fs.readFileSync(checkedPath) : null;
-          const expectedContent = textStubByExtension[ext];
-          // Record the file as it was before the stub, so the task's change summary compares
-          // the agent's real write with the original file and not with the scaffolding.
-          await this.daemon.captureTaskMutationBaseline?.(this.task.id, checkedPath);
-          fs.writeFileSync(checkedPath, expectedContent, "utf8");
-          // Keep bootstrap progress in diagnostics only. A provisional stub is
-          // not a completed artifact and must not appear as "Output ready" in
-          // the task feed or output summary.
-          this.emitEvent("log", {
-            metric: "artifact_bootstrap_provisional",
-            stepId: step.id,
-            path: checkedPath,
-            source: "artifact_bootstrap",
-          });
-          this.getProvisionalBootstrapArtifacts().set(
-            this.normalizeArtifactPathForComparison(checkedPath),
-            {
-              path: checkedPath,
-              expectedContent,
-              previousContent,
-              stepId: step.id,
-            },
-          );
-          this.recordArtifactMutationLedgerEntry(checkedPath, {
-            stepId: step.id,
-            tool: "artifact_bootstrap",
-            evidence: {
-              tool_success: true,
-              canonical_tool: "write_file",
-              reported_path: checkedPath,
-              artifact_registered: true,
-              fs_exists: true,
-              mtime_after_step_start: true,
-              size_bytes: (() => {
-                try {
-                  return fs.statSync(checkedPath).size;
-                } catch {
-                  return null;
-                }
-              })(),
-            },
-          });
-          this.emitEvent("log", {
-            metric: "artifact_bootstrap_succeeded",
-            stepId: step.id,
-            path: checkedPath,
-            extension: ext || null,
-            candidateIndex: idx,
-          });
-          return { attempted: true, succeeded: true, path: checkedPath };
-        }
-        lastFailureError = "target_already_exists_nonempty";
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_candidate_skipped",
-          stepId: step.id,
-          path: resolved,
-          extension: ext || null,
-          reason: lastFailureError,
-          candidateIndex: idx,
-        });
-      } catch (error) {
-        lastFailureError = String((error as Any)?.message || error || "artifact_bootstrap_failed");
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_candidate_skipped",
-          stepId: step.id,
-          path: resolved,
-          extension: ext || null,
-          reason: lastFailureError,
-          candidateIndex: idx,
-        });
-      }
-    }
-    this.emitEvent("log", {
-      metric: "artifact_bootstrap_failed",
-      stepId: step.id,
-      path: lastPath,
-      error: lastFailureError,
-      candidateCount: candidates.length,
-    });
-    return { attempted: true, succeeded: false, path: lastPath, error: lastFailureError };
-  }
-
-  private shouldPerformDeterministicArtifactBootstrap(
-    stepContract: StepExecutionContract,
-    step?: PlanStep,
-  ): boolean {
-    const description = String(step?.description || "");
-    const deferredWrite =
-      /\b(?:wait|sleep|delay)\w*\b[^.!?\n]{0,160}\bthen\b[^.!?\n]{0,120}\b(?:writ|creat|overwrit|modif|sav|touch)\w*\b/i.test(
-        description,
-      ) ||
-      /\b(?:do not|don't|must not|never)\b[^.!?\n]{0,80}\b(?:writ|creat|overwrit|modif|touch)\w*\b[^.!?\n]{0,160}\b(?:before|until)\b[^.!?\n]{0,80}\b(?:wait|sleep|delay)\w*\b/i.test(
-        description,
-      );
-    return (
-      stepContract.requiresMutation &&
-      stepContract.requiresArtifactEvidence &&
-      !this.reliabilityV2DisableBootstrapWrite &&
-      !deferredWrite
-    );
-  }
-
   private buildWriteRecoveryTemplate(
     step: PlanStep,
     stepContract: StepExecutionContract,
@@ -24120,10 +24307,10 @@ You are continuing a previous conversation. The context from the previous conver
     const targetPath = this.getPreferredMutationTargetPath(step, stepContract);
     const extension = stepContract.requiredExtensions[0] || "";
     const contractTarget = targetPath || `new artifact${extension || ""}`;
-    const minimalStubStrategy =
+    const writeStrategy =
       stepContract.artifactKind === "canvas"
-        ? "Create/open canvas session and push minimal valid HTML first, then iterate."
-        : `Write a minimal valid ${extension || "artifact"} stub to ${contractTarget}, then expand.`;
+        ? "Open the canvas and deliver the requested HTML. Check the rendered result."
+        : `Write the requested content to ${contractTarget}. Check the saved file against the request.`;
 
     if (stepContract.artifactKind === "canvas") {
       return {
@@ -24132,7 +24319,7 @@ You are continuing a previous conversation. The context from the previous conver
           {
             description:
               `Write-recovery (required): perform canvas_create/canvas_push now for "${step.description}". ` +
-              `${minimalStubStrategy}`,
+              `${writeStrategy}`,
             kind: "recovery",
           },
           {
@@ -24207,7 +24394,7 @@ You are continuing a previous conversation. The context from the previous conver
         {
           description:
             `Write-recovery (required): use write_file (or create_document/generate_document when appropriate) to create/update "${contractTarget}" now. ` +
-            `${minimalStubStrategy}`,
+            `${writeStrategy}`,
           kind: "recovery",
         },
         {
@@ -27270,7 +27457,7 @@ You are continuing a previous conversation. The context from the previous conver
   private stepRequiresArtifactEvidence(step: PlanStep): boolean {
     if (this.isSinglePlanStepForTaskArtifactOutput(step)) return true;
     if (this.isVerificationStep(step)) return false;
-    const desc = String(step.description || "").toLowerCase();
+    const desc = artifactRequestClauses(step.description).toLowerCase();
     if (!desc.trim()) return false;
     if (this.stepAllowsInlineDeliverable(step)) return false;
     if (this.stepIndicatesInlineDiagramIntent(desc)) return false;
@@ -27954,7 +28141,8 @@ You are continuing a previous conversation. The context from the previous conver
         !["get", "execute", "reconcile"].includes(input?.action) ||
         result?.status !== "complete" ||
         operation?.id !== input?.operationId ||
-        operation?.request?.taskId !== this.task?.id ||
+        !operation?.request ||
+        !applicationBelongsToRun(operation, this.task) ||
         operation?.verification !== "verified" ||
         operation?.verificationResult?.status !== "verified" ||
         ![
@@ -28946,6 +29134,43 @@ You are continuing a previous conversation. The context from the previous conver
     return Array.from(bridgedTools);
   }
 
+  private observeTurnOutputs(
+    outputs: TurnOutputEvidence | undefined,
+    since: number,
+    evidence: MutationEvidence | null,
+    sha256?: string,
+    restoring = false,
+  ): void {
+    if (!outputs?.required) return;
+    const writes = new Map<string, string | undefined>();
+    if (
+      evidence?.reported_path &&
+      evidence.mtime_after_step_start &&
+      this.mutationEvidenceSatisfiesWriteContract(evidence)
+    ) {
+      writes.set(path.resolve(this.workspace.path, evidence.reported_path), sha256);
+    }
+    // Mutation events are newest first. A prior write cannot invalidate the
+    // digest of a later rewrite or stand in for one from a different run.
+    const seen = new Set<string>();
+    for (const event of this.getWorkspaceMutationEventsSince(since)) {
+      const mutation = this.getWorkspaceMutationEventPath(event);
+      if (!mutation.reportedPath || mutation.eventTimestamp < since) continue;
+      const registered = event.payload?.projectWrite;
+      const runId = registered?.taskRunId ?? event.payload?.taskRunId;
+      if ((restoring || runId !== undefined) && runId !== (this.task.runId ?? this.task.id))
+        continue;
+      const filename = path.resolve(this.workspace.path, mutation.reportedPath);
+      if (seen.has(filename)) continue;
+      seen.add(filename);
+      const hash = registered?.sha256 ?? event.payload?.sha256;
+      if (typeof hash !== "string") continue;
+      const reported = writes.get(filename);
+      writes.set(filename, reported !== undefined && reported !== hash ? "" : hash);
+    }
+    for (const [filename, hash] of writes) outputs.observeWrite(filename, hash, since);
+  }
+
   private collectMutationEvidence(opts: {
     toolName: string;
     input: Any;
@@ -28955,6 +29180,12 @@ You are continuing a previous conversation. The context from the previous conver
     stepContract?: StepExecutionContract;
   }): MutationEvidence | null {
     const canonicalToolName = canonicalizeToolNameUtil(opts.toolName);
+    if (
+      (canonicalToolName === "generate_video" ||
+        canonicalToolName === "get_video_generation_job") &&
+      !opts.result?.outputPaths?.length
+    )
+      return null;
     if (canonicalToolName === "application_operation") {
       // Discovery/admission is not a write. Only a verified original operation
       // with a fresh task artifact event and actual local bytes can satisfy it.
@@ -29157,12 +29388,6 @@ You are continuing a previous conversation. The context from the previous conver
   ): void {
     const normalized = this.normalizeArtifactPathForComparison(String(pathValue || ""));
     if (!normalized) return;
-    // A real mutation supersedes any provisional bootstrap for the same path.
-    // This also covers shell-backed writes whose evidence is reconciled after
-    // the tool returns, so cancellation cleanup will not remove the real file.
-    if (payload.tool !== "artifact_bootstrap") {
-      this.getProvisionalBootstrapArtifacts().delete(normalized);
-    }
     const ledger = this.ensureArtifactMutationLedger();
     ledger[normalized] = {
       stepId: payload.stepId,
@@ -29170,80 +29395,6 @@ You are continuing a previous conversation. The context from the previous conver
       tool: payload.tool,
       evidence: payload.evidence,
     };
-  }
-
-  /**
-   * The bootstrap stub at this path, while it is still unchanged scaffolding. File tools use
-   * it to describe the agent's first real write as creating the file rather than editing it.
-   */
-  getUnchangedProvisionalBootstrapArtifact(
-    filePath: string,
-  ): { previousContent: Buffer | null } | null {
-    const entry = this.getProvisionalBootstrapArtifacts().get(
-      this.normalizeArtifactPathForComparison(filePath),
-    );
-    if (!entry) return null;
-    try {
-      if (fs.readFileSync(entry.path, "utf8") !== entry.expectedContent) return null;
-    } catch {
-      return null;
-    }
-    return { previousContent: entry.previousContent };
-  }
-
-  private getProvisionalBootstrapArtifacts(): Map<string, ProvisionalBootstrapArtifact> {
-    // A few focused tests construct a TaskExecutor-like object without running
-    // the constructor. Keep the cleanup path safe for those harnesses too.
-    if (!(this.provisionalBootstrapArtifacts instanceof Map)) {
-      this.provisionalBootstrapArtifacts = new Map();
-    }
-    return this.provisionalBootstrapArtifacts;
-  }
-
-  /**
-   * Remove only bootstrap content that is still byte-for-byte unchanged.
-   * Never remove a path that was subsequently written by the agent or user.
-   */
-  private discardProvisionalBootstrapArtifacts(reason: string): void {
-    const provisional = this.getProvisionalBootstrapArtifacts();
-    if (provisional.size === 0) return;
-
-    for (const [normalizedPath, entry] of provisional) {
-      try {
-        if (!fs.existsSync(entry.path)) {
-          provisional.delete(normalizedPath);
-          continue;
-        }
-        const current = fs.readFileSync(entry.path, "utf8");
-        if (current !== entry.expectedContent) {
-          logger.info(
-            `${this.logTag} Retaining changed provisional bootstrap artifact ${entry.path}`,
-          );
-          provisional.delete(normalizedPath);
-          continue;
-        }
-
-        if (entry.previousContent === null) {
-          fs.unlinkSync(entry.path);
-        } else {
-          fs.writeFileSync(entry.path, entry.previousContent);
-        }
-        this.emitEvent("log", {
-          metric: "artifact_bootstrap_discarded",
-          stepId: entry.stepId,
-          path: entry.path,
-          reason,
-        });
-      } catch (error) {
-        // Cleanup is best-effort and must never mask the cancellation itself.
-        logger.warn(
-          `${this.logTag} Failed to discard provisional bootstrap artifact ${entry.path}:`,
-          error,
-        );
-      } finally {
-        provisional.delete(normalizedPath);
-      }
-    }
   }
 
   private extractVerificationPathCandidatesFromToolCall(
@@ -29730,7 +29881,6 @@ You are continuing a previous conversation. The context from the previous conver
     return responseDirectlyAddressesPromptUtil({
       text: existing,
       contract: this.buildCompletionContract(),
-      minResultSummaryLength: TaskExecutor.MIN_RESULT_SUMMARY_LENGTH,
     });
   }
 
@@ -29770,6 +29920,8 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private isTransientProviderError(error: Any): boolean {
+    const stop = this.task?.providerStop;
+    if (stop && stop !== "end_turn" && stop !== "transport_error") return false;
     // An explicit retryable=false stamp (bounded retries already spent) stays final.
     return classifyProviderError(error, { respectExplicitNonRetryable: true }).retryable;
   }
@@ -29941,7 +30093,6 @@ You are continuing a previous conversation. The context from the previous conver
       this.goalCommandEvidence,
       this.goalApplicationOperations,
       Date.now(),
-      (filePath) => Boolean(this.getUnchangedProvisionalBootstrapArtifact(filePath)),
     );
   }
 
@@ -29988,7 +30139,6 @@ You are continuing a previous conversation. The context from the previous conver
     });
     this.goalRepairStep = step;
     await this.executeStep(step);
-    this.discardProvisionalBootstrapArtifacts("goal_verification");
     await this.refreshGoalApplicationReadbacks();
   }
 
@@ -30584,170 +30734,6 @@ ${this.formatGoalStatusMessage()}`;
 
   private extractCurrentTaskText(value: unknown): string {
     return typeof value === "string" ? value.trim() : "";
-  }
-
-  private getExplicitClaudeDelegationSource(): string {
-    const rawUserPrompt =
-      this.extractCurrentTaskText(this.task.rawPrompt) ||
-      this.extractCurrentTaskText(this.task.userPrompt);
-    if (!rawUserPrompt) return "";
-    const strategyIdx = rawUserPrompt.indexOf("[AGENT_STRATEGY_CONTEXT_V1]");
-    const preStrategySource =
-      strategyIdx >= 0 ? rawUserPrompt.slice(0, strategyIdx) : rawUserPrompt;
-    return normalizePromptForContractsUtil(preStrategySource);
-  }
-
-  private isExplicitClaudeChildTaskRequest(raw: string): boolean {
-    const text = String(raw || "")
-      .trim()
-      .toLowerCase();
-    if (!text) return false;
-    const mentionsClaude = /\bclaude\s+code\b/.test(text);
-    const requestsDelegation =
-      /\b(child task|child agent|delegate|delegation|spawn agent|spawn a child|sub-?agent)\b/.test(
-        text,
-      ) || /\bacpx\b/.test(text);
-    return mentionsClaude && requestsDelegation;
-  }
-
-  private deriveClaudeChildTaskTitle(taskTitle: string, taskPrompt: string): string {
-    const combined = `${taskTitle}\n${taskPrompt}`;
-    if (/\breview|audit|inspect|critique\b/i.test(combined)) return "Claude review";
-    if (/\bfix|debug|repair\b/i.test(combined)) return "Claude fix";
-    if (/\bplan|analy[sz]e|investigate|research|summari[sz]e\b/i.test(combined)) {
-      return "Claude analysis";
-    }
-    return "Claude task";
-  }
-
-  private deriveClaudeChildTaskPrompt(taskPrompt: string, fallbackTitle: string): string {
-    const rawSource =
-      this.extractCurrentTaskText(taskPrompt) || this.extractCurrentTaskText(fallbackTitle);
-    const strategyIdx = rawSource.indexOf("[AGENT_STRATEGY_CONTEXT_V1]");
-    const preStrategySource = strategyIdx >= 0 ? rawSource.slice(0, strategyIdx) : rawSource;
-    const source = normalizePromptForContractsUtil(preStrategySource);
-    if (!source) {
-      return "Handle the assigned task and report concrete results.";
-    }
-
-    let normalized = source;
-    normalized = normalized.replace(
-      /\buse\s+claude(?:\s+code)?\s+for\s+this\s+task\b[:,]?\s*/gi,
-      "",
-    );
-    normalized = normalized.replace(
-      /\bcreate\s+a\s+child\s+task(?:\s+via\s+acpx)?\b[:,]?\s*/gi,
-      "",
-    );
-    normalized = normalized.replace(/\b(?:with|via|using)\s+claude(?:\s+code)?\b/gi, "");
-    normalized = normalized.replace(/\bhave\s+it\b/gi, "");
-    normalized = normalized.replace(/\s+/g, " ").trim();
-    normalized = normalized.replace(/^[,.;:\-)\]]+\s*/g, "");
-    normalized = normalized.replace(/^that\s+/i, "");
-    normalized = normalized.replace(
-      /^that\s+(returns?|checks?|inspects?|reviews?|summari[sz]es?|analy[sz]es?|explains?|finds?|fixes?|writes?|creates?|builds?|tells?)\b/i,
-      "$1",
-    );
-    normalized = normalized.replace(
-      /^(returns?|checks?|inspects?|reviews?|summari[sz]es?|analy[sz]es?|explains?|finds?|fixes?|writes?|creates?|builds?|tells?)\b/i,
-      (match) => {
-        const lower = match.toLowerCase();
-        const imperativeMap: Record<string, string> = {
-          return: "Return",
-          returns: "Return",
-          check: "Check",
-          checks: "Check",
-          inspect: "Inspect",
-          inspects: "Inspect",
-          review: "Review",
-          reviews: "Review",
-          summarize: "Summarize",
-          summarises: "Summarize",
-          summarizes: "Summarize",
-          analyse: "Analyze",
-          analyses: "Analyze",
-          analyze: "Analyze",
-          analyzes: "Analyze",
-          explain: "Explain",
-          explains: "Explain",
-          find: "Find",
-          finds: "Find",
-          fix: "Fix",
-          fixes: "Fix",
-          write: "Write",
-          writes: "Write",
-          create: "Create",
-          creates: "Create",
-          build: "Build",
-          builds: "Build",
-          tell: "Tell",
-          tells: "Tell",
-        };
-        return imperativeMap[lower] || `${match.charAt(0).toUpperCase()}${match.slice(1)}`;
-      },
-    );
-
-    if (!/[.!?]$/.test(normalized)) {
-      normalized += ".";
-    }
-
-    return normalized;
-  }
-
-  private async maybeHandleExplicitClaudeCodeDelegation(): Promise<boolean> {
-    if (this.isAcpxExternalRuntimeTask()) return false;
-    if (
-      this.task.parentTaskId ||
-      this.task.agentType === "sub" ||
-      this.task.agentType === "parallel"
-    ) {
-      return false;
-    }
-
-    const explicitDelegationSource = this.getExplicitClaudeDelegationSource();
-    if (!this.isExplicitClaudeChildTaskRequest(explicitDelegationSource)) {
-      return false;
-    }
-
-    const sourceTitle = this.extractCurrentTaskText(this.task.title);
-    const sourcePrompt =
-      this.extractCurrentTaskText(this.task.rawPrompt) ||
-      this.extractCurrentTaskText(this.task.userPrompt) ||
-      this.extractCurrentTaskText(this.task.prompt) ||
-      sourceTitle;
-
-    const childTitle = this.deriveClaudeChildTaskTitle(sourceTitle, sourcePrompt);
-    const childPrompt = this.deriveClaudeChildTaskPrompt(sourcePrompt, sourceTitle);
-    const input = {
-      title: childTitle,
-      prompt: childPrompt,
-      capability_hint: "code",
-      runtime: "acpx",
-      runtime_agent: "claude",
-      wait: true,
-    } as const;
-
-    this.emitEvent("tool_call", { tool: "spawn_agent", input });
-    const result = await this.toolRegistry.executeTool("spawn_agent", input);
-    this.emitEvent("tool_result", { tool: "spawn_agent", result });
-
-    if (result?.success !== true) {
-      throw new Error(
-        String(result?.error || result?.message || "Failed to delegate task to Claude Code"),
-      );
-    }
-
-    const summary =
-      typeof result?.result === "string" && result.result.trim()
-        ? result.result.trim()
-        : typeof result?.message === "string" && result.message.trim()
-          ? result.message.trim()
-          : "Claude Code child task completed.";
-    this.emitEvent("assistant_message", { message: summary });
-    this.lastAssistantOutput = summary;
-    this.lastNonVerificationOutput = summary;
-    this.finalizeTaskBestEffort(summary, "Explicit Claude child-task delegation completed.");
-    return true;
   }
 
   private async executeSkillInvocation(
@@ -32067,18 +32053,18 @@ ${this.formatGoalStatusMessage()}`;
       emptyFallback: "",
     });
     if (this.cancelled || this.shutdownRequested) throw new Error("Request cancelled");
-    const assistantText = turnResult.assistantText;
-    if (!assistantText.trim()) {
+    if (!turnResult.assistantText.trim()) {
       throw new Error("The model returned an empty synthesis response. Please retry.");
     }
 
+    const chatResult = this.chatTurnResult(rawPrompt, turnResult.assistantText);
+    const assistantText = chatResult.text;
     this.emitEvent("assistant_message", { message: assistantText });
     this.lastAssistantOutput = assistantText;
     this.lastNonVerificationOutput = assistantText;
     this.lastAssistantText = assistantText;
     this.updateConversationHistory(turnResult.messages);
-    const resultSummary = this.buildResultSummary() || assistantText;
-    this.finalizeTaskBestEffort(resultSummary);
+    this.finalizeCompanionAnswer(chatResult);
   }
 
   private async handleCompanionPrompt(): Promise<void> {
@@ -32223,17 +32209,20 @@ ${this.formatGoalStatusMessage()}`;
           }
           const contText = this.extractTextFromLLMContent(contResponse.content || []);
           if (contText) {
+            this.recordProviderStop(providerResponseStop(contResponse));
             appendAssistantResponseToConversationUtil(companionMessages, contResponse, 0);
             text = text + contText;
           } else {
             companionMessages.pop();
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof LLMRefusalError) throw error;
           companionMessages.pop();
           // Continuation failed — use the partial response as-is
         }
       }
 
+      this.assertProviderTurnOpen();
       const rawAssistantText = String(text || "").trim() || emptyFallback;
       if (!rawAssistantText) {
         throw new Error(
@@ -32241,11 +32230,13 @@ ${this.formatGoalStatusMessage()}`;
         );
       }
       const hasUnexecutedToolCall = this.responseLooksLikeUnexecutedToolCall(rawAssistantText);
-      const assistantText = hasUnexecutedToolCall
+      const answer = hasUnexecutedToolCall
         ? this.buildUnexecutedToolCallChatFallback()
         : await this.repairAnswerSurfaceText(rawAssistantText);
       if (this.cancelled || this.shutdownRequested) throw new Error("Request cancelled");
 
+      const chatResult = this.chatTurnResult(rawPrompt, answer);
+      const assistantText = chatResult.text;
       this.emitEvent("assistant_message", { message: assistantText });
       this.lastAssistantOutput = assistantText;
       this.lastNonVerificationOutput = assistantText;
@@ -32262,13 +32253,7 @@ ${this.formatGoalStatusMessage()}`;
               { role: "assistant", content: [{ type: "text", text: assistantText }] },
             ],
       );
-      const resultSummary = this.buildResultSummary() || assistantText;
-      // Companion mode (both chat and think) runs with 0 tools and a
-      // minimal token budget, so strict guard checks designed for full
-      // task execution (verification evidence, artifact evidence, etc.)
-      // are impossible to satisfy. Use best-effort finalization.
-      // Companion best-effort completion is not evidence of a successful execution.
-      this.finalizeTaskBestEffort(resultSummary);
+      this.finalizeCompanionAnswer(chatResult);
     } catch (error: Any) {
       // Provider and transport failures must reach the normal retry/failure
       // lifecycle. A greeting here would incorrectly mark the request complete.
@@ -32283,9 +32268,8 @@ ${this.formatGoalStatusMessage()}`;
         { role: "user", content: [{ type: "text", text: rawPrompt }] },
         { role: "assistant", content: [{ type: "text", text: assistantText }] },
       ]);
-      const resultSummary = this.buildResultSummary() || assistantText;
-      this.finalizeTaskBestEffort(resultSummary);
-      logger.info(`${this.logTag} Companion response declined by provider:`, error);
+      this.saveConversationSnapshot();
+      throw error;
     }
   }
 
@@ -32849,30 +32833,42 @@ ${this.formatGoalStatusMessage()}`;
         try {
           reply = await this.callLLMWithRetry(
             () =>
-              this.provider.createMessage({
-                model: this.modelId,
-                system,
-                messages,
-                tools: [tool],
-                maxTokens: 2048,
-                signal: this.abortController.signal,
-              }),
+              this.createMessageWithTimeout(
+                {
+                  model: this.modelId,
+                  system,
+                  messages,
+                  tools: [tool],
+                  maxTokens: 2048,
+                },
+                LLM_TIMEOUT_MS,
+                "Proof Lab candidate",
+                undefined,
+                { suppressStreaming: true },
+              ),
             "Proof Lab candidate",
             0,
           );
         } catch (error) {
-          if (!lastReceiptPath) throw error;
+          if (
+            !lastReceiptPath ||
+            error instanceof LLMRefusalError ||
+            (error as { code?: string })?.code === "output_budget_exhausted"
+          )
+            throw error;
           candidateError = error instanceof Error ? error.message : String(error);
           break;
         }
-        // Every reply consumes a turn, including providers that omit token counts.
-        this.updateTracking(
-          reply.usage?.inputTokens ?? 0,
-          reply.usage?.outputTokens ?? 0,
-          reply.usage?.cachedTokens,
-          reply.usage?.cacheWriteTokens,
-          reply.usage?.cacheWriteTtl,
-        );
+        // createMessageWithTimeout already counts replies with omitted usage.
+        if (reply.usage) {
+          this.updateTracking(
+            reply.usage.inputTokens,
+            reply.usage.outputTokens,
+            reply.usage.cachedTokens,
+            reply.usage.cacheWriteTokens,
+            reply.usage.cacheWriteTtl,
+          );
+        }
         messages.push({
           role: "assistant",
           content: reply.content,
@@ -32969,6 +32965,7 @@ ${this.formatGoalStatusMessage()}`;
   }
 
   private async executeUnlocked(): Promise<void> {
+    this.nativeOutputCheck = undefined;
     let initialCompanionTurn = false;
     try {
       this.completionVerificationMetadata = null;
@@ -33014,6 +33011,11 @@ ${this.formatGoalStatusMessage()}`;
         });
       }
 
+      if (this.isAcpxExternalRuntimeTask()) {
+        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(initialPrompt));
+        return;
+      }
+
       // Companion turns are text-only and should not enter native planning/tool execution.
       if (this.shouldHandleInitialPromptAsCompanion(initialPrompt)) {
         initialCompanionTurn = true;
@@ -33030,40 +33032,6 @@ ${this.formatGoalStatusMessage()}`;
         return;
       }
 
-      if (this.isAcpxExternalRuntimeTask()) {
-        if (this.task.agentConfig?.interactionMode?.mode === "chat") {
-          throw new Error(
-            "This external runtime cannot enforce Chat mode. Use a native session for Chat.",
-          );
-        }
-        try {
-          await this.executeWithAcpxRuntime(initialPrompt || this.getContractPrompt() || "");
-          return;
-        } catch (error) {
-          if (error instanceof AcpxRuntimeUnavailableError) {
-            const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
-            if (this.getAcpxExternalRuntimeConfig()?.agent === "claude") {
-              throw new Error(
-                `${runtimeAgentName} acpx runtime unavailable. This task explicitly requires ACP, so CoWork did not fall back. Ensure \`acpx\` is installed or that \`npx acpx@${ACPX_PINNED_VERSION}\` can run in this environment.`,
-              );
-            }
-            this.disableExternalRuntimeForFallback(
-              `${runtimeAgentName} acpx runtime unavailable. Falling back to CoWork native execution path.`,
-            );
-          } else {
-            throw error;
-          }
-        }
-      }
-
-      // Handle local slash-commands (e.g. /schedule ...) deterministically without relying on the LLM.
-      // This prevents "plan-only" runs that never create the underlying cron job.
-      if (await this.maybeHandleExplicitClaudeCodeDelegation()) {
-        return;
-      }
-
-      // Handle local slash-commands (e.g. /schedule ...) deterministically without relying on the LLM.
-      // This prevents "plan-only" runs that never create the underlying cron job.
       if (await this.maybeHandleOnboardingSlashCommand()) {
         return;
       }
@@ -33080,6 +33048,7 @@ ${this.formatGoalStatusMessage()}`;
 
       if (await this.runApprovedProofLabCase(initialPrompt)) return;
 
+      this.beginNativeOutputCheck(initialPrompt);
       const handledSkillSlashOrInline = await this.maybeHandleSkillSlashCommandOrInlineChain();
       if (!handledSkillSlashOrInline) {
         await this.maybeHandleNaturalLlmWikiPrompt();
@@ -33159,6 +33128,7 @@ ${this.formatGoalStatusMessage()}`;
       // Pre-flight framing for complex tasks
       if (this.shouldEmitPreflight() && !isTransientRetryAttempt) {
         await this.emitPreflightFraming();
+        this.assertProviderTurnOpen();
       }
 
       // Workflow decomposition: detect multi-phase sequential prompts
@@ -33171,7 +33141,7 @@ ${this.formatGoalStatusMessage()}`;
           if (!phases && this.task.agentConfig?.deepWorkMode) {
             phases = await WorkflowDecomposer.decomposeWithLLM(
               this.getContractPrompt(),
-              this.provider,
+              this.decompositionProvider(),
               this.modelId,
             );
           }
@@ -33195,6 +33165,8 @@ ${this.formatGoalStatusMessage()}`;
         // Workflow decomposition is best-effort
       }
 
+      this.assertProviderTurnOpen();
+
       // Start progress journaling for deep work / fire-and-forget tasks
       this.startProgressJournal();
 
@@ -33202,6 +33174,7 @@ ${this.formatGoalStatusMessage()}`;
       this.daemon.updateTaskStatus(this.task.id, "planning");
       await this.createPlan();
 
+      this.assertProviderTurnOpen();
       await this.dispatchMentionedAgentsAfterPlanning();
 
       if (this.cancelled) return;
@@ -33221,19 +33194,23 @@ ${this.formatGoalStatusMessage()}`;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (this.cancelled) break;
 
-        // Update attempt tracking
-        this.task.currentAttempt = attempt;
-        this.daemon.updateTask(this.task.id, { currentAttempt: attempt });
-
         if (attempt > 1) {
-          this.emitEvent("retry_started", {
+          const retryReason = this.task.successCriteria
+            ? "success_criteria_failed"
+            : "explicit_retry_policy";
+          const next = this.daemon.beginPlanRetry(
+            this.task.id,
+            this.task.runId ?? this.task.id,
             attempt,
             maxAttempts,
-            retryReason: this.task.successCriteria
-              ? "success_criteria_failed"
-              : "explicit_retry_policy",
-          });
+            retryReason,
+          );
+          if (!next) return;
+          this.acceptFollowUpRun(next);
+          this.beginNativeOutputCheck(initialPrompt);
           this.resetForRetry();
+        } else {
+          this.task.currentAttempt ??= 1;
         }
 
         // Execute plan
@@ -33245,6 +33222,7 @@ ${this.formatGoalStatusMessage()}`;
               : "Executing plan",
         });
         await this.executePlan();
+        this.assertProviderTurnOpen();
 
         if (this.waitingForUserInput) {
           return;
@@ -33440,7 +33418,6 @@ ${this.formatGoalStatusMessage()}`;
       // Only explicit user/system cancellation should skip finalization.
       // Timeout-aborted steps should still end with a best-effort answer.
       if (this.cancelled) {
-        this.discardProvisionalBootstrapArtifacts(this.cancelReason || "cancelled");
         if (this.cancelReason === "timeout" && !initialCompanionTurn) {
           const recovered = await this.finalizeWithTimeoutRecovery(
             error || new Error("Task cancelled due to timeout"),
@@ -33510,40 +33487,47 @@ ${this.formatGoalStatusMessage()}`;
           String(reason).toLowerCase(),
         );
         const delayMs = isRateLimit ? 60 * 1000 : undefined; // 60s for rate limit, else default
-        const scheduled = this.daemon.handleTransientTaskFailure(this.task.id, reason, delayMs);
+        const scheduled = this.daemon.handleTransientTaskFailure(
+          this.task.id,
+          reason,
+          delayMs,
+          this.task.runId ?? this.task.id,
+        );
         if (scheduled) {
           return;
         }
       }
 
       logger.error(`Task execution failed:`, error);
-      // A failed task delivered nothing: remove any bootstrap stub it left unchanged.
-      this.discardProvisionalBootstrapArtifacts("failed");
-      // Save conversation snapshot even on failure for potential recovery
+      if (!this.isCurrentProviderRun(this.task.runId ?? this.task.id)) return;
       this.saveConversationSnapshot();
-      void this.trackLearning(
-        this.capturePlaybookOutcome("failure", error?.message || String(error)),
-      ).catch(() => {
-        // Best-effort playbook learning.
-      });
       const failureClass = this.classifyFailure(error);
       const rawError = error?.message || String(error);
-      this.persistBestKnownOutcome(
+      const snapshot = this.buildBestKnownOutcomeSnapshot(
         this.buildResultSummary() || this.getContentFallback() || "",
         "failed",
         failureClass,
         rawError,
       );
+      const bestKnownOutcome = mergeBestKnownOutcome(this.bestKnownOutcome, snapshot);
       const goalAgentConfig = this.applyGoalTerminalState(rawError, "failed");
-      this.daemon.updateTask(this.task.id, {
-        status: "failed",
-        ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
-        error: formatProviderErrorForDisplay(rawError, { task: this.task }),
-        completedAt: Date.now(),
-        terminalStatus: "failed",
-        failureClass,
-        bestKnownOutcome: this.bestKnownOutcome,
-        ...this.applyRuntimeTaskProjectionToTask(),
+      const committed = this.daemon.failTask(
+        this.task.id,
+        formatProviderErrorForDisplay(rawError, { task: this.task }),
+        {
+          expectedRunId: this.task.runId ?? this.task.id,
+          ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
+          completedAt: Date.now(),
+          failureClass,
+          bestKnownOutcome,
+          ...this.applyRuntimeTaskProjectionToTask(),
+        },
+      );
+      if (committed === false) return;
+      this.bestKnownOutcome = bestKnownOutcome;
+      this.task.bestKnownOutcome = bestKnownOutcome;
+      void this.trackLearning(this.capturePlaybookOutcome("failure", rawError)).catch(() => {
+        // Best-effort playbook learning.
       });
       if (failureClass === "budget_exhausted") {
         this.emitEvent("log", { metric: "agent_budget_exhausted_total", value: 1 });
@@ -34187,40 +34171,75 @@ Return ONLY a JSON object:
     return true;
   }
 
+  /** Planning helpers must pass through the same provider guard and request budget as a turn. */
+  private decompositionProvider(): Pick<LLMProvider, "type" | "createMessage"> {
+    return {
+      type: this.provider.type,
+      createMessage: async (request) => {
+        const response: LLMResponse = await this.createMessageWithTimeout(
+          request,
+          LLM_TIMEOUT_MS,
+          "workflow decomposition",
+          undefined,
+          { suppressStreaming: true },
+        );
+        if (response.usage) {
+          this.updateTracking(
+            response.usage.inputTokens,
+            response.usage.outputTokens,
+            response.usage.cachedTokens,
+            response.usage.cacheWriteTokens,
+            response.usage.cacheWriteTtl,
+          );
+        }
+        return response;
+      },
+    };
+  }
+
   private async suggestAlignedReplacementSteps(
     step: PlanStep,
   ): Promise<Array<{ description: string; kind?: PlanStep["kind"] }> | null> {
     try {
-      const response = await this.provider.createMessage({
-        model: this.modelId,
-        maxTokens: 1024,
-        system:
-          "You repair a misaligned execution step for a coding agent. " +
-          'Output ONLY a JSON array of 1-3 objects with key "description" (string). ' +
-          "Each replacement step must be concrete, aligned to the original task, and executable.",
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text:
-                  `Original task:\n${this.task.title || ""}\n${this.getContractPrompt()}\n\n` +
-                  `Misaligned step:\n${step.description}\n\n` +
-                  "Return replacement steps only.",
-              },
-            ],
-          },
-        ],
-      });
+      const response: LLMResponse = await this.callLLMWithRetry(
+        () =>
+          this.createMessageWithTimeout(
+            {
+              model: this.modelId,
+              maxTokens: 1024,
+              system:
+                "You repair a misaligned execution step for a coding agent. " +
+                'Output ONLY a JSON array of 1-3 objects with key "description" (string). ' +
+                "Each replacement step must be concrete, aligned to the original task, and executable.",
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "text",
+                      text:
+                        `Original task:\n${this.task.title || ""}\n${this.getContractPrompt()}\n\n` +
+                        `Misaligned step:\n${step.description}\n\n` +
+                        "Return replacement steps only.",
+                    },
+                  ],
+                },
+              ],
+            },
+            LLM_TIMEOUT_MS,
+            "repair misaligned step",
+            undefined,
+            { suppressStreaming: true },
+          ),
+        "repair misaligned step",
+        0,
+      );
       if (response.usage) {
         this.updateTracking(
           response.usage.inputTokens,
           response.usage.outputTokens,
           response.usage.cachedTokens,
         );
-      } else {
-        this.recordLlmTurnWithoutUsage();
       }
       const text = (response.content || [])
         .filter(
@@ -34287,9 +34306,10 @@ Return ONLY a JSON object:
 
     const sub = await WorkflowDecomposer.decomposeStepWithLLM(
       step.description,
-      this.provider,
+      this.decompositionProvider(),
       this.modelId,
     );
+    this.assertProviderTurnOpen();
     if (!sub || sub.length < 2) return false;
     return this.replaceCurrentStepWithRevision(
       step,
@@ -35572,12 +35592,12 @@ Return ONLY a JSON object:
             String(failedStep.error || "").startsWith("Plan contract conflict:"),
           )
         ) {
-          throw new Error(
+          throw new StepContractError(
             `${PLAN_MODE_BLOCKED_CHANGES_PREFIX}, so this step was not run: ${failedMutationDescriptions}. ` +
               `Switch the mode under the message box to Do, then send your request again.`,
           );
         }
-        throw new Error(
+        throw new StepContractError(
           `Task failed: mutation-required contract unmet - ${failedMutationDescriptions}`,
         );
       }
@@ -35608,7 +35628,7 @@ Return ONLY a JSON object:
             "Execution failed: high-risk verification gate did not pass and cannot be auto-waived.",
           hasFailures: true,
         });
-        throw new Error(
+        throw new StepContractError(
           `Task failed: high-risk verification gate did not pass - ${unrecoveredFailedSteps.map((s) => s.description).join("; ")}`,
         );
       } else if (optionalOnlyFailures) {
@@ -35679,7 +35699,7 @@ Return ONLY a JSON object:
         const listedFailedSteps =
           userFailedSteps.length > 0 ? userFailedSteps : unrecoveredFailedSteps;
         // Steps the runtime wrote are instructions to the model; name them by their label.
-        throw new Error(
+        throw new StepContractError(
           `Task failed: ${listedFailedSteps.length} step(s) failed - ${listedFailedSteps
             .map((s) => generatedPlanStepLabel(s.description) ?? s.description)
             .join("; ")}`,
@@ -36402,8 +36422,8 @@ Return ONLY a JSON object:
       let stepAttemptedExecutionTool = false;
       const requiredToolsAttempted = new Set<string>();
       const requiredToolsSucceeded = new Set<string>();
-      let capabilityRefusalDetected = false;
-      let limitationRefusalWithoutAction = false;
+      let pendingVideoJob: { provider: string; jobId: string } | undefined;
+      let videoProgressIteration = -1;
       let hadToolError = false;
       let hadToolSuccessAfterError = false;
       let hadRecoverableFutureArtifactProbe = false;
@@ -36489,8 +36509,6 @@ Return ONLY a JSON object:
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
       let verificationCheckpointEmitted = false;
-      let bootstrapMutationAttempted = false;
-      let bootstrapMutationSucceeded = false;
       let mutationStarvationExploratoryStreak = 0;
       let mutationStarvationEscalated = false;
       // The single iteration whose exploration-only calls the guard blocks. Keyed
@@ -36627,20 +36645,14 @@ Return ONLY a JSON object:
         });
       }
 
-      if (
-        continueLoop &&
-        !workspacePreflightFailure &&
-        this.shouldPerformDeterministicArtifactBootstrap(stepContract, step)
-      ) {
+      if (continueLoop && !workspacePreflightFailure && stepContract.requiresMutation) {
+        // A checkpoint is a marker, never a workspace write or evidence of progress.
         this.emitEvent("log", {
           metric: "checkpoint_id",
           checkpointId: `mutation:${step.id}:pre_write`,
           stepId: step.id,
           checkpointType: "mutation",
         });
-        const bootstrap = await this.performDeterministicArtifactBootstrap(step, stepContract);
-        bootstrapMutationAttempted = bootstrap.attempted;
-        bootstrapMutationSucceeded = bootstrap.succeeded;
       }
 
       const pendingProviderDispatchMessageIds = new Set<string>();
@@ -37161,9 +37173,7 @@ Return ONLY a JSON object:
               (toolName) => !requiredToolsSucceeded.has(toolName),
             );
             const mutationSatisfied =
-              stepSucceededWithFileMutation ||
-              stepSucceededWithCanvasMutation ||
-              bootstrapMutationSucceeded;
+              stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
             const mutationSatisfiedForNudge = hasRequiredMutationToolContractForIteration
               ? !hasPendingRequiredMutationToolsForIteration &&
                 (!requiredMutationToolContractNeedsArtifactEvidenceForIteration ||
@@ -37308,9 +37318,7 @@ Return ONLY a JSON object:
           const hasTextInThisResponse = assistantProcessing.hasMeaningfulText;
           const assistantText = assistantProcessing.assistantText;
           const mutationSatisfiedAfterAssistantText =
-            stepSucceededWithFileMutation ||
-            stepSucceededWithCanvasMutation ||
-            bootstrapMutationSucceeded;
+            stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
           const mutationSatisfiedForAssistantText = hasRequiredMutationToolContractForIteration
             ? !hasPendingRequiredMutationToolsForIteration &&
               (!requiredMutationToolContractNeedsArtifactEvidenceForIteration ||
@@ -37453,34 +37461,6 @@ Return ONLY a JSON object:
               state.messages = messages;
               return { continueLoop, emptyResponseCount };
             }
-          }
-          if (
-            assistantText &&
-            assistantText.trim().length > 0 &&
-            this.capabilityUpgradeRequested &&
-            !responseHasToolUse &&
-            this.isCapabilityRefusal(assistantText)
-          ) {
-            capabilityRefusalDetected = true;
-            lastFailureReason =
-              "Capability upgrade was requested, but the assistant returned a limitation statement without adapting tools or applying a fallback.";
-            continueLoop = false;
-          }
-          if (
-            assistantText &&
-            assistantText.trim().length > 0 &&
-            !this.capabilityUpgradeRequested &&
-            !responseHasToolUse &&
-            !stepAttemptedToolUse &&
-            !hadAnyToolSuccess &&
-            !hadToolError &&
-            this.isCapabilityRefusal(assistantText) &&
-            !this.isSubstantiveDeliverableResponse(assistantText) &&
-            !isPlanVerifyStep &&
-            !this.isSummaryStep(step)
-          ) {
-            limitationRefusalWithoutAction = true;
-            continueLoop = false;
           }
           emptyResponseCount = appendAssistantResponseToConversationUtil(
             messages,
@@ -37738,11 +37718,8 @@ Return ONLY a JSON object:
                     ? !hasPendingRequiredMutationToolsForIteration &&
                       (!requiredMutationToolContractNeedsArtifactEvidenceForIteration ||
                         stepSucceededWithFileMutation ||
-                        stepSucceededWithCanvasMutation ||
-                        bootstrapMutationSucceeded)
-                    : stepSucceededWithFileMutation ||
-                      stepSucceededWithCanvasMutation ||
-                      bootstrapMutationSucceeded;
+                        stepSucceededWithCanvasMutation)
+                    : stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
                   if (
                     mutationStarvationToolGateActive &&
                     stepContract.requiresMutation &&
@@ -38167,8 +38144,7 @@ Return ONLY a JSON object:
                     const mutationStillUnsatisfied =
                       mutationContractActive &&
                       !stepSucceededWithFileMutation &&
-                      !stepSucceededWithCanvasMutation &&
-                      !bootstrapMutationSucceeded;
+                      !stepSucceededWithCanvasMutation;
                     const canBypassDuplicate =
                       this.reliabilityStepMutationDedupeV3Enabled &&
                       isMutationToolForBypass &&
@@ -38539,32 +38515,26 @@ Return ONLY a JSON object:
                         let runtimeEnvelope: Any;
                         let runtimePolicyTrace: Any;
                         try {
-                          try {
-                            const coordinated = await this.executeToolWithHeartbeat(
-                              content.name,
-                              content.input,
-                              toolTimeoutMs,
-                            );
-                            result = coordinated.result;
-                            runtimeEnvelope = coordinated.envelope;
-                            runtimePolicyTrace = coordinated.policyTrace;
-                          } catch (toolError: Any) {
-                            const recovery = await this.tryWorkspaceBoundaryRecovery({
+                          const coordinated = await executeWithWorkspaceRecovery(
+                            {
                               toolName: content.name,
                               input: content.input,
-                              errorMessage: String(toolError?.message || toolError || ""),
                               toolTimeoutMs,
                               targetPaths: stepContract.targetPaths,
                               stepId: step.id,
-                            });
-                            if (!recovery.recovered) {
-                              throw recovery.failureHint
-                                ? new Error(recovery.failureHint, { cause: toolError })
-                                : toolError;
-                            }
-                            result = recovery.result;
-                            content.input = recovery.input ?? content.input;
-                          }
+                            },
+                            () =>
+                              this.executeToolWithHeartbeat(
+                                content.name,
+                                content.input,
+                                toolTimeoutMs,
+                              ),
+                            (request) => this.tryWorkspaceBoundaryRecovery(request),
+                          );
+                          result = coordinated.result;
+                          runtimeEnvelope = coordinated.envelope;
+                          runtimePolicyTrace = coordinated.policyTrace;
+                          content.input = coordinated.recoveredInput ?? content.input;
 
                           if (
                             content.name === "grep" &&
@@ -38597,24 +38567,6 @@ Return ONLY a JSON object:
                                 // Keep original error if fallback fails.
                               }
                             }
-                          }
-
-                          const boundaryRecovery = await this.tryWorkspaceBoundaryRecovery({
-                            toolName: content.name,
-                            input: content.input,
-                            errorMessage: String(result?.error || result?.message || ""),
-                            toolTimeoutMs,
-                            targetPaths: stepContract.targetPaths,
-                            stepId: step.id,
-                          });
-                          if (boundaryRecovery.recovered) {
-                            result = boundaryRecovery.result;
-                            content.input = boundaryRecovery.input ?? content.input;
-                          } else if (boundaryRecovery.failureHint) {
-                            result =
-                              result && typeof result === "object"
-                                ? { ...result, success: false, error: boundaryRecovery.failureHint }
-                                : { success: false, error: boundaryRecovery.failureHint };
                           }
 
                           const resultStr = JSON.stringify(result);
@@ -38897,6 +38849,40 @@ Return ONLY a JSON object:
 
                         const result = rawOutcome.result;
                         const resultStr = rawOutcome.resultJson || JSON.stringify(result);
+                        if (isPendingVideoJob(canonicalContentName, result)) {
+                          // Keep the ID available to the model. A poll is neither a failed
+                          // mutation nor a cached read that can replace the next observation.
+                          if (canonicalContentName === "generate_video") {
+                            pendingVideoJob ??= { provider: result.provider, jobId: result.jobId };
+                          }
+                          if (
+                            !stepContract.requiredTools.has("generate_video") ||
+                            (pendingVideoJob?.provider === result.provider &&
+                              pendingVideoJob?.jobId === result.jobId)
+                          ) {
+                            videoProgressIteration = iterationCount;
+                          }
+                          if (
+                            canonicalContentName === "generate_video" &&
+                            !stepContract.requiresMutation &&
+                            /\b(?:submit|capture|return|record)\b.{0,80}\b(?:job|operation)\b/i.test(
+                              step.description,
+                            )
+                          ) {
+                            requiredToolsSucceeded.add("generate_video");
+                          }
+                          return {
+                            toolResult: this.emitNormalizedToolExecutionResult({
+                              toolName: content.name,
+                              toolUseId: content.id,
+                              result,
+                              rawResult: resultStr,
+                              correlation: effectiveCorrelation,
+                              envelope: rawOutcome.metadata?.envelope,
+                              policyTrace: rawOutcome.metadata?.policyTrace,
+                            }),
+                          };
+                        }
                         this.toolCallDeduplicator.recordCall(
                           content.name,
                           content.input,
@@ -38927,6 +38913,21 @@ Return ONLY a JSON object:
 
                         if (toolSucceeded) {
                           hadAnyToolSuccess = true;
+                          if (
+                            canonicalContentName === "get_video_generation_job" &&
+                            result?.status === "succeeded" &&
+                            result.outputPaths?.length &&
+                            pendingVideoJob &&
+                            pendingVideoJob.provider === result.provider &&
+                            pendingVideoJob.jobId === result.jobId &&
+                            content.input?.provider === result.provider &&
+                            content.input?.jobId === result.jobId
+                          ) {
+                            if (stepContract.requiredTools.has("generate_video")) {
+                              requiredToolsSucceeded.add("generate_video");
+                            }
+                            pendingVideoJob = undefined;
+                          }
                           // Hard failures of this iteration are recorded after the
                           // batch, so this only clears failures from earlier turns.
                           unrecoveredHardToolFailureReason = "";
@@ -39047,6 +39048,12 @@ Return ONLY a JSON object:
                               toolStartedAt,
                               stepContract,
                             });
+                            this.observeTurnOutputs(
+                              this.nativeOutputCheck?.outputs,
+                              toolStartedAt ?? stepStartedAt,
+                              evidence,
+                              result?.sha256,
+                            );
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
                             if (evidence) {
@@ -39624,9 +39631,7 @@ Return ONLY a JSON object:
 
               if (!hasTextInThisResponse) {
                 const mutationSatisfied =
-                  stepSucceededWithFileMutation ||
-                  stepSucceededWithCanvasMutation ||
-                  bootstrapMutationSucceeded;
+                  stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
                 const requireWriteNow =
                   stepContract.mode === "mutation_required" && !mutationSatisfied;
                 messages.push({
@@ -39846,9 +39851,7 @@ Return ONLY a JSON object:
           }
 
           const mutationSatisfied =
-            stepSucceededWithFileMutation ||
-            stepSucceededWithCanvasMutation ||
-            bootstrapMutationSucceeded;
+            stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
           const hasRequiredMutationToolContractAtCheckpoint =
             this.hasRequiredMutationToolContract(stepContract);
           const requiredMutationToolContractNeedsArtifactEvidenceAtCheckpoint =
@@ -39885,9 +39888,7 @@ Return ONLY a JSON object:
               hasRequiredMutationToolContractAtCheckpoint &&
               pendingRequiredMutationToolsAtCheckpoint.length > 0
                 ? hasRequiredMutationToolUseThisIteration || requiredMutationAttemptedForCheckpoint
-                : hasMutationToolUseThisIteration ||
-                  mutationAttempted ||
-                  bootstrapMutationSucceeded;
+                : hasMutationToolUseThisIteration || mutationAttempted;
             if (mutationAttemptedForStarvation || toolLoopProgress.turnInvestigated) {
               mutationStarvationExploratoryStreak = 0;
             } else if (responseHasToolUse && exploratoryOnlyToolUseThisIteration) {
@@ -39953,14 +39954,13 @@ Return ONLY a JSON object:
           const firstWriteCheckpointEscalationIteration =
             (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =
-            (creationHeavyStep ? 6 : 4) +
-            (bootstrapMutationAttempted && !bootstrapMutationSucceeded ? 1 : 0) +
-            investigationAllowance;
+            (creationHeavyStep ? 6 : 4) + investigationAllowance;
 
           if (
             !stepFailed &&
             stepContract.requiresMutation &&
             iterationCount >= firstWriteCheckpointEscalationIteration &&
+            videoProgressIteration !== iterationCount &&
             !requiredMutationAttemptedForCheckpoint &&
             !mutationSatisfiedForCheckpoint &&
             !priorMutationReuseAtCheckpoint.satisfied &&
@@ -40003,6 +40003,7 @@ Return ONLY a JSON object:
             stepContract.requiresMutation &&
             !mutationSatisfiedForCheckpoint &&
             !priorMutationReuseAtCheckpoint.satisfied &&
+            videoProgressIteration !== iterationCount &&
             iterationCount >= firstWriteCheckpointFailIteration
           ) {
             const remainingMutationCheckpointRetries =
@@ -40098,9 +40099,7 @@ Return ONLY a JSON object:
             return { continueLoop, emptyResponseCount };
           }
           const shouldPauseForQuestion =
-            requiredDecisionDetected &&
-            this.shouldPauseForRequiredDecision &&
-            !(this.capabilityUpgradeRequested && capabilityRefusalDetected);
+            requiredDecisionDetected && this.shouldPauseForRequiredDecision;
           if (shouldPauseForQuestion) {
             logger.info(`${this.logTag} Assistant asked a question, pausing for user input`);
             awaitingUserInput = true;
@@ -40382,10 +40381,7 @@ Return ONLY a JSON object:
       const createdFilesAfterStep = createdFilesAfterStepList.length;
       const createdFileDetected = createdFilesAfterStep > createdFilesBeforeStep;
       const artifactPresenceSatisfied = createdFileDetected || foundArtifactVerificationEvidence;
-      const mutationSatisfied =
-        stepSucceededWithFileMutation ||
-        stepSucceededWithCanvasMutation ||
-        bootstrapMutationSucceeded;
+      const mutationSatisfied = stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
       const browserSessionEvidenceSatisfied =
         foundBrowserNavigationEvidence && foundBrowserInspectionEvidence;
       let browserChecklistResult: VerificationChecklistResult | null = null;
@@ -40421,9 +40417,7 @@ Return ONLY a JSON object:
         !this.isVerificationStep(step) &&
         stepContract.mode === "analysis_only" &&
         this.shouldEnforceAnalysisOnlyMutationGuard(step) &&
-        (stepSucceededWithFileMutation ||
-          stepSucceededWithCanvasMutation ||
-          bootstrapMutationSucceeded)
+        (stepSucceededWithFileMutation || stepSucceededWithCanvasMutation)
       ) {
         stepFailed = true;
         if (!lastFailureReason) {
@@ -40483,22 +40477,6 @@ Return ONLY a JSON object:
       if (artifactConstraintMismatch) {
         stepFailed = true;
         lastFailureReason = artifactConstraintMismatch;
-      }
-
-      if (capabilityRefusalDetected && this.capabilityUpgradeRequested && !stepAttemptedToolUse) {
-        stepFailed = true;
-        if (!lastFailureReason) {
-          lastFailureReason =
-            "The step stopped at a capability limitation without attempting a tool update or fallback.";
-        }
-      }
-
-      if (limitationRefusalWithoutAction && !stepAttemptedToolUse) {
-        stepFailed = true;
-        if (!lastFailureReason) {
-          lastFailureReason =
-            "The step stopped at a limitation statement without attempting tools or fallback.";
-        }
       }
 
       if (
@@ -40656,7 +40634,7 @@ Return ONLY a JSON object:
         assistantText: finalAssistantText,
         hadAnyToolSuccess,
         hadPriorToolSuccess: this.taskHadAnyToolSuccess && !hadAnyToolSuccess,
-        taskIntent: `${this.task.title || ""}\n${this.getExecutionTaskPrompt()}`,
+        taskIntent: this.getExecutionTaskPrompt(),
         stepDescription: step.description,
       });
       if (
@@ -41338,13 +41316,7 @@ Return ONLY a JSON object:
   }
 
   private async resumeAfterPause(): Promise<void> {
-    if (this.cancelled || this.taskCompleted) {
-      // If task is already completed/cancelled, ensure status is not stuck in 'executing'
-      if (this.taskCompleted && this.task.status !== "completed") {
-        this.daemon.updateTask(this.task.id, { status: "completed", completedAt: Date.now() });
-      }
-      return;
-    }
+    if (this.cancelled || this.taskCompleted) return;
     if (!this.plan) {
       throw new Error("No plan available");
     }
@@ -41398,14 +41370,16 @@ Return ONLY a JSON object:
       if (this.maybeFinalizeAsNeedsUserAction(error)) return;
       if (this.maybeFinalizeAsPartialSuccess(error)) return;
       logger.error(`${this.logTag} Resumed task execution failed:`, error);
-      this.discardProvisionalBootstrapArtifacts("failed");
       this.saveConversationSnapshot();
-      this.daemon.updateTask(this.task.id, {
-        status: "failed",
-        error: error?.message || String(error),
-        completedAt: Date.now(),
-        ...this.applyRuntimeTaskProjectionToTask(),
-      });
+      if (
+        this.daemon.failTask(this.task.id, error?.message || String(error), {
+          expectedRunId: this.task.runId ?? this.task.id,
+          completedAt: Date.now(),
+          failureClass: this.classifyFailure(error),
+          ...this.applyRuntimeTaskProjectionToTask(),
+        }) === false
+      )
+        return;
       this.emitTerminalFailureOnce({ message: error?.message, stack: error?.stack });
     } finally {
       await this.toolRegistry.cleanup().catch((e) => {
@@ -41510,6 +41484,7 @@ Return ONLY a JSON object:
         return;
       }
 
+      this.beginNativeOutputCheck(this.getContractPrompt(), true);
       const pendingSteps = this.plan.steps.filter((s) => s.status === "pending");
       if (pendingSteps.length === 0) {
         if (this.finalCandidateNeedsUserInput()) {
@@ -41609,14 +41584,16 @@ Return ONLY a JSON object:
       }
 
       logger.error(`${this.logTag} Resumed task execution failed:`, error);
-      this.discardProvisionalBootstrapArtifacts("failed");
       this.saveConversationSnapshot();
-      this.daemon.updateTask(this.task.id, {
-        status: "failed",
-        error: error?.message || String(error),
-        completedAt: Date.now(),
-        ...this.applyRuntimeTaskProjectionToTask(),
-      });
+      if (
+        this.daemon.failTask(this.task.id, error?.message || String(error), {
+          expectedRunId: this.task.runId ?? this.task.id,
+          completedAt: Date.now(),
+          failureClass: this.classifyFailure(error),
+          ...this.applyRuntimeTaskProjectionToTask(),
+        }) === false
+      )
+        return;
       this.emitTerminalFailureOnce({
         message: error.message,
         stack: error.stack,
@@ -43261,6 +43238,7 @@ Return ONLY a JSON object:
           this.task.id,
           this.task.workspaceId,
         );
+      options?.assertRunCurrent?.();
       const persistedAgentConfig =
         this.daemon.getTask(this.task.id)?.agentConfig ?? this.task.agentConfig;
       try {
@@ -43281,6 +43259,8 @@ Return ONLY a JSON object:
     quotedAssistantMessage?: QuotedAssistantMessage,
     options?: TaskExecutorFollowUpOptions,
   ): Promise<void> {
+    if (options?.messageSource === "agent") this.assertProviderTurnOpen();
+    else this.recordProviderStop();
     const selection = options?.interactionMode ?? this.task?.agentConfig?.interactionMode;
     if (selection) {
       if (this.isAcpxExternalRuntimeTask() && selection.mode === "chat") {
@@ -43307,29 +43287,15 @@ Return ONLY a JSON object:
       });
     }
     if (this.isAcpxExternalRuntimeTask()) {
+      this.nativeOutputCheck = undefined;
       if (options?.onAccepted) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
         );
       }
-      try {
-        await this.sendMessageWithAcpxRuntime(message, images, quotedAssistantMessage, options);
-        return;
-      } catch (error) {
-        if (error instanceof AcpxRuntimeUnavailableError) {
-          const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
-          if (this.getAcpxExternalRuntimeConfig()?.agent === "claude") {
-            throw new Error(
-              `${runtimeAgentName} acpx runtime unavailable for follow-up. This task explicitly requires ACP, so CoWork did not fall back. Ensure \`acpx\` is installed or that \`npx acpx@${ACPX_PINNED_VERSION}\` can run in this environment.`,
-            );
-          }
-          this.disableExternalRuntimeForFallback(
-            `${runtimeAgentName} acpx runtime unavailable for follow-up. Falling back to CoWork native execution path.`,
-          );
-        } else {
-          throw error;
-        }
-      }
+      return this.runSelectedAcpx("follow_up", () =>
+        this.sendMessageWithAcpxRuntime(message, images, quotedAssistantMessage, options),
+      );
     }
 
     if (options?.agentConfigOverride) {
@@ -43475,6 +43441,7 @@ Return ONLY a JSON object:
     opts?: {
       recoveredFromTurnLimit?: boolean;
       followUpScopeStartedAt?: number;
+      outputEvidence?: TurnOutputEvidence;
       workbookSort?: {
         filename: string;
         originalDigest: string;
@@ -43495,7 +43462,7 @@ Return ONLY a JSON object:
         | "retryOfEventId"
         | "textProvenance"
       > &
-        Pick<TaskExecutorFollowUpOptions, "typedText">;
+        Pick<TaskExecutorFollowUpOptions, "typedText" | "assertRunCurrent">;
       onAccepted?: () => void | Promise<void>;
       onExecutionAccepted?: () => void | Promise<void>;
       onProviderDispatchStarted?: () => void | Promise<void>;
@@ -43602,6 +43569,7 @@ Return ONLY a JSON object:
         this.lastAwaitingUserInputReasonCode || this.lastPauseReason || "",
       ) &&
       !hasPendingSkillParameterCollection;
+    if (!shouldResumeAfterFollowup) this.nativeOutputCheck = undefined;
     const shouldStartNewCanvasSession = ["completed", "failed", "cancelled"].includes(
       previousStatus,
     );
@@ -43826,22 +43794,21 @@ Return ONLY a JSON object:
     this.toolRegistry.beginTaskProposalTurn();
     // Reset deduplicator so follow-up messages can re-invoke tools used in the previous run
     this.toolCallDeduplicator.reset();
+    opts?.messageContext?.assertRunCurrent?.();
     if (shouldStartNewCanvasSession) {
       const restartedTask = this.daemon.beginFollowUpRun
-        ? this.daemon.beginFollowUpRun(this.task.id)
+        ? this.daemon.beginFollowUpRun(this.task.id, persistedTask)
         : undefined;
       if (!restartedTask) {
+        if (typeof this.daemon.beginFollowUpRun === "function")
+          throw new Error("Run changed or has outstanding changes. Refresh before continuing.");
         this.daemon.updateTaskStatus(this.task.id, "executing");
       }
-      if (restartedTask) {
-        this.task = {
-          ...this.task,
-          ...restartedTask,
-        };
-      }
+      if (restartedTask) this.acceptFollowUpRun(restartedTask);
     } else {
       this.daemon.updateTaskStatus(this.task.id, "executing");
     }
+    const expectedRunId = this.task.runId ?? this.task.id;
     this.emitEvent("executing", { message: "Processing follow-up message" });
     if (!handledPendingSkillReply && !suppressUserMessageEvent && !recoveredFromTurnLimit) {
       this.emitEvent("user_message", {
@@ -43877,6 +43844,7 @@ Return ONLY a JSON object:
         notifyProviderDispatchCompleted,
         opts?.transcriptAlreadyContainsMessage === true,
         notifyProviderDispatchStarted,
+        opts?.messageContext?.typedText ?? message,
       );
       return;
     }
@@ -44022,6 +43990,8 @@ Return ONLY a JSON object:
     }
 
     // Build message with knowledge context from previous steps
+    const outputEvidence =
+      opts?.outputEvidence ?? this.turnOutputEvidence(opts?.messageContext?.typedText ?? message);
     let workbookSort = opts?.workbookSort;
     if (!workbookSort) {
       const filename = this.getFollowUpWorkbookSortTarget(message);
@@ -44086,7 +44056,6 @@ Return ONLY a JSON object:
     let hasProvidedTextResponse = false; // Track if agent has given a text answer
     let hadToolCalls = false; // Track if any tool calls were made
     let hadSuccessfulToolCall = false; // Track if any follow-up tool call succeeded
-    let capabilityRefusalCount = 0;
     const maxIterations = 32; // Allow enough iterations for multi-tool follow-up messages and productive coding sessions
     const maxEmptyResponses = 3;
     const maxMaxTokensRecoveries = 6; // Max recovery attempts for max_tokens truncation
@@ -44129,6 +44098,8 @@ Return ONLY a JSON object:
     const requiresCanvasToolProgress = this.followUpRequiresCanvasAction(message);
     const loopGuardrail = this.getLoopGuardrailForMode("analysis_only");
     let attemptedExecutionTool = false;
+    let executionReminderSent = false;
+    let canvasReminderSent = false;
     let successfulExecutionTool = false;
     let lastExecutionToolError = "";
     let approvalBlockedForFollowUp: { toolName: string; message: string } | null = null;
@@ -44629,21 +44600,10 @@ Return ONLY a JSON object:
             responseContent: response.content,
           });
           let assistantAskedQuestion = assistantProcessing.assistantAskedQuestion;
-          let capabilityRefusalDetected = false;
           let hasTextInThisResponse = assistantProcessing.hasMeaningfulText;
           const assistantText = assistantProcessing.assistantText;
           if (hasTextInThisResponse) {
             hasProvidedTextResponse = true;
-          }
-          if (
-            assistantText &&
-            assistantText.trim().length > 0 &&
-            this.capabilityUpgradeRequested &&
-            !responseHasToolUse &&
-            this.isCapabilityRefusal(assistantText)
-          ) {
-            capabilityRefusalDetected = true;
-            capabilityRefusalCount++;
           }
           emptyResponseCount = appendAssistantResponseToConversationUtil(
             messages,
@@ -45272,50 +45232,26 @@ Return ONLY a JSON object:
                         let runtimeEnvelope: Any;
                         let runtimePolicyTrace: Any;
                         try {
-                          try {
-                            const coordinated = await this.executeToolWithHeartbeat(
-                              content.name,
-                              content.input,
-                              toolTimeoutMs,
-                            );
-                            result = coordinated.result;
-                            runtimeEnvelope = coordinated.envelope;
-                            runtimePolicyTrace = coordinated.policyTrace;
-                          } catch (toolError: Any) {
-                            const recovery = await this.tryWorkspaceBoundaryRecovery({
+                          const coordinated = await executeWithWorkspaceRecovery(
+                            {
                               toolName: content.name,
                               input: content.input,
-                              errorMessage: String(toolError?.message || toolError || ""),
                               toolTimeoutMs,
                               stepId: this.currentStepId || undefined,
                               followUp: true,
-                            });
-                            if (!recovery.recovered) {
-                              throw recovery.failureHint
-                                ? new Error(recovery.failureHint)
-                                : toolError;
-                            }
-                            result = recovery.result;
-                            content.input = recovery.input ?? content.input;
-                          }
-
-                          const boundaryRecovery = await this.tryWorkspaceBoundaryRecovery({
-                            toolName: content.name,
-                            input: content.input,
-                            errorMessage: String(result?.error || result?.message || ""),
-                            toolTimeoutMs,
-                            stepId: this.currentStepId || undefined,
-                            followUp: true,
-                          });
-                          if (boundaryRecovery.recovered) {
-                            result = boundaryRecovery.result;
-                            content.input = boundaryRecovery.input ?? content.input;
-                          } else if (boundaryRecovery.failureHint) {
-                            result =
-                              result && typeof result === "object"
-                                ? { ...result, success: false, error: boundaryRecovery.failureHint }
-                                : { success: false, error: boundaryRecovery.failureHint };
-                          }
+                            },
+                            () =>
+                              this.executeToolWithHeartbeat(
+                                content.name,
+                                content.input,
+                                toolTimeoutMs,
+                              ),
+                            (request) => this.tryWorkspaceBoundaryRecovery(request),
+                          );
+                          result = coordinated.result;
+                          runtimeEnvelope = coordinated.envelope;
+                          runtimePolicyTrace = coordinated.policyTrace;
+                          content.input = coordinated.recoveredInput ?? content.input;
 
                           const resultStr = JSON.stringify(result);
                           const toolExecDuration = ((Date.now() - toolExecStart) / 1000).toFixed(1);
@@ -45522,6 +45458,19 @@ Return ONLY a JSON object:
 
                         const result = rawOutcome.result;
                         const resultStr = rawOutcome.resultJson || JSON.stringify(result);
+                        if (isPendingVideoJob(canonicalContentName, result)) {
+                          return {
+                            toolResult: this.emitNormalizedToolExecutionResult({
+                              toolName: content.name,
+                              toolUseId: content.id,
+                              result,
+                              rawResult: resultStr,
+                              correlation: effectiveCorrelation,
+                              envelope: rawOutcome.metadata?.envelope,
+                              policyTrace: rawOutcome.metadata?.policyTrace,
+                            }),
+                          };
+                        }
                         this.toolCallDeduplicator.recordCall(
                           content.name,
                           content.input,
@@ -45548,6 +45497,29 @@ Return ONLY a JSON object:
                         if (toolSucceeded) {
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           hadSuccessfulToolCall = true;
+                          if (
+                            outputEvidence.required &&
+                            this.shouldCollectMutationEvidence(content.name)
+                          ) {
+                            const evidence = this.collectMutationEvidence({
+                              toolName: content.name,
+                              input: content.input,
+                              result,
+                              stepStartedAt: followUpStartTime,
+                              toolStartedAt:
+                                typeof rawOutcome.metadata?.startedAt === "number"
+                                  ? rawOutcome.metadata.startedAt
+                                  : undefined,
+                            });
+                            this.observeTurnOutputs(
+                              outputEvidence,
+                              typeof rawOutcome.metadata?.startedAt === "number"
+                                ? rawOutcome.metadata.startedAt
+                                : followUpStartTime,
+                              evidence,
+                              result?.sha256,
+                            );
+                          }
                           if (workbookSort && this.shouldCollectMutationEvidence(content.name)) {
                             workbookSort.attemptedWrite = true;
                           }
@@ -46011,36 +45983,6 @@ Return ONLY a JSON object:
             }
           }
 
-          if (capabilityRefusalDetected && this.capabilityUpgradeRequested && !responseHasToolUse) {
-            if (capabilityRefusalCount >= 2) {
-              const loopStopMessage =
-                "I attempted the requested capability change, but got repeated limitation-only responses without any tool actions. " +
-                "Stopping this loop now to avoid churn. No implementation was applied in this follow-up run.";
-              this.emitEvent("assistant_message", {
-                message: loopStopMessage,
-              });
-              messages.push({
-                role: "assistant",
-                content: [{ type: "text", text: loopStopMessage }],
-              });
-              hasProvidedTextResponse = true;
-              continueLoop = false;
-              wantsToEnd = true;
-            } else {
-              messages.push({
-                role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: "Capability upgrade was requested. Do not stop at limitations. Implement the minimal safe tool/config change now, or execute the best fallback workflow to complete the request. Do not ask the user to choose unless policy blocks progress.",
-                  },
-                ],
-              });
-              continueLoop = true;
-              wantsToEnd = false;
-            }
-          }
-
           const followupRequiredDecisionDetected =
             assistantAskedQuestion && this.isBlockingRequiredDecisionQuestion(assistantText || "");
           const effectiveFollowupExecutionModeForInput = this.getEffectiveExecutionMode();
@@ -46073,8 +46015,7 @@ Return ONLY a JSON object:
           const shouldPauseForFollowupQuestion =
             followupRequiredDecisionDetected &&
             shouldResumeAfterFollowup &&
-            this.shouldPauseForRequiredDecision &&
-            !(this.capabilityUpgradeRequested && capabilityRefusalDetected);
+            this.shouldPauseForRequiredDecision;
           if (shouldPauseForFollowupQuestion) {
             logger.info(
               `${this.logTag} Assistant asked a question during follow-up, pausing for user input`,
@@ -46211,12 +46152,13 @@ Return ONLY a JSON object:
               assistantText: latestText,
               hadAnyToolSuccess: hadSuccessfulToolCall,
               hadPriorToolSuccess: this.taskHadAnyToolSuccess && !hadSuccessfulToolCall,
-              taskIntent: `${this.task.title || ""}\n${this.task.prompt || ""}\n${message}`,
+              taskIntent: opts?.messageContext?.typedText ?? message,
               stepDescription: message,
             });
             if (
               shouldNudgeForFullerFollowUpAnswer({
-                completionFailed: domainCompletion.failed,
+                completionFailed:
+                  domainCompletion.failed || domainCompletion.needsElaboration === true,
                 nudgesSoFar: completionNudgeCount,
               })
             ) {
@@ -46303,7 +46245,14 @@ Return ONLY a JSON object:
             }
           }
 
-          if (wantsToEnd && requiresExecutionToolProgress && !successfulExecutionTool) {
+          if (
+            wantsToEnd &&
+            requiresExecutionToolProgress &&
+            !successfulExecutionTool &&
+            !executionReminderSent &&
+            !attemptedExecutionTool
+          ) {
+            executionReminderSent = true;
             messages.push({
               role: "user",
               content: [
@@ -46321,7 +46270,14 @@ Return ONLY a JSON object:
             wantsToEnd = false;
           }
 
-          if (wantsToEnd && requiresCanvasToolProgress && !successfulCanvasTool) {
+          if (
+            wantsToEnd &&
+            requiresCanvasToolProgress &&
+            !successfulCanvasTool &&
+            !canvasReminderSent &&
+            !attemptedCanvasTool
+          ) {
+            canvasReminderSent = true;
             messages.push({
               role: "user",
               content: [
@@ -46403,24 +46359,7 @@ Return ONLY a JSON object:
         return;
       }
 
-      if (
-        !pausedForUserInput &&
-        this.capabilityUpgradeRequested &&
-        capabilityRefusalCount > 0 &&
-        iterationCount >= maxIterations
-      ) {
-        const maxLoopMessage =
-          "I halted this follow-up after repeated capability-refusal responses to avoid an infinite loop. " +
-          "No tool-level implementation changes were made in this run.";
-        this.emitEvent("assistant_message", {
-          message: maxLoopMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: maxLoopMessage }],
-        });
-      }
-
+      const unmetActions: string[] = [];
       if (!pausedForUserInput && requiresExecutionToolProgress && !successfulExecutionTool) {
         const shellDisabled = !this.workspace.permissions.shell;
         const blockerMessage = this.workspace.permissions.shell
@@ -46428,6 +46367,7 @@ Return ONLY a JSON object:
             ? `Execution did not complete. The latest execution blocker was: ${lastExecutionToolError}`
             : "Execution did not complete because no command execution tool was used."
           : "Execution did not complete because the current access profile does not permit command tools. Switch to Ask for approval, Approve for me, or Full access and rerun to execute commands end-to-end.";
+        unmetActions.push(blockerMessage);
         this.emitEvent("assistant_message", {
           message: blockerMessage,
         });
@@ -46445,6 +46385,7 @@ Return ONLY a JSON object:
         const blockerMessage = lastCanvasToolError
           ? `Canvas action did not complete. The latest canvas blocker was: ${lastCanvasToolError}`
           : "Canvas action did not complete because no canvas tool was used.";
+        unmetActions.push(blockerMessage);
         this.emitEvent("assistant_message", {
           message: blockerMessage,
         });
@@ -46464,12 +46405,6 @@ Return ONLY a JSON object:
           pendingProviderDispatchMessageIds,
         );
       }
-      // Emit internal follow_up_completed event for gateway (to send artifacts, etc.)
-      this.emitEvent("follow_up_completed", {
-        message: "Follow-up message processed",
-        followUpMessage: message,
-      });
-
       if (pausedForUserInput) {
         this.daemon.updateTaskStatus(this.task.id, "paused");
         this.emitEvent("task_paused", {
@@ -46503,6 +46438,21 @@ Return ONLY a JSON object:
         return;
       }
 
+      const missingOutputs = outputEvidence.missing();
+      if (missingOutputs.length > 0) {
+        const warning = `I could not verify a saved output from this turn for ${missingOutputs.join(", ")}.`;
+        unmetActions.push(warning);
+        this.emitEvent("assistant_message", { message: warning });
+      }
+      if (unmetActions.length > 0) {
+        await this.finalizeFollowUpCompletion(unmetActions.join(" "), {
+          clearTerminalFailure: false,
+          terminalStatus: "partial_success",
+          failureClass: "contract_error",
+        });
+        return;
+      }
+
       // Determine final status after follow-up processing.
       // If the follow-up did productive work (tool calls), mark as completed rather than
       // restoring a potentially stale previousStatus (especially 'executing' which would
@@ -46523,9 +46473,12 @@ Return ONLY a JSON object:
           opts.messageContext.inReplyToTaskId === this.task.id,
       );
     } catch (error: Any) {
-      // Wrap-up during follow-up: the abort triggers an error, but we should
-      // still finalize as completed with whatever partial output we have.
-      if (this.wrapUpRequested && !this.cancelled) {
+      if (!this.isCurrentProviderRun(expectedRunId)) return;
+      if (
+        this.wrapUpRequested &&
+        !this.task.providerStop &&
+        error?.code !== "output_budget_exhausted"
+      ) {
         logger.info(`${this.logTag} sendMessage wrap-up: finalizing as completed`);
         await this.finalizeFollowUpCompletion("Follow-up completed (wrap-up requested)");
         return;
@@ -46585,6 +46538,7 @@ Return ONLY a JSON object:
           return await this.sendMessageUnified(message, images, quotedAssistantMessage, {
             recoveredFromTurnLimit: true,
             followUpScopeStartedAt,
+            outputEvidence,
             workbookSort,
             onAccepted: opts?.onAccepted,
             onExecutionAccepted: opts?.onExecutionAccepted,
@@ -46644,7 +46598,7 @@ Return ONLY a JSON object:
         ).catch(() => {
           // Best-effort playbook learning.
         });
-        this.finalizeFollowUpFailure(error);
+        if (!this.finalizeFollowUpFailure(error, expectedRunId)) return;
         const errorPayload: Record<string, unknown> = {
           message: error.message,
           stack: error.stack,
@@ -46663,8 +46617,7 @@ Return ONLY a JSON object:
         this.saveConversationSnapshot();
         return;
       }
-      // Restore previous status, but never restore 'executing' (would leave spinner stuck)
-      this.restoreFollowUpStatusAfterFailure(previousStatus);
+      if (!this.finalizeFollowUpFailure(error, expectedRunId)) return;
       const userFacingError = this.buildFollowUpFailureMessage(error);
       this.emitEvent("assistant_message", {
         message: userFacingError,
@@ -46787,12 +46740,6 @@ Return ONLY a JSON object:
 
     // Create a new controller for any future requests (in case of resume)
     this.abortController = new AbortController();
-
-    // Deterministic artifact bootstrap creates a temporary scaffolding file so
-    // mutation-required steps can make progress. A user/system cancellation is
-    // not a successful deliverable, so remove unchanged scaffolding before the
-    // daemon persists the cancelled terminal state.
-    this.discardProvisionalBootstrapArtifacts(reason);
 
     this.sandboxRunner.cleanup();
   }

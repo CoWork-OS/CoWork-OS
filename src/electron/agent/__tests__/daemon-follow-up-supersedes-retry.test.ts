@@ -5,6 +5,8 @@ import { AgentDaemon } from "../daemon";
 function daemonLike(initialStatus: string) {
   let storedTask: Any = { id: "task-1", status: initialStatus, error: "" };
   const daemon = {
+    findUnverifiedToolAttempts: () => [],
+    commitRunTransition: (AgentDaemon.prototype as Any).commitRunTransition,
     retryCounts: new Map<string, number>(),
     pendingRetries: new Map<string, ReturnType<typeof setTimeout>>(),
     activeTasks: new Map<string, Any>(),

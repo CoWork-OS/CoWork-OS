@@ -18,12 +18,66 @@ export const COMPOSER_DRAFT_MAX_KEY_PART_LENGTH = 256;
 export type ComposerDraftSurface = "main" | "side-chat";
 export type ComposerDraftScope = "local" | "remote";
 
+/** An explicit selection in the new-task picker. Plain text never grants this authority. */
+export interface ComposerAgentMention {
+  id: string;
+  label: string;
+  source: "agent" | "everyone";
+  iconKey: "agent";
+}
+
 /** A renderer-safe mention span. The composer may add transient cursor state around it. */
 export interface ComposerDraftMentionSpan {
   spanId: string;
   start: number;
   end: number;
-  mention: IntegrationMentionSelection;
+  mention: IntegrationMentionSelection | ComposerAgentMention;
+}
+
+export function isComposerAgentMention(
+  mention: ComposerDraftMentionSpan["mention"],
+): mention is ComposerAgentMention {
+  return mention.source === "agent" || mention.source === "everyone";
+}
+
+function isVisibleAgentChoice(text: string, span: ComposerDraftMentionSpan): boolean {
+  return (
+    typeof span.spanId === "string" &&
+    span.spanId.length > 0 &&
+    Number.isInteger(span.start) &&
+    Number.isInteger(span.end) &&
+    span.start >= 0 &&
+    span.end <= text.length &&
+    text.slice(span.start, span.end) === `@${span.mention.label}`
+  );
+}
+
+/** Recheck the submitted snapshot so deleted or replaced chips cannot dispatch a role. */
+export function selectedAgentMentions(
+  text: string,
+  spans: readonly ComposerDraftMentionSpan[],
+): ComposerAgentMention[] {
+  const choices = new Map<string, ComposerAgentMention>();
+  for (const span of spans) {
+    const data = span.mention;
+    if (
+      !isBoundedMention(data) ||
+      !isComposerAgentMention(data) ||
+      !isVisibleAgentChoice(text, span)
+    )
+      continue;
+    if (
+      spans.some(
+        (other) =>
+          other !== span &&
+          (other.spanId === span.spanId || (other.start < span.end && other.end > span.start)),
+      )
+    )
+      continue;
+    const { id, label, source, iconKey } = data;
+    choices.set(`${source}:${id}`, { id, label, source, iconKey });
+  }
+  return Array.from(choices.values());
 }
 
 /**
@@ -277,7 +331,14 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
           end >= start &&
           end <= (typeof input.text === "string" ? input.text.length : 0) &&
           Boolean(candidate.mention && typeof candidate.mention === "object") &&
-          isBoundedMention(candidate.mention)
+          isBoundedMention(candidate.mention) &&
+          (!isComposerAgentMention(candidate.mention) ||
+            (input.surface === "main" &&
+              input.draftKey?.startsWith("local:") === true &&
+              !input.taskId &&
+              !input.remoteDeviceId &&
+              typeof input.text === "string" &&
+              isVisibleAgentChoice(input.text, mention)))
         );
       })
     : [];
@@ -373,9 +434,22 @@ function utf8ByteLength(value: string): number {
   return value.length;
 }
 
-function isBoundedMention(value: unknown): value is IntegrationMentionSelection {
+function isBoundedMention(value: unknown): value is ComposerDraftMentionSpan["mention"] {
   if (!value || typeof value !== "object") return false;
-  const mention = value as Partial<IntegrationMentionSelection>;
+  const mention = value as Partial<ComposerDraftMentionSpan["mention"]>;
+  if (mention.source === "agent" || mention.source === "everyone") {
+    return (
+      mention.iconKey === "agent" &&
+      typeof mention.id === "string" &&
+      mention.id.trim().length > 0 &&
+      mention.id.length <= COMPOSER_DRAFT_MAX_KEY_PART_LENGTH &&
+      typeof mention.label === "string" &&
+      mention.label.trim().length > 0 &&
+      mention.label.length <= 512 &&
+      (mention.source !== "everyone" ||
+        (mention.id === "everyone" && mention.label === "everybody"))
+    );
+  }
   return (
     typeof mention.id === "string" &&
     mention.id.length <= COMPOSER_DRAFT_MAX_KEY_PART_LENGTH &&

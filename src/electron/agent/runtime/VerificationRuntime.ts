@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type {
   AgentConfig,
   Task,
@@ -47,7 +48,7 @@ export interface VerificationRuntimeResult {
   shouldBlock: boolean;
   /**
    * The verifier stopped before judging the work (timeout, cancellation, a
-   * missing or failed run, or no report). Reported as a non-blocking PARTIAL.
+   * missing or failed run, or no report). A required check remains unsatisfied.
    */
   incomplete?: boolean;
 }
@@ -82,7 +83,7 @@ function describeIncompleteVerification(
             : result.terminalStatus && result.terminalStatus !== "ok"
               ? `the verifier finished with status ${result.terminalStatus}`
               : "the verifier returned no report";
-  return `Independent verification did not complete: ${cause}. The result is unverified; this is not a failed verification.`;
+  return `Independent verification did not complete: ${cause}. The result is unverified. Retry the check to verify this work.`;
 }
 
 function truncateForVerification(value: string, limit: number): string {
@@ -158,6 +159,28 @@ export class VerificationRuntime {
     }
 
     const timeoutMs = request.timeoutMs ?? 120_000;
+    const task = request.parentTask;
+    const config = task.agentConfig;
+    // The verification prompt quotes guidance about files and tools for every task.
+    // Derive the actual obligation from the parent, never from that wrapper.
+    const checkAnswer =
+      !!request.parentSummary?.trim() &&
+      (config?.executionMode === "chat" ||
+        config?.taskIntent === "chat" ||
+        config?.taskIntent === "advice") &&
+      !task.successCriteria &&
+      !config?.workspaceProjectTask &&
+      !config?.goalMode &&
+      !request.outputSummary?.outputCount &&
+      !request.outputSummary?.created?.length &&
+      !request.outputSummary?.modifiedFallback?.length &&
+      !request.outputSummary?.primaryOutputPath &&
+      !request.verificationEvidenceBundle?.entries.length &&
+      !request.requirementEvidenceManifest?.requirements.some(
+        (r) => r.required && (r.verifier || r.targetPath),
+      ) &&
+      !this.isHighRiskTask(task, request) &&
+      !this.isLikelyImplementationTask(task, request);
     const result = await this.deps.runReadOnlyChildTaskAndWait({
       parentTask: request.parentTask,
       title: `Verify: ${request.parentTask.title}`.slice(0, 200),
@@ -165,6 +188,7 @@ export class VerificationRuntime {
       timeoutMs,
       workerRole: "verifier",
       agentConfig: {
+        verificationInput: checkAnswer ? "answer" : "work",
         maxTurns: 12,
         llmProfile: "strong",
         llmProfileForced: true,
@@ -178,13 +202,8 @@ export class VerificationRuntime {
     });
 
     const report = String(result.summary || "").trim();
-    const completedSuccessfully =
-      result.status === "completed" && (!result.terminalStatus || result.terminalStatus === "ok");
-    if (!completedSuccessfully || !report) {
-      // A stale/partial summary cannot certify an unfinished verification run,
-      // but a verifier that stopped early has not judged the work either. Only a
-      // FAIL verdict it reached before stopping blocks; otherwise the outcome is
-      // incomplete and must not fail an otherwise successful task.
+    if (!classifyRunOutcome(result).successful || !report) {
+      // Preserve a contrary finding. An interrupted or unverified child cannot certify its parent.
       if (UNFINISHED_RUN_FAIL_VERDICT_REGEX.test(report)) {
         return {
           gated: true,
@@ -203,7 +222,7 @@ export class VerificationRuntime {
         status: result.status,
         verdict: "PARTIAL",
         report: describeIncompleteVerification(result, timeoutMs),
-        shouldBlock: false,
+        shouldBlock: true,
         incomplete: true,
       };
     }

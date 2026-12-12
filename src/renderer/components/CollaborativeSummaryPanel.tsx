@@ -13,6 +13,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  currentRunStartEvent,
+  describeOutcomeFollowUp,
+} from "../../shared/run-outcome-presentation";
 import type { Task, AgentTeamRun, AgentThought, AgentTeamItem } from "../../shared/types";
 import type { TaskEvent } from "../../shared/types";
 import {
@@ -138,13 +143,19 @@ export function CollaborativeSummaryPanel({
   );
   const plannedCount = Math.max(teamItems.length, memberTasks.length);
 
-  const terminalCount = memberTasks.filter(
-    (t) => t.status === "completed" || t.status === "failed" || t.status === "cancelled",
+  const synthesisTask = getLatestSynthesisChildTask(childTasks);
+  const synthesis = synthesisTask && classifyRunOutcome(synthesisTask);
+  const synthesisStopped = !!synthesis && synthesis.exitCode !== null;
+  const outcomes = memberTasks.map(classifyRunOutcome);
+  const settled = outcomes.length > 0 && outcomes.every((result) => result.exitCode !== null);
+  const needsReviewCount = outcomes.filter(
+    (result) => result.exitCode !== null && !result.successful,
   ).length;
-  const workingCount = memberTasks.filter(
-    (t) => t.status === "executing" || t.status === "planning" || t.status === "interrupted",
+  const finalizing = settled && !needsReviewCount && !synthesisStopped;
+  const workingCount = outcomes.filter(
+    (result, index) =>
+      result.kind === "active" || memberTasks[index].terminalStatus === "awaiting_verification",
   ).length;
-  const allDone = memberTasks.length > 0 && terminalCount === memberTasks.length;
 
   const timeline = useMemo(() => {
     const entries: TimelineEntry[] = [];
@@ -189,7 +200,7 @@ export function CollaborativeSummaryPanel({
     }
 
     // 4. A live status line while the run is in flight.
-    if (phase === "synthesize") {
+    if (phase === "synthesize" && !mainTaskCompleted && !needsReviewCount && !synthesisStopped) {
       entries.push({
         kind: "status",
         id: "status-synthesize",
@@ -207,27 +218,17 @@ export function CollaborativeSummaryPanel({
 
     // 5. Once every agent has ended, call out lanes that failed or finished with
     // warnings — a "finished" glyph line alone would read as every agent succeeding.
-    const settled =
-      memberTasks.length > 0 &&
-      memberTasks.every(
-        (t) => t.status === "completed" || t.status === "failed" || t.status === "cancelled",
-      );
-    if (settled) {
-      const needsReviewCount = memberTasks.filter(
-        (t) =>
-          t.status === "failed" ||
-          t.status === "cancelled" ||
-          (t.terminalStatus !== undefined && t.terminalStatus !== "ok"),
-      ).length;
-      if (needsReviewCount > 0) {
-        entries.push({
-          kind: "status",
-          id: "status-complete",
-          label: `${memberTasks.length} agents finished · ${needsReviewCount} need review`,
-          ts: collaborativeRun.completedAt ?? Date.now(),
-          settled: true,
-        });
-      }
+    if (settled && needsReviewCount > 0) {
+      entries.push({
+        kind: "status",
+        id: "status-complete",
+        label:
+          needsReviewCount === 1
+            ? "1 agent needs review"
+            : `${needsReviewCount} agents need review`,
+        ts: collaborativeRun.completedAt ?? Date.now(),
+        settled: true,
+      });
     }
 
     return entries.sort((a, b) => a.ts - b.ts);
@@ -238,6 +239,9 @@ export function CollaborativeSummaryPanel({
     phase,
     userPrompt,
     mainTaskCompleted,
+    settled,
+    needsReviewCount,
+    synthesisStopped,
     collaborativeRun.startedAt,
     collaborativeRun.completedAt,
   ]);
@@ -258,13 +262,20 @@ export function CollaborativeSummaryPanel({
   };
 
   const synthesisOutput = (() => {
-    const synthesisTask = getLatestSynthesisChildTask(childTasks);
-    if (!synthesisTask) return null;
+    if (!synthesisTask || !synthesis || synthesis.exitCode === null) return null;
+    const start = currentRunStartEvent(synthesisTask, childEvents);
     const lastAssistant = [...childEvents]
       .reverse()
       .find(
         (e) =>
-          e.taskId === synthesisTask.id && getEffectiveTaskEventType(e) === "assistant_message",
+          e.taskId === synthesisTask.id &&
+          getEffectiveTaskEventType(e) === "assistant_message" &&
+          !e.payload?.internal &&
+          (e.payload?.runId
+            ? e.payload.runId === (synthesisTask.runId ?? synthesisTask.id)
+            : start
+              ? e.timestamp >= start.timestamp
+              : !synthesisTask.runId || synthesisTask.runId === synthesisTask.id),
       );
     return (
       synthesisTask.resultSummary?.trim() ||
@@ -358,9 +369,17 @@ export function CollaborativeSummaryPanel({
         })}
       </div>
 
-      {synthesisOutput ? (
+      {synthesis &&
+      synthesisTask &&
+      synthesis.exitCode !== null &&
+      (synthesisOutput || !synthesis.successful) ? (
         <div className="collab-summary-synthesis-output">
-          <div className="collab-summary-synthesis-heading">Synthesis</div>
+          <div className="collab-summary-synthesis-heading">Synthesis · {synthesis.label}</div>
+          {!synthesis.successful && (
+            <div className="collab-timeline-status collab-timeline-status-review">
+              {describeOutcomeFollowUp(synthesisTask, synthesis)}
+            </div>
+          )}
           <div className="collab-summary-synthesis-content markdown-content">
             <ReactMarkdown
               remarkPlugins={[remarkGfm, remarkBreaks]}
@@ -369,19 +388,19 @@ export function CollaborativeSummaryPanel({
                 li: ({ children }) => <li>{replaceEmojisInChildren(children, 14)}</li>,
               }}
             >
-              {normalizeMarkdownForCollab(synthesisOutput)}
+              {normalizeMarkdownForCollab(synthesisOutput ?? "")}
             </ReactMarkdown>
           </div>
         </div>
       ) : null}
 
-      {!mainTaskCompleted && (workingCount > 0 || allDone || isWrappingUp) ? (
+      {!mainTaskCompleted && (workingCount > 0 || finalizing || isWrappingUp) ? (
         <div className="collab-summary-status">
           <Loader2 className="collab-summary-spinner" size={13} strokeWidth={2.5} />
           <span>
             {isWrappingUp
               ? "Wrapping up"
-              : allDone
+              : finalizing
                 ? "Finalizing"
                 : `${workingCount} of ${memberTasks.length} agents working`}
           </span>

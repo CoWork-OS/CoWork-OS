@@ -70,4 +70,28 @@ describe("cost budget guardrail", () => {
     });
     expect(GuardrailManager.isTokenBudgetExceeded(5_000).exceeded).toBe(false);
   });
+
+  it("uses the smaller remaining allowance when task and turn totals differ", () => {
+    vi.spyOn(GuardrailManager, "loadSettings").mockReturnValue({
+      ...GuardrailManager.getDefaults(),
+      tokenBudgetEnabled: true,
+      maxTokensPerTask: 10000,
+    });
+    const remaining = (turn: number, task: number) =>
+      GuardrailManager.isTokenBudgetExceeded(turn, { taskBudget: 20000, taskTokensUsed: task });
+    expect(remaining(100, 19000)).toMatchObject({
+      source: "task",
+      limit: 20000,
+      used: 19000,
+      exceeded: false,
+    });
+    expect(remaining(200, 20000)).toMatchObject({ source: "task", exceeded: true });
+    expect(remaining(9000, 12000)).toMatchObject({
+      source: "global",
+      limit: 10000,
+      used: 9000,
+      exceeded: false,
+    });
+    expect(remaining(10000, 12000)).toMatchObject({ source: "global", exceeded: true });
+  });
 });

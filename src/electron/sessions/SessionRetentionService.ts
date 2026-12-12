@@ -1,4 +1,5 @@
 import type { Task, TaskEvent, Workspace } from "../../shared/types";
+import { classifyRunOutcome, type RunOutcome } from "../../shared/run-outcome";
 import { isActiveTaskStatus, isIdleFork, isTerminalTaskStatus } from "../../shared/task-status";
 import {
   TaskEventRepository,
@@ -35,6 +36,7 @@ export interface TaskSessionSummary {
   title: string;
   count: number;
   latestStatus: Task["status"];
+  latestOutcome: RunOutcome;
   createdAt: number;
   updatedAt: number;
   terminal: boolean;
@@ -511,6 +513,7 @@ export class SessionRetentionService {
       title: params.metadata?.name || latest?.title || "Untitled",
       count: params.rows.length,
       latestStatus: latest?.status || "pending",
+      latestOutcome: classifyRunOutcome(latest ?? { status: "pending" }),
       createdAt: Math.min(...params.rows.map((task) => task.createdAt || 0)),
       updatedAt: latest?.updatedAt || latest?.createdAt || 0,
       terminal: params.rows.every((task) => isTerminalTaskStatus(task.status)),

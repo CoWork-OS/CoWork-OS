@@ -23,6 +23,7 @@ const plan = {
       title: "Brief",
       instructions: "Write it.",
       output: "brief.md",
+      delivery: { version: 1, kind: "file", path: "brief.md" } as const,
       check: "brief.md exists",
       dependsOn: [],
     },
@@ -63,6 +64,7 @@ function setup(overrides: Partial<Record<keyof WorkspaceProjectRepository, unkno
     ...overrides,
   } as unknown as WorkspaceProjectRepository;
   const runtime = {
+    getEffectiveWorkspaceForTask: vi.fn(() => undefined),
     adoptWorkspaceProjectRun: vi.fn(async () => undefined),
     cancelTask: vi.fn(async () => undefined),
   };

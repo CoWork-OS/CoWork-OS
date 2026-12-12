@@ -1,3 +1,6 @@
+import type { AgentConfig } from "../../shared/types";
+import { throwIfProviderBlocked } from "../agent/llm/provider-error-classifier";
+import { resolveTeamModel, teamResponseText } from "./capabilityMatcher";
 import type { LLMProvider } from "../agent/llm/types";
 import type {
   DecisionProvider,
@@ -20,6 +23,8 @@ export interface MultitaskLane {
 
 export interface MultitaskLanePlannerOptions {
   requestedLaneCount?: number;
+  /** Use the submitting task's route when no explicit list or active decision route applies. */
+  agentConfig?: AgentConfig;
   provider?: LLMProvider;
   modelId?: string;
   /** Active harness route: choose among deterministic lane candidates with Jev. */
@@ -106,15 +111,12 @@ function parseJsonLanes(text: string, laneCount: number): MultitaskLane[] | null
   }>;
   if (!Array.isArray(parsed)) return null;
   const lanes = parsed
-    .map((item, index) => {
-      const title =
-        typeof item.title === "string" && item.title.trim()
-          ? item.title.trim()
-          : `Lane ${index + 1}`;
+    .map((item) => {
+      const title = typeof item?.title === "string" ? item.title.trim() : "";
       const description =
-        typeof item.description === "string" && item.description.trim()
+        typeof item?.description === "string" && item.description.trim()
           ? item.description.trim()
-          : typeof item.prompt === "string" && item.prompt.trim()
+          : typeof item?.prompt === "string" && item.prompt.trim()
             ? item.prompt.trim()
             : title;
       return {
@@ -182,8 +184,13 @@ export class MultitaskLanePlanner {
       return fallbackLanes(prompt, laneCount);
     }
 
-    if (options.provider && options.modelId) {
-      const llmLanes = await this.planWithLLM(prompt, laneCount, options.provider, options.modelId);
+    const model = options.agentConfig
+      ? resolveTeamModel(options.agentConfig)
+      : options.provider && options.modelId
+        ? { provider: options.provider, modelId: options.modelId }
+        : null;
+    if (model) {
+      const llmLanes = await this.planWithLLM(prompt, laneCount, model.provider, model.modelId);
       if (llmLanes) return llmLanes;
     }
 
@@ -218,14 +225,16 @@ export class MultitaskLanePlanner {
       const serviceResult = decisionService
         ? await decisionService.decide(request, {
             purpose: "multitask-lane-selection",
+            propagateProviderBlock: true,
             timeoutMs: 1_500,
             maxRetries: 0,
           })
         : undefined;
       if (serviceResult && serviceResult.status !== "success") return null;
-      const response =
-        serviceResult?.response ||
-        (await provider.decide(request, { timeoutMs: 1_500, maxRetries: 0 }));
+      const response = decisionService
+        ? serviceResult?.response
+        : await provider.decide(request, { timeoutMs: 1_500, maxRetries: 0 });
+      if (!response) return null;
 
       const scores = candidates.map((candidate, index) => ({
         candidate,
@@ -253,7 +262,8 @@ export class MultitaskLanePlanner {
           title: candidate.title,
           description: `${candidate.focus}\n\nOriginal request: ${prompt}`,
         }));
-    } catch {
+    } catch (error) {
+      throwIfProviderBlocked(error);
       return null;
     }
   }
@@ -275,6 +285,7 @@ export class MultitaskLanePlanner {
           "non-overlapping, and useful for parallel execution.",
         messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
       });
+      const text = teamResponseText(response);
       recordLlmCallSuccess(
         {
           sourceKind: "multitask_lane_plan",
@@ -284,15 +295,9 @@ export class MultitaskLanePlanner {
         },
         response.usage,
       );
-      const text = (response.content || [])
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            block.type === "text" && typeof (block as { text?: string }).text === "string",
-        )
-        .map((block) => block.text)
-        .join("");
       return parseJsonLanes(text, laneCount);
     } catch (error) {
+      throwIfProviderBlocked(error);
       recordLlmCallError(
         {
           sourceKind: "multitask_lane_plan",

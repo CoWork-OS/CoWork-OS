@@ -297,14 +297,10 @@ function inspectNode(
       }
     }
   }
-  if (
-    definition.risk !== "read" &&
-    definition.risk !== "local_write" &&
-    Number(node.retry?.maxAttempts || 1) > 1
-  ) {
+  if (definition.risk !== "read" && Number(node.retry?.maxAttempts || 1) > 1) {
     issues.push({
       code: "unsafe_write_retry",
-      message: `${node.name} performs an external action, so automatic retries are limited to one attempt.`,
+      message: `${node.name} can change data. The workflow will make one attempt.`,
       path: `${path}.retry.maxAttempts`,
       nodeId: node.id,
       severity: "warning",

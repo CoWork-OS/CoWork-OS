@@ -82,7 +82,7 @@ describe("getAssistantBubbleStatusLabel", () => {
         status: "completed",
         terminalStatus: "partial_success",
       }),
-    ).toBe("Completed - partial success");
+    ).toBe("Partly done");
   });
 
   it("uses the skill-specific pause label", () => {

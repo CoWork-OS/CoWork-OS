@@ -58,9 +58,16 @@
       "owner": "agent runtime"
     },
     {
+      "pattern": "^src/electron/database/task-submission-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "Task submission ID and digest lookup plus insert inside the task_createOnce transaction. Only reached from the task repository worker unit.",
+      "plan": "worker by default (DB7), host backend for rollback",
+      "owner": "agent runtime"
+    },
+    {
       "pattern": "^src/electron/database/tool-attempt-sql\\.ts$",
       "domain": "shared SQL",
-      "access": "Durable tool attempts: one row written before a write or unknown-effect tool call is dispatched and finished after it, read when a task completes or is stopped, and recovered at startup. Storage-domain units behind the async ToolAttemptRepository facade in repository-facades.ts; nothing calls the store on the host outside a unit.",
+      "access": "Durable tool attempts: one row written before a write or unknown-effect tool call is dispatched and finished after it, read when a task completes or is stopped, and recovered at startup. Storage units behind ToolAttemptRepository. The existing task lifecycle transaction also checks unresolved effects with the same database connection before committing the task and event.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "agent runtime"
     },

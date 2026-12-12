@@ -18,6 +18,7 @@ import {
   MIN_QUEUE_TASK_TIMEOUT_MINUTES,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { sameRunState } from "../database/run-state-sql";
 import { APPROVAL_WAIT_MAX_PAUSE_MS } from "./approval-timeouts";
 import { getUserDataDir } from "../utils/user-data-dir";
 
@@ -41,18 +42,44 @@ const ABSOLUTE_MAX_RUNNING = 40;
 
 // Forward declaration - will be set by daemon
 type DaemonCallbacks = {
-  startTaskImmediate: (task: Task) => Promise<void>;
+  startTaskImmediate: (task: Task) => Promise<boolean | void>;
   emitQueueUpdate: (status: QueueStatus) => void;
   getTaskById: (taskId: string) => Task | undefined;
-  updateTaskStatus: (taskId: string, status: TaskStatus) => void;
+  updateTaskStatus: (taskId: string, status: TaskStatus, expected: Task) => boolean | void;
   onTaskTimeout: (taskId: string) => Promise<void>; // Called when a task times out
   /** True while the task is paused on a person's decision; that time does not count. */
   isWaitingForUser?: (taskId: string) => boolean;
 };
 
+// Do not retain prompts or attachments while waiting for a slot. The task id alone
+// is insufficient because a later run can reuse the same row.
+type QueueEntry = Pick<Task, "id" | "workspaceId" | "createdAt" | "runId"> & {
+  queuedRevision?: number;
+  timingOut?: boolean;
+};
+function entryFor({ id, workspaceId, createdAt, runId, status, runRevision }: Task): QueueEntry {
+  return {
+    id,
+    workspaceId,
+    createdAt,
+    runId,
+    ...(status === "queued" ? { queuedRevision: runRevision ?? 0 } : {}),
+  };
+}
+function sameOwner(entry: QueueEntry, task: Task) {
+  return (
+    entry.id === task.id &&
+    entry.workspaceId === task.workspaceId &&
+    (task.status !== "queued" ||
+      entry.queuedRevision === undefined ||
+      entry.queuedRevision === (task.runRevision ?? 0)) &&
+    (entry.runId ?? entry.id) === (task.runId ?? task.id)
+  );
+}
+
 export class TaskQueueManager {
-  private queuedTaskIds: string[] = []; // FIFO queue of task IDs
-  private runningTaskIds: Set<string> = new Set(); // Currently executing task IDs
+  private queued: QueueEntry[] = [];
+  private running = new Map<string, QueueEntry>();
   private taskStartTimes: Map<string, number> = new Map(); // Track when each task started
   private settings: QueueSettings;
   private legacySettingsPath: string;
@@ -201,11 +228,16 @@ export class TaskQueueManager {
       `[TaskQueueManager] Found ${queuedTasks.length} queued tasks, ${runningTasks.length} running tasks`,
     );
 
-    // Restore queued tasks in FIFO order by creation time
-    this.queuedTaskIds = queuedTasks.sort((a, b) => a.createdAt - b.createdAt).map((t) => t.id);
-
-    // Track currently running tasks
-    runningTasks.forEach((t) => this.runningTaskIds.add(t.id));
+    // A live IPC request can reach admission between the startup read and this
+    // call. Keep its ownership and any queue entries missing from the snapshot.
+    for (const task of runningTasks) {
+      if (!this.running.has(task.id)) this.running.set(task.id, entryFor(task));
+    }
+    const pending = new Map(queuedTasks.map((task) => [task.id, entryFor(task)]));
+    for (const entry of this.queued) pending.set(entry.id, entry);
+    this.queued = Array.from(pending.values())
+      .filter((entry) => !this.running.has(entry.id))
+      .sort((a, b) => a.createdAt - b.createdAt);
 
     this.initialized = true;
 
@@ -223,6 +255,22 @@ export class TaskQueueManager {
    * deadlocks where a parent task waits for sub-agents that are stuck in the queue.
    */
   async enqueue(task: Task): Promise<void> {
+    if (this.running.has(task.id)) return;
+    if (task.status === "queued") {
+      // Recovered work may already have finished, moved or been cancelled while
+      // its original caller was still preparing the live dispatch.
+      const current = this.callbacks.getTaskById(task.id);
+      if (!current || !sameRunState(current, task) || current.workspaceId !== task.workspaceId)
+        return;
+      task = current;
+    }
+    const existing = this.queued.find((entry) => entry.id === task.id);
+    if (existing) {
+      if (sameOwner(existing, task)) return;
+      const current = this.callbacks.getTaskById(task.id);
+      if (!current || !sameOwner(task, current) || current.status !== task.status) return;
+      this.queued.splice(this.queued.indexOf(existing), 1);
+    }
     console.log(`[TaskQueueManager] Enqueueing task ${task.id}: ${task.title}`);
 
     // Sub-agents bypass concurrency limits to prevent deadlock
@@ -233,30 +281,41 @@ export class TaskQueueManager {
 
     if (shouldBypassQueue) {
       // Safety cap: even sub-agents are queued if total running tasks hit the absolute ceiling
-      if (this.runningTaskIds.size >= ABSOLUTE_MAX_RUNNING) {
+      if (this.running.size >= ABSOLUTE_MAX_RUNNING) {
         console.warn(
           `[TaskQueueManager] Absolute running cap (${ABSOLUTE_MAX_RUNNING}) reached — queuing sub-agent`,
         );
-        this.queuedTaskIds.push(task.id);
-        this.callbacks.updateTaskStatus(task.id, "queued");
+        this.queueTask(task);
         this.emitQueueUpdate();
         return;
       }
       console.log(`[TaskQueueManager] Starting sub-agent immediately (bypasses concurrency limit)`);
       await this.startTask(task);
+      if (!this.running.has(task.id)) await this.processQueue();
     } else if (this.canStartImmediately()) {
       console.log(
-        `[TaskQueueManager] Starting task immediately (${this.runningTaskIds.size}/${this.settings.maxConcurrentTasks} slots used)`,
+        `[TaskQueueManager] Starting task immediately (${this.running.size}/${this.settings.maxConcurrentTasks} slots used)`,
       );
       await this.startTask(task);
+      if (!this.running.has(task.id)) await this.processQueue();
     } else {
       console.log(
-        `[TaskQueueManager] Queue full, adding task to queue (position: ${this.queuedTaskIds.length + 1})`,
+        `[TaskQueueManager] Queue full, adding task to queue (position: ${this.queued.length + 1})`,
       );
-      this.queuedTaskIds.push(task.id);
-      this.callbacks.updateTaskStatus(task.id, "queued");
+      this.queueTask(task);
       this.emitQueueUpdate();
     }
+  }
+
+  private queueTask(task: Task) {
+    if (task.status !== "queued") {
+      // A cancellation (or a new turn) may already own the persisted row.
+      if (this.callbacks.updateTaskStatus(task.id, "queued", task) === false) return;
+      const current = this.callbacks.getTaskById(task.id);
+      if (!current || current.status !== "queued" || !sameOwner(task, current)) return;
+      task = current;
+    }
+    if (!this.isQueued(task.id) && !this.running.has(task.id)) this.queued.push(entryFor(task));
   }
 
   /**
@@ -267,16 +326,22 @@ export class TaskQueueManager {
    * concurrency limit was reached and the task should be re-queued instead.
    */
   registerResumedTask(taskId: string): boolean {
-    if (this.runningTaskIds.size >= this.settings.maxConcurrentTasks) {
+    if (this.running.has(taskId)) return true;
+    if (this.isQueued(taskId)) return false;
+    const current = this.callbacks.getTaskById(taskId);
+    const entry = current
+      ? entryFor(current)
+      : { id: taskId, createdAt: Date.now(), workspaceId: "" };
+    if (this.running.size >= this.settings.maxConcurrentTasks) {
       console.log(
-        `[TaskQueueManager] Concurrency limit reached (${this.runningTaskIds.size}/${this.settings.maxConcurrentTasks}), cannot resume task ${taskId} — re-queuing`,
+        `[TaskQueueManager] Concurrency limit reached (${this.running.size}/${this.settings.maxConcurrentTasks}), cannot resume task ${taskId} — re-queuing`,
       );
       // Place at front of queue so resumed tasks take priority
-      this.queuedTaskIds.unshift(taskId);
+      this.queued.unshift(entry);
       this.emitQueueUpdate();
       return false;
     }
-    this.runningTaskIds.add(taskId);
+    this.running.set(taskId, entry);
     this.taskStartTimes.set(taskId, Date.now());
     this.emitQueueUpdate();
     return true;
@@ -300,9 +365,7 @@ export class TaskQueueManager {
     console.log(`[TaskQueueManager] Task ${taskId} finished`);
 
     // Remove from running set and clear start time
-    this.runningTaskIds.delete(taskId);
-    this.taskStartTimes.delete(taskId);
-    this.waitCreditMs.delete(taskId);
+    this.releaseSlot(taskId);
 
     // Process next task in queue
     await this.processQueue();
@@ -311,15 +374,21 @@ export class TaskQueueManager {
     this.emitQueueUpdate();
   }
 
+  private releaseSlot(taskId: string) {
+    this.running.delete(taskId);
+    this.taskStartTimes.delete(taskId);
+    this.waitCreditMs.delete(taskId);
+  }
+
   /**
    * Cancel a queued task (remove from queue without starting)
    * Returns true if task was in queue and removed
    */
   cancelQueuedTask(taskId: string): boolean {
-    const index = this.queuedTaskIds.indexOf(taskId);
+    const index = this.queued.findIndex((entry) => entry.id === taskId);
     if (index !== -1) {
       console.log(`[TaskQueueManager] Removing task ${taskId} from queue`);
-      this.queuedTaskIds.splice(index, 1);
+      this.queued.splice(index, 1);
       this.emitQueueUpdate();
       return true;
     }
@@ -330,14 +399,14 @@ export class TaskQueueManager {
    * Check if a task is currently in the queue
    */
   isQueued(taskId: string): boolean {
-    return this.queuedTaskIds.includes(taskId);
+    return this.queued.some((entry) => entry.id === taskId);
   }
 
   /**
    * Check if a task is currently running
    */
   isRunning(taskId: string): boolean {
-    return this.runningTaskIds.has(taskId);
+    return this.running.has(taskId);
   }
 
   /**
@@ -346,20 +415,20 @@ export class TaskQueueManager {
    * Returns the number of tasks cleared
    */
   clearStuckTasks(): { clearedRunning: number; clearedQueued: number } {
-    const clearedRunning = this.runningTaskIds.size;
-    const clearedQueued = this.queuedTaskIds.length;
+    const clearedRunning = this.running.size;
+    const clearedQueued = this.queued.length;
 
     console.log(
       `[TaskQueueManager] Clearing ${clearedRunning} running tasks and ${clearedQueued} queued tasks`,
     );
 
     // Clear running tasks and their start times
-    this.runningTaskIds.clear();
+    this.running.clear();
     this.taskStartTimes.clear();
     this.waitCreditMs.clear();
 
     // Clear queued tasks
-    this.queuedTaskIds = [];
+    this.queued = [];
 
     // Emit update
     this.emitQueueUpdate();
@@ -372,10 +441,10 @@ export class TaskQueueManager {
    */
   getStatus(): QueueStatus {
     return {
-      runningCount: this.runningTaskIds.size,
-      queuedCount: this.queuedTaskIds.length,
-      runningTaskIds: Array.from(this.runningTaskIds),
-      queuedTaskIds: [...this.queuedTaskIds],
+      runningCount: this.running.size,
+      queuedCount: this.queued.length,
+      runningTaskIds: Array.from(this.running.keys()),
+      queuedTaskIds: this.queued.map((entry) => entry.id),
       maxConcurrent: this.settings.maxConcurrentTasks,
     };
   }
@@ -434,11 +503,17 @@ export class TaskQueueManager {
    * Process the queue - start tasks if slots are available
    */
   private async processQueue(): Promise<void> {
-    while (this.canStartImmediately() && this.queuedTaskIds.length > 0) {
-      const nextTaskId = this.queuedTaskIds.shift()!;
+    while (this.canStartImmediately() && this.queued.length > 0) {
+      const entry = this.queued.shift()!;
+      const nextTaskId = entry.id;
       const task = this.callbacks.getTaskById(nextTaskId);
 
-      if (task && task.status === "queued") {
+      if (
+        task &&
+        task.status === "queued" &&
+        sameOwner(entry, task) &&
+        !this.running.has(nextTaskId)
+      ) {
         console.log(`[TaskQueueManager] Dequeuing task ${nextTaskId}`);
         await this.startTask(task);
       } else {
@@ -451,26 +526,35 @@ export class TaskQueueManager {
    * Check if we can start a task immediately
    */
   private canStartImmediately(): boolean {
-    return this.runningTaskIds.size < this.settings.maxConcurrentTasks;
+    return this.running.size < this.settings.maxConcurrentTasks;
   }
 
   /**
    * Start a task
    */
   private async startTask(task: Task): Promise<void> {
-    this.runningTaskIds.add(task.id);
+    const entry = entryFor(task);
+    this.running.set(task.id, entry);
     this.taskStartTimes.set(task.id, Date.now());
     this.emitQueueUpdate();
 
     try {
-      await this.callbacks.startTaskImmediate(task);
+      const admitted = await this.callbacks.startTaskImmediate(task);
+      if (this.running.get(task.id) !== entry) return;
+      const current = this.callbacks.getTaskById(task.id);
+      if (
+        admitted !== false &&
+        current &&
+        sameOwner(entry, current) &&
+        !["completed", "failed", "cancelled", "interrupted"].includes(current.status)
+      )
+        return;
     } catch (error) {
       console.error(`[TaskQueueManager] Failed to start task ${task.id}:`, error);
-      this.runningTaskIds.delete(task.id);
-      this.taskStartTimes.delete(task.id);
-      this.waitCreditMs.delete(task.id);
-      this.emitQueueUpdate();
     }
+    if (this.running.get(task.id) !== entry) return;
+    this.releaseSlot(task.id);
+    this.emitQueueUpdate();
   }
 
   /**
@@ -486,7 +570,7 @@ export class TaskQueueManager {
   private async checkForTimedOutTasks(): Promise<void> {
     const now = Date.now();
     const timeoutMs = this.settings.taskTimeoutMinutes * 60 * 1000;
-    const timedOutTasks: string[] = [];
+    const timedOutTasks: QueueEntry[] = [];
     const sinceLastCheck =
       this.lastTimeoutCheckAt === undefined ? 0 : now - this.lastTimeoutCheckAt;
     this.lastTimeoutCheckAt = now;
@@ -515,26 +599,24 @@ export class TaskQueueManager {
         console.log(
           `[TaskQueueManager] Task ${taskId} has timed out (running for ${elapsedMinutes} minutes, timeout: ${this.settings.taskTimeoutMinutes} minutes)`,
         );
-        timedOutTasks.push(taskId);
+        const owner = this.running.get(taskId);
+        if (owner) timedOutTasks.push(owner);
       }
     }
 
     // Process timed out tasks
-    for (const taskId of timedOutTasks) {
+    for (const owner of timedOutTasks) {
+      const taskId = owner.id;
+      if (this.running.get(taskId) !== owner || owner.timingOut) continue;
+      owner.timingOut = true;
       try {
         // Notify daemon to handle the timeout (cancel task, cleanup resources)
         await this.callbacks.onTaskTimeout(taskId);
-
-        // Remove from tracking (daemon will call onTaskFinished which also removes, but do it here just in case)
-        this.runningTaskIds.delete(taskId);
-        this.taskStartTimes.delete(taskId);
-        this.waitCreditMs.delete(taskId);
       } catch (error) {
         console.error(`[TaskQueueManager] Error handling timeout for task ${taskId}:`, error);
-        // Force remove from tracking even if daemon callback fails
-        this.runningTaskIds.delete(taskId);
-        this.taskStartTimes.delete(taskId);
-        this.waitCreditMs.delete(taskId);
+      } finally {
+        // The daemon may already have released this slot and admitted a follow-up.
+        if (this.running.get(taskId) === owner) this.releaseSlot(taskId);
       }
     }
 

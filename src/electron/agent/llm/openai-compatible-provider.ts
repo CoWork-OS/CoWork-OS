@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { LLMProvider, LLMProviderType, LLMRequest, LLMResponse, LLMProviderError } from "./types";
 import {
@@ -580,6 +581,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        throwIfProviderBlocked(errorData);
         const errorMessage = this.getErrorMessage(errorData);
         if (
           this.textToolCallFallback &&
@@ -618,6 +620,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         throw error;
       }
 
+      const result = fromOpenAICompatibleResponse(data, {
+        captureVertexThoughtSignatures: isVertexNeon,
+      });
+      if (result.stopReason === "refusal") return result;
       if (this.isAtomicChatProvider()) {
         const choice = data?.choices?.[0];
         if (!choice || !choice.message || typeof choice.message !== "object") {
@@ -652,10 +658,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         this.observeResponse(model, request, data);
       }
 
-      const result = fromOpenAICompatibleResponse(data, {
-        captureVertexThoughtSignatures: isVertexNeon,
-      });
-      if (replaysReasoningContent) {
+      if (replaysReasoningContent && result.stopReason !== "malformed") {
         const reasoning = reasoningFromChatCompletionMessage(data?.choices?.[0]?.message, model);
         if (reasoning.length > 0) result.reasoning = reasoning;
       }
@@ -666,6 +669,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         mode: useTextProtocol ? "text_protocol" : "native_tools",
       });
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       if (error instanceof NativeToolsUnsupportedRetry) {
         // The model is now marked, so this request goes out once more with the
         // tools described in the prompt instead of the tools field.

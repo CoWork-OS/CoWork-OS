@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type {
   BedrockRuntimeClient,
   ContentBlock,
@@ -158,7 +159,12 @@ export class BedrockProvider implements LLMProvider {
       (isFable52 || effort) &&
       thinking !== "disabled" &&
       !this.thinkingConfigRejectedModels.has(resolvedModelId)
-        ? planAnthropicThinking({ model: resolvedModelId, effort, maxTokens: request.maxTokens })
+        ? planAnthropicThinking({
+            model: resolvedModelId,
+            effort,
+            maxTokens: request.maxTokens,
+            outputTokenCap: request.outputTokenCap,
+          })
         : { maxTokens: request.maxTokens };
     if (
       plan.thinking?.type === "enabled" &&
@@ -214,6 +220,7 @@ export class BedrockProvider implements LLMProvider {
         replay && { model: resolvedModelId, prefixHash: replay.prefixHash },
       );
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       // Handle abort errors gracefully
       if (error.name === "AbortError" || error.message?.includes("aborted")) {
         console.log(`${logTag} Request aborted`);
@@ -1013,10 +1020,12 @@ export class BedrockProvider implements LLMProvider {
         : undefined;
 
     const cacheReadTokens = Number(response.usage?.cacheReadInputTokens || 0);
+    const stopReason = this.mapStopReason(response.stopReason);
     return {
-      content,
-      ...(reasoning.length > 0 && { reasoning }),
-      stopReason: this.mapStopReason(response.stopReason),
+      content: stopReason === "refusal" ? [] : content,
+      ...(stopReason !== "refusal" && reasoning.length > 0 && { reasoning }),
+      stopReason,
+      ...(stopReason === "refusal" ? { providerStopReason: response.stopReason } : {}),
       usage: response.usage
         ? {
             // Converse reports cache reads/writes outside inputTokens; the shared

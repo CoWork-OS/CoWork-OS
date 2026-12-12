@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "../llm/provider-error-classifier";
 import type { DecisionProvider } from "./decision-provider";
 import {
   digestDecisionState,
@@ -50,6 +51,8 @@ export interface DecisionServiceCallOptions extends Pick<
   "signal" | "timeoutMs" | "maxRetries" | "retryDelayMs"
 > {
   purpose?: string;
+  /** Dispatch decisions must preserve an explicit block instead of choosing a fallback. */
+  propagateProviderBlock?: boolean;
   cacheKey?: string;
   sourceId?: string;
 }
@@ -321,7 +324,21 @@ export class DecisionService {
         }
       }
       return this.finish(baseTelemetry, startedAt, result);
-    } catch {
+    } catch (error) {
+      if (options.propagateProviderBlock) {
+        try {
+          throwIfProviderBlocked(error);
+        } catch (block) {
+          // A deliberate refusal is not an outage. Record it without opening the circuit.
+          this.finish(baseTelemetry, startedAt, {
+            status: "unavailable",
+            latencyMs: Math.max(0, this.now() - startedAt),
+            stateDigest,
+            reason: "model_refusal",
+          });
+          throw block;
+        }
+      }
       const cancelled =
         externallyCancelled || options.signal?.aborted || (!timedOut && controller.signal.aborted);
       if (!cancelled) {

@@ -20,6 +20,7 @@ const planTask = (
   title: `Task ${key}`,
   instructions: `Do ${key}.`,
   output: `${key}.md`,
+  delivery: { version: 1, kind: "file", path: `${key}.md` } as const,
   check: `${key}.md exists`,
   dependsOn,
   ...overrides,
@@ -53,6 +54,59 @@ describe("normalizeProjectPlanTasks", () => {
     expect(() => normalizeProjectPlanTasks(tasks)).toThrow(message);
   });
 
+  it("requires a typed output on older plans without inferring one from prose", () => {
+    expect(() =>
+      normalizeProjectPlanTasks([planTask("brief", [], { delivery: undefined })]),
+    ).toThrow("choose an output type");
+    expect(() =>
+      normalizeProjectPlanTasks([
+        { ...planTask("brief"), delivery: { version: 2, kind: "file", path: "brief.md" } },
+      ]),
+    ).toThrow("choose an output type");
+  });
+
+  it.each([
+    "../brief.md",
+    "/tmp/brief.md",
+    "C:\\reports\\brief.md",
+    "docs//brief.md",
+    "docs/./brief.md",
+  ])("rejects ambiguous project paths %s", (path) => {
+    expect(() =>
+      normalizeProjectPlanTasks([
+        planTask("brief", [], {
+          delivery: { version: 1, kind: "file", path },
+        }),
+      ]),
+    ).toThrow("exact output path");
+  });
+
+  it("rejects a shared output path and malformed receipt sources", () => {
+    expect(() =>
+      normalizeProjectPlanTasks([
+        planTask("brief", [], { delivery: { version: 1, kind: "file", path: "RéSUMÉ.md" } }),
+        planTask("qa", [], {
+          delivery: { version: 1, kind: "file", path: "résumé.md".normalize("NFD") },
+        }),
+      ]),
+    ).toThrow("different output path");
+    expect(() =>
+      normalizeProjectPlanTasks([
+        planTask("brief"),
+        planTask("qa", [], {
+          delivery: { version: 1, kind: "file", path: "brief.md" },
+        }),
+      ]),
+    ).toThrow("different output path");
+    expect(() =>
+      normalizeProjectPlanTasks([
+        planTask("brief", [], {
+          delivery: { version: 1, kind: "external_receipt", source: "posted successfully" },
+        }),
+      ]),
+    ).toThrow("receipt source");
+  });
+
   it("caps the number of tasks", () => {
     const tasks = Array.from({ length: PROJECT_MAX_TASKS + 1 }, (_, i) => planTask(`t${i}`));
     expect(() => normalizeProjectPlanTasks(tasks)).toThrow(
@@ -62,7 +116,7 @@ describe("normalizeProjectPlanTasks", () => {
 });
 
 describe("buildProjectTaskPrompt", () => {
-  it("carries the goal, constraints, output and check, and keeps publishing out", () => {
+  it("carries the goal, constraints and typed output separately from human guidance", () => {
     const prompt = buildProjectTaskPrompt(
       { name: "Launch packet", goal: "Ship Friday", constraints: "Plain English" },
       planTask("brief"),
@@ -71,7 +125,8 @@ describe("buildProjectTaskPrompt", () => {
     expect(prompt).toContain("Ship Friday");
     expect(prompt).toContain("Plain English");
     expect(prompt).toContain("Deliver:\nbrief.md");
-    expect(prompt).toContain("You are done when:\nbrief.md exists");
+    expect(prompt).toContain("Required output: File at brief.md");
+    expect(prompt).not.toContain("brief.md exists");
     expect(prompt).toContain("Do not publish, send or post anything outside the workspace.");
   });
 });
@@ -109,6 +164,14 @@ describe("deriveWorkspaceProjectOverview", () => {
       prompt: "",
       workspaceId: "ws-1",
       status,
+      agentConfig: {
+        workspaceProjectTask: {
+          projectId: plan.projectId,
+          runId: "run-1",
+          key: id.replace(/^t-/, ""),
+        },
+      },
+      ...(status === "completed" ? { terminalStatus: "ok" } : {}),
       createdAt: 1,
       updatedAt: 1,
       ...extra,
@@ -121,6 +184,18 @@ describe("deriveWorkspaceProjectOverview", () => {
     rootTaskId: "run-1",
     createdAt: 2,
   };
+
+  const evidence = (key: string) => ({
+    version: 1,
+    kind: "file",
+    taskKey: key,
+    runId: run.id,
+    taskId: `t-${key}`,
+    taskRunId: `t-${key}`,
+    path: `${key}.md`,
+    sha256: "a".repeat(64),
+    artifactId: `artifact-${key}`,
+  });
 
   it("is planning before any run, with every task not started", () => {
     const overview = deriveWorkspaceProjectOverview(base);
@@ -232,6 +307,39 @@ describe("deriveWorkspaceProjectOverview", () => {
     expect(overview.counts.needsYou).toBe(2);
   });
 
+  it.each(["approved", "denied", "resolved", "stopped", "finished", "foreign"])(
+    "omits a stale %s approval after reload",
+    (reason) => {
+      const overview = deriveWorkspaceProjectOverview({
+        ...base,
+        run,
+        runPlan: plan,
+        graphRun: { id: run.id, status: reason === "stopped" ? "cancelled" : "running" },
+        nodes: [{ id: "run-1:brief", key: "brief", taskId: "t-brief", status: "running" }],
+        tasks: [
+          task(
+            "t-brief",
+            reason === "finished" ? "completed" : "blocked",
+            reason === "foreign" ? { workspaceId: "different" } : {},
+          ),
+        ],
+        approvals: [
+          {
+            id: "decision",
+            taskId: "t-brief",
+            type: "run_command",
+            description: "Run check",
+            details: {},
+            status: reason === "approved" || reason === "denied" ? reason : "pending",
+            requestedAt: 4,
+            ...(reason === "resolved" ? { resolvedAt: 6 } : {}),
+          },
+        ],
+      });
+      expect(overview.decisions).toEqual([]);
+    },
+  );
+
   it("keeps a finished task's files and blocks only the failed task's dependents", () => {
     const overview = deriveWorkspaceProjectOverview({
       ...base,
@@ -251,7 +359,10 @@ describe("deriveWorkspaceProjectOverview", () => {
           key: "qa",
           status: "completed",
           taskId: "t-qa",
-          metadata: { deliverables: [{ path: "qa.md", sha256: "abc" }, { path: "" }] },
+          metadata: {
+            projectEvidence: evidence("qa"),
+            deliverables: [{ path: "qa.md", sha256: "abc" }, { path: "" }],
+          },
         },
         { id: "run-1:announce", key: "announce", status: "blocked" },
       ],
@@ -264,7 +375,14 @@ describe("deriveWorkspaceProjectOverview", () => {
       ["announce", "blocked", undefined],
     ]);
     expect(overview.deliverables).toEqual([
-      { taskKey: "qa", taskId: "t-qa", path: "qa.md", sha256: "abc" },
+      {
+        taskKey: "qa",
+        taskId: "t-qa",
+        path: "qa.md",
+        sha256: "a".repeat(64),
+        artifactId: "artifact-qa",
+        runId: "run-1",
+      },
     ]);
   });
 
@@ -339,10 +457,33 @@ describe("deriveWorkspaceProjectOverview", () => {
         key: entry.key,
         status: "completed" as const,
         taskId: `t-${entry.key}`,
+        metadata: { projectEvidence: evidence(entry.key) },
       })),
+      tasks: plan.tasks.map((entry) => task(`t-${entry.key}`, "completed")),
     });
     expect(overview.phase).toBe("ready_for_review");
     expect(overview.counts.done).toBe(3);
+  });
+
+  it("keeps an ambiguous or partly complete project out of review", () => {
+    for (const terminalStatus of [undefined, "partial_success", "needs_user_action"] as const) {
+      const overview = deriveWorkspaceProjectOverview({
+        ...base,
+        run,
+        runPlan: plan,
+        graphRun: { id: run.id, status: "completed" },
+        nodes: plan.tasks.map(({ key }) => ({
+          id: `run-1:${key}`,
+          key,
+          status: "completed",
+          taskId: `t-${key}`,
+          metadata: { projectEvidence: evidence(key) },
+        })),
+        tasks: plan.tasks.map(({ key }) => task(`t-${key}`, "completed", { terminalStatus })),
+      });
+      expect(overview.phase).toBe("blocked");
+      expect(overview.counts.done).toBe(0);
+    }
   });
 
   it("shows the run's own plan revision after the plan was edited", () => {
@@ -390,7 +531,7 @@ describe("deriveWorkspaceProjectOverview", () => {
     });
     expect(overview.tasks.map((entry) => entry.label)).toEqual([
       "Outcome unknown",
-      "Done",
+      "Output needs review",
       "Waiting on a failed task",
     ]);
     expect(overview.phase).toBe("blocked");

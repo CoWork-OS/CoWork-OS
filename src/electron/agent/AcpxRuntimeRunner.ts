@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   EXTERNAL_RUNTIME_AGENT_LABELS,
+  normalizeExternalRuntimeAgent,
   type ExternalRuntimeConfig,
   type WorkspacePermissions,
 } from "../../shared/types";
@@ -121,7 +122,9 @@ export function getAcpxPermissionArgs(
 }
 
 export function getAcpxAgentDisplayName(agent: ExternalRuntimeConfig["agent"]): string {
-  return EXTERNAL_RUNTIME_AGENT_LABELS[agent] || "Codex";
+  return normalizeExternalRuntimeAgent(agent) === agent && agent
+    ? EXTERNAL_RUNTIME_AGENT_LABELS[agent]
+    : "External agent";
 }
 
 export function buildAcpxBaseArgs(input: {
@@ -156,6 +159,8 @@ export function acpxAgentSelector(
   agent: ExternalRuntimeConfig["agent"],
   resolveHermesCommand: () => string | null = hermesAcpCommand,
 ): string[] {
+  if (!agent || normalizeExternalRuntimeAgent(agent) !== agent)
+    throw new Error("Missing or unsupported ACP agent.");
   if (agent !== "hermes") return [agent];
   const command = resolveHermesCommand();
   if (!command) {

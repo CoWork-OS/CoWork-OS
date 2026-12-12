@@ -10,7 +10,8 @@ export const DOCUMENT_ARCHIVE_LIMITS = {
   timeoutMs: 10_000,
 };
 
-function checkDirectory(buffer: Buffer): void {
+/** Inspect the bounded central directory without inflating or executing an entry. */
+export function documentArchiveEntries(buffer: Buffer): ReadonlySet<string> {
   // Count actual central-directory records before JSZip allocates its entry map.
   let end = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
@@ -39,6 +40,7 @@ function checkDirectory(buffer: Buffer): void {
   }
   let cursor = offset;
   let actual = 0;
+  const names = new Set<string>();
   while (cursor < end) {
     if (
       cursor + 46 > end ||
@@ -46,20 +48,20 @@ function checkDirectory(buffer: Buffer): void {
       ++actual > DOCUMENT_ARCHIVE_LIMITS.entries
     )
       throw new Error("Invalid document archive entries");
-    cursor +=
-      46 +
-      buffer.readUInt16LE(cursor + 28) +
-      buffer.readUInt16LE(cursor + 30) +
-      buffer.readUInt16LE(cursor + 32);
+    const length = buffer.readUInt16LE(cursor + 28);
+    if (cursor + 46 + length > end) throw new Error("Invalid document archive name");
+    names.add(buffer.toString("utf8", cursor + 46, cursor + 46 + length));
+    cursor += 46 + length + buffer.readUInt16LE(cursor + 30) + buffer.readUInt16LE(cursor + 32);
   }
   if (cursor !== end || actual !== count) throw new Error("Invalid document archive entry count");
+  return names;
 }
 
 /** Check actual inflated bytes, including parts subsequently consumed by Mammoth or writers. */
 export async function loadDocumentArchive(buffer: Buffer): Promise<JSZip> {
   if (buffer.length > DOCUMENT_ARCHIVE_LIMITS.inputBytes)
     throw new Error("Document archive input exceeds limit");
-  checkDirectory(buffer);
+  documentArchiveEntries(buffer);
   const zip = await JSZip.loadAsync(buffer);
   let total = 0;
   const deadline = Date.now() + DOCUMENT_ARCHIVE_LIMITS.timeoutMs;

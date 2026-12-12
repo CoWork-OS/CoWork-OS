@@ -11,6 +11,16 @@ import {
 import type { LLMMessage } from "../types";
 
 describe("planAnthropicThinking", () => {
+  it.each(["claude-sonnet-4-6", "claude-sonnet-4-5"])(
+    "keeps hidden reasoning inside the hard user allowance on %s",
+    (model) => {
+      expect(
+        planAnthropicThinking({ model, maxTokens: 512, effort: "high", outputTokenCap: 600 })
+          .maxTokens,
+      ).toBeLessThanOrEqual(600);
+    },
+  );
+
   it("sends adaptive thinking explicitly on Opus 4.6, with the effort clamped to its levels", () => {
     expect(planAnthropicThinking({ model: "claude-opus-4-6", maxTokens: 16_000 })).toEqual({
       thinking: { type: "adaptive" },

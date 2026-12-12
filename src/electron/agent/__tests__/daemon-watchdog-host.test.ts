@@ -21,6 +21,9 @@ function daemonLike(options: {
       : [],
   );
   const target = {
+    attemptStore: { hasUncheckpointedEffect: () => false },
+    findUnverifiedToolAttempts: () => [],
+    commitRunTransition: (AgentDaemon.prototype as Any).commitRunTransition,
     shutdownRequested: false,
     interruptedDiscards: new Set<string>(),
     activeTasks,

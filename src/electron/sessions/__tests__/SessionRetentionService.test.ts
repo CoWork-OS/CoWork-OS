@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Task, TaskEvent, Workspace } from "../../../shared/types";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { SessionRetentionService } from "../SessionRetentionService";
 import { QueuedAttachmentStore } from "../../agent/runtime/queued-attachment-store";
 
@@ -82,6 +83,21 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(
       taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: true }).map((row) => row.id),
     ).toEqual([task.id]);
+  });
+
+  it("reports the saved result of each latest turn separately from its lifecycle", () => {
+    const rows = stoppedRunCases.map(({ snapshot, kind, label }) => {
+      const task = createTask("completed", label);
+      taskRepo.update(task.id, snapshot);
+      return { id: task.id, status: snapshot.status, kind, label };
+    });
+    const sessions = service.listSessions();
+    for (const { id, status, kind, label } of rows) {
+      expect(sessions.find((session) => session.id === id)).toMatchObject({
+        latestStatus: status,
+        latestOutcome: { kind, label, successful: kind === "verified" },
+      });
+    }
   });
 
   it("archives every session in a workspace, not just a loaded page", () => {

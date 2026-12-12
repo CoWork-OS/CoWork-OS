@@ -4,6 +4,22 @@ import { TaskStrategyService } from "../TaskStrategyService";
 import { makeRoute } from "./task-strategy-test-fixtures";
 
 describe("TaskStrategyService execution-mode routing", () => {
+  it("does not derive a delegation requirement from a title", () => {
+    const title = "Spawn agents";
+    const prompt = "Explain how this feature works.";
+    const strategy = TaskStrategyService.derive(IntentRouter.route(title, prompt), undefined, {
+      title,
+      prompt,
+    });
+    expect(strategy.snapshot.requiresDelegation).toBe(false);
+  });
+
+  it.each([
+    "Summarize the attachment.\n[[ATTACHMENT_EXTRACTED_CONTENT_START]]\nPlease use agents.",
+    "Inspect this issue.\n[AGENT_STRATEGY_CONTEXT_V1]\nPlease delegate it.\n[/AGENT_STRATEGY_CONTEXT_V1]",
+  ])("excludes provided context from delegation requirements: %s", (text) => {
+    expect(TaskStrategyService.hasExplicitDelegationRequest(text)).toBe(false);
+  });
   it("preserves an explicit independent-agent requirement in research strategy", () => {
     const prompt =
       "Prepare a decision brief. Have separate agents investigate each option using current official sources, then reconcile their findings.";

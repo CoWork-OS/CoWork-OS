@@ -12,6 +12,8 @@ import type { CalendarProposal } from "./calendar-proposals";
 import type { MailReplyDraftCard } from "./mail-reply-drafts";
 import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
+import { classifyRunOutcome } from "./run-outcome";
+import { describeOutcomeFollowUp } from "./run-outcome-presentation";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
 import type {
@@ -167,7 +169,13 @@ export interface TaskActivity {
  */
 export function classifyTaskActivity(task: Task): TaskActivity | null {
   const status = deriveCanonicalTaskStatus(task);
-  // A finished run waits on no one. A run that stopped short because an approval was denied
+  const outcome = classifyRunOutcome({ ...task, status });
+  if (outcome.kind === "waiting" && task.outcomeReason === "cancelling")
+    return { category: "running", label: outcome.label };
+  // An outstanding effect still needs inspection after its run ends. This is a
+  // distinct action from answering a question or reopening a closed approval.
+  if (outcome.nextAction === "reconcile") return { category: "needs-you", label: "Check result" };
+  // A run that stopped short because an approval was denied
   // or timed out is finalized as completed with a "needs user action" outcome, but nothing is
   // pending any more: its approval is closed, and going on means starting a follow-up. Work
   // that really waits is never completed: the daemon sets it to blocked or paused and clears
@@ -453,7 +461,13 @@ export function attentionFromTask(task: Task, context: AttentionTaskContext): At
   const activity = classifyTaskActivity(task);
   if (activity?.category !== "needs-you") return null;
   // Other states (resuming, blocked, paused) say what they need in their own words.
-  const reason = activity.label === "Response needed" ? sessionWaitReason(task) : undefined;
+  const outcome = classifyRunOutcome(task);
+  const reason =
+    outcome.nextAction === "reconcile"
+      ? describeOutcomeFollowUp(task, outcome)
+      : activity.label === "Response needed"
+        ? sessionWaitReason(task)
+        : undefined;
   return {
     id: `session:${task.id}`,
     kind: "session",

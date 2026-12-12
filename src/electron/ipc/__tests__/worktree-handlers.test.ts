@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_CHANNELS, type Workspace } from "../../../shared/types";
 import type { AgentDaemon } from "../../agent/daemon";
@@ -46,6 +47,31 @@ describe("Build worktree workspace inspection", () => {
       getWorkspaceById: (id: string) => (id === workspace.id ? workspace : undefined),
     } as unknown as AgentDaemon);
   });
+  it.each(stoppedRunCases)(
+    "rechecks $label on the host before a merge",
+    async ({ snapshot, kind, label }) => {
+      const mergeToBase = vi.fn().mockResolvedValue({ success: true });
+      const taskId = workspace.id;
+      setupWorktreeHandlers({
+        getWorktreeManager: () => ({
+          getWorktreeInfo: async () => ({
+            workspaceId: workspace.id,
+            repoPath: workspace.path,
+            worktreePath: "/fixture",
+          }),
+          mergeToBase,
+        }),
+        getTask: (id: string) => ({ id, ...snapshot }),
+        assertTaskWorkspaceFilesystemAccess: vi.fn(),
+        assertTaskBaseWorkspaceFilesystemAccess: vi.fn(),
+      } as unknown as AgentDaemon);
+      const result = await handlers.get(IPC_CHANNELS.WORKTREE_MERGE)!(null, taskId);
+      expect(mergeToBase).toHaveBeenCalledTimes(kind === "verified" ? 1 : 0);
+      if (kind !== "verified")
+        expect(result).toMatchObject({ success: false, error: expect.stringContaining(label) });
+    },
+  );
+
   it("returns starting branches only after authorizing workspace reads", async () => {
     await expect(readInfo()).resolves.toEqual({
       workspaceId: workspace.id,

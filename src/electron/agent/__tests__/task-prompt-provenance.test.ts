@@ -339,7 +339,7 @@ describeWithSqlite("task prompt provenance through storage and creation paths", 
         createdTaskId = task.id;
         return { id: task.id };
       },
-      getTaskSnapshot: () => ({ status: "completed", resultSummary: "done" }),
+      getTaskSnapshot: () => ({ status: "completed", terminalStatus: "ok", resultSummary: "done" }),
     });
     await runAction({
       routine: { id: "routine-1", name: "Inbox digest", workspaceId },

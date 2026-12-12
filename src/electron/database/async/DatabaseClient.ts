@@ -1,5 +1,6 @@
 import path from "path";
-import { Worker } from "worker_threads";
+import type { Worker } from "worker_threads";
+import { startDatabaseThread } from "../worker-thread";
 import { createLogger } from "../../utils/logger";
 import type { DatabaseCommandArgs, DatabaseCommandName, DatabaseCommandResult } from "./commands";
 import {
@@ -501,7 +502,7 @@ export class DatabaseClient {
         : {}),
       ...(openAfter ? { awaitOpen: true } : {}),
     };
-    const worker = new Worker(this.options.workerPath, { workerData });
+    const worker = startDatabaseThread(this.options.workerPath, workerData);
 
     return new Promise<void>((resolve, reject) => {
       let started = false;

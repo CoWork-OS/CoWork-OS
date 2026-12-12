@@ -1,5 +1,13 @@
 import { randomUUID } from "crypto";
-import type { Task } from "../../shared/types";
+import type { Task, Workspace } from "../../shared/types";
+import type {
+  ProjectAcceptance,
+  ProjectAcceptRequest,
+  ProjectPreview,
+  ProjectPreviewRequest,
+  ProjectRevision,
+} from "../../shared/project-delivery";
+import { assertProjectFileContents, readProjectFile } from "./project-delivery";
 import {
   buildProjectTaskPrompt,
   deriveWorkspaceProjectOverview,
@@ -20,6 +28,7 @@ import type { WorkspaceProjectRepository } from "../database/repository-facades"
 import type { WorkspaceProjectStartInput } from "../database/workspace-project-sql";
 
 export interface WorkspaceProjectRuntime {
+  getEffectiveWorkspaceForTask(taskId: string): Workspace | undefined;
   /** Give a committed run's root its projections and start the graph. */
   adoptWorkspaceProjectRun(runId: string, created: boolean): Promise<void>;
   /** Cancel a task; for a run's root this cancels the graph and what it started. */
@@ -58,9 +67,21 @@ export function buildWorkspaceProjectGraph(
       agentConfig: {
         executionMode: "execute",
         allowUserInput: true,
-        workspaceProjectTask: { projectId: project.id, runId: requestId, key: task.key },
+        humanInputPolicy: "structured_plan",
+        workspaceProjectTask: {
+          projectId: project.id,
+          runId: requestId,
+          key: task.key,
+          ...(task.delivery?.kind === "file" ? { filePath: task.delivery.path } : {}),
+        },
       },
-      metadata: { projectId: project.id, planId: plan.id, output: task.output, check: task.check },
+      metadata: {
+        projectId: project.id,
+        planId: plan.id,
+        output: task.output,
+        check: task.check,
+        delivery: task.delivery,
+      },
     })),
     edges: plan.tasks.flatMap((task) =>
       task.dependsOn.map((dependency) => ({
@@ -90,7 +111,23 @@ export function buildWorkspaceProjectRootTask(
   return root;
 }
 
+function revisionKey(ref: ProjectRevision, digest: string) {
+  return JSON.stringify([
+    ref.projectId,
+    ref.runId,
+    ref.taskKey,
+    ref.taskId,
+    ref.artifactId,
+    ref.path,
+    ref.sha256,
+    digest,
+  ]);
+}
+
 export class WorkspaceProjectService {
+  /** A local preview authorizes review of that one version, never a future path lookup. */
+  private readonly openReviews = new Map<string, string>();
+
   constructor(
     private readonly repo: WorkspaceProjectRepository,
     private readonly runtime: WorkspaceProjectRuntime,
@@ -155,17 +192,60 @@ export class WorkspaceProjectService {
       throw new Error("The plan changed since you reviewed it. Review the latest plan.");
     }
     // The stored plan was checked when saved; check again so an older row cannot start a loop.
-    normalizeProjectPlanTasks(plan.tasks);
+    const tasks = normalizeProjectPlanTasks(plan.tasks);
     const outcome = await this.repo.startRun({
       projectId: project.id,
       planId: plan.id,
       requestId: request.requestId,
       rootTask: buildWorkspaceProjectRootTask(project, plan, request.requestId),
-      graph: buildWorkspaceProjectGraph(project, plan, request.requestId),
+      graph: buildWorkspaceProjectGraph(project, { ...plan, tasks }, request.requestId),
       at: this.now(),
     });
     await this.runtime.adoptWorkspaceProjectRun(outcome.run.id, outcome.created);
     return { run: outcome.run, created: outcome.created };
+  }
+
+  private async readRevision(request: ProjectRevision) {
+    const { workspaceId, delivery, check, history } = await this.repo.revisionContext(request);
+    const workspace = this.runtime.getEffectiveWorkspaceForTask(request.taskId);
+    if (!workspace || workspace.id !== workspaceId)
+      throw new Error("The project workspace changed.");
+    return { ...readProjectFile(workspace, delivery), delivery, check, history };
+  }
+
+  async preview(request: ProjectPreviewRequest): Promise<ProjectPreview> {
+    const { bytes, sha256, delivery, check, history } = await this.readRevision(request);
+    const result = { reviewedSha256: sha256, changed: sha256 !== request.sha256, check, history };
+    try {
+      assertProjectFileContents(bytes, delivery);
+    } catch (error) {
+      return {
+        ...result,
+        issue: error instanceof Error ? error.message : "The file failed its output check.",
+      };
+    }
+    if ((request.reviewSha256 ?? request.sha256) !== sha256) return result;
+    const reviewId = randomUUID();
+    // Bound lifetime to the host session and cap abandoned previews. No contents are retained.
+    if (this.openReviews.size >= 64) this.openReviews.delete(this.openReviews.keys().next().value!);
+    this.openReviews.set(reviewId, revisionKey(request, sha256));
+    return { ...result, content: { bytes: new Uint8Array(bytes), reviewId } };
+  }
+
+  async accept(request: ProjectAcceptRequest): Promise<ProjectAcceptance> {
+    const key = this.openReviews.get(request.reviewId);
+    if (!key || key !== revisionKey(request, request.reviewedSha256)) {
+      throw new Error("Open this revision and review it before accepting.");
+    }
+    this.openReviews.delete(request.reviewId);
+    const { bytes, sha256, delivery } = await this.readRevision(request);
+    if (sha256 !== request.reviewedSha256) {
+      throw new Error(
+        "The file changed after preview. Review the current revision before accepting.",
+      );
+    }
+    assertProjectFileContents(bytes, delivery);
+    return await this.repo.acceptRevision(request, sha256, this.now());
   }
 
   /** Stop the project's running work. Finished tasks and their files stay as they are. */

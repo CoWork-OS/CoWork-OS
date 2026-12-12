@@ -12,6 +12,7 @@ interface ExecutorProbe {
   };
   getRoleContextPrompt(): string;
   lastUserMessage?: string;
+  lastUserTypedText?: string;
   hasExplicitBotTeamDelegationRequest(context?: string): boolean;
 }
 
@@ -56,8 +57,11 @@ describe("bot role prompt authorization", () => {
     expect(prompt).toContain('bot="peer-stable-id"');
     expect(prompt).not.toContain("As the configured team lead");
     instance.lastUserMessage = "Ask Chosen reviewer for evidence";
+    expect(instance.hasExplicitBotTeamDelegationRequest()).toBe(false);
+    instance.lastUserTypedText = instance.lastUserMessage;
     expect(instance.hasExplicitBotTeamDelegationRequest()).toBe(true);
     instance.lastUserMessage = "Ask an unknown colleague for evidence";
+    instance.lastUserTypedText = instance.lastUserMessage;
     expect(instance.hasExplicitBotTeamDelegationRequest()).toBe(false);
   });
 

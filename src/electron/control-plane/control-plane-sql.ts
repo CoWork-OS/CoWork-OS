@@ -1,10 +1,13 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { getTaskEventStatus } from "../../shared/task-event-status-map";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
 import { AgentRoleStore } from "../agents/AgentRoleRepository";
 import { AgentTeamStore } from "../agents/AgentTeamRepository";
-import { TaskStore, WorkspaceStore } from "../database/repositories";
+import { invalidateTaskRowReads, TaskStore, WorkspaceStore } from "../database/repositories";
 import { getUserDataDir } from "../utils/user-data-dir";
 import {
   ensureWorkspaceDirectorySync,
@@ -34,6 +37,23 @@ import type {
   Task,
 } from "../../shared/types";
 import { DEFAULT_WORKSPACE_PERMISSIONS } from "../../shared/types";
+
+type TaskLifecycle = Pick<
+  Task,
+  | "id"
+  | "status"
+  | "issueId"
+  | "heartbeatRunId"
+  | "terminalStatus"
+  | "resultSummary"
+  | "error"
+  | "runId"
+  | "runRevision"
+  | "failureClass"
+  | "verificationVerdict"
+  | "outcomeReason"
+  | "providerStop"
+>;
 
 function safeJsonParse<T>(value: string | null | undefined, fallback: T): T {
   if (!value) return fallback;
@@ -1010,10 +1030,7 @@ export class ControlPlaneStore {
   }
 
   private applyTaskLifecycle(
-    task: Pick<
-      Task,
-      "id" | "status" | "issueId" | "heartbeatRunId" | "terminalStatus" | "resultSummary" | "error"
-    >,
+    task: TaskLifecycle,
     overrides: { status?: Task["status"]; resultSummary?: string; error?: string } | undefined,
     now: number,
   ): void {
@@ -1023,11 +1040,22 @@ export class ControlPlaneStore {
     }
     const run = this.getRun(task.heartbeatRunId);
     const issue = this.getIssue(task.issueId);
-    if (!run || !issue) {
+    if (
+      !run ||
+      !issue ||
+      (issue.activeRunId && issue.activeRunId !== run.id) ||
+      (run.taskId && run.taskId !== task.id) ||
+      (issue.taskId && issue.taskId !== task.id)
+    )
       return;
-    }
 
-    const taskStatus = overrides?.status || task.status;
+    const outcome = classifyRunOutcome(task);
+    const taskStatus =
+      outcome.exitCode !== null
+        ? task.status
+        : overrides?.status === "planning" || overrides?.status === "executing"
+          ? overrides.status
+          : task.status;
     if (taskStatus === "queued" || taskStatus === "pending") {
       this.db
         .prepare(
@@ -1052,7 +1080,7 @@ export class ControlPlaneStore {
       return;
     }
 
-    if (taskStatus === "planning" || taskStatus === "executing") {
+    if (outcome.exitCode === null) {
       this.db
         .prepare(
           `
@@ -1076,26 +1104,27 @@ export class ControlPlaneStore {
       return;
     }
 
-    const runStatus =
-      taskStatus === "completed"
-        ? "completed"
-        : taskStatus === "cancelled"
-          ? "cancelled"
-          : taskStatus === "interrupted"
-            ? "interrupted"
-            : "failed";
-    const issueStatus =
-      runStatus === "completed"
-        ? task.terminalStatus === "needs_user_action" ||
-          task.terminalStatus === "awaiting_approval" ||
-          task.terminalStatus === "awaiting_verification" ||
-          task.terminalStatus === "resume_available" ||
-          task.terminalStatus === "partial_success"
-          ? "review"
-          : "done"
+    const runStatus = outcome.successful
+      ? "completed"
+      : outcome.kind === "cancelled"
+        ? "cancelled"
+        : outcome.kind === "interrupted"
+          ? "interrupted"
+          : "failed";
+    const issueStatus = outcome.canAdvance
+      ? "done"
+      : outcome.nextAction === "reconcile" ||
+          ["needs_action", "partial", "legacy"].includes(outcome.kind)
+        ? "review"
         : runStatus === "cancelled" || runStatus === "interrupted"
           ? "todo"
           : "blocked";
+    const error =
+      overrides?.error ||
+      task.error ||
+      (runStatus === "failed"
+        ? [outcome.label, describeOutcomeFollowUp(task, outcome)].filter(Boolean).join(" · ")
+        : null);
 
     const tx = this.db.transaction(() => {
       this.db
@@ -1109,7 +1138,7 @@ export class ControlPlaneStore {
         .run(
           runStatus,
           overrides?.resultSummary || task.resultSummary || null,
-          overrides?.error || task.error || null,
+          error,
           now,
           now,
           run.id,
@@ -1123,11 +1152,13 @@ export class ControlPlaneStore {
           `,
         )
         .run(issueStatus, task.id, now, runStatus === "completed" ? now : null, issue.id);
-      this.insertRunEvent(run.id, `task.${taskStatus}`, {
+      this.insertRunEvent(run.id, `task.${runStatus}`, {
         taskId,
         issueId: issue.id,
         resultSummary: overrides?.resultSummary || task.resultSummary,
-        error: overrides?.error || task.error,
+        error: error ?? undefined,
+        outcome: outcome.kind,
+        nextAction: outcome.nextAction,
       });
     });
     tx();
@@ -1253,14 +1284,134 @@ export class ControlPlaneStore {
 
   /** `syncTaskLifecycle` for a task the host has read; one transaction. */
   syncRunForTask(
-    task: Pick<
-      Task,
-      "id" | "status" | "issueId" | "heartbeatRunId" | "terminalStatus" | "resultSummary" | "error"
-    >,
+    task: TaskLifecycle,
     overrides: { status?: Task["status"]; resultSummary?: string; error?: string } | undefined,
     now: number,
   ): void {
-    this.applyTaskLifecycle(task, overrides, now);
+    // The host can queue this update before a newer run starts. Recheck under the write lock.
+    this.db
+      .transaction(() => {
+        const current = this.db
+          .prepare(
+            "SELECT run_id, run_revision FROM tasks WHERE id = ? AND heartbeat_run_id = ? AND issue_id = ?",
+          )
+          .get(task.id, task.heartbeatRunId, task.issueId) as
+          | { run_id: string | null; run_revision: number }
+          | undefined;
+        if (
+          !current ||
+          (current.run_id ?? task.id) !== (task.runId ?? task.id) ||
+          current.run_revision !== (task.runRevision ?? 0)
+        )
+          return;
+        this.applyTaskLifecycle(task, overrides, now);
+      })
+      .immediate();
+  }
+
+  /** A device owns only its own shadow. Both the comparison and the revision
+   * restoration below run in the control-plane write transaction. */
+  syncRemoteShadow(
+    workspaceId: string,
+    nodeId: string,
+    task: Partial<Task>,
+    now: number,
+  ): "stored" | "stale" | "unrelated" {
+    if (!nodeId.startsWith("remote-gateway:") || !task.id || typeof task.id !== "string")
+      return "unrelated";
+    const status = getTaskEventStatus("task_status", { status: task.status });
+    if (!status) return "unrelated";
+    const previous = this.db
+      .prepare(
+        `SELECT target_node_id, run_id, run_revision, status, terminal_status, updated_at,
+          outcome_reason, provider_stop, failure_class, verification_verdict FROM tasks WHERE id = ?`,
+      )
+      .get(task.id) as
+      | {
+          target_node_id: string | null;
+          run_id: string | null;
+          run_revision: number;
+          status: string;
+          terminal_status: string | null;
+          outcome_reason: string | null;
+          provider_stop: string | null;
+          failure_class: string | null;
+          verification_verdict: string | null;
+          updated_at: number;
+        }
+      | undefined;
+    if (previous && previous.target_node_id !== nodeId) return "unrelated";
+    const revision =
+      typeof task.runRevision === "number" &&
+      Number.isSafeInteger(task.runRevision) &&
+      task.runRevision >= 0
+        ? task.runRevision
+        : undefined;
+    const runId = revision === undefined ? null : task.runId || task.id;
+    const updatedAt =
+      typeof task.updatedAt === "number" && Number.isFinite(task.updatedAt)
+        ? task.updatedAt
+        : undefined;
+    if (previous) {
+      if (previous.run_id) {
+        if (revision === undefined || revision < previous.run_revision) return "stale";
+        if (
+          revision === previous.run_revision &&
+          (previous.run_id !== runId ||
+            previous.status !== status ||
+            previous.terminal_status !== (task.terminalStatus ?? null) ||
+            previous.outcome_reason !== (task.outcomeReason ?? null) ||
+            previous.provider_stop !== (task.providerStop ?? null) ||
+            (previous.failure_class && previous.failure_class !== task.failureClass) ||
+            (previous.verification_verdict &&
+              previous.verification_verdict !== task.verificationVerdict) ||
+            (updatedAt ?? 0) < previous.updated_at)
+        )
+          return "stale";
+      } else if (revision === undefined && (updatedAt ?? 0) <= previous.updated_at) return "stale";
+    }
+    const saved = this.db
+      .prepare(`
+      INSERT INTO tasks (id, title, prompt, status, workspace_id, target_node_id, terminal_status,
+        error, completed_at, created_at, updated_at, failure_class, verification_verdict,
+        outcome_reason, provider_stop, awaiting_user_input_reason_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, prompt = excluded.prompt,
+        status = excluded.status, workspace_id = excluded.workspace_id,
+        terminal_status = excluded.terminal_status, error = excluded.error,
+        completed_at = excluded.completed_at, updated_at = excluded.updated_at,
+        failure_class = excluded.failure_class, verification_verdict = excluded.verification_verdict,
+        outcome_reason = excluded.outcome_reason, provider_stop = excluded.provider_stop,
+        awaiting_user_input_reason_code = excluded.awaiting_user_input_reason_code
+      WHERE tasks.target_node_id = excluded.target_node_id`)
+      .run(
+        task.id,
+        task.title || task.prompt || "Remote task",
+        task.prompt || task.title || "",
+        status,
+        workspaceId,
+        nodeId,
+        task.terminalStatus || null,
+        task.error || null,
+        task.completedAt ?? null,
+        task.createdAt ?? now,
+        updatedAt ?? now,
+        task.failureClass || null,
+        task.verificationVerdict || null,
+        task.outcomeReason || null,
+        task.providerStop || null,
+        task.awaitingUserInputReasonCode || null,
+      );
+    if (saved.changes !== 1) throw new Error("Remote task snapshot could not be saved");
+    // The local revision trigger counts local transitions. A snapshot can skip many
+    // transitions and must retain the origin's exact identity, including on resume.
+    const identity = this.db
+      .prepare("UPDATE tasks SET run_id = ?, run_revision = ? WHERE id = ? AND target_node_id = ?")
+      .run(runId, revision ?? 0, task.id, nodeId);
+    if (identity.changes !== 1) throw new Error("Remote task identity could not be saved");
+    // The writer's connection can have an active read scope of its own.
+    invalidateTaskRowReads(this.db);
+    return "stored";
   }
 
   summarizeCosts(input: {

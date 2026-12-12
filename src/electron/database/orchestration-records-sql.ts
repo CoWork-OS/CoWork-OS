@@ -69,6 +69,10 @@ export function deleteOrchestrationRecordsRootedAt(
     db.prepare(`DELETE FROM ${table} WHERE run_id IN (${rootedRuns})`).run(taskId);
   }
   db.prepare("DELETE FROM orchestration_graph_runs WHERE root_task_id = ?").run(taskId);
+  db.prepare(
+    `DELETE FROM workspace_project_reviews WHERE task_id = ? OR
+       run_id IN (SELECT id FROM workspace_project_runs WHERE root_task_id = ?)`,
+  ).run(taskId, taskId);
   // A workspace project run is its graph; without it the project shows its earlier run.
   db.prepare("DELETE FROM workspace_project_runs WHERE root_task_id = ?").run(taskId);
   // The table the graph replaced; old installs still have rows in it.

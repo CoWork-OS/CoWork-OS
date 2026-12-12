@@ -34,7 +34,11 @@ export function draftFromPlan(
     baseRevision: plan.revision,
     goal: plan.goal,
     constraints: plan.constraints ?? "",
-    tasks: plan.tasks.map((task) => ({ ...task, dependsOn: [...task.dependsOn] })),
+    tasks: plan.tasks.map((task) => ({
+      ...task,
+      ...(task.delivery ? { delivery: { ...task.delivery } } : {}),
+      dependsOn: [...task.dependsOn],
+    })),
   };
 }
 
@@ -108,6 +112,7 @@ export function isPlanDraftChanged(draft: PlanDraft, plan?: WorkspaceProjectPlan
       !sameText(task.instructions, saved.instructions) ||
       !sameText(task.output, saved.output) ||
       !sameText(task.check, saved.check) ||
+      JSON.stringify(task.delivery) !== JSON.stringify(saved.delivery) ||
       [...task.dependsOn].sort().join("\n") !== [...saved.dependsOn].sort().join("\n")
     );
   });
@@ -142,13 +147,6 @@ export function planSaveRequest(
     baseRevision: draft.baseRevision,
     goal: draft.goal.trim(),
     ...(constraints ? { constraints } : {}),
-    tasks: draft.tasks.map((task) => ({
-      key: task.key,
-      title: task.title.trim(),
-      instructions: task.instructions.trim(),
-      output: task.output.trim(),
-      check: task.check.trim(),
-      dependsOn: task.dependsOn,
-    })),
+    tasks: normalizeProjectPlanTasks(draft.tasks),
   };
 }

@@ -462,7 +462,7 @@ describe("status strip detail for stopped tasks", () => {
   it("does not pair Completed with the last step's in-progress label", () => {
     const strip = (latestActivityLabel: string) =>
       deriveTaskStatusStrip({
-        task: { id: "task-1", status: "completed", updatedAt: 1_000 } as Any,
+        task: { id: "task-1", status: "completed", terminalStatus: "ok", updatedAt: 1_000 } as Any,
         events: [],
         planSteps: [
           { id: "one", description: "Gather the numbers.", status: "completed" },

@@ -36,6 +36,7 @@ export const ORCHESTRATION_GRAPH_UNITS = {
   }),
   orchestrationGraph_updateRun: storeUnit(make, "updateRun", { readonly: false }),
   orchestrationGraph_updateNode: storeUnit(make, "updateNode", { readonly: false }),
+  orchestrationGraph_transitionNode: storeUnit(make, "transitionNode", { readonly: false }),
   orchestrationGraph_createNodeEvent: storeUnit(make, "createNodeEvent", { readonly: false }),
   orchestrationGraph_listNodeNotifications: storeUnit(make, "listNodeNotifications", {
     readonly: true,

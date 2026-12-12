@@ -141,7 +141,7 @@ function createService(overrides?: Partial<HeartbeatServiceDeps>): HeartbeatServ
     },
     getTasksForAgent: (agentRoleId: string) =>
       Array.from(mockTasks.values()).filter((task) => task.assignedAgentRoleId === agentRoleId),
-    getTaskStatus: (taskId: string) => mockTasks.get(taskId)?.status,
+    getTaskStatus: (taskId: string) => mockTasks.get(taskId),
     getDefaultWorkspaceId: () => "workspace-1",
     getDefaultWorkspacePath: () => workspacePaths.get("workspace-1"),
     getWorkspacePath: (workspaceId: string) => workspacePaths.get(workspaceId),
@@ -1158,7 +1158,11 @@ describe("HeartbeatService pulse scheduling and dispatch guards", () => {
     expect(blocked.triggerReason).toBe("Dispatch already in flight");
     expect(createdTasks).toHaveLength(1);
 
-    mockTasks.set("task-1", { ...mockTasks.get("task-1")!, status: "completed" });
+    mockTasks.set("task-1", {
+      ...mockTasks.get("task-1")!,
+      status: "completed",
+      terminalStatus: "ok",
+    });
     const next = await service.triggerHeartbeat("agent-1");
     expect(next.taskCreated).toBe("task-2");
     expect(await runRepo.listRunningDispatches("agent-1")).toEqual([

@@ -1,6 +1,8 @@
 import * as crypto from "crypto";
 import type { MoaModelSlot, MoaPreset } from "../../../shared/types";
 import type { LLMContent, LLMMessage, LLMProvider, LLMRequest, LLMResponse } from "./types";
+import { LLMRefusalError, throwIfProviderBlocked } from "./provider-error-classifier";
+import { providerResponseStop } from "./provider-outcome";
 
 const DEFAULT_REFERENCE_MAX_TOKENS = 1024;
 const DEFAULT_REFERENCE_MAX_CHARS_PER_MODEL = 12000;
@@ -77,11 +79,17 @@ export class MoaProvider implements LLMProvider {
     for (const candidate of candidates) {
       try {
         this.throwIfAborted(request.signal);
-        return await candidate.provider.createMessage({
+        const response = await candidate.provider.createMessage({
           ...request,
           model: candidate.modelId,
         });
+        const stop = providerResponseStop(response);
+        if (stop?.providerStop === "refusal") {
+          throw new LLMRefusalError(undefined, stop.providerStopReason, stop.providerBlock);
+        }
+        return response;
       } catch (error: unknown) {
+        throwIfProviderBlocked(error);
         if (request.signal?.aborted) {
           throw error;
         }
@@ -177,10 +185,22 @@ export class MoaProvider implements LLMProvider {
     }
 
     const concurrency = this.clampInteger(preset.concurrency, 1, 8, DEFAULT_REFERENCE_CONCURRENCY);
+    const controller = new AbortController();
+    const signal = request.signal
+      ? AbortSignal.any([request.signal, controller.signal])
+      : controller.signal;
     const results = await this.runWithConcurrency(
       preset.referenceModels,
       concurrency,
-      async (slot, index) => this.runReferenceModel(preset, request, slot, index),
+      async (slot, index) => {
+        try {
+          return await this.runReferenceModel(preset, { ...request, signal }, slot, index);
+        } catch (error) {
+          // Stop pending advisors and ask any in-flight peers to cancel.
+          controller.abort();
+          throw error;
+        }
+      },
     );
     this.referenceCache.set(cacheKey, {
       expiresAt: Date.now() + REFERENCE_CACHE_TTL_MS,
@@ -200,7 +220,11 @@ export class MoaProvider implements LLMProvider {
       this.throwIfAborted(request.signal);
       const response = await this.createMessageWithSlotFailover(slot, {
         model: slot.modelKey,
-        maxTokens: this.getReferenceMaxTokens(preset, slot),
+        maxTokens: Math.min(
+          this.getReferenceMaxTokens(preset, slot),
+          request.outputTokenCap ?? Infinity,
+        ),
+        outputTokenCap: request.outputTokenCap,
         system:
           "You are an advisor in a Mixture of Agents call. Review the transcript and provide concise, high-signal guidance for the final acting model. Do not call tools.",
         messages: [
@@ -228,6 +252,7 @@ export class MoaProvider implements LLMProvider {
         usage: response.usage,
       };
     } catch (error: unknown) {
+      throwIfProviderBlocked(error);
       if (request.signal?.aborted) {
         throw error;
       }

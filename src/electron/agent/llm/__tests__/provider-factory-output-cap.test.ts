@@ -45,6 +45,58 @@ describe("provider output-cap errors", () => {
     vi.restoreAllMocks();
   });
 
+  it("does not replay a structured filter as a smaller-token compatibility request", async () => {
+    const model = "filtered-model";
+    const createMessage = vi.spyOn(OpenAIProvider.prototype, "createMessage").mockRejectedValue(
+      Object.assign(new Error("max_tokens must be less than or equal to 1024"), {
+        status: 400,
+        error: { code: "content_filter" },
+      }),
+    );
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "openai",
+      model,
+      openaiApiKey: "fixture",
+    });
+    const error = await provider.createMessage(request(model, 12_000)).catch((failure) => failure);
+    expect(classifyProviderError(error)).toMatchObject({
+      reason: "refusal",
+      retryable: false,
+      failoverEligible: false,
+      code: "content_filter",
+    });
+    expect(createMessage).toHaveBeenCalledOnce();
+    expect(provider.getOutputBudgetSettings?.(model)?.endpointMaxOutputTokens).toBeUndefined();
+  });
+
+  it("exports learned endpoint bounds and clamps reasoning even when a smaller call follows", async () => {
+    const model = "small-output-fixture";
+    const createMessage = vi
+      .spyOn(OpenAIProvider.prototype, "createMessage")
+      .mockRejectedValueOnce(new Error("max_tokens must be less than or equal to 1024"))
+      .mockResolvedValue(okResponse);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "openai",
+      model,
+      openaiApiKey: "fixture",
+    });
+    await provider.createMessage(request(model, 16_000));
+    expect(provider.getOutputBudgetSettings?.(model)).toMatchObject({
+      endpointMaxOutputTokens: 1024,
+    });
+    expect(
+      provider.getOutputBudgetSettings?.("other-model")?.endpointMaxOutputTokens,
+    ).toBeUndefined();
+    await provider.createMessage(request(model, 512));
+    await provider.createMessage({ ...request(model, 128), outputTokenCap: 128 });
+    expect(createMessage.mock.calls.map(([r]) => r.outputTokenCap)).toEqual([
+      undefined,
+      1024,
+      1024,
+      128,
+    ]);
+  });
+
   it("clamps to Anthropic's stated output limit, retries once, and remembers it for the model", async () => {
     const createMessage = vi
       .spyOn(AnthropicProvider.prototype, "createMessage")

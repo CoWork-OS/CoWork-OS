@@ -16,6 +16,7 @@ export interface SignedWebhookRequest {
   idempotencyKey: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  beforeSend?: () => Promise<void>;
 }
 
 export interface SignedWebhookResult {
@@ -28,9 +29,11 @@ export interface SignedWebhookResult {
 export async function executeSignedWebhook(
   input: SignedWebhookRequest,
 ): Promise<SignedWebhookResult> {
+  input.signal?.throwIfAborted();
   const endpoint = validateSignedWebhookUrl(input.url);
   assertNetworkPolicyAllowed({ url: endpoint.toString(), toolName: "routine_signed_webhook" });
   const addresses = await lookup(endpoint.hostname, { all: true, verbatim: true });
+  input.signal?.throwIfAborted();
   if (addresses.length === 0) throw new Error("Webhook hostname did not resolve.");
   if (addresses.some((entry) => isDisallowedWebhookAddress(entry.address))) {
     throw new Error(
@@ -50,6 +53,8 @@ export async function executeSignedWebhook(
     60_000,
   );
   const pinned = addresses[0];
+  await input.beforeSend?.();
+  input.signal?.throwIfAborted();
 
   return await new Promise<SignedWebhookResult>((resolve, reject) => {
     const outbound = request(

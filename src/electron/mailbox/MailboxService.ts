@@ -5509,11 +5509,25 @@ export class MailboxService {
       if (state === "done" || state === "dismissed") {
         const followUpTaskId = metadata.followUpTaskId;
         if (followUpTaskId) {
-          const status = state === "done" ? "completed" : "cancelled";
-          await this.taskRepo.update(followUpTaskId, {
-            status,
-            completedAt: state === "done" ? now : undefined,
-          });
+          // Mailbox owns the untouched reminder only. Once that task starts,
+          // its run owns completion and any outstanding delivery receipts.
+          const reminder = await this.taskRepo.findById(followUpTaskId);
+          if (
+            reminder?.status === "pending" &&
+            reminder.source === "manual" &&
+            reminder.workspaceId === metadata.followUpTaskWorkspaceId &&
+            (reminder.runId ?? reminder.id) === reminder.id &&
+            (reminder.runRevision ?? 0) === 0 &&
+            !reminder.outcomeReason &&
+            !reminder.terminalStatus
+          ) {
+            // Closing a reminder records the user's decision. It supplies no
+            // verified assistant result for downstream automation.
+            await this.taskRepo.transition(reminder, {
+              status: state === "done" ? "completed" : "cancelled",
+              completedAt: now,
+            });
+          }
         }
       }
 

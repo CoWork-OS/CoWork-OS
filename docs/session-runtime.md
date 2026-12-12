@@ -206,86 +206,11 @@ The turn kernel is still responsible for a single turn of execution. SessionRunt
 
 ## Adaptive Output Budgeting
 
-When `COWORK_LLM_OUTPUT_POLICY=adaptive` is enabled, execution and follow-up turns resolve output limits through one shared provider-aware policy path instead of relying on provider defaults or a single tool-call floor.
+SessionRuntime supplies the current model, context manager, tool definitions and remaining allowances to `llm/output-token-policy.ts`. Each execution request is `agentic_main`, `tool_followup` after tool results, or `continuation` after a truncated response. The policy returns the selected size, binding constraint, price estimate and hard limits for transport. The runtime recalculates those values for a changed route and after consumption before escalation.
 
-### Request kinds
+Both modes apply the same limits. The default `legacy` mode also constrains retries to the available timeout. In `adaptive` mode a larger allowance can trigger one retry before a continuation. A turn with only hidden reasoning and no remaining escalation gets guidance. Provider safety blocks halt automated recovery in either mode.
 
-The runtime resolves a budget for three request kinds:
-
-- `agentic_main`: the first execution turn for a step or follow-up
-- `tool_followup`: the next turn after tool results are present in the transcript
-- `continuation`: explicit continuation-only retries after a visible truncation
-
-### Policy shape
-
-For the current internal rollout, the runtime uses provider-family defaults for the mainstream routes first:
-
-- Anthropic-family routes
-- Bedrock Claude routes
-- OpenAI routes
-- Azure OpenAI routes
-- Gemini routes
-- OpenRouter routes
-- generic fallback for everything else
-
-Default behavior:
-
-- main execution turns start with `8000`
-- tool-follow-up turns start with `16000`
-- if a main/tool turn is truncated, the runtime retries the same request once with a higher budget before injecting any continuation prompt
-- the escalated target is typically `48000`
-- Anthropic-family routes can escalate to `64000`
-- generic fallback escalation is capped at `16000`
-
-The runtime always sends an explicit output limit for agentic turns in adaptive mode. It does not depend on provider-side defaults because gateways and compatible endpoints vary too much.
-
-### Budget selection
-
-The runtime resolves the outbound limit in this order:
-
-1. task-level `agentConfig.maxTokens`, when present
-2. `COWORK_LLM_MAX_OUTPUT_TOKENS`
-3. provider-family defaults for the current request kind
-4. final clamping by known hard caps and context headroom
-
-Known provider caps remain a safety rail even when task-level or env-level overrides request more.
-
-### Truncation handling
-
-If a turn stops because it hit the output limit, the runtime classifies the result as one of:
-
-- `visible_partial_output`: the model produced usable answer text but was cut off
-- `reasoning_exhausted`: the model spent the budget on internal reasoning or otherwise produced no usable answer text
-
-Recovery order:
-
-1. same-request escalation once
-2. if still truncated and visible partial output exists, fall back to the normal continuation prompt path
-3. if still truncated and the result is reasoning-only, stop burning continuation retries and surface a targeted guidance message instead
-
-This keeps continuation retries focused on recoverable truncation and avoids loops where the model repeatedly spends the entire budget without producing visible output.
-
-### Logging and rollout controls
-
-The runtime logs output-budget decisions on each agentic call, including:
-
-- provider family
-- request kind
-- chosen budget
-- transport token field
-- cap source
-- escalation attempted
-- truncation classification
-- whether continuation fallback was allowed or skipped
-
-Internal rollout is controlled by environment flags:
-
-- `COWORK_LLM_OUTPUT_POLICY=legacy|adaptive`
-- `COWORK_LLM_MAX_OUTPUT_TOKENS`
-- `COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS`
-- `COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS`
-
-`COWORK_LLM_OUTPUT_POLICY` defaults to `legacy` unless explicitly enabled. `COWORK_LLM_TOOL_RESPONSE_MAX_TOKENS` remains a legacy compatibility input and is no longer the primary path in adaptive mode.
+Inspect the `llm_output_budget`, `llm_output_budget_escalation` and `llm_provider_stop` diagnostics to distinguish a chosen cap from a provider stop. See [output budgeting](providers.md#output-budgeting) for defaults, overrides and a repeatable comparison of direct and OpenRouter continuations.
 
 ## Snapshot And Restore Algorithm
 

@@ -10,6 +10,7 @@ import {
   TaskCreateSchema,
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
+  TaskRecoverySchema,
   AgentRoleModelFieldsSchema,
   TaskMessageSchema,
   ApprovalResponseSchema,
@@ -210,6 +211,46 @@ describe("WorkspaceCreateSchema", () => {
 });
 
 describe("TaskCreateSchema", () => {
+  it("accepts a stable UUID submission id and refuses malformed request identities", () => {
+    const input = {
+      title: "First task",
+      prompt: "Write a brief.",
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      submissionId: "22222222-2222-4222-8222-222222222222",
+    };
+    expect(TaskCreateSchema.parse(input).submissionId).toBe(input.submissionId);
+    expect(TaskCreateSchema.safeParse({ ...input, submissionId: "bad-id" }).success).toBe(false);
+  });
+
+  it("accepts bounded role choices only for ordinary task creation and rejects raw IDs", () => {
+    const input = {
+      title: "Task",
+      prompt: "@QA check this",
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+    };
+    const qa = { id: "qa", label: "QA", source: "agent", iconKey: "agent" };
+    const selected = { ...input, agentMentions: [qa] };
+    expect(TaskCreateSchema.parse(selected).agentMentions).toEqual([qa]);
+    expect(TaskCreateSchema.parse({ ...input, mentionedAgentRoleIds: ["qa"] })).not.toHaveProperty(
+      "mentionedAgentRoleIds",
+    );
+    for (const agentMentions of [
+      [{ ...qa, id: "" }],
+      [{ ...qa, source: "everyone" }],
+      [{ ...qa, source: "builtin" }],
+      [{ ...qa, permissions: ["shell"] }],
+      Array(65).fill(qa),
+    ]) {
+      expect(TaskCreateSchema.safeParse({ ...input, agentMentions }).success).toBe(false);
+    }
+    expect(
+      TaskCreateSchema.safeParse({
+        ...selected,
+        submissionId: "22222222-2222-4222-8222-222222222222",
+      }).success,
+    ).toBe(false);
+  });
+
   it("preserves first-turn connector exclusions and rejects malformed or oversized lists", () => {
     const task = { title: "Test", prompt: "Review notes", workspaceId: "__temp_workspace__" };
     const parse = (connectorsOff: unknown) =>
@@ -883,6 +924,38 @@ describe("bot Works on setting", () => {
     expect(AgentRoleWorksOnSchema.parse(null)).toBeNull();
     expect(() => AgentRoleWorksOnSchema.parse("cloud")).toThrow();
     expect(() => AgentRoleWorksOnSchema.parse(1)).toThrow();
+  });
+});
+
+describe("TaskRecoverySchema", () => {
+  const taskId = "9de646a6-471c-4708-be0a-1e5052c8a9cd";
+  const command = { taskId, runId: taskId, runRevision: 0, action: "inspect" };
+  it("binds exact operator commands to persisted run references", () => {
+    for (const action of ["inspect", "retry_verification", "finish_review"]) {
+      expect(TaskRecoverySchema.safeParse({ ...command, action }).success).toBe(true);
+    }
+    const resolve = {
+      ...command,
+      runId: "0123456789abcdef".repeat(2),
+      action: "resolve",
+      attemptId: taskId,
+      operationId: taskId,
+      decision: "observed",
+    };
+    expect(TaskRecoverySchema.safeParse(resolve).success).toBe(true);
+    for (const input of [
+      { ...resolve, operationId: "" },
+      { ...resolve, attemptId: undefined },
+      { ...resolve, decision: "resend" },
+      { ...command, actorPrincipalId: "spoofed" },
+      { ...command, runRevision: -1 },
+      { ...command, runRevision: 0.1 },
+      { ...command, runRevision: 2 ** 53 },
+      { ...command, runId: "anything" },
+      { ...command, action: "retry" },
+    ]) {
+      expect(TaskRecoverySchema.safeParse(input).success).toBe(false);
+    }
   });
 });
 

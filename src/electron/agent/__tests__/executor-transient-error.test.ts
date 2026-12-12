@@ -106,6 +106,26 @@ describe("isTransientProviderError", () => {
   });
 
   describe("non-transient errors", () => {
+    it.each([
+      "Task failed: mutation-required contract unmet - Create native-probe.txt containing exactly NATIVE_P03_TOOL_DISPATCH_OK. Read it back to check it, then finish. Do not use other files or network tools.",
+      "Task failed: high-risk verification gate did not pass - Confirm timeout after 30s",
+      "Task failed: 1 step(s) failed - Check for 429 Too Many Requests",
+      "Read the network tools reference",
+      "Network access denied by policy",
+    ])("does not resubmit a local contract or permission failure: %s", (message) => {
+      expect(isTransientProviderError(new Error(message))).toBe(false);
+    });
+
+    it.each(["refusal", "malformed", "empty", "max_tokens"])(
+      "keeps a %s terminal stop authoritative over task-level retry cues",
+      (providerStop) => {
+        const executor = Object.create(TaskExecutor.prototype) as Any;
+        executor.task = { providerStop };
+        expect(executor.isTransientProviderError({ message: "fetch failed", status: 503 })).toBe(
+          false,
+        );
+      },
+    );
     it("should return false for null", () => {
       expect(isTransientProviderError(null)).toBe(false);
     });

@@ -4,6 +4,7 @@ export { ApprovalDraftPreviewText } from "./ApprovalDraftReview";
 import {
   type ApprovalDraftPreview,
   approvalDraftPresentation,
+  MAX_APPROVAL_PREVIEW_LENGTH,
   responsibilityActionReviewPresentation,
 } from "../../shared/approval-draft-presentation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -236,6 +237,11 @@ export function GenericApprovalDialog({
   const draft = approvalDraftPresentation(details);
   const responsibilityActionReview = responsibilityActionReviewPresentation(approval.details);
   const toolName = toolNameForDetails(details);
+  const externalHandoff =
+    toolName === "acp_remote" ||
+    (toolName === "spawn_agent" &&
+      (approval.type === "data_export" || readParamString(details, "runtime") === "acpx"));
+  const oneTimeReview = externalHandoff || responsibilityActionReview.state !== "absent";
   const command = typeof details.command === "string" ? details.command : null;
   const commandPreview = command ? buildApprovalCommandPreview(command) : null;
   const cwd = typeof details.cwd === "string" ? details.cwd : null;
@@ -267,6 +273,50 @@ export function GenericApprovalDialog({
       label: "Tool",
       value: <code className="session-approval-code">{toolName}</code>,
     });
+  }
+
+  // Match the inline approval card. A handoff is a one-time decision about
+  // the exact brief, even in the optional desktop approval popup.
+  let canReviewBrief = true;
+  if (externalHandoff) {
+    const remote = toolName === "acp_remote";
+    const label = remote ? "Remote agent brief" : "External agent brief";
+    const { text } = asRecord(details.approvalPreview);
+    const permissions = Array.isArray(details.approvalReviewPermissions)
+      ? details.approvalReviewPermissions.filter(
+          (line): line is string => typeof line === "string" && Boolean(line.trim()),
+        )
+      : [];
+    const host = readString(details, "host");
+    if (remote && host) rows.push({ label: "Destination", value: host });
+    if (permissions.length) rows.push({ label: "Access", value: permissions.join(" ") });
+    if (
+      typeof text === "string" &&
+      text.trim() &&
+      text.length <= MAX_APPROVAL_PREVIEW_LENGTH &&
+      (remote ? host && details.promptChars === text.length : permissions.length > 0)
+    ) {
+      rows.push({
+        label,
+        value: (
+          <div
+            className="session-approval-code-scroll"
+            role="region"
+            aria-label={label}
+            tabIndex={0}
+          >
+            <pre className="session-approval-code session-approval-code--multiline">{text}</pre>
+          </div>
+        ),
+      });
+    } else {
+      canReviewBrief = false;
+      rows.push({
+        label,
+        value:
+          "The full brief or access details are unavailable. Deny this request and ask for a new handoff.",
+      });
+    }
   }
 
   if (approval.type === "memory_delete") {
@@ -573,18 +623,16 @@ export function GenericApprovalDialog({
     }
   }
 
-  const suggestedActions =
-    responsibilityActionReview.state !== "absent"
-      ? []
-      : permissionPrompt?.suggestedActions?.length
-        ? permissionPrompt.suggestedActions
-        : [
-            { action: "deny_once" as const, label: "Deny once" },
-            { action: "allow_once" as const, label: "Allow once" },
-          ];
+  const suggestedActions = oneTimeReview
+    ? []
+    : permissionPrompt?.suggestedActions?.length
+      ? permissionPrompt.suggestedActions
+      : [
+          { action: "deny_once" as const, label: "Deny once" },
+          { action: "allow_once" as const, label: "Allow once" },
+        ];
 
-  const allScopePairs =
-    responsibilityActionReview.state === "absent" ? extractScopePairs(suggestedActions) : null;
+  const allScopePairs = oneTimeReview ? null : extractScopePairs(suggestedActions);
   const hasAdvancedScopes = allScopePairs?.some(
     (pair) => !["once", "session"].includes(pair.scope),
   );
@@ -610,7 +658,7 @@ export function GenericApprovalDialog({
           ? title
           : "";
   const advancedRules =
-    responsibilityActionReview.state === "absent" && hasAdvancedScopes ? (
+    !oneTimeReview && hasAdvancedScopes ? (
       <button
         type="button"
         className="session-approval-link"
@@ -624,10 +672,7 @@ export function GenericApprovalDialog({
       </button>
     ) : null;
   const approveAll =
-    responsibilityActionReview.state === "absent" &&
-    onApproveAllSession &&
-    showAdvancedScopes &&
-    !details.accessProfile ? (
+    !oneTimeReview && onApproveAllSession && showAdvancedScopes && !details.accessProfile ? (
       <button type="button" className="session-approval-link" onClick={onApproveAllSession}>
         Approve all for this session
       </button>
@@ -708,7 +753,7 @@ export function GenericApprovalDialog({
           )}
         </div>
 
-        {responsibilityActionReview.state !== "absent" ? (
+        {oneTimeReview ? (
           <div className="session-approval-actions">
             <button
               type="button"
@@ -717,15 +762,17 @@ export function GenericApprovalDialog({
             >
               Deny once
             </button>
-            {responsibilityActionReview.state === "valid" && (
-              <button
-                type="button"
-                className="session-approval-btn-allow"
-                onClick={() => onRespond("allow_once", approval.revisionHash)}
-              >
-                Approve once
-              </button>
-            )}
+            {canReviewBrief &&
+              (responsibilityActionReview.state === "valid" ||
+                responsibilityActionReview.state === "absent") && (
+                <button
+                  type="button"
+                  className="session-approval-btn-allow"
+                  onClick={() => onRespond("allow_once", approval.revisionHash)}
+                >
+                  Approve once
+                </button>
+              )}
           </div>
         ) : scopePairs ? (
           <div className="session-approval-actions session-approval-actions--scoped">

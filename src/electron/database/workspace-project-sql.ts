@@ -1,4 +1,13 @@
 import type Database from "better-sqlite3";
+import { isDeepStrictEqual } from "node:util";
+import { normalizeProjectPlanTasks } from "../../shared/workspace-project";
+import {
+  projectDeliverySchema,
+  SHA256_PATTERN,
+  type ProjectAcceptance,
+  type ProjectEvidence,
+  type ProjectRevision,
+} from "../../shared/project-delivery";
 import {
   isTempWorkspaceId,
   type OrchestrationGraphNode,
@@ -203,7 +212,7 @@ export class WorkspaceProjectStore {
             project.id,
             current + 1,
             JSON.stringify(brief),
-            JSON.stringify(input.tasks),
+            JSON.stringify(normalizeProjectPlanTasks(input.tasks)),
             input.at,
           );
         return this.findPlan(input.id)!;
@@ -254,6 +263,15 @@ export class WorkspaceProjectStore {
         if (!plan || plan.id !== input.planId) {
           throw new Error("The plan changed since you reviewed it. Review the latest plan.");
         }
+        const checked = normalizeProjectPlanTasks(plan.tasks);
+        if (
+          input.graph.nodes.length !== checked.length ||
+          checked.some((step) => {
+            const node = input.graph.nodes.find((entry) => entry.key === step.key);
+            return !node || !isDeepStrictEqual(node.metadata?.delivery, step.delivery);
+          })
+        )
+          throw new Error("The run's output checks do not match the reviewed plan.");
         const previous = this.latestRun(project.id);
         if (previous) {
           const graph = this.db
@@ -297,7 +315,9 @@ export class WorkspaceProjectStore {
   ): NonNullable<WorkspaceProjectOverviewRecords["earlierNodes"]> {
     const rows = this.db
       .prepare(
-        `SELECT n.node_key, n.title, n.task_id, n.metadata
+        `SELECT n.run_id, n.node_key, n.title, n.task_id, n.metadata,
+                EXISTS(SELECT 1 FROM workspace_project_reviews review
+                       WHERE review.run_id=r.id AND review.task_id=n.task_id) AS reviewed
            FROM workspace_project_runs r
            JOIN orchestration_graph_nodes n ON n.run_id = r.id
           WHERE r.project_id = ? AND r.id <> ? AND n.metadata LIKE '%"deliverables"%'
@@ -314,6 +334,8 @@ export class WorkspaceProjectStore {
       if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return [];
       return [
         {
+          runId: String(row.run_id),
+          ...(row.reviewed ? { reviewed: true } : {}),
           key: String(row.node_key),
           title: String(row.title),
           ...(typeof row.task_id === "string" && row.task_id ? { taskId: row.task_id } : {}),
@@ -321,6 +343,84 @@ export class WorkspaceProjectStore {
         },
       ];
     });
+  }
+
+  /** Resolve the original from the run, never from a renderer-supplied path alone. */
+  revisionContext(input: ProjectRevision) {
+    const run = this.findRun(input.runId);
+    const project = run && this.findById(run.projectId);
+    const node = new OrchestrationGraphStore(this.db).findNodeById(
+      `${input.runId}:${input.taskKey}`,
+    );
+    const evidence = node?.metadata?.projectEvidence as ProjectEvidence | undefined;
+    const task = new TaskStore(this.db).findById(input.taskId);
+    const binding = task?.agentConfig?.workspaceProjectTask;
+    const step = run && this.findPlan(run.planId)?.tasks.find((step) => step.key === input.taskKey);
+    const spec = projectDeliverySchema.safeParse(step?.delivery);
+    if (
+      !project ||
+      !run ||
+      project.id !== input.projectId ||
+      !task ||
+      task.workspaceId !== project.workspaceId ||
+      binding?.runId !== run.id ||
+      binding.key !== input.taskKey ||
+      binding.projectId !== project.id ||
+      !node ||
+      node.runId !== run.id ||
+      node.key !== input.taskKey ||
+      node.taskId !== task.id ||
+      evidence?.kind !== "file" ||
+      evidence.version !== 1 ||
+      evidence.taskKey !== input.taskKey ||
+      evidence.taskId !== task.id ||
+      evidence.runId !== run.id ||
+      evidence.artifactId !== input.artifactId ||
+      evidence.path !== input.path ||
+      evidence.sha256 !== input.sha256 ||
+      !SHA256_PATTERN.test(input.sha256) ||
+      !spec.success ||
+      spec.data.kind !== "file" ||
+      spec.data.path !== evidence.path
+    ) {
+      throw new Error(
+        "This project revision is unavailable. Reopen the project to review its files.",
+      );
+    }
+    const history = this.db
+      .prepare(`SELECT reviewed_sha256 AS reviewedSha256, accepted_at AS acceptedAt
+      FROM workspace_project_reviews WHERE run_id = ? AND task_id = ? AND artifact_id = ? AND original_sha256 = ?
+      ORDER BY accepted_at DESC, rowid DESC`)
+      .all(run.id, task.id, input.artifactId, input.sha256) as ProjectAcceptance[];
+    return { workspaceId: project.workspaceId, delivery: spec.data, check: step!.check, history };
+  }
+
+  acceptRevision(
+    input: ProjectRevision,
+    reviewedSha256: string,
+    acceptedAt: number,
+  ): ProjectAcceptance {
+    return this.db
+      .transaction(() => {
+        const { history } = this.revisionContext(input);
+        const existing = history.find((entry) => entry.reviewedSha256 === reviewedSha256);
+        if (existing) return existing;
+        if (!SHA256_PATTERN.test(reviewedSha256)) throw new Error("Invalid revision digest.");
+        this.db
+          .prepare(`INSERT INTO workspace_project_reviews
+        (run_id, task_id, artifact_id, original_sha256, reviewed_sha256, accepted_at)
+        VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(
+            input.runId,
+            input.taskId,
+            input.artifactId,
+            input.sha256,
+            reviewedSha256,
+            acceptedAt,
+          );
+        return { reviewedSha256, acceptedAt };
+      })
+      .immediate();
   }
 
   /** Everything the project screen needs, read in one go so its counts agree with each other. */
@@ -338,6 +438,7 @@ export class WorkspaceProjectStore {
         key: node.key,
         status: node.status,
         taskId: node.taskId,
+        output: node.output,
         error: node.error,
         metadata: node.metadata,
       }));

@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
@@ -11,10 +12,6 @@ import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
-import {
-  collaborativeExecutionLanes,
-  isCollaborativeExecutionTask,
-} from "../agents/collaborative-execution";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
 import { composerFollowUpProvenance } from "../agent/follow-up-provenance";
@@ -295,13 +292,7 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
-import { extractMentionedRoles } from "../agents/mentions";
-
-import { AgentTeamOrchestrator } from "../agents/AgentTeamOrchestrator";
-import { MultitaskLanePlanner } from "../agents/MultitaskLanePlanner";
-import { buildSubagentDisplayName } from "../agents/subagent-display-names";
-import { selectAgentsForTask } from "../agents/capabilityMatcher";
-import { createDecisionService } from "../agent/decisions";
+import { resolveSelectedAgentRoleIds } from "../agents/mentions";
 
 import {
   SessionMembershipService,
@@ -407,11 +398,7 @@ import {
   OpenAISiwcOAuth,
   revokeStoredSiwcSession,
 } from "../agent/llm/openai-siwc-oauth";
-import {
-  createConfiguredJevProvider,
-  isJevActiveHarnessEnabled,
-  testJevProvider,
-} from "../agent/jev";
+import { testJevProvider } from "../agent/jev";
 import { SearchProviderFactory, SearchSettings, SearchProviderType } from "../agent/search";
 import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
@@ -460,6 +447,7 @@ import {
   TaskMessageSchema,
   EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
+  TaskRecoverySchema,
   FileImportSchema,
   FileImportDataSchema,
   DocumentEditorOpenSessionSchema,
@@ -558,6 +546,7 @@ import {
 import { FileHubService } from "../file-hub/FileHubService";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
+import { admitFirstTask } from "./first-task-admission";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
@@ -577,7 +566,6 @@ import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { getAwarenessService } from "../awareness/AwarenessService";
 import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
-import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { MCPSettingsManager } from "../mcp/settings";
 import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
@@ -1311,6 +1299,7 @@ rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.li
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_WRAP_UP, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_FORK_SESSION, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_UPDATE_WORKSPACE, RATE_LIMIT_CONFIGS.limited);
@@ -1454,15 +1443,6 @@ function readMailboxIpcId(
   return value;
 }
 
-function looksLikeCodeMultitaskRequest(text: string): boolean {
-  const codeCue = new RegExp(
-    "\\b(code|repo|repository|bug|fix|implement|refactor|test|build|lint|" +
-      "typescript|javascript|react|electron|api|database|migration)\\b",
-    "i",
-  );
-  return codeCue.test(text);
-}
-
 async function resolveWorkspaceContainedCwd(workspacePath: string, cwd?: string): Promise<string> {
   const workspaceRealPath = await fs.realpath(workspacePath);
   const candidate =
@@ -1514,65 +1494,6 @@ async function approveTerminalCommand(params: {
   );
   if (!approved) {
     throw new Error("User denied command execution");
-  }
-}
-
-async function planMultitaskLanes(prompt: string, laneCount: number) {
-  try {
-    const settings = LLMProviderFactory.loadSettings();
-    if (settings.jev && isJevActiveHarnessEnabled(settings.jev)) {
-      let resolution: ReturnType<typeof createConfiguredJevProvider> = null;
-      try {
-        resolution = createConfiguredJevProvider(settings);
-      } catch (error) {
-        logger.warn(
-          "[TASK_CREATE] Active Jev lane planning unavailable, using deterministic lanes:",
-          error,
-        );
-      }
-      const decisionService = resolution
-        ? createDecisionService(resolution.provider, {
-            model: resolution.model,
-            providerType: resolution.providerType,
-            telemetryContext: { sourceKind: "multitask-lane-planning" },
-            timeoutMs: Math.min(settings.jev?.timeoutMs ?? 1_500, 1_500),
-            maxRetries: 0,
-            maxCalls: 1,
-            maxConcurrent: 1,
-            cache: { enabled: true, ttlMs: 5_000, maxEntries: 4 },
-          })
-        : undefined;
-      return await MultitaskLanePlanner.plan(prompt, {
-        requestedLaneCount: laneCount,
-        ...(resolution
-          ? {
-              decisionProvider: resolution.provider,
-              decisionModel: resolution.model,
-              decisionService,
-            }
-          : {}),
-      });
-    }
-  } catch (error) {
-    logger.warn("[TASK_CREATE] Jev harness settings unavailable for lane planning:", error);
-  }
-
-  try {
-    const selection = LLMProviderFactory.resolveTaskModelSelection(undefined, {
-      forceProfile: "cheap",
-    });
-    const provider = LLMProviderFactory.createProvider({
-      type: selection.providerType,
-      model: selection.modelId,
-    });
-    return await MultitaskLanePlanner.plan(prompt, {
-      requestedLaneCount: laneCount,
-      provider,
-      modelId: selection.modelId,
-    });
-  } catch (error) {
-    logger.warn("[TASK_CREATE] Multitask lane LLM planning unavailable, using fallback:", error);
-    return await MultitaskLanePlanner.plan(prompt, { requestedLaneCount: laneCount });
   }
 }
 
@@ -1962,7 +1883,7 @@ export async function setupIpcHandlers(
       const taskId = validateInput(UUIDSchema, request?.taskId, "task ID");
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
-      if (!task || task.status !== "completed") return null;
+      if (!task || !classifyRunOutcome(task).canAdvance) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -1997,7 +1918,8 @@ export async function setupIpcHandlers(
           );
           if (
             signal.aborted ||
-            queuedTask?.status !== "completed" ||
+            !queuedTask ||
+            !classifyRunOutcome(queuedTask).canAdvance ||
             predictionRevision(queuedEvents) !== request.revision
           )
             return null;
@@ -2022,7 +1944,8 @@ export async function setupIpcHandlers(
         ["user_message", "assistant_message", "task_completed"],
         20,
       );
-      return current?.status === "completed" &&
+      return current &&
+        classifyRunOutcome(current).canAdvance &&
         predictionRevision(latestEvents) === request.revision
         ? prediction
         : null;
@@ -2148,19 +2071,6 @@ export async function setupIpcHandlers(
   const agentTemplateService = new AgentTemplateService();
   const agentBuilderService = new AgentBuilderService();
   const imageGenProfileService = new ImageGenProfileService();
-  const emitTaskStatusEvent = (
-    taskId: string,
-    status: Task["status"],
-    extraPayload?: Record<string, unknown>,
-  ): void => {
-    getMainWindow()?.webContents.send(IPC_CHANNELS.TASK_EVENT, {
-      taskId,
-      type: "task_status",
-      timestamp: Date.now(),
-      payload: { status, ...extraPayload },
-    });
-  };
-
   const scheduleTaskTitleGeneration = (
     task: Task,
     prompt: string,
@@ -2208,31 +2118,7 @@ export async function setupIpcHandlers(
     });
   };
 
-  const teamOrchestrator = new AgentTeamOrchestrator({
-    getDatabase: () => db,
-    getTaskById: (taskId: string) => agentDaemon.getTaskById(taskId),
-    createChildTask: (params) => agentDaemon.createChildTask(params as Any),
-    cancelTask: (taskId: string) => agentDaemon.cancelTask(taskId),
-    wrapUpTask: (taskId: string) => agentDaemon.wrapUpTask(taskId),
-    carryUntrustedSources: (fromTaskId, toTaskId) =>
-      agentDaemon.carryUntrustedSources(fromTaskId, toTaskId),
-    createOrchestrationGraphRun: (params) => agentDaemon.createOrchestrationGraphRun(params as Any),
-    appendOrchestrationGraphNodes: (params) =>
-      agentDaemon.appendOrchestrationGraphNodes(params as Any),
-    findOrchestrationGraphByTeamRunId: (teamRunId: string) =>
-      agentDaemon.findOrchestrationGraphByTeamRunId(teamRunId),
-    listRootUserUpdates: (rootTaskId: string) => agentDaemon.listUserFollowUpMessages(rootTaskId),
-    completeRootTask: async (taskId, status, summary, metadata) => {
-      if (status === "failed") {
-        agentDaemon.failTask(taskId, metadata?.failureReason || summary, {
-          resultSummary: summary,
-        });
-        return;
-      }
-      await agentDaemon.completeTask(taskId, summary, metadata);
-    },
-  });
-  agentDaemon.setTeamOrchestrator(teamOrchestrator);
+  const teamOrchestrator = agentDaemon.getOrCreateTeamOrchestrator();
 
   // Seed default agent roles if none exist
   await agentRoleRepo.seedDefaults();
@@ -5126,19 +5012,42 @@ export async function setupIpcHandlers(
         }
       : undefined;
 
-    const task = await taskRepo.create({
+    const mentionedAgentRoleIds = validated.agentMentions?.length
+      ? resolveSelectedAgentRoleIds(
+          prompt,
+          validated.agentMentions,
+          await agentRoleRepo.findAll(false),
+        )
+      : [];
+    const taskInput: Omit<Task, "id" | "createdAt" | "updatedAt"> = {
       title,
       prompt,
-      status: "pending",
+      // Collaborative setup is prepared from the durable queue, including after a crash.
+      status: normalizedAgentConfig?.collaborativeMode ? "queued" : "pending",
       workspaceId,
       budgetTokens,
       budgetCost,
       agentConfig: normalizedAgentConfig,
       assignedAgentRoleId,
+      ...(mentionedAgentRoleIds.length ? { mentionedAgentRoleIds } : {}),
       // The owner typed this prompt into the desktop composer, so it may expose the admin-lane
       // tools (Task.promptProvenance). Set here, never read from the renderer's payload.
       ...USER_TYPED_TASK_PROMPT,
-    });
+    };
+    if (validated.submissionId && !(await workspaceRepo.findById(workspaceId))) {
+      throw new Error("The first task's workspace is no longer available.");
+    }
+    const submission = validated.submissionId
+      ? await admitFirstTask(
+          taskRepo,
+          validated.submissionId,
+          taskInput,
+          LLMProviderFactory.getConfigStatus(),
+        )
+      : { task: await taskRepo.create(taskInput), created: true };
+    // A reply may be lost after the durable insert. The original owner alone starts side effects.
+    if (!submission.created) return submission.task;
+    const task = submission.task;
 
     if (generateTitle && !normalizedAgentConfig?.botConversation) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
@@ -5158,197 +5067,6 @@ export async function setupIpcHandlers(
       }
     }
 
-    // Capture mentioned agent roles for deferred dispatch (after main plan is created)
-    try {
-      const activeRoles = (await agentRoleRepo.findAll(false)).filter((role) => role.isActive);
-      const mentionedRoles = extractMentionedRoles(`${title}\n${prompt}`, activeRoles);
-      const mentionedAgentRoleIds = mentionedRoles.map((role) => role.id);
-      if (mentionedAgentRoleIds.length > 0) {
-        await taskRepo.update(task.id, { mentionedAgentRoleIds });
-      }
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      logger.error("Failed to record mentioned agents:", error);
-      // Notify user of dispatch failure via activity feed
-      const errorActivity = await activityRepo.create({
-        workspaceId: task.workspaceId,
-        taskId: task.id,
-        actorType: "system",
-        activityType: "error",
-        title: "Agent mention capture failed",
-        description: `Failed to record mentioned agents for deferred dispatch: ${errorMessage}`,
-      });
-      getMainWindow()?.webContents.send(IPC_CHANNELS.ACTIVITY_EVENT, {
-        type: "created",
-        activity: errorActivity,
-      });
-    }
-
-    // Auto-collaborative mode: return task immediately, set up team in background
-    if (normalizedAgentConfig?.collaborativeMode) {
-      await taskRepo.update(task.id, { status: "executing" });
-      task.status = "executing";
-      task.updatedAt = Date.now();
-      emitTaskStatusEvent(task.id, "executing");
-
-      // Run the collaborative setup asynchronously so the UI gets the task instantly
-      void (async () => {
-        try {
-          const activeRoles = await agentRoleRepo.findAll(false);
-          const fullText = `${title}\n${prompt}`;
-          const requestedCount = parseSpawnAgentCount(fullText);
-          const isMultitask = normalizedAgentConfig?.multitaskMode === true;
-          const multitaskLaneCount =
-            typeof normalizedAgentConfig?.multitaskLaneCount === "number"
-              ? normalizedAgentConfig.multitaskLaneCount
-              : undefined;
-          const selection = await selectAgentsForTask(
-            fullText,
-            activeRoles,
-            isMultitask ? multitaskLaneCount : (requestedCount ?? undefined),
-            {
-              workspaceId: task.workspaceId,
-              taskId: task.id,
-              sourceKind: "team-selection",
-            },
-          );
-          const { members, leader } = selection;
-          const selectedAgentNames = members.map((member) => member.displayName).join(", ");
-          const selectionMessage =
-            selection.source === "jev"
-              ? `Jev selected ${members.length} agents for this team: ${selectedAgentNames}.`
-              : selection.source === "chat_model"
-                ? `Chat-model fallback selected ${members.length} agents after Jev was unavailable or declined the task: ${selectedAgentNames}.`
-                : selection.source === "keyword_active"
-                  ? `Active Jev harness used deterministic capability matching after Jev was unavailable or declined the task: ${selectedAgentNames}.`
-                  : `Keyword fallback selected ${members.length} agents after Jev and chat-model selection were unavailable: ${selectedAgentNames}.`;
-          agentDaemon.logEvent(task.id, "timeline_step_updated", {
-            stepId: "collaboration:team-selection",
-            status: "completed",
-            actor: "system",
-            legacyType: "progress_update",
-            message: selectionMessage,
-            selectionSource: selection.source,
-            selectionModel: selection.decisionModel,
-            selectedAgentCount: members.length,
-            selectedAgentRoleIds: members.map((member) => member.id),
-            leaderAgentRoleId: leader.id,
-          });
-
-          if (isMultitask && looksLikeCodeMultitaskRequest(fullText)) {
-            const workspace = await workspaceRepo.findById(workspaceId);
-            if (workspace) {
-              const canUseWorktree = await agentDaemon
-                .getWorktreeManager()
-                .shouldUseWorktree(workspace.path, workspace.isTemp, false);
-              if (!canUseWorktree) {
-                agentDaemon.logEvent(task.id, "log", {
-                  message:
-                    "Multitask code work is running without git worktree isolation. Enable Git Worktree Isolation for safer parallel edits.",
-                });
-              }
-            }
-          }
-
-          // Create ephemeral team
-          const team = await teamRepo.create({
-            workspaceId,
-            name: `${isMultitask ? "Multitask" : "Collab"}-${Date.now()}`,
-            description: `${isMultitask ? "Multitask" : "Auto-collaborative"} team for: ${title}`,
-            leadAgentRoleId: leader.id,
-            maxParallelAgents: isMultitask
-              ? Math.max(2, Math.min(8, multitaskLaneCount || members.length))
-              : members.length,
-          });
-
-          // Add members
-          for (let i = 0; i < members.length; i++) {
-            await teamMemberRepo.add({
-              teamId: team.id,
-              agentRoleId: members[i].id,
-              memberOrder: (i + 1) * 10,
-              isRequired: true,
-            });
-          }
-
-          // Create collaborative run
-          const run = await teamRunRepo.create({
-            teamId: team.id,
-            rootTaskId: task.id,
-            status: "running",
-            collaborativeMode: true,
-          });
-
-          if (isMultitask) {
-            const lanes = await planMultitaskLanes(prompt, multitaskLaneCount || members.length);
-            for (let i = 0; i < lanes.length; i++) {
-              const owner = members[i % members.length];
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                title: lanes[i].title,
-                description: lanes[i].description,
-                ownerAgentRoleId: owner?.id,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-            }
-          } else if (isCollaborativeExecutionTask(task)) {
-            const reviewer = members.find((member) => member.id !== leader.id) || leader;
-            for (const [i, lane] of collaborativeExecutionLanes(leader.id, reviewer.id).entries()) {
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                ...lane,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-            }
-          } else {
-            // One item per agent — each gets the full prompt (Grok model).
-            // Exclude "Synthesis" role from initial items — it is created only after all
-            // sub-agents complete, in the synthesis phase.
-            let subagentIndex = 0;
-            for (let i = 0; i < members.length; i++) {
-              const m = members[i];
-              if (m.displayName === "Synthesis") continue;
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                title: buildSubagentDisplayName({
-                  role: m,
-                  workerRole: "researcher",
-                  index: subagentIndex,
-                }),
-                description: prompt,
-                ownerAgentRoleId: m.id,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-              subagentIndex += 1;
-            }
-          }
-
-          // Emit for UI — this triggers the collaborative thoughts panel to appear
-          emitTeamEvent({
-            type: "team_run_created",
-            timestamp: Date.now(),
-            run,
-          });
-
-          // Kick off the orchestrator (spawns child tasks for each item)
-          void teamOrchestrator.tickRun(run.id, "auto_collaborative");
-        } catch (error: Any) {
-          logger.error("[TASK_CREATE] Auto-collaborative setup failed:", error);
-          // Fall back to normal execution
-          try {
-            await agentDaemon.startTask(task, validatedImages);
-          } catch (startError: Any) {
-            agentDaemon.failTask(task.id, startError.message || "Failed to start task");
-          }
-        }
-      })();
-
-      return task;
-    }
-
     // Bot conversations are created as dormant chat identities. The first
     // user message starts the executor, so opening a bot never creates an
     // unsolicited assistant reply or an execution-step timeline.
@@ -5356,11 +5074,26 @@ export async function setupIpcHandlers(
       return task;
     }
 
-    // Start task execution in agent daemon
+    // A team may need asynchronous role selection and lane planning. Its queued
+    // request is already durable and the daemon alone publishes the runnable team.
+    if (normalizedAgentConfig?.collaborativeMode) {
+      void agentDaemon.startTask(task, validatedImages).catch((error: unknown) => {
+        agentDaemon.failTask(
+          task.id,
+          error instanceof Error ? error.message : "Failed to start team",
+          {
+            expectedRunId: task.runId ?? task.id,
+          },
+        );
+      });
+      return task;
+    }
     try {
       await agentDaemon.startTask(task, validatedImages);
     } catch (error: Any) {
-      agentDaemon.failTask(task.id, error.message || "Failed to start task");
+      agentDaemon.failTask(task.id, error.message || "Failed to start task", {
+        expectedRunId: task.runId ?? task.id,
+      });
       throw new Error(
         error.message || "Failed to start task. Please check your LLM provider settings.",
       );
@@ -5987,7 +5720,6 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated, "manage");
     // Pause daemon first - if it fails, exception propagates and status won't be updated
     await agentDaemon.pauseTask(validated);
-    await taskRepo.update(validated, { status: "paused" });
     await sessionMembershipService.recordTaskAction(
       validated,
       "manage",
@@ -5996,6 +5728,25 @@ export async function setupIpcHandlers(
       undefined,
       authorization.actor.principalId,
     );
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TASK_RECOVER_RUN, async (event, data: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_RECOVER_RUN);
+    const input = validateInput(TaskRecoverySchema, data, "run recovery");
+    const authorization = await authorizeTaskForEvent(event, input.taskId, "manage");
+    const actor = authorization.actor.principalId;
+    const result = await agentDaemon.recoverTaskRun(input, actor);
+    await sessionMembershipService.recordTaskAction(
+      input.taskId,
+      "manage",
+      "task_recovery_" + input.action,
+      input.action === "resolve" ? input.attemptId : input.runId,
+      input.action === "resolve"
+        ? { decision: input.decision, operationId: input.operationId }
+        : undefined,
+      actor,
+    );
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.TASK_RESUME, async (event, id: string) => {
@@ -11542,6 +11293,7 @@ export async function setupIpcHandlers(
   };
   setupWorkspaceProjectHandlers({
     service: new WorkspaceProjectService(new WorkspaceProjectRepository(db), {
+      getEffectiveWorkspaceForTask: (taskId) => agentDaemon.getEffectiveWorkspaceForTask(taskId),
       adoptWorkspaceProjectRun: (runId, created) =>
         agentDaemon.adoptWorkspaceProjectRun(runId, created),
       cancelTask: (taskId) => agentDaemon.cancelTask(taskId),
@@ -11962,14 +11714,9 @@ export async function setupIpcHandlers(
     getTaskState: async (taskId): Promise<TodayPrepState | null> => {
       const task = await taskRepo.findById(taskId);
       if (!task) return null;
-      if (task.status === "completed") return "ready";
-      if (
-        task.status === "failed" ||
-        task.status === "cancelled" ||
-        task.status === "interrupted"
-      ) {
-        return "failed";
-      }
+      const outcome = classifyRunOutcome(task);
+      if (outcome.canAdvance) return "ready";
+      if (outcome.exitCode !== null) return "failed";
       return "running";
     },
     isSurfaceOn: () => AppearanceManager.loadSettings().todayFeedEnabled === true,

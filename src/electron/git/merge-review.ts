@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 /**
  * Merge review (shared-change coordination, agent-first roadmap WP11): the worktree changes of
  * one workspace that are waiting to merge, grouped by intent, with checks on their combined
@@ -62,6 +63,7 @@ export async function buildMergeReview(
       title: task.title,
       branch: info.branchName,
       status: task.status,
+      ...taskRunSummaryFields(task),
       worktreeStatus: info.status,
       ...(task.agentConfig?.compareVariant ? { variant: task.agentConfig.compareVariant } : {}),
       ...(check ? { check } : {}),

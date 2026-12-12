@@ -531,17 +531,52 @@ export const ImageAttachmentSchema = z
     }
   });
 
-export const TaskCreateSchema = z.object({
-  title: z.string().min(1).max(MAX_TITLE_LENGTH),
-  prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
-  workspaceId: WorkspaceIdSchema,
-  generateTitle: z.boolean().optional(),
-  assignedAgentRoleId: z.string().uuid().optional(),
-  budgetTokens: z.number().int().positive().optional(),
-  budgetCost: z.number().positive().optional(),
-  agentConfig: AgentConfigSchema.optional(),
-  images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
-});
+const AgentMentionSchema = z.discriminatedUnion("source", [
+  z
+    .object({
+      source: z.literal("agent"),
+      id: z.string().min(1).max(256),
+      label: z.string().min(1).max(512),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+  z
+    .object({
+      source: z.literal("everyone"),
+      id: z.literal("everyone"),
+      label: z.literal("everybody"),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+]);
+
+export const TaskCreateSchema = z
+  .object({
+    submissionId: z.string().uuid().optional(),
+    title: z.string().min(1).max(MAX_TITLE_LENGTH),
+    prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
+    workspaceId: WorkspaceIdSchema,
+    generateTitle: z.boolean().optional(),
+    assignedAgentRoleId: z.string().uuid().optional(),
+    agentMentions: z.array(AgentMentionSchema).max(64).optional(),
+    budgetTokens: z.number().int().positive().optional(),
+    budgetCost: z.number().positive().optional(),
+    agentConfig: AgentConfigSchema.optional(),
+    images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+  })
+  .refine(
+    (request) =>
+      !request.submissionId ||
+      (!request.images?.length &&
+        !request.agentConfig?.botConversation &&
+        !request.assignedAgentRoleId &&
+        !request.agentMentions?.length &&
+        !request.agentConfig?.temporary),
+    {
+      message: "Only a first-task text request can use an onboarding submission ID.",
+      path: ["submissionId"],
+    },
+  );
 
 export const TaskRenameSchema = z.object({
   id: z.string().uuid(),
@@ -583,6 +618,26 @@ export const TaskModelSelectionSchema = z
     reasoningEffort: ProviderReasoningEffortSchema,
   })
   .strict();
+
+const runReference = {
+  taskId: z.string().uuid(),
+  runId: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i),
+  runRevision: z.number().int().nonnegative().safe(),
+};
+export const TaskRecoverySchema = z.discriminatedUnion("action", [
+  z.object({ ...runReference, action: z.literal("inspect") }).strict(),
+  z.object({ ...runReference, action: z.literal("finish_review") }).strict(),
+  z.object({ ...runReference, action: z.literal("retry_verification") }).strict(),
+  z
+    .object({
+      ...runReference,
+      action: z.literal("resolve"),
+      attemptId: z.string().uuid(),
+      operationId: z.string().uuid(),
+      decision: z.enum(["observed", "not_applied"]),
+    })
+    .strict(),
+]);
 
 export const DiscardInterruptedTaskSchema = z
   .object({

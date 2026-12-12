@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import type { Task } from "../../shared/types";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
 import { getSidebarSessionTitle } from "../components/Sidebar";
@@ -22,16 +23,6 @@ export const EMPTY_HOME_SESSIONS: HomeSessions = { needsYou: [], handled: [] };
 const NEEDS_YOU_LIMIT = 6;
 const HANDLED_LIMIT = 4;
 const HANDLED_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-/** Finished with nothing left for the user: completed, not failed, not waiting on anything. */
-function finishedCleanly(task: Task): boolean {
-  if (task.status !== "completed") return false;
-  return (
-    task.terminalStatus === undefined ||
-    task.terminalStatus === "ok" ||
-    task.terminalStatus === "partial_success"
-  );
-}
 
 function summarize(task: Task, attention?: string): HomeSessionSummary {
   return {
@@ -63,7 +54,7 @@ export function buildHomeSessions(tasks: readonly Task[], now = Date.now()): Hom
     }
     if (!isAutomatedTaskLike(task) || handled.length >= HANDLED_LIMIT) continue;
     const finishedAt = task.completedAt || task.updatedAt || task.createdAt;
-    if (finishedCleanly(task) && now - finishedAt <= HANDLED_WINDOW_MS) {
+    if (classifyRunOutcome(task).successful && now - finishedAt <= HANDLED_WINDOW_MS) {
       handled.push({ ...summarize(task), updatedAt: finishedAt });
     }
   }

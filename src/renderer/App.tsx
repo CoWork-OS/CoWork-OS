@@ -106,6 +106,14 @@ import { ResizableDividerHandle } from "./components/ResizableDividerHandle";
 import { DisclaimerModal } from "./components/DisclaimerModal";
 
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../shared/onboarding";
+import {
+  FIRST_TASK_WORKSPACE_CHANGED,
+  firstTaskRoute,
+  FirstTaskSubmission,
+  type FirstTaskCommand,
+  type FirstTaskDraft,
+  type OnboardingExit,
+} from "./components/Onboarding/first-task-submission";
 import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
@@ -180,6 +188,7 @@ import {
   wantsAttentionAlert,
 } from "../shared/types";
 import type {
+  ComposerAgentMention,
   ComposerDraft,
   ComposerDraftPatch,
   DraftAttachmentRef,
@@ -257,12 +266,16 @@ import {
   shouldClearUnseenOutputBadges,
   shouldTrackUnseenCompletion,
 } from "./utils/task-completion-ux";
-import { isSpawnSubagentsPrompt } from "../shared/spawn-intent-detection";
-import { findMultitaskCommand, parseMultitaskCommand } from "../shared/multitask-command";
+import { parseMultitaskCommand, resolveCollaborationRequest } from "../shared/multitask-command";
 import { isSynthesisChildTask } from "../shared/synthesis-agent-detection";
 import { isSpeculativeTask } from "../shared/automated-task-detection";
 import { classifyShellPermissionDecision } from "../shared/shell-permission-intents";
-import { isActiveTaskStatus, resolveTaskStatusUpdateFromEvent } from "../shared/task-status";
+import { canRespondToTaskRequest, taskRunSummaryFields } from "../shared/run-outcome-presentation";
+import {
+  isOlderRunSnapshot,
+  isStaleTaskRunEvent,
+  projectTaskRunEvent,
+} from "./utils/task-run-update";
 import {
   getFirstRunReadiness,
   getFirstRunReadinessActionLabel,
@@ -814,6 +827,7 @@ const EMPTY_RIGHT_PANEL_INPUT = {
 };
 
 function mergeTaskPreservingIdentity(current: Task, updates: Partial<Task>): Task {
+  if (isOlderRunSnapshot(current, updates)) return current;
   let changed = false;
   const next = { ...current } as Task;
 
@@ -1128,6 +1142,11 @@ function getAppTaskSignature(task: Task | undefined): string {
     task.title,
     task.status,
     task.terminalStatus ?? "",
+    task.runId ?? "",
+    task.runRevision ?? "",
+    task.outcomeReason ?? "",
+    task.failureClass ?? "",
+    task.verificationVerdict ?? "",
     task.workspaceId,
     task.updatedAt,
     task.completedAt ?? "",
@@ -3123,12 +3142,12 @@ export function App() {
     enabled: sideChatDraftReady,
   });
   const selectTaskAfterDraftFlush = useCallback(
-    async (nextTaskId: string | null): Promise<void> => {
+    async (nextTaskId: string | null, valid?: () => boolean): Promise<void> => {
       const requestId = ++selectedTaskRequestSeqRef.current;
       requestedTaskIdRef.current = nextTaskId;
       setMessageSearchLocation(null);
       await composerDraft.flush();
-      if (selectedTaskRequestSeqRef.current !== requestId) return;
+      if (selectedTaskRequestSeqRef.current !== requestId || (valid && !valid())) return;
       setSelectedTaskId(nextTaskId);
     },
     [composerDraft.flush],
@@ -3619,9 +3638,24 @@ export function App() {
   const [disclaimerAccepted, setDisclaimerAccepted] = useState<boolean | null>(null);
   // Onboarding state (null = loading)
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
-  const [pendingOnboardingPrompt, setPendingOnboardingPrompt] = useState<string | null>(null);
+  const [firstTask] = useState(() => FirstTaskSubmission.forWindow());
+  const [firstTaskDraft, setFirstTaskDraft] = useState<FirstTaskDraft | undefined>(
+    () => firstTask.draft,
+  );
+  const [restoringFirstWorkspace, setRestoringFirstWorkspace] = useState(() =>
+    Boolean(firstTask.draft?.workspaceId),
+  );
+  const [pendingFirstTask, setPendingFirstTask] = useState<FirstTaskCommand>();
+  const [onboardingReset, setOnboardingReset] = useState(0);
   const contextualConnectorSetup = useContextualConnectorSetup();
-  const firstOnboardingPromptStartedRef = useRef(false);
+  const onboardingGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      onboardingGeneration.current += 1;
+      firstTask.detach();
+    },
+    [firstTask],
+  );
   // Timestamp of when onboarding was completed
   const [onboardingCompletedAt, setOnboardingCompletedAt] = useState<string | undefined>(undefined);
   const hasElectronAPI = typeof window !== "undefined" && !!window.electronAPI;
@@ -3963,7 +3997,16 @@ export function App() {
     setDisclaimerAccepted(true);
   };
 
-  const handleOnboardingComplete = async (dontShowAgain: boolean, firstPrompt?: string) => {
+  const handleOnboardingComplete = async (dontShowAgain: boolean, action: OnboardingExit) => {
+    const command = firstTask.begin(action);
+    if ("prompt" in action && !command) return;
+    if (command && firstTask.workspaceChanged(currentWorkspaceRef.current?.id ?? null)) {
+      setFirstTaskDraft(firstTask.draft);
+      throw new Error(FIRST_TASK_WORKSPACE_CHANGED);
+    }
+    const generation = ++onboardingGeneration.current;
+    setFirstTaskDraft(firstTask.draft);
+    setPendingFirstTask(command);
     const timestamp = new Date().toISOString();
     // Save to main process for persistence
     // If dontShowAgain is true, mark as completed with timestamp
@@ -3976,15 +4019,15 @@ export function App() {
     } catch (error) {
       console.error("Failed to save onboarding state:", error);
     }
-    setOnboardingCompleted(true); // Always allow proceeding to main app
+    if (generation !== onboardingGeneration.current) return;
+    setOnboardingCompleted(true);
     setOnboardingCompletedAt(timestamp);
-    if (firstPrompt?.trim()) setPendingOnboardingPrompt(firstPrompt.trim());
 
     // Sync any onboarding-time appearance changes (e.g. light/dark toggle)
     window.electronAPI
       ?.getAppearanceSettings?.()
       .then((settings) => {
-        if (!settings) return;
+        if (!settings || generation !== onboardingGeneration.current) return;
         setThemeMode(settings.themeMode);
         setVisualTheme(settings.visualTheme || "warm");
         setAccentColor(settings.accentColor);
@@ -4022,8 +4065,11 @@ export function App() {
   const handleSubAgentsFocusConsumed = useCallback(() => setSubAgentsFocusRequest(0), []);
 
   const handleShowOnboarding = () => {
-    firstOnboardingPromptStartedRef.current = false;
-    setPendingOnboardingPrompt(null);
+    onboardingGeneration.current += 1;
+    if (pendingFirstTask) contextualConnectorSetup.resolve(false);
+    firstTask.clear();
+    setPendingFirstTask(undefined);
+    setFirstTaskDraft(undefined);
     // Reset onboarding state to show the wizard again
     setOnboardingCompleted(false);
     // Close settings view if open
@@ -4130,7 +4176,7 @@ export function App() {
             : DEFAULT_RUNNING_SEND_MODE,
         );
         setDisclaimerAccepted(settings.disclaimerAccepted ?? false);
-        setOnboardingCompleted(settings.onboardingCompleted ?? false);
+        setOnboardingCompleted(firstTask.draft ? false : (settings.onboardingCompleted ?? false));
         setOnboardingCompletedAt(settings.onboardingCompletedAt);
       } catch (error) {
         console.error("Failed to load appearance settings:", error);
@@ -4352,20 +4398,34 @@ export function App() {
         cancelled = true;
       };
     }
-    if (!window.electronAPI?.getTempWorkspace) return;
+    if (!window.electronAPI?.getTempWorkspace) {
+      setRestoringFirstWorkspace(false);
+      return;
+    }
 
+    let cancelled = false;
     const initWorkspace = async () => {
       if (!currentWorkspace) {
         try {
-          const tempWorkspace = await window.electronAPI.getTempWorkspace();
-          setCurrentWorkspace(tempWorkspace);
+          const previous = firstTask.draft?.workspaceId;
+          const restored = previous ? await window.electronAPI.selectWorkspace(previous) : null;
+          if (cancelled) return;
+          const workspace =
+            restored && restored.id === previous
+              ? restored
+              : await window.electronAPI.getTempWorkspace();
+          if (!cancelled) setCurrentWorkspace((selected) => selected ?? workspace);
         } catch (error) {
           console.error("Failed to initialize temp workspace:", error);
         }
       }
+      if (!cancelled) setRestoringFirstWorkspace(false);
     };
     initWorkspace();
-  }, [isBrowserHost]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isBrowserHost, firstTask]);
 
   // Load tasks when workspace is set
   useEffect(() => {
@@ -4472,7 +4532,13 @@ export function App() {
     expectedRevisionHash = approval.revisionHash,
   ) => {
     const approvalId = approval.id;
+    const isClosed = () => {
+      const row = tasksRef.current.find((entry) => entry.id === approval.taskId);
+      return row && !canRespondToTaskRequest(row);
+    };
+    if (isClosed()) return;
     const restoreApprovalForReview = (current?: ApprovalRequest) => {
+      if (isClosed()) return;
       const pending = current ?? pendingApprovalsRef.current.get(approvalId) ?? approval;
       pendingApprovalsRef.current.set(approvalId, pending);
       if (isComputerUseAppGrantApproval(pending)) {
@@ -4572,6 +4638,9 @@ export function App() {
   const handleInputRequestResponse = useCallback(
     async (data: InputRequestResponse) => {
       try {
+        const request = pendingInputRequestsRef.current.get(data.requestId);
+        const row = request && tasksRef.current.find((entry) => entry.id === request.taskId);
+        if (row && !canRespondToTaskRequest(row)) return;
         const response = await window.electronAPI.respondToInputRequest(data);
         // Keep the prompt visible while the daemon still reports an in-progress mutation.
         if (response?.status !== "in_progress") {
@@ -4653,7 +4722,30 @@ export function App() {
   // Keep tasksRef in sync with tasks state
   useEffect(() => {
     tasksRef.current = tasks;
-  }, [tasks]);
+    // A terminal update may arrive before the approval or input dismissal.
+    if (!pendingApprovalsRef.current.size && !pendingInputRequestsRef.current.size) return;
+    const closed = new Set(
+      tasks.filter((row) => !canRespondToTaskRequest(row)).map((row) => row.id),
+    );
+    for (const [id, request] of pendingApprovalsRef.current) {
+      if (!closed.has(request.taskId)) continue;
+      pendingApprovalsRef.current.delete(id);
+      dismissToast(getApprovalToastId(id));
+      setComputerUseAppGrantApproval((prev) =>
+        prev?.id === id ? pickFirstPendingComputerUseApproval(pendingApprovalsRef.current) : prev,
+      );
+      setGenericApproval((prev) =>
+        prev?.id === id ? pickFirstPendingGenericApproval(pendingApprovalsRef.current) : prev,
+      );
+    }
+    let inputChanged = false;
+    for (const [id, request] of pendingInputRequestsRef.current) {
+      if (!closed.has(request.taskId)) continue;
+      pendingInputRequestsRef.current.delete(id);
+      inputChanged = true;
+    }
+    if (inputChanged) syncPendingInputRequests();
+  }, [tasks, syncPendingInputRequests]);
 
   useEffect(() => {
     eventsRef.current = events;
@@ -4727,9 +4819,18 @@ export function App() {
     rightSidebarCollapsedRef.current = rightSidebarCollapsed;
   }, [rightSidebarCollapsed]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentWorkspaceRef.current = currentWorkspace;
-  }, [currentWorkspace]);
+    if (firstTask.workspaceChanged(currentWorkspace?.id ?? null)) {
+      onboardingGeneration.current += 1;
+      contextualConnectorSetup.resolve(false);
+      setPendingFirstTask(undefined);
+      setFirstTaskDraft(firstTask.draft);
+      // Reopen the editable request even if the wizard was still saving settings.
+      setOnboardingReset((value) => value + 1);
+      setOnboardingCompleted(false);
+    }
+  }, [currentWorkspace, firstTask, contextualConnectorSetup.resolve]);
 
   useEffect(() => {
     if (!window.electronAPI?.onBrowserWorkbenchOpenRequest) return;
@@ -4772,7 +4873,10 @@ export function App() {
         status: "pending",
       });
       pendingInputRequestsRef.current = reconcilePendingInputRequests(
-        requests || [],
+        (requests || []).filter((request) => {
+          const row = tasksRef.current.find((task) => task.id === request.taskId);
+          return !row || canRespondToTaskRequest(row);
+        }),
         pendingInputRequestsRef.current,
         startedAt,
       );
@@ -4826,12 +4930,7 @@ export function App() {
             prev && prev.task.id === remoteTaskId && prev.deviceId === remoteDeviceId
               ? {
                   ...prev,
-                  task: {
-                    ...prev.task,
-                    status:
-                      resolveTaskStatusUpdateFromEvent(prev.task, newStatus as Task["status"]) ??
-                      prev.task.status,
-                  },
+                  task: projectTaskRunEvent(prev.task, event, newStatus),
                 }
               : prev,
           );
@@ -4858,6 +4957,14 @@ export function App() {
         sessionAutoApproveAllRef.current,
       );
       noteRendererTaskEventReceived(event, rendererPerfLoggingEnabled);
+      const knownTask = tasksRef.current.find((task) => task.id === event.taskId);
+      if (knownTask && isStaleTaskRunEvent(knownTask, event)) return;
+      if (
+        knownTask &&
+        (event.type === "approval_requested" || event.type === "input_request_created") &&
+        !canRespondToTaskRequest(projectTaskRunEvent(knownTask, event))
+      )
+        return;
       const sideChatTaskId = sideChatRef.current?.task?.id;
       const sideChatParentTaskId = sideChatRef.current?.parentTaskId;
       const isSideChatTaskEvent = sideChatTaskId === event.taskId;
@@ -4869,15 +4976,7 @@ export function App() {
             : getTaskEventStatus(event.type, event.payload);
           const nextParentTask =
             parentStatus && typeof parentStatus === "string"
-              ? {
-                  ...prev.parentTask,
-                  status:
-                    resolveTaskStatusUpdateFromEvent(
-                      prev.parentTask,
-                      parentStatus as Task["status"],
-                    ) ?? prev.parentTask.status,
-                  updatedAt: event.timestamp || Date.now(),
-                }
+              ? projectTaskRunEvent(prev.parentTask, event, parentStatus)
               : {
                   ...prev.parentTask,
                   updatedAt: event.timestamp || prev.parentTask.updatedAt,
@@ -4901,13 +5000,7 @@ export function App() {
             : getTaskEventStatus(event.type, event.payload);
           const nextTask =
             sideStatus && typeof sideStatus === "string"
-              ? {
-                  ...prev.task,
-                  status:
-                    resolveTaskStatusUpdateFromEvent(prev.task, sideStatus as Task["status"]) ??
-                    prev.task.status,
-                  updatedAt: event.timestamp || Date.now(),
-                }
+              ? projectTaskRunEvent(prev.task, event, sideStatus)
               : {
                   ...prev.task,
                   updatedAt: event.timestamp || prev.task.updatedAt,
@@ -4986,7 +5079,9 @@ export function App() {
           : null;
       const hasOtherPendingApproval = Boolean(
         resolvingApprovalId &&
-        Array.from(pendingApprovalsRef.current.keys()).some((id) => id !== resolvingApprovalId),
+        Array.from(pendingApprovalsRef.current.values()).some(
+          (approval) => approval.taskId === event.taskId && approval.id !== resolvingApprovalId,
+        ),
       );
       taskLastEventTimestampRef.current.set(event.taskId, eventTimestamp);
       if (isImmediateTaskAttentionEvent(event)) {
@@ -5041,43 +5136,6 @@ export function App() {
       const isSessionAutoApproval =
         event.type === "approval_requested" && sessionAutoApproveAllRef.current;
       const skipBlockedStateForAutoApproval = isAutoApprovalRequested || isSessionAutoApproval;
-      const payloadTerminalStatus =
-        typeof event.payload?.terminalStatus === "string"
-          ? event.payload.terminalStatus
-          : undefined;
-      const eventTerminalStatus =
-        payloadTerminalStatus !== undefined
-          ? payloadTerminalStatus
-          : event.type === "approval_requested" && !skipBlockedStateForAutoApproval
-            ? "awaiting_approval"
-            : event.type === "approval_denied" || event.type === "input_request_created"
-              ? "needs_user_action"
-              : event.type === "task_interrupted"
-                ? "resume_available"
-                : undefined;
-      const shouldClearTerminalStatus =
-        (event.type === "approval_granted" && !hasOtherPendingApproval) ||
-        event.type === "task_resumed" ||
-        event.type === "input_request_resolved";
-      const isNewRunStarted =
-        event.type === "task_resumed" && event.payload?.newRunStarted === true;
-      const payloadFailureClass =
-        typeof event.payload?.failureClass === "string" ? event.payload.failureClass : undefined;
-      const payloadBestKnownOutcome =
-        event.payload?.bestKnownOutcome && typeof event.payload.bestKnownOutcome === "object"
-          ? event.payload.bestKnownOutcome
-          : undefined;
-      const payloadLastRunDurationMs =
-        typeof event.payload?.lastRunDurationMs === "number" &&
-        Number.isFinite(event.payload.lastRunDurationMs)
-          ? Math.max(0, Math.floor(event.payload.lastRunDurationMs))
-          : undefined;
-      const isInputRequestResolutionEvent =
-        event.type === "input_request_resolved" || event.type === "input_request_dismissed";
-      const isTerminalInputResolution =
-        isInputRequestResolutionEvent &&
-        (event.payload?.terminalTask === true ||
-          isTerminalTaskStatus(tasksRef.current.find((t) => t.id === event.taskId)?.status));
       const nextStatus = newStatus as Task["status"] | undefined;
       // The failure reason travels with the error event (live as "timeline_error").
       // Waiting for a refetch left a task that failed at once showing only "Failed"
@@ -5094,47 +5152,12 @@ export function App() {
         setTasks((prev) => updateTaskPreservingIdentity(prev, event.taskId, withFailureReason));
       }
       if (newStatus && !skipBlockedStateForAutoApproval && !hasOtherPendingApproval) {
-        const updateTaskStatus = (t: Task): Task => {
-          if (isTerminalInputResolution && isTerminalTaskStatus(t.status)) {
-            return t;
-          }
-          const resolvedStatus = isNewRunStarted
-            ? (newStatus as Task["status"])
-            : (resolveTaskStatusUpdateFromEvent(t, newStatus as Task["status"]) ?? t.status);
-          const updates: Partial<Task> = {
-            status: resolvedStatus,
-            updatedAt: Math.max(t.updatedAt || 0, eventTimestamp),
-          };
-          if (isNewRunStarted) {
-            updates.completedAt = undefined;
-            updates.lastRunDurationMs = undefined;
-          }
-          // A reply to a paused task restarts it with a plain "executing" event, not
-          // task_resumed. The main process drops the waiting state when the status turns
-          // active (TaskStore.update); without the same here the running task kept saying
-          // "Response needed".
-          const startedFromWait =
-            isActiveTaskStatus(resolvedStatus) &&
-            !isActiveTaskStatus(t.status) &&
-            !isTerminalTaskStatus(t.status);
-          if (shouldClearTerminalStatus || (startedFromWait && eventTerminalStatus === undefined)) {
-            updates.terminalStatus = undefined;
-            updates.failureClass = undefined;
-            updates.awaitingUserInputReasonCode = undefined;
-          } else if (eventTerminalStatus !== undefined) {
-            updates.terminalStatus = eventTerminalStatus;
-          }
-          if (payloadFailureClass !== undefined) {
-            updates.failureClass = payloadFailureClass;
-          }
-          if (payloadBestKnownOutcome) {
-            updates.bestKnownOutcome = payloadBestKnownOutcome;
-          }
-          if (payloadLastRunDurationMs !== undefined) {
-            updates.lastRunDurationMs = payloadLastRunDurationMs;
-          }
-          return mergeTaskPreservingIdentity(t, updates);
-        };
+        const updateTaskStatus = (task: Task): Task => projectTaskRunEvent(task, event, newStatus);
+        tasksRef.current = updateTaskPreservingIdentity(
+          tasksRef.current,
+          event.taskId,
+          updateTaskStatus,
+        );
         const applyTaskStatusUpdate = () => {
           setTasks((prev) => updateTaskPreservingIdentity(prev, event.taskId, updateTaskStatus));
           setBotConversationTasks((prev) =>
@@ -6796,6 +6819,7 @@ export function App() {
           id: task.id,
           title: task.title,
           status: task.status,
+          ...taskRunSummaryFields(task),
           updatedAt: task.updatedAt,
         })),
     [tasks],
@@ -6832,6 +6856,8 @@ export function App() {
     prompt: string,
     options?: {
       generateTitle?: boolean;
+      submissionId?: string;
+      isSubmissionCurrent?: () => boolean;
       autonomousMode?: boolean;
       permissionMode?: PermissionMode;
       shellAccess?: boolean;
@@ -6850,6 +6876,7 @@ export function App() {
       llmProfileForced?: boolean;
       agentConfig?: AgentConfig;
       integrationMentions?: IntegrationMentionSelection[];
+      agentMentions?: ComposerAgentMention[];
       /** False keeps the current view (the task runs in the background); default opens it. */
       openAfterCreate?: boolean;
       onCreated?: (taskId: string) => void;
@@ -6858,10 +6885,19 @@ export function App() {
     workspaceOverride?: Workspace,
   ): Promise<boolean> => {
     const effectiveWorkspace = workspaceOverride ?? currentWorkspace;
-    if (!effectiveWorkspace) return false;
-    if (!(await contextualConnectorSetup.prepareSubmission(prompt))) return false;
+    const valid = options?.isSubmissionCurrent ?? (() => true);
+    if (!effectiveWorkspace || !valid()) return false;
+    const prepared = await contextualConnectorSetup.prepareSubmission(prompt, valid);
+    if (!valid()) return false;
+    if (!prepared) {
+      if (options?.submissionId) {
+        throw new Error("Connector setup stopped. Review your request before trying again.");
+      }
+      return false;
+    }
 
-    const multitaskCommand = findMultitaskCommand(prompt, title);
+    const { command: multitaskCommand, collaborative: requestedCollaborative } =
+      resolveCollaborationRequest(prompt, options);
     if (multitaskCommand?.isMultitask && !multitaskCommand.valid) {
       addToast({
         type: "error",
@@ -6880,11 +6916,6 @@ export function App() {
         ).slice(0, 500)
       : title;
 
-    // Auto-enable collaborative mode when prompt requests spawning subagents/agents
-    // (e.g. "spawn 3 subagents", "spawn agents") — before any other processing
-    const spawnIntent = isSpawnSubagentsPrompt(`${effectiveTitle}\n${effectivePrompt}`);
-    const requestedCollaborative =
-      options?.collaborativeMode === true || spawnIntent || isMultitaskCommand;
     const requestedAutonomous = options?.autonomousMode === true;
     const autonomousMode = requestedAutonomous && !requestedCollaborative;
     const collaborativeMode = requestedCollaborative;
@@ -6894,14 +6925,6 @@ export function App() {
         type: "info",
         title: "Collaborative mode selected",
         message: "Autonomous mode is disabled when collaborative mode is enabled.",
-      });
-    }
-    if (spawnIntent && !options?.collaborativeMode) {
-      addToast({
-        type: "info",
-        title: "Collaborative mode enabled",
-        message:
-          "Your prompt requests spawning agents — the task will be handled by the collaborative team.",
       });
     }
 
@@ -6927,7 +6950,7 @@ export function App() {
       options?.integrationMentions && options.integrationMentions.length > 0
         ? options.integrationMentions
         : undefined;
-    const trimmedSessionModelOverride = sessionModelOverride.trim();
+    const trimmedSessionModelOverride = options?.submissionId ? "" : sessionModelOverride.trim();
     const hasSelectedModelInCurrentProvider = availableModels.some(
       (m) => m.key === trimmedSessionModelOverride,
     );
@@ -6989,6 +7012,7 @@ export function App() {
     try {
       if (window.electronAPI?.getLLMSettings && !explicitAgentConfig?.botConversation) {
         const llmSettings = await window.electronAPI.getLLMSettings();
+        if (!valid()) return false;
         const readiness = getFirstRunReadiness(llmSettings, { workspace: effectiveWorkspace });
         if (!readiness.modelReady) {
           addToast({
@@ -7009,7 +7033,10 @@ export function App() {
         }
       }
 
+      if (!valid()) return false;
       const task = await window.electronAPI.createTask({
+        ...(options?.submissionId ? { submissionId: options.submissionId } : {}),
+        ...(options?.agentMentions?.length ? { agentMentions: options.agentMentions } : {}),
         title: effectiveTitle,
         prompt: effectivePrompt,
         workspaceId: effectiveWorkspace.id,
@@ -7021,6 +7048,9 @@ export function App() {
         ...(images && images.length > 0 && { images }),
       });
 
+      // An accepted agent request belongs to the submitted draft even if the
+      // user navigated while IPC was in flight. Retire only that draft.
+      if (!valid()) return Boolean(options?.agentMentions?.length);
       // Keep the task visible immediately and merge it with any task_created
       // event that arrived before this IPC call resolved. The previous
       // prepend-only update could duplicate the row or be overwritten by a
@@ -7055,11 +7085,13 @@ export function App() {
 
       options?.onCreated?.(task.id);
       if (options?.openAfterCreate !== false) {
-        await selectTaskAfterDraftFlush(task.id);
+        await selectTaskAfterDraftFlush(task.id, valid);
+        if (!valid()) return Boolean(options?.agentMentions?.length);
         setCurrentView("main");
       }
       return true;
     } catch (error: unknown) {
+      if (!valid()) return false;
       console.error("Failed to create task:", error);
       // Check if it's an API key error and prompt user to configure settings
       const errorMessage = error instanceof Error ? error.message : "Failed to create task";
@@ -7084,43 +7116,40 @@ export function App() {
   };
 
   useEffect(() => {
-    if (
-      !pendingOnboardingPrompt ||
-      !onboardingCompleted ||
-      !disclaimerAccepted ||
-      firstOnboardingPromptStartedRef.current
-    )
-      return;
-    firstOnboardingPromptStartedRef.current = true;
-    const prompt = pendingOnboardingPrompt;
-    void (async () => {
-      try {
-        const workspace =
-          currentWorkspace ?? (await window.electronAPI.getTempWorkspace({ createNew: true }));
-        if (!workspace) throw new Error("Could not create a workspace for the first task.");
-        if (!currentWorkspace) setCurrentWorkspace(workspace);
-        const started = await handleCreateTask(
+    if (!pendingFirstTask || !onboardingCompleted || !disclaimerAccepted) return;
+    const command = pendingFirstTask;
+    void firstTask.dispatch(command, {
+      currentWorkspace: () => currentWorkspaceRef.current,
+      temporaryWorkspace: () => window.electronAPI.getTempWorkspace({ createNew: true }),
+      route: async () => firstTaskRoute(await window.electronAPI.getLLMConfigStatus()),
+      create: (workspace, isSubmissionCurrent, route) => {
+        const prompt = command.prompt.trim();
+        return handleCreateTask(
           prompt.slice(0, 80),
           prompt,
-          { generateTitle: true, ...ONBOARDING_FIRST_TASK_OPTIONS },
+          {
+            generateTitle: true,
+            ...ONBOARDING_FIRST_TASK_OPTIONS,
+            agentConfig: { ...ONBOARDING_FIRST_TASK_OPTIONS.agentConfig, ...route },
+            submissionId: command.submissionId,
+            isSubmissionCurrent,
+          },
           undefined,
           workspace,
         );
-        if (!started)
-          throw new Error("Your task has not started. Your request is ready to edit or try again.");
-        setPendingOnboardingPrompt(null);
-      } catch (error) {
-        firstOnboardingPromptStartedRef.current = false;
+      },
+      onSuccess: (workspace) => {
+        if (!currentWorkspaceRef.current) setCurrentWorkspace(workspace);
+        setPendingFirstTask(undefined);
+        setFirstTaskDraft(undefined);
+      },
+      onFailure: (draft) => {
+        setPendingFirstTask(undefined);
+        setFirstTaskDraft(draft);
         setOnboardingCompleted(false);
-        addToast({
-          type: "error",
-          title: "First task could not start",
-          message:
-            error instanceof Error ? error.message : "Try the prompt again in the workspace.",
-        });
-      }
-    })();
-  }, [pendingOnboardingPrompt, onboardingCompleted, disclaimerAccepted, currentWorkspace]);
+      },
+    });
+  }, [pendingFirstTask, firstTask, onboardingCompleted, disclaimerAccepted]);
 
   const handleOpenManagedAgentTask = useCallback(
     async (taskId: string) => {
@@ -9440,7 +9469,11 @@ export function App() {
   }
 
   // Show loading state while checking disclaimer/onboarding status
-  if (disclaimerAccepted === null || onboardingCompleted === null) {
+  if (
+    disclaimerAccepted === null ||
+    onboardingCompleted === null ||
+    (!isBrowserHost && restoringFirstWorkspace)
+  ) {
     return (
       <div className="app">
         {!usesNativeWindowFrame && <div className="title-bar" />}
@@ -9455,8 +9488,9 @@ export function App() {
       <div className="app">
         <Suspense fallback={<TaskViewSkeleton />}>
           <Onboarding
+            key={onboardingReset}
             onComplete={handleOnboardingComplete}
-            initialPrompt={pendingOnboardingPrompt ?? undefined}
+            initialDraft={firstTaskDraft}
             workspaceId={currentWorkspace?.id ?? null}
           />
         </Suspense>

@@ -18,6 +18,7 @@ const ORCHESTRATIONGRAPHREPOSITORY_METHODS = [
   "findNodeByAcpTaskId",
   "updateRun",
   "updateNode",
+  "transitionNode",
   "createNodeEvent",
   "listNodeNotifications",
   "markNodeReady",

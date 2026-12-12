@@ -23,7 +23,9 @@ function createExecutor(allowedTools?: string[]) {
     setApprovedProofLabCase: vi.fn(),
   };
   executor.abortController = new AbortController();
+  executor.refreshProviderIfSettingsChanged = vi.fn();
   executor.provider = {
+    type: "openai",
     createMessage: vi.fn().mockResolvedValue({
       content,
       usage: { inputTokens: 10, outputTokens: 5, cacheWriteTokens: 2 },
@@ -115,17 +117,51 @@ describe("approved Proof Lab execution", () => {
 
   it("respects the token budget after a text-only reply", async () => {
     const executor = createExecutor();
-    executor.task.budgetTokens = 10;
+    executor.task.budgetTokens = 16_000;
     vi.mocked(GuardrailManager.loadSettings).mockReturnValue({
       iterationLimitEnabled: false,
     } as Any);
     executor.provider.createMessage.mockResolvedValue({
       content: [{ type: "text", text: "Thinking" }],
-      usage: { inputTokens: 10, outputTokens: 1 },
+      usage: { inputTokens: 15_999, outputTokens: 1 },
     });
     await expect(executor.runApprovedProofLabCase(prompt)).rejects.toThrow("Token budget exceeded");
     expect(executor.provider.createMessage).toHaveBeenCalledOnce();
     expect(executor.runToolWithHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it("reserves the next request input before invoking the provider", async () => {
+    const executor = createExecutor();
+    executor.task.budgetTokens = 1;
+    await expect(executor.runApprovedProofLabCase(prompt)).rejects.toThrow(
+      /output budget exceeded/i,
+    );
+    expect(executor.provider.createMessage).not.toHaveBeenCalled();
+    expect(executor.runToolWithHeartbeat).not.toHaveBeenCalled();
+    expect(executor.emitEvent).toHaveBeenCalledWith(
+      "llm_output_budget",
+      expect.objectContaining({
+        phase: "preflight",
+        limitingFactor: "token_budget",
+        effectiveMaxTokens: 0,
+        inputEstimateTokens: expect.any(Number),
+      }),
+    );
+  });
+
+  it("never dispatches a tool payload marked as a refusal", async () => {
+    const executor = createExecutor();
+    executor.provider.createMessage.mockResolvedValue({
+      content,
+      stopReason: "refusal",
+      providerStopReason: "content_filter",
+    });
+    await expect(executor.runApprovedProofLabCase(prompt)).rejects.toMatchObject({
+      code: "model_refusal",
+    });
+    expect(executor.provider.createMessage).toHaveBeenCalledOnce();
+    expect(executor.runToolWithHeartbeat).not.toHaveBeenCalled();
+    expect(executor.task.providerStop).toBe("refusal");
   });
 
   it("checks again after a failed candidate, even without reported usage", async () => {

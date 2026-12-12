@@ -203,10 +203,10 @@ interface DirectRunArgs extends PactDirectArgs {
   source?: string;
   cwdFilter?: string;
   endReason?: string;
-  minTokens?: number;
-  maxTokens?: number;
-  minCost?: number;
-  maxCost?: number;
+  minTokens?: string;
+  maxTokens?: string;
+  minCost?: string;
+  maxCost?: string;
   shellAccess?: boolean;
   accessProfileId?: AccessProfileId;
   permissionMode?: AgentConfig["permissionMode"];
@@ -971,19 +971,19 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         i++;
         break;
       case "--min-tokens":
-        args.minTokens = sanitizeNonNegativeNumber(next);
+        args.minTokens = next || "";
         i++;
         break;
       case "--max-tokens":
-        args.maxTokens = sanitizeNonNegativeNumber(next);
+        args.maxTokens = next || "";
         i++;
         break;
       case "--min-cost":
-        args.minCost = sanitizeNonNegativeNumber(next);
+        args.minCost = next || "";
         i++;
         break;
       case "--max-cost":
-        args.maxCost = sanitizeNonNegativeNumber(next);
+        args.maxCost = next || "";
         i++;
         break;
       case "--shell":
@@ -1586,6 +1586,10 @@ function archiveSession(sessionRetention: SessionRetentionService, args: DirectR
 }
 
 export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilters {
+  const minTokens = requireNonNegativeNumber("--min-tokens", args.minTokens);
+  const maxTokens = requireNonNegativeNumber("--max-tokens", args.maxTokens);
+  const minCost = requireNonNegativeNumber("--min-cost", args.minCost);
+  const maxCost = requireNonNegativeNumber("--max-cost", args.maxCost);
   const hasExplicitWindowOrSelection = Boolean(
     args.all ||
     args.olderThan ||
@@ -1598,10 +1602,10 @@ export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetent
     args.providerType ||
     args.model ||
     args.endReason ||
-    typeof args.minTokens === "number" ||
-    typeof args.maxTokens === "number" ||
-    typeof args.minCost === "number" ||
-    typeof args.maxCost === "number",
+    typeof minTokens === "number" ||
+    typeof maxTokens === "number" ||
+    typeof minCost === "number" ||
+    typeof maxCost === "number",
   );
   const olderThanMs = args.all
     ? undefined
@@ -1622,10 +1626,10 @@ export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetent
     provider: args.providerType,
     model: args.model,
     endReason: args.endReason,
-    minTokens: args.minTokens,
-    maxTokens: args.maxTokens,
-    minCost: args.minCost,
-    maxCost: args.maxCost,
+    minTokens,
+    maxTokens,
+    minCost,
+    maxCost,
   };
 }
 
@@ -3358,9 +3362,16 @@ function sanitizeDays(raw: unknown): number | undefined {
   return Math.min(36500, Math.floor(value));
 }
 
-function sanitizeNonNegativeNumber(raw: unknown): number | undefined {
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) return undefined;
+// Like the time flags: a token or cost bound the user typed but we cannot read must stop the
+// command, not drop the bound and widen what `sessions prune` deletes.
+function requireNonNegativeNumber(flag: string, raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
+  const value = Number(String(raw).trim());
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use a number of 0 or more, such as 5000 or 0.5.`,
+    );
+  }
   return value;
 }
 

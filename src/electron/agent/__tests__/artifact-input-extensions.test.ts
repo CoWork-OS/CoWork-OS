@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractExplicitOutputRequirements,
   inferRequiredArtifactExtensions,
   stripInputFileReferences,
 } from "../executor-completion-utils";
@@ -33,6 +34,32 @@ describe("inferRequiredArtifactExtensions input references", () => {
     const extensions = infer("Convert notes.md to a PDF and save it as notes.pdf");
     expect(extensions).toContain(".pdf");
     expect(extensions).not.toContain(".md");
+  });
+
+  it.each([
+    ["Convert slides.pptx to PDF.", [".pdf"]],
+    ["Convert notes.md to a PDF.", [".pdf"]],
+    ["Convert orders.csv to an Excel spreadsheet.", [".xlsx"]],
+    ["Create a PDF from slides.pptx", [".pdf"]],
+    ["Create a DOCX from an existing report.pdf", [".docx"]],
+    ["How can I create a presentation?", []],
+    ["Do not create a slide deck. Summarize the data here.", []],
+    ['Translate "Create a slide deck".', []],
+  ] as const)("infers only requested output formats for %s", (prompt, expected) => {
+    expect(extractExplicitOutputRequirements("", prompt).extensions).toEqual(expected);
+    expect(infer(prompt)).toEqual(expected);
+  });
+
+  it("only requires the destination for conversions, including same-format copies", () => {
+    expect(
+      extractExplicitOutputRequirements("", 'Convert "source notes.md" to "my report.pdf"'),
+    ).toEqual({
+      extensions: [".pdf"],
+      paths: ["my report.pdf"],
+    });
+    expect(
+      extractExplicitOutputRequirements("", "Convert notes.md and save as summary.md").paths,
+    ).toEqual(["summary.md"]);
   });
 
   it("still requires an output format the input does not mention", () => {

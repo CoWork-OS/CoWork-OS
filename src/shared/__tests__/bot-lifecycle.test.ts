@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "./run-outcome-cases";
 import { describe, expect, it } from "vitest";
 import type { Task, TaskEvent } from "../types";
 import { deriveBotConversationProjection } from "../bot-lifecycle";
@@ -25,11 +26,47 @@ const baseTask: Pick<Task, "status" | "error" | "resultSummary"> = {
 };
 
 describe("deriveBotConversationProjection", () => {
+  it.each(stoppedRunCases)(
+    "retains $label in a restored bot conversation",
+    ({ snapshot, kind, label }) => {
+      const projection = deriveBotConversationProjection({
+        task: { ...snapshot, resultSummary: "Saved work" },
+        childTasks: [{ ...snapshot, id: "child", title: "Teammate" }],
+      });
+      expect(projection.stateLabel).toBe(label);
+      expect(projection.state === "completed").toBe(kind === "verified");
+      expect(projection.teammates[0].state === "completed").toBe(kind === "verified");
+      if (kind === "needs_action") expect(projection.stateDetail).toContain("took effect");
+    },
+  );
+  it("does not present a pending decision while stopping or reconciling", () => {
+    const task = { status: "paused", terminalStatus: "awaiting_approval" } as const;
+    const stopping = deriveBotConversationProjection({
+      task: { ...task, outcomeReason: "cancelling" },
+    });
+    expect(stopping.stateLabel).toBe("Stopping");
+    expect(stopping.attention).toBeNull();
+    const unknown = deriveBotConversationProjection({
+      task: { ...task, outcomeReason: "ledger_unavailable" },
+    });
+    expect(unknown.stateLabel).toBe("Needs attention");
+    expect(unknown.attention).toMatchObject({ kind: "blocked", title: "Check the result" });
+  });
+  it("keeps automatic verification out of the decision queue", () => {
+    const projection = deriveBotConversationProjection({
+      task: { status: "blocked", terminalStatus: "awaiting_verification" },
+    });
+    expect(projection.state).toBe("working");
+    expect(projection.stateLabel).toBe("Verifying");
+    expect(projection.attention).toBeNull();
+  });
+
   it("finishes a delivered correlated reply instead of waiting for another teammate response", () => {
     const projection = deriveBotConversationProjection({
       task: {
         id: "scribe-task",
         status: "completed",
+        terminalStatus: "ok",
         resultSummary: "Package metadata sent to the coordinator.",
       },
       botName: "Scribe",
@@ -77,7 +114,7 @@ describe("deriveBotConversationProjection", () => {
     });
 
     expect(projection.state).toBe("completed");
-    expect(projection.stateLabel).toBe("Finished");
+    expect(projection.stateLabel).toBe("Completed");
     expect(projection.activityLabel).toBe("Reply delivered to Coordinator");
     expect(projection.handoffs[0]).toMatchObject({ isReply: true, replyState: "pending" });
     expect(projection.attention).toBeNull();
@@ -111,7 +148,7 @@ describe("deriveBotConversationProjection", () => {
       ],
     });
     expect(projection.state).toBe("partial");
-    expect(projection.stateLabel).toBe("Partial result");
+    expect(projection.stateLabel).toBe("Partly done");
     expect(projection.outcome).toEqual({ state: "partial", summary: "Unverified output saved." });
     expect(projection.activityLabel).not.toContain("ready");
   });
@@ -180,6 +217,7 @@ describe("deriveBotConversationProjection", () => {
           id: "forge-task",
           title: "Forge",
           status: "completed",
+          terminalStatus: "ok",
           assignedAgentRoleId: "forge",
           resultSummary: "Sources ready",
         },
@@ -214,7 +252,7 @@ describe("deriveBotConversationProjection", () => {
     expect(projection.collaborationSummary).toBe("1 teammate · 1 waiting");
   });
 
-  it("prefers a newer child completion event over a stale executing task row", () => {
+  it("does not use a historical agent event to certify a currently executing teammate", () => {
     const projection = deriveBotConversationProjection({
       task: { ...baseTask, id: "atlas-task" },
       botName: "Atlas",
@@ -243,10 +281,10 @@ describe("deriveBotConversationProjection", () => {
     });
 
     expect(projection.teammates).toEqual([
-      { id: "forge-task", label: "Forge", state: "completed", detail: "Finished" },
+      { id: "forge-task", label: "Forge", state: "working", detail: "Working" },
     ]);
-    expect(projection.collaborationSummary).toBe("1 teammate · 1 finished");
-    expect(projection.activityLabel).toBe("Forge finished");
+    expect(projection.collaborationSummary).toBe("1 teammate · 1 working");
+    expect(projection.activityLabel).toBe("Forge · In progress");
     expect(projection.lastActivityAt).toBe(2_000);
   });
 
@@ -433,6 +471,7 @@ describe("deriveBotConversationProjection", () => {
     const projection = deriveBotConversationProjection({
       task: {
         status: "completed",
+        terminalStatus: "partial_success",
         error: null,
         resultSummary: "The partial repository inspection is available.",
       },
@@ -450,8 +489,8 @@ describe("deriveBotConversationProjection", () => {
       ],
     });
 
-    expect(projection.state).toBe("completed");
-    expect(projection.activityLabel).toBe("No reply from Forge; partial result available");
+    expect(projection.state).toBe("partial");
+    expect(projection.activityLabel).toContain("Review");
     expect(projection.attention).toMatchObject({
       kind: "delivery",
       title: "No reply from Forge",
@@ -904,6 +943,7 @@ describe("deriveBotConversationProjection", () => {
     const projection = deriveBotConversationProjection({
       task: {
         status: "completed",
+        terminalStatus: "ok",
         error: null,
         resultSummary: "The release note is ready with the verified links.",
       },
@@ -924,7 +964,7 @@ describe("deriveBotConversationProjection", () => {
       state: "completed",
       summary: "The release note is ready with the verified links.",
     });
-    expect(projection.activityLabel).toBe("Research finished");
+    expect(projection.activityLabel).toBe("Research reported back");
     expect(projection.collaborators).toEqual(["Research"]);
   });
 
@@ -932,6 +972,7 @@ describe("deriveBotConversationProjection", () => {
     const projection = deriveBotConversationProjection({
       task: {
         status: "completed",
+        terminalStatus: "ok",
         error: null,
         resultSummary: '{"success":true,"deliveryStatus":"queued","message_id":"message-3"}',
       },
@@ -948,6 +989,7 @@ describe("deriveBotConversationProjection", () => {
     const projection = deriveBotConversationProjection({
       task: {
         status: "completed",
+        terminalStatus: "ok",
         error: null,
         resultSummary: "### 1) Current draft **None verified**\n- Confirm the source.",
       },
@@ -1197,6 +1239,7 @@ describe("deriveBotConversationProjection", () => {
           id: "forge-task",
           title: "Forge",
           status: "completed",
+          terminalStatus: "ok",
           assignedAgentRoleId: "forge",
           createdAt: 1_000,
         },
@@ -1238,7 +1281,7 @@ describe("deriveBotConversationProjection", () => {
       ],
     });
 
-    expect(projection.state).toBe("completed");
-    expect(projection.stateLabel).toBe("Finished");
+    expect(projection.state).toBe("failed");
+    expect(projection.stateLabel).toBe("Cancelled");
   });
 });

@@ -1,3 +1,7 @@
+import type { ToolAttemptTracker } from "../runtime/tool-attempts";
+import { resolveToolEffect } from "../runtime/tool-effect";
+import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
+import { normalizeMcpWriteOutcome } from "../runtime/mcp-tool-outcome";
 import { ExecutionEnvironmentController } from "../../environments/ExecutionEnvironmentController";
 import { getTastePromptSafe } from "../../settings/taste-manager";
 import { isTasteAwareSkill } from "../../settings/taste-prompt";
@@ -41,12 +45,7 @@ import {
 } from "../../../shared/tool-restrictions";
 import { AgentRoleRepository } from "../../agents/agent-repository-facades";
 import { ChannelStore } from "../../database/repositories";
-import {
-  EXTERNAL_RUNTIME_AGENTS,
-  normalizeExternalRuntimeAgent,
-  type ExternalRuntimeAgent,
-  type ProtectedCredentialSummary,
-} from "../../../shared/types";
+import { EXTERNAL_RUNTIME_AGENTS, type ProtectedCredentialSummary } from "../../../shared/types";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
@@ -72,10 +71,19 @@ import {
   OrchestrationGraphNode,
 } from "../../../shared/types";
 import {
+  allowsProjectInput,
   allowsStructuredHumanInput,
   resolveHumanInputPolicy,
 } from "../../../shared/human-input-policy";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
+import { delegatedBatchResult, delegatedTaskResult } from "../runtime/delegated-outcome";
+import {
+  approveExternalDelegation,
+  externalDelegationBrief,
+  resolveSpawnAgentExternalRuntime,
+  type SpawnAgentRuntimeMode,
+  type SpawnAgentRuntimeAgent,
+} from "../runtime/external-delegation";
 import {
   compareBotHandoffEventOrder,
   isBotHandoffMessageDelivered,
@@ -316,7 +324,11 @@ import {
   renderWritePreview,
   supportsWritePreview,
 } from "../../mcp/write-preview";
-import type { ApplicationPreparedChange } from "../../../shared/application-execution";
+import {
+  applicationBelongsToRun,
+  applicationRunIsActive,
+  type ApplicationPreparedChange,
+} from "../../../shared/application-execution";
 import { buildMcpApprovalPresentation, withMcpCostLines } from "./mcp-approval-preview";
 import {
   bookCharge,
@@ -509,90 +521,6 @@ const DEFAULT_IMPLEMENTER_SUB_AGENT_MAX_TURNS = 40;
 const EXTRACTION_SUB_AGENT_MODEL_KEY = "haiku-4-5";
 const ACTIVE_CHILD_AGENT_STATUSES = new Set(["pending", "queued", "planning", "executing"]);
 const EXTRACTION_CONTRACT_MARKER = "[EXTRACTION_OUTPUT_CONTRACT_V1]";
-const CODEX_RUNTIME_TITLE_PATTERNS = [
-  /\bcodex\b/i,
-  /\bcodex\s+cli\b/i,
-  /\bcodex\s+(review|fix|exec|agent|task|audit|critiqu)/i,
-];
-const READ_MOSTLY_CODEX_PROMPT_PATTERN =
-  /\b(review|analy[sz]e|analysis|plan|audit|inspect|investigate|research|summari[sz]e|critique)\b/i;
-
-export type SpawnAgentRuntimeMode = "native" | "acpx";
-export type SpawnAgentRuntimeAgent = ExternalRuntimeAgent;
-
-export function isExplicitCodexSpawnRequest(input: {
-  runtime_agent?: string;
-  title?: string;
-  prompt?: string;
-}): boolean {
-  if (
-    typeof input.runtime_agent === "string" &&
-    input.runtime_agent.trim().toLowerCase() === "codex"
-  ) {
-    return true;
-  }
-  const title = typeof input.title === "string" ? input.title.trim() : "";
-  if (title && CODEX_RUNTIME_TITLE_PATTERNS.some((pattern) => pattern.test(title))) {
-    return true;
-  }
-  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  if (prompt && CODEX_RUNTIME_TITLE_PATTERNS.some((pattern) => pattern.test(prompt))) {
-    return true;
-  }
-  return false;
-}
-
-export function resolveExternalRuntimePermissionMode(input: {
-  prompt: string;
-  title?: string;
-  autonomousMode?: boolean;
-}): "approve-reads" | "approve-all" | "deny-all" {
-  if (input.autonomousMode === true) {
-    return "approve-all";
-  }
-  const signalText = `${String(input.title || "")}\n${String(input.prompt || "")}`;
-  return READ_MOSTLY_CODEX_PROMPT_PATTERN.test(signalText) ? "approve-reads" : "deny-all";
-}
-
-export function resolveSpawnAgentExternalRuntime(input: {
-  runtime?: SpawnAgentRuntimeMode;
-  runtime_agent?: SpawnAgentRuntimeAgent;
-  title?: string;
-  prompt: string;
-  autonomousMode?: boolean;
-  defaultCodexRuntimeMode?: "native" | "acpx";
-}): AgentConfig["externalRuntime"] | undefined {
-  const explicitRuntime = typeof input.runtime === "string" ? input.runtime : undefined;
-  if (explicitRuntime === "native") {
-    return undefined;
-  }
-
-  const codexRequested = isExplicitCodexSpawnRequest(input);
-  // Only agents acpx is known to support; anything else falls back to native execution.
-  const explicitRuntimeAgent = normalizeExternalRuntimeAgent(input.runtime_agent);
-  const shouldUseAcpx =
-    (explicitRuntime === "acpx" && Boolean(explicitRuntimeAgent)) ||
-    (input.defaultCodexRuntimeMode === "acpx" && codexRequested);
-
-  if (!shouldUseAcpx) {
-    return undefined;
-  }
-
-  if (explicitRuntime === "acpx" && !explicitRuntimeAgent) {
-    return undefined;
-  }
-
-  const runtimeAgent = explicitRuntimeAgent ?? "codex";
-  const permissionMode = resolveExternalRuntimePermissionMode(input);
-
-  return {
-    kind: "acpx",
-    agent: runtimeAgent,
-    sessionMode: "persistent",
-    outputMode: "json",
-    permissionMode,
-  };
-}
 
 function parseBoundedIntEnv(
   envName: string,
@@ -791,6 +719,12 @@ const MAX_NATIVE_CONNECT_CARDS = 2;
 const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file", "copy_file", "rename_file"]);
 
 export class ToolRegistry {
+  private attemptSource?: () => ToolAttemptTracker;
+
+  setToolAttemptSource(source: () => ToolAttemptTracker): void {
+    this.attemptSource = source;
+  }
+
   private static mermaidValidationInitialized = false;
   private fileTools: FileTools;
   private skillTools: SkillTools;
@@ -913,7 +847,7 @@ export class ToolRegistry {
     this.browserTools = new BrowserTools(workspace, daemon, taskId);
     this.shellTools = new ShellTools(workspace, daemon, taskId);
     this.imageTools = new ImageTools(workspace, daemon, taskId);
-    this.videoTools = new VideoTools(workspace, daemon, taskId);
+    this.videoTools = new VideoTools(workspace, daemon, taskId, () => this.attemptSource?.());
     this.youtubeTools = new YouTubeTools(workspace, daemon, taskId);
     this.visionTools = new VisionTools(workspace, daemon, taskId);
     this.systemTools = new SystemTools(workspace, daemon, taskId);
@@ -1560,6 +1494,9 @@ export class ToolRegistry {
 
   private async runShellCommand(input: Any, runtime?: Record<string, unknown>): Promise<Any> {
     const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    const tracker = this.attemptSource?.();
+    const attempt = readToolAttempt(runtime);
+    const authorizeDispatch = tracker ? () => tracker.authorizeShellDispatch(attempt) : undefined;
     if (
       input?.background === true ||
       input?.background === "true" ||
@@ -1569,6 +1506,8 @@ export class ToolRegistry {
         cwd: input.cwd,
         env: input.env,
         signal,
+        onAttemptExit: tracker?.backgroundExit(attempt),
+        authorizeDispatch,
         startupWaitMs: input.startup_wait_ms,
         title: input.title,
       });
@@ -1579,6 +1518,7 @@ export class ToolRegistry {
       // infers longer budgets for builds and tests) rather than a fixed default.
       timeout: resolveRunCommandTimeoutMs(input, runtime?.timeoutMs),
       signal,
+      authorizeDispatch,
     });
   }
 
@@ -2302,7 +2242,7 @@ export class ToolRegistry {
         this.taskId,
         name === "http_request"
           ? isReadOnlyHttpRequestInput(input)
-          : this.getRuntimeMetadata(name).readOnly,
+          : this.getRuntimeMetadata(name).readOnly && resolveToolEffect(name, { input }) === "read",
         runtime?.applicationAttempt,
       );
   }
@@ -2598,6 +2538,7 @@ export class ToolRegistry {
 
   private getApprovalTypeForTool(toolName: string, input?: Any): ApprovalType | null {
     const canonicalToolName = canonicalizeToolNameUtil(toolName);
+    if (canonicalToolName === "spawn_agent" && input?.runtime === "acpx") return "data_export";
     if (canonicalToolName === "computer_environment") {
       if (
         input?.action === "status" ||
@@ -2638,6 +2579,15 @@ export class ToolRegistry {
     // that never asks denies it) and gives it the approval-gated timeout.
     if (canonicalToolName === "skill_proposal" && input?.action === "approve") {
       return "risk_gate";
+    }
+    // Keep cloud consent ahead of the generic workspace-write fallback. The permission
+    // engine separately gates local rendering and saving a completed download.
+    if (
+      ["generate_video", "get_video_generation_job", "cancel_video_generation_job"].includes(
+        canonicalToolName,
+      )
+    ) {
+      return input?.provider === "local" ? null : "network_access";
     }
     if (TOOL_GROUPS["group:write"].includes(canonicalToolName as Any)) {
       return "workspace_write";
@@ -2703,16 +2653,6 @@ export class ToolRegistry {
       isComputerUseToolName(canonicalToolName)
     ) {
       return "computer_use";
-    }
-    // The local video provider renders on this machine and calls no network
-    // service. Starting a render is still a workspace write the policy may ask about.
-    if (
-      ["generate_video", "get_video_generation_job", "cancel_video_generation_job"].includes(
-        canonicalToolName,
-      ) &&
-      input?.provider === "local"
-    ) {
-      return null;
     }
     if (NETWORK_TOOL_NAMES.has(canonicalToolName)) return "network_access";
     return null;
@@ -2813,6 +2753,7 @@ export class ToolRegistry {
   private toolHandlesApprovalInternally(toolName: string, input?: Any): boolean {
     if (this.environmentController?.().isSelected() && isEnvironmentTool(toolName)) return false;
     return (
+      (toolName === "spawn_agent" && input?.runtime === "acpx") ||
       // memory_forget asks before deleting a local memory, except one this task's agent
       // inferred itself (MemoryTools.confirmForget).
       (toolName === "memory_forget" &&
@@ -3369,6 +3310,15 @@ export class ToolRegistry {
             `Tool "${context.request.name}" is unavailable on the selected computer. No host action was dispatched.`,
           );
         }
+        if (
+          computer.isSelected() &&
+          context.request.name === "run_command" &&
+          isEnvironmentTool(context.request.name)
+        ) {
+          await this.attemptSource?.().authorizeShellDispatch(
+            readToolAttempt(context.request.runtime),
+          );
+        }
         const result =
           computer.isSelected() && isEnvironmentTool(context.request.name)
             ? await computer.execute(
@@ -3396,7 +3346,10 @@ export class ToolRegistry {
             runtime.sideEffectLevel === "high" ||
             runtime.approvalKind === "destructive" ||
             runtime.approvalKind === "shell_sensitive",
-          success: !(result && typeof result === "object" && result.success === false),
+          success: normalizeToolOutcome(result, undefined, {
+            toolName: context.request.name,
+            effect: resolveToolEffect(context.request.name, { input: context.request.input }),
+          }).success,
           durationMs: Date.now() - executionStartedAt,
           exitCode:
             result && typeof result === "object" && typeof result.exitCode === "number"
@@ -4073,12 +4026,16 @@ export class ToolRegistry {
         signal: request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
       }),
     );
-    register("generate_video", async ({ request }) => this.videoTools.generateVideo(request.input));
-    register("get_video_generation_job", async ({ request }) =>
-      this.videoTools.getVideoGenerationJob(request.input),
+    register("generate_video", async ({ request }) =>
+      this.videoTools.generateVideo(request.input, readToolAttempt(request.runtime)),
+    );
+    register(
+      "get_video_generation_job",
+      async ({ request }) => this.videoTools.getVideoGenerationJob(request.input, request.runtime),
+      exclusiveSchedulerSpec,
     );
     register("cancel_video_generation_job", async ({ request }) =>
-      this.videoTools.cancelVideoGenerationJob(request.input),
+      this.videoTools.cancelVideoGenerationJob(request.input, readToolAttempt(request.runtime)),
     );
     register("analyze_image", async ({ request }) => this.visionTools.analyzeImage(request.input));
     register("read_pdf_visual", async ({ request }) =>
@@ -4412,8 +4369,7 @@ export class ToolRegistry {
           call: async (name, input, context) => {
             const currentTask = this.daemon.getTask(this.taskId);
             if (
-              (!currentTask ||
-                ["completed", "failed", "cancelled"].includes(currentTask.status) ||
+              (!applicationRunIsActive(currentTask) ||
                 this.daemon
                   .getApplicationExecutionService()
                   .isTaskCancellationRequested(this.taskId)) &&
@@ -4423,6 +4379,7 @@ export class ToolRegistry {
                 "The original application task is terminal or stopping",
               );
             if (
+              !applicationBelongsToRun(context.operation, currentTask) ||
               context.operation.request.taskId !== this.taskId ||
               context.operation.request.workspaceId !== this.workspace.id ||
               name.startsWith("application_") ||
@@ -4450,12 +4407,22 @@ export class ToolRegistry {
               `${context.attemptId}:${name}`,
             );
             if (execution.error) throw execution.error;
-            if (execution.envelope.status === "error")
-              throw new Error(`${name} did not return a successful application result`);
+            if (!execution.outcome.success) {
+              const reason =
+                execution.outcome.reason || `${name} did not confirm the application action`;
+              if (execution.outcome.blocked) throw new ApplicationNotDispatchedError(reason);
+              throw new Error(reason);
+            }
             return execution.result;
           },
         });
-        return runApplicationTool(this.daemon, this.taskId, request.input);
+        const tracker = this.attemptSource?.();
+        return runApplicationTool(
+          this.daemon,
+          this.taskId,
+          request.input,
+          tracker?.identity(readToolAttempt(request.runtime)).runId ?? tracker?.runId,
+        );
       },
       serialSchedulerSpec,
     );
@@ -4625,7 +4592,11 @@ export class ToolRegistry {
     register("Skill", async ({ request }) => this.executeSkillCommand(request.input));
     register(
       "spawn_agent",
-      async ({ request }) => this.spawnAgent(request.input),
+      async ({ request }) =>
+        this.spawnAgent(
+          request.input,
+          request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+        ),
       exclusiveSchedulerSpec,
     );
     register("wait_for_agent", async ({ request }) => this.waitForAgent(request.input));
@@ -5070,9 +5041,9 @@ export class ToolRegistry {
   }> {
     const currentTask = await this.daemon.getTaskById(this.taskId);
     const mode = currentTask?.agentConfig?.executionMode ?? "execute";
-    if (mode !== "plan" && mode !== "debug") {
+    if (mode !== "plan" && mode !== "debug" && !allowsProjectInput(currentTask?.agentConfig)) {
       throw new Error(
-        'Tool "request_user_input" is only available in plan or debug mode. Switch mode to plan or debug and retry.',
+        'Tool "request_user_input" is only available in plan or debug mode, or on an interactive project task.',
       );
     }
     const humanInputPolicy = resolveHumanInputPolicy({
@@ -5647,7 +5618,7 @@ Channel Message Log (Local Gateway):
 
 		Plan Control:
 		- revise_plan: Modify remaining plan steps when obstacles are encountered or new information discovered
-		- request_user_input: Ask the user a structured multiple-choice question set (plan or debug mode) and wait for selection.
+		- request_user_input: Ask a required multiple-choice question in plan, debug or interactive project work and wait for the answer.
 		- task_list_create: Create the initial ordered session checklist only for substantial execution work that changes artifacts/state or spans a long workflow. Fails if a checklist already exists.
 		- task_list_update: Replace the full ordered session checklist state while preserving supplied item ids.
 		- task_list_list: Read the current session checklist and whether a verification nudge is active.
@@ -5710,6 +5681,20 @@ ${skillDescriptions}`;
     input: Any,
     runtime?: Record<string, unknown>,
   ): Promise<{ result: Any; policyTrace?: Any }> {
+    const tracker = this.attemptSource?.();
+    if (
+      tracker &&
+      resolveToolEffect(name, { input }) !== "read" &&
+      !tracker.owns(name, readToolAttempt(runtime))
+    ) {
+      return tracker.dispatch(
+        name,
+        input,
+        runtime,
+        (next) => this.executeToolWithRuntime(name, input, next),
+        (execution) => execution.result,
+      );
+    }
     input = snapshotToolInput(input);
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
@@ -5765,7 +5750,13 @@ ${skillDescriptions}`;
     const value = await run();
     if (!hasAfter && !editedFile) return value;
     const result = resultOf(value);
-    if (result && typeof result === "object" && result.success === false) return value;
+    if (
+      !normalizeToolOutcome(result, undefined, {
+        toolName: name,
+        effect: resolveToolEffect(name, { input }),
+      }).success
+    )
+      return value;
     if (hasAfter) {
       this.logLifecycleHookRuns(
         "after_tool",
@@ -5863,6 +5854,20 @@ ${skillDescriptions}`;
   }
 
   async executeTool(name: string, input: Any, _runtime?: Record<string, unknown>): Promise<Any> {
+    const tracker = this.attemptSource?.();
+    if (
+      tracker &&
+      resolveToolEffect(name, { input }) !== "read" &&
+      !tracker.owns(name, readToolAttempt(_runtime))
+    ) {
+      return tracker.dispatch(
+        name,
+        input,
+        _runtime,
+        (next) => this.executeTool(name, input, next),
+        (result) => result,
+      );
+    }
     // A built-in integration's call that fails on sign-in points the agent at
     // connect_integration, as an MCP server's does. Checked once, around the whole call.
     const nativeIntegration = nativeIntegrationForTool(name);
@@ -5939,7 +5944,10 @@ ${skillDescriptions}`;
             metadata.sideEffectLevel === "high" ||
             metadata.approvalKind === "destructive" ||
             metadata.approvalKind === "shell_sensitive",
-          success: !(result && typeof result === "object" && result.success === false),
+          success: normalizeToolOutcome(result, undefined, {
+            toolName: name,
+            effect: resolveToolEffect(name, { input }),
+          }).success,
           durationMs: Date.now() - startedAt,
           decisionId: evaluation.decisionId,
         });
@@ -6033,6 +6041,9 @@ ${skillDescriptions}`;
     const computer = this.environmentController();
     if (computer.isSelected() && !computer.supports(name))
       throw new Error(`Tool "${name}" is unavailable on the selected computer.`);
+    if (computer.isSelected() && name === "run_command" && isEnvironmentTool(name)) {
+      await tracker?.authorizeShellDispatch(readToolAttempt(_runtime));
+    }
     if (computer.isSelected() && isEnvironmentTool(name))
       return computer.execute(
         name,
@@ -6264,11 +6275,12 @@ ${skillDescriptions}`;
       });
 
     // Video tools
-    if (name === "generate_video") return await this.videoTools.generateVideo(input);
+    if (name === "generate_video")
+      return await this.videoTools.generateVideo(input, readToolAttempt(_runtime));
     if (name === "get_video_generation_job")
-      return await this.videoTools.getVideoGenerationJob(input);
+      return await this.videoTools.getVideoGenerationJob(input, _runtime);
     if (name === "cancel_video_generation_job")
-      return await this.videoTools.cancelVideoGenerationJob(input);
+      return await this.videoTools.cancelVideoGenerationJob(input, readToolAttempt(_runtime));
     if (name === "youtube_ingest_video") return await this.youtubeTools.ingestVideo(input);
     if (name === "youtube_ask_video") return await this.youtubeTools.askVideo(input);
     if (name === "youtube_ask_or_ingest_video")
@@ -6732,7 +6744,10 @@ ${skillDescriptions}`;
       return await this.acpDiscover(input);
     }
     if (name === "spawn_agent") {
-      return await this.spawnAgent(input);
+      return await this.spawnAgent(
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     }
     if (name === "wait_for_agent") {
       return await this.waitForAgent(input);
@@ -6952,6 +6967,8 @@ ${skillDescriptions}`;
     try {
       const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
       const toolAttempt = readToolAttempt(runtime);
+      const tracker = this.attemptSource?.();
+      const identity = tracker?.identity(toolAttempt);
       const result = await mcpManager.callTool(mcpToolName, input, {
         signal,
         beforeSend,
@@ -7043,18 +7060,26 @@ ${skillDescriptions}`;
             : "the server could not confirm the write";
         throw new Error(`Outcome unknown: ${detail}`);
       }
+      // Formatting a successful-looking text block must not erase a contradictory status.
+      const verdict = toolAttempt
+        ? normalizeMcpWriteOutcome(result)
+        : normalizeToolOutcome(result, undefined, { effect: "read" });
       // A write's receipt (ids, read-back) becomes evidence for the task (WP13).
       const receipt = parseWriteReceipt(result);
-      if (receipt) {
+      if (receipt && (verdict.success || receipt.status !== "verified")) {
         this.daemon.recordToolReceipt?.(this.taskId, {
           tool: mcpToolName,
           serverName: routedServer?.name,
           receipt,
-          ...(toolAttempt ? { idempotencyKey: toolAttempt.idempotencyKey } : {}),
+          ...identity,
+          ...(toolAttempt
+            ? { idempotencyKey: toolAttempt.idempotencyKey, attemptId: toolAttempt.attemptId }
+            : {}),
         });
       }
+      if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
       // Format MCP result and process any generated files
-      const formatted = await this.formatMCPResult(result, mcpToolName, input);
+      const formatted = await this.formatMCPResult(result, mcpToolName, input, tracker, signal);
       if (routedServer && isMeshyServerConfig(routedServer) && result) {
         const meshyTool = mcpManager
           .getAllTools()
@@ -7535,8 +7560,30 @@ ${skillDescriptions}`;
    * Format MCP call result for agent consumption
    * Also handles file artifacts (screenshots, etc.) from MCP tools
    */
-  private async formatMCPResult(result: Any, toolName?: string, input?: Any): Promise<Any> {
-    if (!result) return { success: true };
+  private async formatMCPResult(
+    result: Any,
+    toolName?: string,
+    input?: Any,
+    tracker = this.attemptSource?.(),
+    signal?: AbortSignal,
+  ): Promise<Any> {
+    if (result == null) return projectToolResult(result, normalizeToolOutcome(result));
+
+    // A remote tool can be read-only and still return media. Persisting a local
+    // copy is a separate write, with a separate intent and receipt.
+    const save = async (target: string, write: () => Promise<void>) => {
+      if (!tracker) return write();
+      await tracker.dispatch(
+        "write_file",
+        { path: target, source: "mcp", toolName },
+        { signal },
+        async () => {
+          await write();
+          return { success: true };
+        },
+        (value) => value,
+      );
+    };
 
     // Check if it's an MCP CallResult format
     if (result.content && Array.isArray(result.content)) {
@@ -7594,33 +7641,29 @@ ${skillDescriptions}`;
             outputPath = this.assertMcpOutputPath(path.join(this.workspace.path, filename));
           }
 
-          try {
-            const mediaBuffer = Buffer.from(content.data, "base64");
-            await fsPromises.writeFile(outputPath, mediaBuffer);
+          const mediaBuffer = Buffer.from(content.data, "base64");
+          await save(filename, () => fsPromises.writeFile(outputPath, mediaBuffer, { flag: "wx" }));
 
-            this.daemon.logEvent(this.taskId, "file_created", {
-              path: filename,
-              type: content.type === "video" ? "video" : isMcpCaptureTool ? "screenshot" : "image",
-              source: "mcp",
-              mimeType,
-            });
+          this.daemon.logEvent(this.taskId, "file_created", {
+            path: filename,
+            type: content.type === "video" ? "video" : isMcpCaptureTool ? "screenshot" : "image",
+            source: "mcp",
+            mimeType,
+          });
 
-            await this.daemon.registerArtifact(
-              this.taskId,
-              outputPath,
-              mimeType || (content.type === "video" ? "video/mp4" : "image/png"),
-            );
+          await this.daemon.registerArtifact(
+            this.taskId,
+            outputPath,
+            mimeType || (content.type === "video" ? "video/mp4" : "image/png"),
+          );
 
-            if (content.type === "video") {
-              savedVideoFilenames.push(filename);
-            } else {
-              savedImageFilenames.push(filename);
-            }
-
-            console.log(`[ToolRegistry] Saved MCP ${content.type} artifact: ${filename}`);
-          } catch (error) {
-            console.error(`[ToolRegistry] Failed to save MCP ${content.type}:`, error);
+          if (content.type === "video") {
+            savedVideoFilenames.push(filename);
+          } else {
+            savedImageFilenames.push(filename);
           }
+
+          console.log(`[ToolRegistry] Saved MCP ${content.type} artifact: ${filename}`);
         }
       }
 
@@ -7681,52 +7724,50 @@ ${skillDescriptions}`;
       ];
 
       for (const sourcePath of possiblePaths) {
-        try {
-          if (fs.existsSync(sourcePath)) {
-            const resolvedSourcePath = await this.assertMcpReadablePath(sourcePath);
-            // File found - copy to workspace if not already there
-            if (resolvedSourcePath !== workspacePath) {
-              await fsPromises.copyFile(resolvedSourcePath, workspacePath);
-              console.log(
-                `[ToolRegistry] Copied MCP file to workspace: ${resolvedSourcePath} -> ${workspacePath}`,
-              );
-            }
-
-            // Emit file_created event with workspace-relative path
-            this.daemon.logEvent(this.taskId, "file_created", {
-              path: filename,
-              type:
-                typeof toolName === "string" &&
-                !/screenshot|snapshot|capture/i.test(toolName) &&
-                /\.(png|jpe?g|gif|webp|bmp)$/i.test(filename)
-                  ? "image"
-                  : "screenshot",
-              source: "mcp",
-            });
-
-            // Register as artifact if it's an image
-            const ext = path.extname(filename).toLowerCase();
-            const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
-            if (imageExtensions.includes(ext)) {
-              const mimeTypes: Record<string, string> = {
-                ".png": "image/png",
-                ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg",
-                ".gif": "image/gif",
-                ".webp": "image/webp",
-                ".bmp": "image/bmp",
-              };
-              await this.daemon.registerArtifact(
-                this.taskId,
-                workspacePath,
-                mimeTypes[ext] || "image/png",
-              );
-            }
-
-            break;
+        if (fs.existsSync(sourcePath)) {
+          const resolvedSourcePath = await this.assertMcpReadablePath(sourcePath);
+          // File found - copy to workspace if not already there
+          if (resolvedSourcePath !== workspacePath) {
+            await save(filename, () =>
+              fsPromises.copyFile(resolvedSourcePath, workspacePath, fs.constants.COPYFILE_EXCL),
+            );
+            console.log(
+              `[ToolRegistry] Copied MCP file to workspace: ${resolvedSourcePath} -> ${workspacePath}`,
+            );
           }
-        } catch {
-          // Continue checking other paths
+
+          // Emit file_created event with workspace-relative path
+          this.daemon.logEvent(this.taskId, "file_created", {
+            path: filename,
+            type:
+              typeof toolName === "string" &&
+              !/screenshot|snapshot|capture/i.test(toolName) &&
+              /\.(png|jpe?g|gif|webp|bmp)$/i.test(filename)
+                ? "image"
+                : "screenshot",
+            source: "mcp",
+          });
+
+          // Register as artifact if it's an image
+          const ext = path.extname(filename).toLowerCase();
+          const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
+          if (imageExtensions.includes(ext)) {
+            const mimeTypes: Record<string, string> = {
+              ".png": "image/png",
+              ".jpg": "image/jpeg",
+              ".jpeg": "image/jpeg",
+              ".gif": "image/gif",
+              ".webp": "image/webp",
+              ".bmp": "image/bmp",
+            };
+            await this.daemon.registerArtifact(
+              this.taskId,
+              workspacePath,
+              mimeTypes[ext] || "image/png",
+            );
+          }
+
+          break;
         }
       }
     }
@@ -13534,10 +13575,7 @@ ${skillDescriptions}`;
     const externalRuntime = resolveSpawnAgentExternalRuntime({
       runtime,
       runtime_agent,
-      title,
-      prompt,
-      autonomousMode: agentConfig.autonomousMode === true,
-      defaultCodexRuntimeMode: BuiltinToolsSettingsManager.getCodexRuntimeMode(),
+      acp_agent_id,
     });
     if (externalRuntime) {
       agentConfig.externalRuntime = externalRuntime;
@@ -13553,6 +13591,49 @@ ${skillDescriptions}`;
     }
 
     if (personalityId) agentConfig.personalityId = personalityId;
+
+    if (externalRuntime) {
+      return {
+        taskTitle: externalDelegationBrief(title || `External task for ${externalRuntime.agent}`),
+        contractedPrompt: externalDelegationBrief(prompt),
+        dispatchTarget: "external_runtime",
+        agentConfig,
+        workerRole,
+        extractionMode,
+        externalRuntime,
+      };
+    }
+
+    let dispatchTarget: "native_child_task" | "local_role" | "remote_acp" = "native_child_task";
+    let assignedAgentRoleId: string | undefined;
+    const acpAgentId =
+      typeof acp_agent_id === "string" && acp_agent_id.trim().length > 0
+        ? acp_agent_id.trim()
+        : undefined;
+    if (acpAgentId) {
+      const agent = getACPRegistry().getAgent(acpAgentId, this.daemon.getActiveAgentRoles());
+      if (!agent) {
+        throw new Error(`ACP agent ${acpAgentId} not found`);
+      }
+      if (agent.origin === "remote" && agent.endpoint) {
+        // The graph checks the registered endpoint and obtains consent on the
+        // exact outbound text. Private parent notes stay on the local path.
+        return {
+          taskTitle: externalDelegationBrief(title || "Remote agent task"),
+          contractedPrompt: externalDelegationBrief(prompt),
+          dispatchTarget: "remote_acp",
+          agentConfig,
+          workerRole,
+          acpAgentId,
+          extractionMode,
+        };
+      } else if (agent.origin === "local" && agent.localRoleId) {
+        dispatchTarget = "local_role";
+        assignedAgentRoleId = agent.localRoleId;
+      } else {
+        throw new Error(`ACP agent ${acpAgentId} is not invokable`);
+      }
+    }
 
     const taskTitle =
       title || `Sub-task: ${prompt.substring(0, 50)}${prompt.length > 50 ? "..." : ""}`;
@@ -13570,28 +13651,6 @@ ${skillDescriptions}`;
       extractionMode,
     });
     const contractedPrompt = `${structuredBrief}\n\n${DELEGATED_REQUEST_HEADER}\n${delegatedPromptBody}`;
-
-    let dispatchTarget: "native_child_task" | "local_role" | "remote_acp" | "external_runtime" =
-      externalRuntime ? "external_runtime" : "native_child_task";
-    let assignedAgentRoleId: string | undefined;
-    const acpAgentId =
-      typeof acp_agent_id === "string" && acp_agent_id.trim().length > 0
-        ? acp_agent_id.trim()
-        : undefined;
-    if (acpAgentId) {
-      const agent = getACPRegistry().getAgent(acpAgentId, this.daemon.getActiveAgentRoles());
-      if (!agent) {
-        throw new Error(`ACP agent ${acpAgentId} not found`);
-      }
-      if (agent.origin === "remote" && agent.endpoint) {
-        dispatchTarget = "remote_acp";
-      } else if (agent.origin === "local" && agent.localRoleId) {
-        dispatchTarget = "local_role";
-        assignedAgentRoleId = agent.localRoleId;
-      } else {
-        throw new Error(`ACP agent ${acpAgentId} is not invokable`);
-      }
-    }
 
     return {
       taskTitle,
@@ -13642,19 +13701,22 @@ ${skillDescriptions}`;
     return reserved;
   }
 
-  private async spawnAgent(input: {
-    prompt: string;
-    title?: string;
-    model_preference?: string;
-    capability_hint?: string;
-    acp_agent_id?: string;
-    personality?: string;
-    worker_role?: string;
-    runtime?: SpawnAgentRuntimeMode;
-    runtime_agent?: SpawnAgentRuntimeAgent;
-    wait?: boolean;
-    max_turns?: number;
-  }): Promise<{
+  private async spawnAgent(
+    input: {
+      prompt: string;
+      title?: string;
+      model_preference?: string;
+      capability_hint?: string;
+      acp_agent_id?: string;
+      personality?: string;
+      worker_role?: string;
+      runtime?: SpawnAgentRuntimeMode;
+      runtime_agent?: SpawnAgentRuntimeAgent;
+      wait?: boolean;
+      max_turns?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
     success: boolean;
     task_id?: string;
     title?: string;
@@ -13743,6 +13805,16 @@ ${skillDescriptions}`;
         runtime_agent,
         max_turns,
       });
+      if (prepared.externalRuntime) {
+        await approveExternalDelegation(
+          this.daemon,
+          this.taskId,
+          this.workspace,
+          { ...prepared, externalRuntime: prepared.externalRuntime },
+          signal,
+        );
+      }
+      signal?.throwIfAborted();
     } catch (error: Any) {
       const message = error?.message || String(error);
       return {
@@ -13757,7 +13829,11 @@ ${skillDescriptions}`;
 
     // Record the request separately from confirmed dispatch. A failed graph
     // submission must never render as a successfully created agent.
-    const instructionsPreview = buildSpawnInstructionsPreview(prompt);
+    const instructionsPreview = buildSpawnInstructionsPreview(
+      prepared.externalRuntime || prepared.dispatchTarget === "remote_acp"
+        ? prepared.contractedPrompt
+        : prompt,
+    );
     const agentLabel = formatSpawnedAgentLabel({
       title: prepared.taskTitle,
       workerRole: prepared.workerRole,
@@ -14040,13 +14116,10 @@ ${skillDescriptions}`;
         };
       }
 
-      // Check if task is complete
-      if (["completed", "failed", "cancelled"].includes(task.status)) {
-        const isSuccess = task.status === "completed";
-
+      if (["completed", "failed", "cancelled", "interrupted"].includes(task.status)) {
+        const result = delegatedTaskResult(task);
         this.takeOnUntrustedSourcesOf(resolvedTaskId);
-        // Log result event to parent
-        this.daemon.logEvent(this.taskId, isSuccess ? "agent_completed" : "agent_failed", {
+        this.daemon.logEvent(this.taskId, result.success ? "agent_completed" : "agent_failed", {
           childTaskId: resolvedTaskId,
           childTaskTitle: task.title,
           childAgentLabel: formatSpawnedAgentLabel({
@@ -14054,20 +14127,11 @@ ${skillDescriptions}`;
             workerRole: task.workerRole,
             fallback: "the agent",
           }),
-          childStatus: task.status,
-          resultSummary: task.resultSummary,
-          error: task.error,
+          childStatus: result.status,
+          resultSummary: result.resultSummary,
+          error: result.error,
         });
-
-        return {
-          success: isSuccess,
-          status: task.status,
-          message: isSuccess
-            ? `Agent completed successfully`
-            : `Agent ${task.status}: ${task.error || "Unknown error"}`,
-          resultSummary: task.resultSummary,
-          error: typeof task.error === "string" ? task.error : undefined,
-        };
+        return result;
       }
 
       // Wait before polling again
@@ -14231,7 +14295,7 @@ ${skillDescriptions}`;
     return {
       task_id: handle,
       title: node.title,
-      status: result.status,
+      status: result.status === "completed" && result.success !== true ? "failed" : result.status,
       result_summary: result.resultSummary,
       error: result.error,
     };
@@ -14378,9 +14442,10 @@ ${skillDescriptions}`;
       results.push(await this.waitForOrchestrationNode(snapshot.run.id, node, deadline));
     }
 
-    const completed = results.filter((r) => r.status === "completed").length;
-    const failed = results.filter((r) => r.status !== "completed").length;
-    const queued = results.filter((r) => r.status === "queued").length;
+    const { completed, failed, queued, success, message } = delegatedBatchResult(
+      results,
+      tasks.length,
+    );
     const queuedNote =
       queued > 0
         ? ` ${queued} queued task(s) had not started before the timeout; they start as child-agent ` +
@@ -14388,14 +14453,14 @@ ${skillDescriptions}`;
         : "";
 
     return {
-      success: completed > 0,
+      success,
       results,
       completed,
       failed,
       run_id: snapshot.run.id,
       max_parallel: maxParallel,
       ...(queued > 0 ? { queued } : {}),
-      message: `Orchestration complete: ${completed}/${results.length} succeeded` + queuedNote,
+      message: message + queuedNote,
     };
   }
 
@@ -14500,11 +14565,16 @@ ${skillDescriptions}`;
       ...tasks.map((task) => ({
         task_id: task.id,
         title: task.title,
-        status: task.status,
+        status: delegatedTaskResult(task).status,
         agent_type: task.agentType || "main",
         model_key: task.agentConfig?.modelKey,
         result_summary: task.resultSummary,
-        error: typeof task.error === "string" ? task.error : undefined,
+        error:
+          task.status === "completed"
+            ? delegatedTaskResult(task).error
+            : typeof task.error === "string"
+              ? task.error
+              : undefined,
         created_at: task.createdAt,
         completed_at: task.completedAt,
       })),
@@ -14553,7 +14623,8 @@ ${skillDescriptions}`;
     const { status_filter = "all" } = input;
 
     // Get all child tasks
-    let tasks = await this.daemon.getChildTasks(this.taskId);
+    const allTasks = await this.daemon.getChildTasks(this.taskId);
+    let tasks = allTasks;
     const graphRuns = await this.daemon.listOrchestrationGraphsByRootTask(this.taskId);
     let delegatedNodes = graphRuns.flatMap((run) =>
       run.nodes.filter((node) => node.publicHandle && !node.taskId),
@@ -14562,17 +14633,16 @@ ${skillDescriptions}`;
     // Apply filter
     if (status_filter !== "all") {
       const runningStatuses = ["pending", "queued", "planning", "executing", "paused"];
-      const completedStatuses = ["completed"];
-      const failedStatuses = ["failed", "cancelled"];
+      const failedStatuses = ["completed", "failed", "cancelled", "interrupted"];
 
       tasks = tasks.filter((task) => {
         switch (status_filter) {
           case "running":
             return runningStatuses.includes(task.status);
           case "completed":
-            return completedStatuses.includes(task.status);
+            return delegatedTaskResult(task).success;
           case "failed":
-            return failedStatuses.includes(task.status);
+            return failedStatuses.includes(task.status) && !delegatedTaskResult(task).success;
           default:
             return true;
         }
@@ -14592,7 +14662,6 @@ ${skillDescriptions}`;
     }
 
     // Calculate summary from all child tasks (not filtered)
-    const allTasks = await this.daemon.getChildTasks(this.taskId);
     const allDelegatedNodes = graphRuns.flatMap((run) =>
       run.nodes.filter((node) => node.publicHandle && !node.taskId),
     );
@@ -14605,10 +14674,14 @@ ${skillDescriptions}`;
         allDelegatedNodes.filter((node) => ["pending", "ready", "running"].includes(node.status))
           .length,
       completed:
-        allTasks.filter((t) => t.status === "completed").length +
+        allTasks.filter((t) => delegatedTaskResult(t).success).length +
         allDelegatedNodes.filter((node) => node.status === "completed").length,
       failed:
-        allTasks.filter((t) => ["failed", "cancelled"].includes(t.status)).length +
+        allTasks.filter(
+          (t) =>
+            ["completed", "failed", "cancelled", "interrupted"].includes(t.status) &&
+            !delegatedTaskResult(t).success,
+        ).length +
         allDelegatedNodes.filter((node) => ["failed", "cancelled", "blocked"].includes(node.status))
           .length,
     };
@@ -14617,7 +14690,7 @@ ${skillDescriptions}`;
       ...tasks.map((task) => ({
         task_id: task.id,
         title: task.title,
-        status: task.status,
+        status: delegatedTaskResult(task).status,
         agent_type: task.agentType || "main",
         model_key: task.agentConfig?.modelKey,
         depth: task.depth ?? 0,
@@ -15616,7 +15689,7 @@ ${skillDescriptions}`;
         name: "request_user_input",
         description:
           "Ask the user a structured multiple-choice question set and block until they respond. " +
-          "Use in plan mode when a decision materially changes the implementation plan, or in debug mode for reproduce/confirm checkpoints.",
+          "Ask for decisions that block an interactive project task, materially change the plan in plan mode, or require confirmation in debug mode.",
         input_schema: {
           type: "object",
           properties: {
@@ -16379,7 +16452,7 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["native", "acpx"],
               description:
-                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" routes the task through the external acpx runtime.',
+                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" proposes a specific external runtime_agent and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
             },
             runtime_agent: {
               type: "string",

@@ -2,6 +2,36 @@
 
 CoWork OS is a free, open-source, GUI-first, CLI-capable local AI super app, everything app, and runtime for task execution, many-agent orchestration, generated knowledge-work artifacts, background operator loops, and multi-surface automation. Its open multi-provider harness keeps tools, skills, memory, agents, approvals, artifacts, and workflows above the model-access layer so supported routes can change without replacing the surrounding work environment.
 
+## From request to verified result
+
+The local daemon coordinates a run against the profile's SQLite database. An open conversation can
+span several runs. A project can contain several tasks. Each task run has its own evidence.
+
+| Decision | Owner | Durable boundary |
+| --- | --- | --- |
+| Who starts the request | Composer, task admission and the configured runtime | A submission ID binds the request and its attachments. Repeating an identical submission returns the original task. |
+| Which changes can be attempted | Permissions, tool policy and `ToolAttemptTracker` | Each write or unknown effect has a recorded intent before dispatch. The host supplies the attempt identity. |
+| What the tool reported | `runtime/tool-outcome.ts` | The classified result feeds the model, timeline and attempt store. A submitted job awaits a final receipt. |
+| Whether the result meets the request | `src/shared/run-outcome.ts` and the run's evidence checks | The decision includes the outcome, reason, missing work and next action. |
+| Which transition wins | `TaskStore.transitionAndRead` | The database checks the expected run, revision, prior state and outstanding changes before saving a decision, event and projection work together. |
+| What can advance | `classifyRunOutcome` and declared project output checks | Clients share the outcome. A project can also require the exact output revision and human acceptance. |
+
+The run ID identifies a particular execution within a task. A revision changes when its lifecycle
+or a recovery decision changes. A delayed reply cannot take ownership of a newer run. Terminal
+decisions use the saved snapshot from inside the transaction. Only the winning host publishes
+the result. The timeline outbox lets an inline host or a database worker rebuild session views
+after a crash. Rebuilding those views never invokes a provider or dispatches a tool.
+
+On upgrade, an initial run can use the existing task ID. Additive columns retain older events,
+attempts and uncertain writes. A historical completion with no outcome remains readable as
+**Unverified**. Keep the database and open attempts when rolling back a client. If a coordinator
+cannot read its change log, hold affected writes for inspection until storage is restored.
+
+See [execution and receipts](execution-runtime-model.md#tool-attempts-and-unknown-outcomes),
+[session lifecycle and recovery](work-session-model.md#lifecycle-contract),
+[project revision review](project-delivery.md), [CLI results](cli.md), and
+[how to check run outcomes](verified-run-checks.md).
+
 ## Bounded phone voice
 
 The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.

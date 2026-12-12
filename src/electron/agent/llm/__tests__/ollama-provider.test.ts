@@ -59,6 +59,94 @@ describe("OllamaProvider reasoning handling", () => {
     vi.unstubAllGlobals();
   });
 
+  const tool = { function: { name: "write_file", arguments: {} } };
+  const localProvider = () =>
+    new OllamaProvider({
+      type: "ollama",
+      model: createRequest().model,
+      ollamaBaseUrl: "http://127.0.0.1:11434",
+    });
+
+  it.each([
+    { done: true, done_reason: "stop" },
+    { done: true, done_reason: "stop", message: { role: "assistant", content: " " } },
+    null,
+  ])("returns an empty result without inventing answer text %#", async (data) => {
+    vi.stubGlobal("fetch", routeOllamaFetch({ ok: true, json: async () => data } as Response));
+    await expect(localProvider().createMessage(createRequest())).resolves.toMatchObject({
+      stopReason: "empty",
+      content: [],
+    });
+  });
+
+  it.each([
+    { reason: "content_filter", fields: {} },
+    { reason: "safety", fields: {} },
+    { reason: "refusal", fields: {} },
+    { reason: "stop", fields: { refusal: "sensitive" } },
+  ])("honors a structured block before tool extraction %#", async ({ reason, fields }) => {
+    const fetchMock = routeOllamaFetch(
+      mockOllamaResponse(
+        { role: "assistant", content: "partial", tool_calls: [tool], ...fields },
+        reason,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(localProvider().createMessage(createRequest())).resolves.toMatchObject({
+      stopReason: "refusal",
+      providerStopReason: reason === "stop" ? "refusal" : reason,
+      content: [],
+      usage: { inputTokens: 12, outputTokens: 34 },
+    });
+    expect(chatCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("keeps a length-limited answer without dispatching partial calls", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routeOllamaFetch(
+        mockOllamaResponse({ role: "assistant", content: "partial", tool_calls: [tool] }, "length"),
+      ),
+    );
+    await expect(localProvider().createMessage(createRequest())).resolves.toMatchObject({
+      stopReason: "max_tokens",
+      content: [{ type: "text", text: "partial" }],
+    });
+  });
+
+  it("discards malformed calls rather than returning an executable sibling", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routeOllamaFetch(
+        mockOllamaResponse({ role: "assistant", content: "", tool_calls: [tool, {}] }),
+      ),
+    );
+    await expect(localProvider().createMessage(createRequest())).resolves.toMatchObject({
+      stopReason: "malformed",
+      content: [],
+    });
+  });
+
+  it("never retries a typed filter as a thinking compatibility error", async () => {
+    const fetchMock = routeOllamaFetch([
+      {
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            error: { code: "content_filter", message: "model does not support thinking" },
+          }),
+      } as Response,
+      mockOllamaResponse({ role: "assistant", content: "unexpected retry" }),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(localProvider().createMessage(createRequest())).rejects.toMatchObject({
+      code: "model_refusal",
+      retryable: false,
+    });
+    expect(chatCalls(fetchMock)).toHaveLength(1);
+  });
+
   it("disables Ollama thinking so reasoning cannot consume the final-answer budget", async () => {
     const fetchMock = routeOllamaFetch(mockOllamaResponse({ role: "assistant", content: "Done" }));
     vi.stubGlobal("fetch", fetchMock);

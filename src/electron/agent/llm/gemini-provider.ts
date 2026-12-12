@@ -20,6 +20,7 @@ import {
   LLMTool,
 } from "./types";
 import { imageToTextFallback } from "./image-utils";
+import { isGeminiRefusal, safeProviderReason } from "./provider-outcome";
 import {
   GEMINI_DEFAULT_MODEL,
   GEMINI_NEON_MODEL,
@@ -376,23 +377,62 @@ export class GeminiProvider implements LLMProvider {
 
   private convertResponse(response: Any): LLMResponse {
     const content: LLMContent[] = [];
-    const candidate = response.candidates?.[0];
-
-    if (!candidate) {
+    const candidate = response?.candidates?.[0];
+    const metadata = response?.usageMetadata;
+    const usage = metadata
+      ? {
+          inputTokens: metadata.promptTokenCount || 0,
+          outputTokens: (metadata.candidatesTokenCount || 0) + (metadata.thoughtsTokenCount || 0),
+          ...(Number.isFinite(metadata.cachedContentTokenCount) &&
+          Number(metadata.cachedContentTokenCount) > 0
+            ? { cachedTokens: metadata.cachedContentTokenCount }
+            : {}),
+        }
+      : undefined;
+    const blocked = response?.promptFeedback?.blockReason;
+    if (blocked && blocked !== "BLOCK_REASON_UNSPECIFIED") {
       return {
-        content: [{ type: "text", text: "" }],
-        stopReason: "end_turn",
+        content: [],
+        stopReason: "refusal",
+        providerStopReason: safeProviderReason(blocked),
+        providerBlock: "prompt",
+        usage,
       };
     }
+    if (!candidate) {
+      return { content: [], stopReason: "empty", providerStopReason: "NO_CANDIDATES", usage };
+    }
 
-    for (const part of candidate.content?.parts || []) {
+    const providerStopReason = safeProviderReason(candidate.finishReason || "STOP");
+    const stopReason = this.mapStopReason(candidate.finishReason);
+    if (stopReason === "refusal" || stopReason === "malformed" || stopReason === "empty") {
+      return { content: [], stopReason, providerStopReason, usage };
+    }
+    const parts = candidate.content?.parts ?? [];
+    if (!Array.isArray(parts))
+      return { content: [], stopReason: "malformed", providerStopReason, usage };
+    for (const part of parts) {
+      if (!part || typeof part !== "object") continue;
       if (part.thought) continue;
-      if (part.text) {
+      if (typeof part.text === "string" && part.text.trim()) {
         content.push({
           type: "text",
           text: part.text,
         });
-      } else if (part.functionCall) {
+      } else if (part.functionCall && stopReason !== "max_tokens") {
+        const { name, args } = part.functionCall;
+        if (
+          typeof name !== "string" ||
+          !name.trim() ||
+          (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args)))
+        ) {
+          return {
+            content: [],
+            stopReason: "malformed",
+            providerStopReason: "INVALID_FUNCTION_ARGUMENTS",
+            usage,
+          };
+        }
         const toolUseId = `gemini_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         this.toolIdToName.set(toolUseId, part.functionCall.name);
         // Capture thought signature if present (required for Gemini 3 models)
@@ -413,51 +453,30 @@ export class GeminiProvider implements LLMProvider {
       }
     }
 
-    // If no content was parsed, return empty text
-    if (content.length === 0) {
-      content.push({ type: "text", text: "" });
-    }
-
-    // Gemini reports finishReason STOP for a turn that ends in function calls.
-    const hasFunctionCall = content.some((block) => block.type === "tool_use");
-    const stopReason = this.mapStopReason(candidate.finishReason);
+    if (stopReason === "max_tokens") return { content, stopReason, providerStopReason, usage };
+    if (content.length === 0) return { content, stopReason: "empty", providerStopReason, usage };
+    // A normal STOP may still include complete function calls.
     return {
       content,
-      stopReason: hasFunctionCall && stopReason === "end_turn" ? "tool_use" : stopReason,
-      usage: response.usageMetadata
-        ? {
-            inputTokens: response.usageMetadata.promptTokenCount || 0,
-            outputTokens:
-              (response.usageMetadata.candidatesTokenCount || 0) +
-              (response.usageMetadata.thoughtsTokenCount || 0),
-            ...(Number.isFinite(response.usageMetadata.cachedContentTokenCount) &&
-            Number(response.usageMetadata.cachedContentTokenCount) > 0
-              ? { cachedTokens: response.usageMetadata.cachedContentTokenCount }
-              : {}),
-          }
-        : undefined,
+      stopReason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn",
+      usage,
     };
   }
 
   private mapStopReason(finishReason?: string): LLMResponse["stopReason"] {
+    if (isGeminiRefusal(finishReason)) return "refusal";
     switch (finishReason) {
+      case undefined:
       case "STOP":
         return "end_turn";
       case "MAX_TOKENS":
         return "max_tokens";
-      // Blocked or filtered generations. These were reported as stop_sequence, which
-      // the loops treat as an unfinished turn and re-ask until their budget runs out.
-      case "SAFETY":
-      case "RECITATION":
-      case "LANGUAGE":
-      case "BLOCKLIST":
-      case "PROHIBITED_CONTENT":
-      case "SPII":
-      case "OTHER":
-        return "refusal";
+      case "NO_IMAGE":
+        return "empty";
       default:
-        // Check if we have function calls (tool use)
-        return "end_turn";
+        // Includes MALFORMED_FUNCTION_CALL and UNEXPECTED_TOOL_CALL. An unknown
+        // finish reason must never turn a partial tool payload into a dispatch.
+        return "malformed";
     }
   }
 

@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { useCallback, useEffect, useState } from "react";
 import type { MergeReview, MergeReviewGroup, MergeReviewTask } from "../../../shared/types";
 
@@ -42,7 +44,7 @@ export function BuildMergeReview({
     taskId;
 
   const merge = async (task: MergeReviewTask) => {
-    if (busy) return;
+    if (busy || !classifyRunOutcome(task).canAdvance) return;
     setBusy(task.taskId);
     setMessage(null);
     try {
@@ -110,8 +112,9 @@ export function BuildMergeReview({
                     {task.variant ? `Variant ${task.variant}` : task.title}
                   </button>
                   <span className="calm-build-review-meta">
-                    {task.branch} · {task.status} · +{task.diff.additions} −{task.diff.deletions} in{" "}
-                    {task.diff.files} {task.diff.files === 1 ? "file" : "files"}
+                    {task.branch} · {classifyRunOutcome(task).label} · +{task.diff.additions} −
+                    {task.diff.deletions} in {task.diff.files}{" "}
+                    {task.diff.files === 1 ? "file" : "files"}
                   </span>
                   <span
                     className={`calm-build-review-check ${
@@ -128,9 +131,12 @@ export function BuildMergeReview({
                   <button
                     type="button"
                     className="calm-build-review-action"
-                    disabled={Boolean(busy) || task.status !== "completed"}
+                    disabled={Boolean(busy) || !classifyRunOutcome(task).canAdvance}
                     title={
-                      task.status === "completed" ? "Merge into the base branch" : "Still running"
+                      classifyRunOutcome(task).canAdvance
+                        ? "Merge into the base branch"
+                        : describeOutcomeFollowUp(task, classifyRunOutcome(task)) ||
+                          "Waiting for a verified build"
                     }
                     onClick={() => void merge(task)}
                   >

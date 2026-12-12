@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { EventEmitter } from "events";
 import { describe, expect, it, vi } from "vitest";
 import type { CompletionNotificationMode, Task } from "../../../shared/types";
@@ -15,6 +16,7 @@ function task(overrides: Partial<Task> = {}): Task {
     title: "Draft the report",
     workspaceId: "ws-1",
     status: "completed",
+    terminalStatus: "ok",
     promptProvenance: "user_typed",
     source: "manual",
     ...overrides,
@@ -82,13 +84,15 @@ describe("completionAlertContent", () => {
   });
 
   it("uses the error for a failed task and a plain line when there is none", () => {
-    expect(completionAlertContent(task(), "failed", { error: "Rate limited" })).toMatchObject({
+    expect(
+      completionAlertContent(task({ status: "failed" }), "failed", { error: "Rate limited" }),
+    ).toMatchObject({
       type: "task_failed",
       title: "Failed · Draft the report",
-      message: "Rate limited",
+      message: "Review the task for details. Rate limited",
     });
-    expect(completionAlertContent(task(), "failed", {}).message).toBe(
-      "The task stopped before it finished.",
+    expect(completionAlertContent(task({ status: "failed" }), "failed", {}).message).toBe(
+      "Review the task for details.",
     );
   });
 
@@ -139,6 +143,49 @@ describe("attachCompletionAlerts", () => {
     return { emitter, notify, settle };
   }
 
+  it.each(stoppedRunCases)(
+    "never announces an unverified outcome as finished ($label)",
+    async ({ snapshot, kind, label }) => {
+      const row = task({ terminalStatus: undefined, ...snapshot });
+      const { emitter, notify, settle } = setup({ tasks: { "task-1": row } });
+      emitter.emit(row.status === "failed" ? "task_status" : "task_completed", {
+        taskId: row.id,
+        status: row.status,
+        resultSummary: "Saved draft",
+        semanticSummary: "internal",
+      });
+      await settle();
+      if (row.status === "cancelled" || row.status === "interrupted") {
+        expect(notify).not.toHaveBeenCalled();
+        return;
+      }
+      expect(notify).toHaveBeenCalledOnce();
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type:
+            kind === "verified"
+              ? "task_completed"
+              : kind === "failed" || kind === "verification_failed"
+                ? "task_failed"
+                : "warning",
+          title: expect.stringContaining(kind === "verified" ? "Finished" : label),
+          message: expect.not.stringContaining("internal"),
+        }),
+      );
+    },
+  );
+
+  it("drops completions from a different run and those invalidated while routing", async () => {
+    const tasks = { "task-1": task({ runId: "current" }) };
+    const { emitter, settle, notify } = setup({ tasks });
+    emitter.emit("task_completed", { taskId: "task-1", runId: "old" });
+    await settle();
+    emitter.emit("task_completed", { taskId: "task-1", runId: "current" });
+    tasks["task-1"] = task({ status: "cancelled", runId: "current" });
+    await settle();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("alerts when a task finishes while the app is in the background", async () => {
     const { emitter, notify, settle } = setup({});
     emitter.emit("task_completed", { taskId: "task-1", resultSummary: "Done and saved." });
@@ -186,14 +233,17 @@ describe("attachCompletionAlerts", () => {
   });
 
   it("reports a failure from a failed follow-up or a failed status", async () => {
-    const followUp = setup({});
+    const followUp = setup({ tasks: { "task-1": task({ status: "failed" }) } });
     followUp.emitter.emit("follow_up_failed", { taskId: "task-1", error: "Model unavailable" });
     await followUp.settle();
     expect(followUp.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "task_failed", message: "Model unavailable" }),
+      expect.objectContaining({
+        type: "task_failed",
+        message: expect.stringContaining("Model unavailable"),
+      }),
     );
 
-    const status = setup({});
+    const status = setup({ tasks: { "task-1": task({ status: "failed" }) } });
     status.emitter.emit("task_status", { taskId: "task-1", status: "executing" });
     status.emitter.emit("task_status", { taskId: "task-1", payload: { status: "failed" } });
     await status.settle();

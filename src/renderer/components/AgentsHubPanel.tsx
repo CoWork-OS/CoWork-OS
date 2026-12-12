@@ -291,6 +291,8 @@ function getStudioConfig(version?: ManagedAgentVersion): ManagedAgentStudioConfi
 }
 
 function sessionStatusLabel(session: ManagedSession): string {
+  if (session.status === "partial_success") return "Partly done";
+  if (session.status === "needs_user_action") return "Needs attention";
   return session.status.replace(/_/g, " ");
 }
 
@@ -430,7 +432,18 @@ export function applyBuilderSelectionRequirement(
 }
 
 function isTerminalManagedSessionStatus(status?: ManagedSession["status"]): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled";
+  return (
+    !!status &&
+    [
+      "completed",
+      "failed",
+      "cancelled",
+      "verification_failed",
+      "partial_success",
+      "needs_user_action",
+      "unverified",
+    ].includes(status)
+  );
 }
 
 function parseAgentRoleSoul(soul?: string): Record<string, unknown> | null {

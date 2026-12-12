@@ -10,16 +10,3 @@ export function selectFinalTrySuggestion(
   setInputValue(prompt);
   clearVoiceError();
 }
-
-export function submitFinalTryPrompt(
-  input: string,
-  queuePrompt: (prompt: string) => void,
-  completeOnboarding: () => void,
-): boolean {
-  const prompt = input.trim();
-  if (!prompt) return false;
-
-  queuePrompt(prompt);
-  completeOnboarding();
-  return true;
-}

@@ -19,7 +19,16 @@ export type BotOutcomeMetricsRequest = z.input<typeof botOutcomeMetricsRequestSc
 export interface BotOutcomeMetrics {
   scope: { workspaceId: string; agentRoleId: string | null };
   window: { since: number; until: number; days: number };
-  outcomes: { completed: number; verified: number; failed: number; cancelled: number };
+  outcomes: {
+    /** Runs that met their requirements. Verified counts those with a separate pass or satisfied contract. */
+    completed: number;
+    verified: number;
+    partial: number;
+    needsAction: number;
+    unverified: number;
+    failed: number;
+    cancelled: number;
+  };
   unresolvedWaits: { approvals: number; inputRequests: number; oldestRequestedAt: number | null };
   effects: { committed: number; uncertain: number };
   recovery: { interruptedTasks: number; uncertainTriggerOutcomes: number };

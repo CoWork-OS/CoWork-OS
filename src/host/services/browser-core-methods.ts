@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { BotWorkQueryService, parseBotWorkQuery } from "../../electron/agents/BotWorkQueryService";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -615,6 +616,7 @@ function publicTask(task: Task): Record<string, unknown> {
     id: task.id,
     title: task.title,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -643,6 +645,7 @@ function toBotConversation(task: Task): Record<string, unknown> {
     userPrompt: task.userPrompt,
     sidebarPromptPreview: task.sidebarPromptPreview,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -657,8 +660,6 @@ function toBotConversation(task: Task): Record<string, unknown> {
     sessionArchived: task.sessionArchived,
     branchFromTaskId: task.branchFromTaskId,
     branchLabel: task.branchLabel,
-    terminalStatus: task.terminalStatus,
-    failureClass: task.failureClass,
     agentConfig: {
       botConversation: true,
       ...(task.agentConfig?.accessProfileId

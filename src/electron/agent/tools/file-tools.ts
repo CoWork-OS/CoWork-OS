@@ -2114,23 +2114,9 @@ export class FileTools {
       } catch {
         // No previous file: this write creates it.
       }
-      // A bootstrap stub the task wrote as scaffolding is not the file's previous content.
-      const bootstrapStub =
-        existed &&
-        this.daemon.getUnchangedProvisionalBootstrapArtifact?.(this.taskId, mutationPath.path);
-      if (bootstrapStub) {
-        existed = bootstrapStub.previousContent !== null;
-        previousContent = bootstrapStub.previousContent?.toString("utf-8") ?? null;
-      }
-
-      // The file as it is before this write, so the turn's change can be undone.
+      // Compare and undo against the actual bytes present before this write.
       const watchedPath = mutationPath.targetRealPath || mutationPath.path;
-      const changeWatch = await watchFileChanges(
-        this.taskId,
-        [watchedPath],
-        // Undo and Review compare with the file before the stub, not with the stub.
-        bootstrapStub ? new Map([[watchedPath, bootstrapStub.previousContent]]) : undefined,
-      );
+      const changeWatch = await watchFileChanges(this.taskId, [watchedPath]);
       await beforeEffect(mutationPath.path);
       // Write file
       try {

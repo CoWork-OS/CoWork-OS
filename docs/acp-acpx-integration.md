@@ -224,12 +224,13 @@ acpx --format json --cwd ~/project --approve-reads --agent "/path/to/hermes acp"
   `~/.hermes`). Hermes needs its `acp` extra; `hermes acp --check` confirms it.
 - **Discovery.** When Hermes is installed, `acp.discover` lists `runtime:hermes` ("Hermes Agent",
   origin `local`) next to CoWork's own roles.
-- **Delegation.** `acp.task.create` with `assigneeId: "runtime:hermes"` goes only through the
-  orchestration graph, as a CoWork task with `externalRuntime: { kind: "acpx", agent: "hermes" }`
-  and `permissionMode: "approve-reads"`: Hermes may read without asking; edits and commands fail
-  closed instead of being auto-approved. Without the graph the task is refused.
-- **From a task.** `spawn_agent` with `runtime: "acpx"` and `runtime_agent: "hermes"` hands a sub-task
-  to Hermes the same way.
+- A client explicitly calling `acp.task.create` must provide `assigneeId: "runtime:hermes"`
+  and a non-empty `workspaceId`. The client action goes through the orchestration graph using
+  `permissionMode: "approve-reads"`. Without the graph the task is refused.
+- A model proposing `spawn_agent` with `runtime: "acpx"` and `runtime_agent: "hermes"`
+  must obtain one-time approval for the target, workspace and complete redacted brief.
+  The resulting child uses `permissionMode: "deny-all"` for additional CLI permission requests.
+  See [external agents and consent](providers.md#external-agents-and-consent).
 - **Boundaries stay.** Hermes cannot enforce CoWork's bounded filesystem and network rules, so a
   task under a bounded access profile is rejected before Hermes starts, exactly as for the other
   acpx agents. Hermes uses its own model, keys, memory and skills from its home.

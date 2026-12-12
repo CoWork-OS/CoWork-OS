@@ -1,27 +1,51 @@
-/** Remove prohibited actions before looking for delegation requests.
- * Newlines can be pasted line wrapping; commas can join a prohibited list.
- * A sentence, semicolon, or contrast starts a new scope of authorization.
+/**
+ * A local planning hint only. The caller must pass the user's request without
+ * generated titles, tool output or agent notes. It grants no external authority.
  */
 export function affirmativeDelegationText(text: string): string {
-  return String(text || "").replace(
-    /\b(?:do\s+not|don['’]?t|never|without|no)\b[^.!?;]*?(?=\b(?:but|however|instead)\b|[.!?;]|$)/gi,
-    " ",
-  );
+  const request = String(text || "")
+    .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
+    .replace(/^[\t ]*>.*$/gm, " ")
+    .replace(
+      /\x60[^\x60\n]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu,
+      " ",
+    )
+    // A quoted instruction or pasted example after a colon is not an imperative.
+    .replace(/[:：][^.!?;]*/g, " ")
+    // Line wrapping and commas can continue a prohibition. A new sentence,
+    // semicolon or explicit contrast can introduce a distinct request.
+    .replace(
+      /\b(?:do\s+not|don['’]?t|must\s+not|should\s+not|never|without|no|avoid|não|nunca|sin|sem|sans|pas|nicht|kein|yapma)\b[^.!?;]*?(?=\b(?:but|however|instead)\b|[.!?;]|$)/gi,
+      " ",
+    );
+  return request
+    .split(/(?<=[.!?;])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(
+      (sentence) =>
+        !/^(?:how|what|when|who|why|where|which|whether|explain|describe|translate|quote|summari[sz]e)\b/i.test(
+          sentence,
+        ),
+    )
+    .join(" ");
 }
 
-/** A mention of teammates or delegation is not a request to hand work off. */
 export const DELEGATION_REQUEST_LEAD =
-  "(?:^|[.!?;:\\n]\\s*|\\b(?:please|then|also|but|instead|and|let['’]?s|(?:can|could|would|will)\\s+you|i\\s+(?:want|need)\\s+you\\s+to)\\s+)(?:please\\s+)?";
+  "(?:^|[.!?;]\\s*|\\b(?:please|then|also|but|instead|and|let['’]?s|(?:can|could|would|will)\\s+you|i\\s+(?:want|need)\\s+you\\s+to)\\s+)(?:please\\s+)?";
 
-// "subagent" has no word boundary before "agent", so it is spelled out.
-const DELEGATE_NOUN = String.raw`(?:teammates?|bots?|(?:sub-?)?agents?|bot team)`;
+// Require an agent as the object of "spawn", "use", etc. Spawning a process
+// or using an API to list agents does not ask a teammate to perform work.
+const AGENT = String.raw`(?:sub-?)?agents?`;
+const TEAMMATE = String.raw`(?:teammates?|bots?|${AGENT}|bot team)`;
+const MODIFIERS = String.raw`(?:(?!(?:to|for|of|about|with|from|into|and|or|list|show|find)\b)[\p{L}\p{N}-]+\s+){0,5}`;
+const ACTION = new RegExp(
+  `${DELEGATION_REQUEST_LEAD}(?:delegate\\b|(?:use|call|invoke)\\s+(?:the\\s+)?send_agent_message\\b|` +
+    `(?:spawn|orchestrate|use|assign|involve|have)\\s+${MODIFIERS}${TEAMMATE}\\b|` +
+    // Asking a named bot is handled by the configured team selector.
+    `(?:ask|get)\\s+${MODIFIERS}${AGENT}\\b)`,
+  "iu",
+);
 
 export function hasAffirmativeDelegationAction(text: string): boolean {
-  const affirmative = affirmativeDelegationText(text);
-  return new RegExp(
-    `${DELEGATION_REQUEST_LEAD}(?:delegate|spawn|orchestrate)\\b|${DELEGATION_REQUEST_LEAD}(?:use|call|invoke)\\s+(?:the\\s+)?send_agent_message\\b|${DELEGATION_REQUEST_LEAD}(?:use|assign|involve|have)\\b[^.!?;]{0,60}\\b${DELEGATE_NOUN}\\b|` +
-      // "Ask a helper agent to ...": an agent, not a bot (asking a bot names a configured peer).
-      `${DELEGATION_REQUEST_LEAD}(?:ask|get)\\b[^.!?;]{0,40}\\b(?:sub-?)?agents?\\b`,
-    "i",
-  ).test(affirmative);
+  return ACTION.test(affirmativeDelegationText(text));
 }

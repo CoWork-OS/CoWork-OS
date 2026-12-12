@@ -105,10 +105,17 @@ describe("DailyBriefingService", () => {
   it("builds task summary from recent tasks", async () => {
     const deps = makeDeps({
       getRecentTasks: () => [
-        { id: "t1", title: "Deploy API", status: "completed" },
-        { id: "t2", title: "Fix auth", status: "completed" },
+        { id: "t1", title: "Deploy API", status: "completed", terminalStatus: "ok" },
+        { id: "t2", title: "Fix auth", status: "completed", terminalStatus: "ok" },
         { id: "t3", title: "Write docs", status: "failed" },
         { id: "t4", title: "Review PR", status: "pending" },
+        {
+          id: "t5",
+          title: "Unfinished work",
+          status: "completed",
+          terminalStatus: "partial_success",
+        },
+        { id: "t6", title: "Older work", status: "completed" },
       ],
     });
     const svc = new DailyBriefingService(deps);
@@ -121,17 +128,28 @@ describe("DailyBriefingService", () => {
     // Should have summary counts + individual task entries
     expect(taskSection!.items.some((i) => i.label.includes("2 completed"))).toBe(true);
     expect(taskSection!.items.some((i) => i.label.includes("1 failed"))).toBe(true);
+    expect(taskSection!.items.some((i) => i.label === "Partly done (1)")).toBe(true);
+    expect(taskSection!.items.some((i) => i.label === "Unverified (1)")).toBe(true);
+    expect(taskSection!.items.some((i) => i.link?.taskId === "t5" || i.link?.taskId === "t6")).toBe(
+      false,
+    );
   });
 
   it("rolls background automation into counts instead of headline task rows", async () => {
     const deps = makeDeps({
       getRecentTasks: () => [
-        { id: "t1", title: "Ship macOS packaging fix", status: "completed" },
-        { id: "t2", title: "Subconscious: Project Manager", status: "completed" },
+        { id: "t1", title: "Ship macOS packaging fix", status: "completed", terminalStatus: "ok" },
+        {
+          id: "t2",
+          title: "Subconscious: Project Manager",
+          status: "completed",
+          terminalStatus: "ok",
+        },
         {
           id: "t3",
           title: "Step completed: Review Recent Heartbeat Outcomes",
           status: "completed",
+          terminalStatus: "ok",
         },
       ],
     });
@@ -386,7 +404,9 @@ describe("DailyBriefingService", () => {
 
   it("generates briefing with proper structure for delivery", async () => {
     const deps = makeDeps({
-      getRecentTasks: () => [{ id: "t1", title: "Task A", status: "completed" }],
+      getRecentTasks: () => [
+        { id: "t1", title: "Task A", status: "completed", terminalStatus: "ok" },
+      ],
     });
     const svc = new DailyBriefingService(deps);
     const briefing = await svc.generateBriefing("ws-1");

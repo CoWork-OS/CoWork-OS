@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { createHash } from "node:crypto";
 import { Workspace } from "../../../shared/types";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
@@ -8,8 +9,14 @@ import {
   type WorkspaceFilesystemApprovalHandlers,
 } from "../../security/access-profile-paths";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
+import {
+  fetchWithPolicyCheckedRedirects,
+  PolicyCheckedFetchError,
+  type NetworkPolicyContext,
+} from "../../security/policy-checked-fetch";
 import { resolveSecretValue } from "../../security/secret-references/resolver";
 import { coverImageToSize } from "../tools/image-utils";
+import { hasMp4Header, MAX_VIDEO_BYTES } from "./video-file";
 import {
   buildLocalVideoArgs,
   cancelLocalVideoJob,
@@ -55,14 +62,32 @@ export interface VideoGenerationJobStatus {
   status: "pending" | "running" | "succeeded" | "failed" | "cancelled";
   progressPercent?: number;
   outputPaths?: string[];
+  sha256?: string;
+  remoteOutputs?: string[];
+  message?: string;
   error?: string;
+}
+
+/** Host-only download. The bytes are captured in the callback and are never forwarded to the model. */
+interface VideoDownload {
+  path: string;
+  sha256: string;
+  publish: () => void;
+}
+
+interface VideoJobObservation extends VideoGenerationJobStatus {
+  downloads?: VideoDownload[];
+  /** A failed fetch, missing configuration or malformed response is not a provider verdict. */
+  confirmedTerminal?: boolean;
 }
 
 export interface VideoGenerationResult {
   success: boolean;
+  status?: "queued" | "unknown";
   jobId?: string;
   /** Populated once the job completes and the video is downloaded */
   outputPaths?: string[];
+  sha256?: string;
   provider?: VideoProvider;
   model?: string;
   error?: string;
@@ -77,6 +102,7 @@ export interface VideoGenerationResult {
 // ── Internal adapters ─────────────────────────────────────────────────────────
 
 interface AdapterArgs {
+  submitted?: boolean;
   localOwner?: LocalVideoJobOwner;
   request: VideoGenerationRequest;
   settings: ReturnType<typeof LLMProviderFactory.loadSettings>;
@@ -86,15 +112,27 @@ interface AdapterArgs {
 }
 
 type OutputPathGuard = (outputPath: string) => void;
-type NetworkPolicyGuard = (url: string, toolName?: string) => void;
+type NetworkPolicyGuard = (url: string, toolName?: string) => NetworkPolicyContext;
 
 interface AdapterResult {
   success: boolean;
+  status?: "unknown";
   jobId?: string;
   outputPaths?: string[];
+  sha256?: string;
   model?: string;
   error?: string;
   pending?: boolean;
+}
+
+/** Once a submission leaves the host, a lost response must not start another render. */
+async function submitVideo(args: AdapterArgs, url: string, init: RequestInit): Promise<Response> {
+  args.submitted = true;
+  const response = await fetch(url, { ...init, redirect: "error" });
+  if (response.status >= 500 || response.status === 408) {
+    throw new Error(`The video provider returned HTTP ${response.status} after submission.`);
+  }
+  return response;
 }
 
 // ── Local model (Wan 2.2 via mlx-video) ───────────────────────────────────────
@@ -307,13 +345,6 @@ async function generateWithOpenAICompatible(args: AdapterArgs): Promise<AdapterR
       new Blob([new Uint8Array(reference.buffer)], { type: reference.mimeType }),
       reference.name,
     );
-    console.log(
-      `[VideoGenerator][OpenAI-compatible] POST ${url}`,
-      JSON.stringify({
-        ...body,
-        input_reference: `${reference.name} (${reference.buffer.length} bytes)`,
-      }),
-    );
     // fetch sets the multipart boundary itself.
     requestInit = {
       method: "POST",
@@ -321,7 +352,6 @@ async function generateWithOpenAICompatible(args: AdapterArgs): Promise<AdapterR
       body: form,
     };
   } else {
-    console.log(`[VideoGenerator][OpenAI-compatible] POST ${url}`, JSON.stringify(body));
     requestInit = {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
@@ -330,7 +360,7 @@ async function generateWithOpenAICompatible(args: AdapterArgs): Promise<AdapterR
   }
 
   args.networkPolicyGuard?.(url, "generate_video");
-  const response = await fetch(url, requestInit);
+  const response = await submitVideo(args, url, requestInit);
 
   if (!response.ok) {
     const errText = await response.text().catch(() => String(response.status));
@@ -345,27 +375,15 @@ async function generateWithOpenAICompatible(args: AdapterArgs): Promise<AdapterR
     status?: string;
   };
   const jobId = typeof data.id === "string" ? data.id : undefined;
-  if (!jobId) {
+  if (!jobId?.trim()) {
     return {
       success: false,
-      error: `OpenAI-compatible video: no job ID in response: ${JSON.stringify(data)}`,
+      status: "unknown",
+      error: "The video provider acknowledged the request without a job ID.",
     };
   }
 
-  if (mapVideosApiStatus(data.status) === "succeeded") {
-    const finished = await pollOpenAICompatibleJob(
-      jobId,
-      args.settings,
-      args.outputDir,
-      args.request.filename,
-      args.outputPathGuard,
-      args.networkPolicyGuard,
-    );
-    if (finished.status === "succeeded") {
-      return { success: true, jobId, outputPaths: finished.outputPaths, model };
-    }
-  }
-
+  // Even an immediately completed job has a separate download. Bind its ID before polling.
   return { success: true, jobId, pending: true, model };
 }
 
@@ -376,7 +394,7 @@ async function pollOpenAICompatibleJob(
   filename?: string,
   outputPathGuard?: OutputPathGuard,
   networkPolicyGuard?: NetworkPolicyGuard,
-): Promise<VideoGenerationJobStatus & { outputPaths?: string[] }> {
+): Promise<VideoJobObservation> {
   const provider: VideoProvider = "openai-compatible";
   const config = await withResolvedVideoKey(resolveOpenAICompatibleVideoConfig(settings));
   if (!config) {
@@ -390,10 +408,9 @@ async function pollOpenAICompatibleJob(
 
   const authHeaders = { Authorization: `Bearer ${config.apiKey}` };
   const statusUrl = `${config.baseUrl}/videos/${encodeURIComponent(jobId)}`;
-  console.log(`[VideoGenerator][OpenAI-compatible] GET ${statusUrl}`);
 
   networkPolicyGuard?.(statusUrl, "get_video_generation_job");
-  const response = await fetch(statusUrl, { headers: authHeaders });
+  const response = await fetch(statusUrl, { headers: authHeaders, redirect: "error" });
   if (!response.ok) {
     return {
       jobId,
@@ -407,35 +424,24 @@ async function pollOpenAICompatibleJob(
     status?: string;
     progress?: unknown;
   };
+  assertJobIdentity(jobId, data.id);
   const status = mapVideosApiStatus(data.status);
   const progressPercent = typeof data.progress === "number" ? data.progress : undefined;
 
   if (status === "succeeded") {
+    if (data.id !== jobId || data.error)
+      throw new Error("Missing or contradictory video completion receipt.");
     const outputPath = buildOutputPath(outputDir, filename, "mp4");
     outputPathGuard?.(outputPath);
     const directUrl = findVideoUrlInStatus(data);
-    if (directUrl) {
-      await downloadUrlToFile(directUrl, outputPath, outputPathGuard, networkPolicyGuard);
-      return { jobId, provider, status: "succeeded", outputPaths: [outputPath] };
-    }
-
-    const contentUrl = `${statusUrl}/content?variant=video`;
-    console.log(`[VideoGenerator][OpenAI-compatible] Downloading video from ${contentUrl}`);
-    networkPolicyGuard?.(contentUrl, "video_output_download");
-    const videoResponse = await fetch(contentUrl, {
-      headers: { ...authHeaders, Accept: "video/mp4, application/octet-stream;q=0.9, */*;q=0.8" },
-    });
-    if (!videoResponse.ok) {
-      return {
-        jobId,
-        provider,
-        status: "failed",
-        error: `Failed to download video: HTTP ${videoResponse.status}`,
-      };
-    }
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, Buffer.from(await videoResponse.arrayBuffer()));
-    return { jobId, provider, status: "succeeded", outputPaths: [outputPath] };
+    const download = await downloadVideo(
+      directUrl ?? `${statusUrl}/content?variant=video`,
+      outputPath,
+      outputPathGuard,
+      networkPolicyGuard,
+      directUrl ? undefined : authHeaders,
+    );
+    return { jobId, provider, status, confirmedTerminal: true, downloads: [download] };
   }
 
   if (status === "failed" || status === "cancelled") {
@@ -443,6 +449,7 @@ async function pollOpenAICompatibleJob(
       jobId,
       provider,
       status,
+      confirmedTerminal: data.id === jobId,
       error: describeVideosApiError(data) ?? `Video generation ${status}.`,
     };
   }
@@ -494,7 +501,7 @@ async function generateWithGemini(args: AdapterArgs): Promise<AdapterResult> {
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent`;
   args.networkPolicyGuard?.(endpoint, "generate_video");
-  const response = await fetch(`${endpoint}?key=${apiKey}`, {
+  const response = await submitVideo(args, `${endpoint}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -532,13 +539,17 @@ async function generateWithGemini(args: AdapterArgs): Promise<AdapterResult> {
       const outputPath = buildOutputPath(args.outputDir, args.request.filename, "mp4");
       args.outputPathGuard(outputPath);
       const videoBuffer = Buffer.from(part.inlineData.data, "base64");
-      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-      fs.writeFileSync(outputPath, videoBuffer);
-      return { success: true, outputPaths: [outputPath], model: modelId };
+      const output = prepareDownload(outputPath, videoBuffer, args.outputPathGuard);
+      output.publish();
+      return { success: true, outputPaths: [outputPath], sha256: output.sha256, model: modelId };
     }
   }
 
-  return { success: false, error: data.error?.message ?? "No video data in Gemini response." };
+  return {
+    success: false,
+    status: data.error ? undefined : "unknown",
+    error: data.error?.message ?? "No video data in Gemini response.",
+  };
 }
 
 const GEMINI_VIDEO_MODEL_MAP: Record<string, string> = {
@@ -554,10 +565,10 @@ async function pollGeminiOperation(
   filename?: string,
   outputPathGuard?: OutputPathGuard,
   networkPolicyGuard?: NetworkPolicyGuard,
-): Promise<VideoGenerationJobStatus & { outputPaths?: string[] }> {
+): Promise<VideoJobObservation> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/${operationName}`;
   networkPolicyGuard?.(endpoint, "get_video_generation_job");
-  const response = await fetch(`${endpoint}?key=${apiKey}`);
+  const response = await fetch(`${endpoint}?key=${apiKey}`, { redirect: "error" });
   if (!response.ok) {
     return {
       jobId: operationName,
@@ -567,6 +578,7 @@ async function pollGeminiOperation(
     };
   }
   const data = (await response.json()) as {
+    name?: string;
     done?: boolean;
     response?: {
       candidates?: Array<{
@@ -575,28 +587,32 @@ async function pollGeminiOperation(
     };
     error?: { message?: string };
   };
+  assertJobIdentity(operationName, data.name);
   if (data.error) {
     return {
       jobId: operationName,
       provider: "gemini",
       status: "failed",
+      confirmedTerminal: data.done === true && data.name === operationName,
       error: data.error.message,
     };
   }
-  if (!data.done) {
+  if (data.done !== true) {
     return { jobId: operationName, provider: "gemini", status: "running" };
   }
+  if (data.name !== operationName) throw new Error("Missing Gemini video operation receipt.");
   const part = data.response?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
   if (part?.inlineData?.data) {
     const outputPath = buildOutputPath(outputDir, filename, "mp4");
     outputPathGuard?.(outputPath);
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, Buffer.from(part.inlineData.data, "base64"));
     return {
       jobId: operationName,
       provider: "gemini",
       status: "succeeded",
-      outputPaths: [outputPath],
+      confirmedTerminal: true,
+      downloads: [
+        prepareDownload(outputPath, Buffer.from(part.inlineData.data, "base64"), outputPathGuard),
+      ],
     };
   }
   return {
@@ -653,7 +669,7 @@ async function generateWithVertex(args: AdapterArgs): Promise<AdapterResult> {
   const endpoint = `https://${location}-aiplatform.googleapis.com/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:predictLongRunning`;
 
   args.networkPolicyGuard?.(endpoint, "generate_video");
-  const response = await fetch(endpoint, {
+  const response = await submitVideo(args, endpoint, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -672,7 +688,7 @@ async function generateWithVertex(args: AdapterArgs): Promise<AdapterResult> {
     return { success: true, jobId: data.name, pending: true, model };
   }
 
-  return { success: false, error: "No operation name in Vertex AI response." };
+  return { success: false, status: "unknown", error: "No operation name in Vertex AI response." };
 }
 
 async function pollVertexOperation(
@@ -683,10 +699,13 @@ async function pollVertexOperation(
   outputPathGuard?: OutputPathGuard,
   networkPolicyGuard?: NetworkPolicyGuard,
   location = "us-central1",
-): Promise<VideoGenerationJobStatus & { outputPaths?: string[] }> {
+): Promise<VideoJobObservation> {
   const endpoint = `https://${location}-aiplatform.googleapis.com/v1/${operationName}`;
   networkPolicyGuard?.(endpoint, "get_video_generation_job");
-  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const response = await fetch(endpoint, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    redirect: "error",
+  });
   if (!response.ok) {
     return {
       jobId: operationName,
@@ -696,6 +715,7 @@ async function pollVertexOperation(
     };
   }
   const data = (await response.json()) as {
+    name?: string;
     done?: boolean;
     response?: {
       predictions?: Array<{
@@ -707,39 +727,46 @@ async function pollVertexOperation(
     error?: { message?: string };
   };
 
+  assertJobIdentity(operationName, data.name);
   if (data.error) {
     return {
       jobId: operationName,
       provider: "vertex",
       status: "failed",
+      confirmedTerminal: data.done === true && data.name === operationName,
       error: data.error.message,
     };
   }
-  if (!data.done) {
+  if (data.done !== true) {
     return { jobId: operationName, provider: "vertex", status: "running" };
   }
+  if (data.name !== operationName) throw new Error("Missing Vertex video operation receipt.");
 
   const pred = data.response?.predictions?.[0];
-  if (pred?.gcsUri) {
-    // GCS URI — caller should handle download separately; return as-is
+  if (typeof pred?.gcsUri === "string" && /^gs:\/\/[^/\s]+\/\S+$/.test(pred.gcsUri)) {
     return {
       jobId: operationName,
       provider: "vertex",
       status: "succeeded",
-      outputPaths: [pred.gcsUri],
+      confirmedTerminal: true,
+      remoteOutputs: [pred.gcsUri],
     };
   }
   if (pred?.bytesBase64Encoded) {
-    const ext = pred.mimeType?.includes("mp4") ? "mp4" : "mp4";
-    const outputPath = buildOutputPath(outputDir, filename, ext);
+    const outputPath = buildOutputPath(outputDir, filename, "mp4");
     outputPathGuard?.(outputPath);
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, Buffer.from(pred.bytesBase64Encoded, "base64"));
     return {
       jobId: operationName,
       provider: "vertex",
       status: "succeeded",
-      outputPaths: [outputPath],
+      confirmedTerminal: true,
+      downloads: [
+        prepareDownload(
+          outputPath,
+          Buffer.from(pred.bytesBase64Encoded, "base64"),
+          outputPathGuard,
+        ),
+      ],
     };
   }
 
@@ -790,7 +817,7 @@ async function generateWithKling(args: AdapterArgs): Promise<AdapterResult> {
   }
 
   args.networkPolicyGuard?.(endpoint, "generate_video");
-  const response = await fetch(endpoint, {
+  const response = await submitVideo(args, endpoint, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -816,7 +843,7 @@ async function generateWithKling(args: AdapterArgs): Promise<AdapterResult> {
 
   const taskId = data.data?.task_id;
   if (!taskId) {
-    return { success: false, error: "No task_id in Kling response." };
+    return { success: false, status: "unknown", error: "No task_id in Kling response." };
   }
 
   return { success: true, jobId: taskId, pending: true, model };
@@ -829,14 +856,15 @@ async function pollKlingJob(
   filename?: string,
   outputPathGuard?: OutputPathGuard,
   networkPolicyGuard?: NetworkPolicyGuard,
-): Promise<VideoGenerationJobStatus & { outputPaths?: string[] }> {
+): Promise<VideoJobObservation> {
   const apiKey = (await resolveSecretValue(kCfg?.apiKey?.trim())) ?? "";
   const baseUrl = (kCfg?.baseUrl?.trim() || "https://api.klingai.com").replace(/\/$/, "");
 
-  const statusUrl = `${baseUrl}/v1/videos/text2video/${taskId}`;
+  const statusUrl = `${baseUrl}/v1/videos/text2video/${encodeURIComponent(taskId)}`;
   networkPolicyGuard?.(statusUrl, "get_video_generation_job");
   const response = await fetch(statusUrl, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    redirect: "error",
   });
 
   if (!response.ok) {
@@ -844,7 +872,9 @@ async function pollKlingJob(
   }
 
   const data = (await response.json()) as {
+    code?: number;
     data?: {
+      task_id?: string;
       task_status?: string;
       task_status_msg?: string;
       task_result?: {
@@ -853,31 +883,38 @@ async function pollKlingJob(
     };
   };
 
+  if (data.code !== undefined && data.code !== 0) throw new Error("Kling job lookup failed.");
+  assertJobIdentity(taskId, data.data?.task_id);
   const taskStatus = data.data?.task_status;
   if (taskStatus === "succeed") {
+    if (data.data?.task_id !== taskId) throw new Error("Missing Kling video task receipt.");
     const videos = data.data?.task_result?.videos ?? [];
-    const outputPaths: string[] = [];
+    const downloads: VideoDownload[] = [];
+    const first = buildOutputPath(outputDir, filename, "mp4");
     for (let i = 0; i < videos.length; i++) {
       const videoUrl = videos[i].url;
-      if (videoUrl) {
-        const outputPath = buildOutputPath(
-          outputDir,
-          filename ? `${filename}_${i}` : undefined,
-          "mp4",
-        );
-        outputPathGuard?.(outputPath);
-        await downloadUrlToFile(videoUrl, outputPath, outputPathGuard, networkPolicyGuard);
-        outputPaths.push(outputPath);
-      }
+      if (!videoUrl) throw new Error("Missing Kling video download URL.");
+      const outputPath = videos.length === 1 ? first : first.replace(/\.mp4$/, `_${i}.mp4`);
+      downloads.push(
+        await downloadVideo(videoUrl, outputPath, outputPathGuard, networkPolicyGuard),
+      );
     }
-    return { jobId: taskId, provider: "kling", status: "succeeded", outputPaths };
-  }
-
-  if (taskStatus === "failed") {
+    if (!downloads.length) throw new Error("The completed Kling job returned no video.");
     return {
       jobId: taskId,
       provider: "kling",
-      status: "failed",
+      status: "succeeded",
+      confirmedTerminal: true,
+      downloads,
+    };
+  }
+
+  if (taskStatus === "failed" || taskStatus === "cancelled" || taskStatus === "canceled") {
+    return {
+      jobId: taskId,
+      provider: "kling",
+      status: taskStatus === "failed" ? "failed" : "cancelled",
+      confirmedTerminal: data.data?.task_id === taskId,
       error: data.data?.task_status_msg,
     };
   }
@@ -887,19 +924,88 @@ async function pollKlingJob(
 
 // ── Shared utilities ──────────────────────────────────────────────────────────
 
-async function downloadUrlToFile(
+function assertJobIdentity(requested: string, returned: unknown): void {
+  if (returned !== undefined && returned !== requested) {
+    throw new Error("The provider returned a different video job.");
+  }
+}
+
+async function readVideoBytes(response: Response): Promise<Buffer> {
+  const limitError = () => new Error("The video download exceeds the 500 MB limit.");
+  if (Number(response.headers.get("content-length")) > MAX_VIDEO_BYTES) {
+    await response.body?.cancel();
+    throw limitError();
+  }
+  if (!response.body) throw new Error("The provider returned an empty video.");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      length += next.value.length;
+      if (length > MAX_VIDEO_BYTES) {
+        await reader.cancel();
+        throw limitError();
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, length);
+}
+
+function prepareDownload(
+  outputPath: string,
+  bytes: Buffer,
+  guard?: OutputPathGuard,
+): VideoDownload {
+  if (!hasMp4Header(bytes)) {
+    throw new Error("The video download did not contain an MP4 file.");
+  }
+  return {
+    path: outputPath,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    publish: () => {
+      guard?.(outputPath);
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      // Do not overwrite another job's result, even if a duplicate poll races publication.
+      fs.writeFileSync(outputPath, bytes, { flag: "wx" });
+    },
+  };
+}
+
+async function downloadVideo(
   url: string,
   outputPath: string,
   outputPathGuard?: OutputPathGuard,
   networkPolicyGuard?: NetworkPolicyGuard,
-): Promise<void> {
+  providerHeaders?: Record<string, string>,
+): Promise<VideoDownload> {
   outputPathGuard?.(outputPath);
-  networkPolicyGuard?.(url, "video_output_download");
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download video: HTTP ${res.status}`);
-  const buffer = Buffer.from(await res.arrayBuffer());
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  fs.writeFileSync(outputPath, buffer);
+  const toolName = "video_output_download";
+  const networkContext = networkPolicyGuard?.(url, toolName);
+  if (!networkContext) throw new Error("Missing network policy for the video download.");
+  const publicHeaders = { Accept: "video/mp4, application/octet-stream;q=0.9, */*;q=0.8" };
+  // Only an explicitly configured local provider may use its own loopback content endpoint.
+  const allowLoopback =
+    !!providerHeaders && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+  try {
+    const { response } = await fetchWithPolicyCheckedRedirects(
+      url,
+      { headers: { ...publicHeaders, ...providerHeaders } },
+      { toolName, networkContext, publicHeaders, allowLoopback },
+    );
+    if (!response.ok) throw new Error(`Failed to download video: HTTP ${response.status}`);
+    return prepareDownload(outputPath, await readVideoBytes(response), outputPathGuard);
+  } catch (error) {
+    // Signed redirect URLs may contain the user's credentials.
+    if (error instanceof PolicyCheckedFetchError)
+      throw new Error(`Video download denied by policy (${error.code}).`);
+    throw error;
+  }
 }
 
 export function buildOutputPath(outputDir: string, filename?: string, ext = "mp4"): string {
@@ -978,21 +1084,16 @@ function selectVideoProviderOrder(
   };
 
   if (providerOverride && providerOverride !== "auto") {
-    if (configured.includes(providerOverride)) {
-      order.push(providerOverride);
-    } else {
-      console.warn(
-        `[VideoGenerator] Ignoring unconfigured provider override "${providerOverride}" and using configured provider order.`,
-      );
-    }
+    return configured.includes(providerOverride) ? [providerOverride] : [];
   }
 
-  // Use explicit default/fallback from settings
+  // Never send a local provider's prompt elsewhere simply because its model is unavailable.
   pushConfigured(vCfg?.defaultProvider);
+  pushConfigured(vCfg?.fallbackProvider);
+  if (vCfg?.defaultProvider) return order;
   for (const p of configured) {
     pushConfigured(p);
   }
-  pushConfigured(vCfg?.fallbackProvider);
   return order;
 }
 
@@ -1021,17 +1122,17 @@ export class VideoGenerator {
   }
 
   /** Check the concrete provider/download destination against profile rules. */
-  private assertNetworkAccess(url: string, toolName = "generate_video"): void {
-    const decision = evaluateNetworkPolicy({
-      url,
-      toolName,
+  private assertNetworkAccess(url: string, toolName = "generate_video"): NetworkPolicyContext {
+    const context = {
       networkEnabled: this.workspace.permissions.network,
       accessNetworkMode: this.workspace.permissions.accessNetworkMode,
       profileDomainRules: this.workspace.permissions.accessDomainRules,
-    });
+    };
+    const decision = evaluateNetworkPolicy({ url, toolName, ...context });
     if (decision.action !== "allow") {
       throw new Error(`Network access denied for ${decision.url}: ${decision.reason}`);
     }
+    return context;
   }
 
   private getProviderNetworkEndpoint(
@@ -1074,7 +1175,7 @@ export class VideoGenerator {
         this.workspace,
         request.referenceVideoPath,
         "Video reference video",
-        500 * 1024 * 1024,
+        MAX_VIDEO_BYTES,
       );
     }
     return normalized;
@@ -1136,6 +1237,20 @@ export class VideoGenerator {
     );
 
     if (providerOrder.length === 0) {
+      const selected =
+        request.provider && request.provider !== "auto"
+          ? request.provider
+          : settings.videoGeneration?.defaultProvider;
+      if (
+        selected &&
+        ["openai-compatible", "local", "gemini", "vertex", "kling"].includes(selected)
+      ) {
+        return {
+          success: false,
+          error: `The selected video provider "${selected}" is not configured.`,
+          actionHint: buildSetupHint(selected),
+        };
+      }
       return {
         success: false,
         error:
@@ -1170,20 +1285,41 @@ export class VideoGenerator {
         else if (provider === "local") result = generateWithLocal(args);
         else continue;
       } catch (err) {
-        result = { success: false, error: err instanceof Error ? err.message : String(err) };
+        result = {
+          success: false,
+          status: args.submitted ? "unknown" : undefined,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
 
       if (result.success) {
+        if (
+          result.pending &&
+          (typeof result.jobId !== "string" ||
+            !result.jobId.trim() ||
+            result.jobId.trim() !== result.jobId ||
+            result.jobId.length > 4096)
+        ) {
+          return {
+            success: false,
+            status: "unknown",
+            provider,
+            error: "The video provider acknowledged the request without a usable job ID.",
+          };
+        }
         return {
           success: true,
+          ...(result.pending ? { status: "queued" } : {}),
           jobId: result.jobId,
           outputPaths: result.outputPaths,
+          sha256: result.sha256,
           provider,
           model: result.model,
           pending: result.pending,
         };
       }
 
+      if (args.submitted) return { ...result, provider };
       console.error(`[VideoGenerator] Provider "${provider}" failed:`, result.error);
       if (!bestError) {
         bestError = {
@@ -1204,7 +1340,7 @@ export class VideoGenerator {
     jobId: string,
     provider: VideoProvider,
     filename?: string,
-  ): Promise<VideoGenerationJobStatus & { outputPaths?: string[] }> {
+  ): Promise<VideoJobObservation> {
     const normalizedJobId = jobId?.trim();
     if (!normalizedJobId) {
       return {
@@ -1253,6 +1389,7 @@ export class VideoGenerator {
           filename,
           this.assertOutputPathAllowed.bind(this),
           this.assertNetworkAccess.bind(this),
+          settings.videoGeneration?.vertex?.location?.trim() || "us-central1",
         );
       }
       if (provider === "local") {
@@ -1273,11 +1410,12 @@ export class VideoGenerator {
           jobId: normalizedJobId,
           provider,
           status: job.status,
+          confirmedTerminal: job.status !== "running",
           ...(job.status === "succeeded" ? { outputPaths: [job.outputPath] } : {}),
           ...(job.error ? { error: job.error } : {}),
           ...(job.status === "running"
             ? {
-                error: `Still rendering after ${job.elapsedSeconds}s (a local clip usually takes 5-15 minutes). Call get_video_generation_job again; do not start another clip or finish the step yet.`,
+                message: `Still rendering after ${job.elapsedSeconds}s. Call get_video_generation_job again before starting another clip or finishing the step.`,
               }
             : {}),
         };

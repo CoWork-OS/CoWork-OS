@@ -74,18 +74,6 @@ export const CONTROL_PLANE_STATEMENTS = {
         `,
   // Control-plane API handlers (desktop and daemon)
   api_artifactCount: `SELECT COUNT(1) AS count FROM artifacts`,
-  api_upsertRemoteShadowTask: `INSERT INTO tasks (id, title, prompt, status, workspace_id, target_node_id, terminal_status, error, completed_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       title = excluded.title,
-       prompt = excluded.prompt,
-       status = excluded.status,
-       workspace_id = excluded.workspace_id,
-       target_node_id = excluded.target_node_id,
-       terminal_status = excluded.terminal_status,
-       error = excluded.error,
-       completed_at = excluded.completed_at,
-       updated_at = excluded.updated_at`,
   api_pendingApprovalCount: `SELECT COUNT(1) AS count FROM approvals WHERE status = 'pending'`,
   api_listPendingApprovals: `
               SELECT * FROM approvals

@@ -19,7 +19,8 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import { DatabaseManager } from "../electron/database/schema";
 import { SecureSettingsRepository } from "../electron/database/SecureSettingsRepository";
-import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { matchesRunEvent, taskRunSummaryFields } from "../shared/run-outcome-presentation";
+import { formatCronChannelMessage } from "../electron/cron/task-result";
 import { PulseService } from "../electron/telemetry/pulse-service";
 import { AgentDaemon } from "../electron/agent/daemon";
 import { LLMProviderFactory } from "../electron/agent/llm";
@@ -711,45 +712,24 @@ async function main(): Promise<void> {
         if (!task) return null;
         return {
           status: task.status,
+          ...taskRunSummaryFields(task),
           error: task.error ?? null,
           resultSummary: task.resultSummary ?? null,
-          terminalStatus: task.terminalStatus ?? null,
         };
       },
-      getTaskResultText: async (taskId) => {
+      getTaskResultText: async (taskId, expected) => {
         const task = await taskRepo.findById(taskId);
+        if (!task || (expected && !matchesRunEvent(task, expected))) return undefined;
         const events = taskEventRepo.findByTaskId(taskId);
         return resolveTaskResultText({
+          task,
           summary: task?.resultSummary,
           events,
         });
       },
       deliverToChannel: async (params) => {
         await automationRuntime.assertOwnership();
-        const hasResult =
-          params.status === "ok" &&
-          !params.summaryOnly &&
-          typeof params.resultText === "string" &&
-          params.resultText.trim().length > 0;
-        const statusLabel = describeCronRunStatus(params.status);
-        const statusEmoji = statusLabel.emoji;
-        const message = hasResult
-          ? `**${params.jobName}**\n\n${params.resultText!.trim()}`
-          : (() => {
-              let msg = `${statusEmoji} **Scheduled Task: ${params.jobName}**\n\n`;
-
-              msg += `${statusLabel.sentence}\n`;
-
-              if (params.error) {
-                msg += `\n**Error:** ${params.error}\n`;
-              }
-
-              if (params.taskId && !params.summaryOnly) {
-                msg += `\n_Task ID: ${params.taskId}_`;
-              }
-
-              return msg;
-            })();
+        const message = formatCronChannelMessage(params);
 
         try {
           await channelGateway.sendMessage(params.channelType as Any, params.channelId, message, {

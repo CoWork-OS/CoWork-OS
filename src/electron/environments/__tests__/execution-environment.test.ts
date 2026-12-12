@@ -193,6 +193,43 @@ describe("task computer routing and recovery", () => {
     expect(task.agentConfig!.executionEnvironmentBinding?.processIds).toEqual([]);
   });
 
+  it.each(["finish", "stopProcesses"] as const)(
+    "observes a delayed exit without sending Stop again during %s",
+    async (method) => {
+      await controller.ensure();
+      task.agentConfig!.executionEnvironmentBinding!.processIds = ["monitored"];
+      const request = vi.mocked(backend.request);
+      request.mockClear();
+      request
+        .mockResolvedValueOnce({ success: true, process_id: "monitored", status: "running" })
+        .mockResolvedValueOnce({
+          success: true,
+          process_id: "monitored",
+          status: "completed",
+          exitCode: -9,
+        });
+      await controller[method]();
+      expect(request.mock.calls.map(([, tool, input]) => [tool, input.process_id])).toEqual([
+        ["stop_process", "monitored"],
+        ["process_output", "monitored"],
+      ]);
+      expect(task.agentConfig!.executionEnvironmentBinding?.processIds).toEqual([]);
+    },
+  );
+
+  it.each([
+    { success: true, process_id: "another", status: "completed", exitCode: 0 },
+    { success: true, process_id: "monitored", status: "completed" },
+    { success: false, process_id: "monitored", status: "completed", exitCode: 0 },
+  ])("retains a computer without a matching exit receipt %j", async (receipt) => {
+    await controller.ensure();
+    task.agentConfig!.executionEnvironmentBinding!.processIds = ["monitored"];
+    vi.mocked(backend.request).mockResolvedValueOnce(receipt);
+    await expect(controller.finish()).rejects.toThrow("not confirmed termination");
+    expect(task.agentConfig!.executionEnvironmentBinding?.processIds).toEqual(["monitored"]);
+    expect(backend.release).not.toHaveBeenCalled();
+  });
+
   it("does not provision through reconciliation after network authority is revoked", async () => {
     await controller.ensure();
     task.agentConfig!.executionEnvironmentBinding!.state = "allocating";

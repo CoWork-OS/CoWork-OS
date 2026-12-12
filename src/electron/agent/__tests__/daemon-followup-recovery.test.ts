@@ -104,10 +104,17 @@ describe("AgentDaemon follow-up startup recovery", () => {
         ],
       ],
     ]);
-    const update = vi.fn();
+    const update = vi.fn((id: string, updates: Any) =>
+      Object.assign(
+        candidates.find((c) => c.id === id)!,
+        updates,
+      ),
+    );
     const logEvent = vi.fn();
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      attemptStore: { openForTask: () => [], hasUncheckpointedEffect: () => false },
       taskRepo: {
+        findById: (id: string) => candidates.find((c) => c.id === id),
         findByStatus: vi.fn().mockReturnValue(candidates),
         update,
       },
@@ -169,8 +176,11 @@ describe("AgentDaemon follow-up startup recovery", () => {
       ["since-accepted", startedReceipt("since-accepted", "accepted")],
       ["hook-task", startedReceipt("hook-task", "queued")],
     ]);
-    const update = vi.fn();
+    const update = vi.fn((id: string, updates: Any) =>
+      tasks.set(id, { ...tasks.get(id), ...updates }),
+    );
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      attemptStore: { openForTask: () => [], hasUncheckpointedEffect: () => false },
       taskRepo: {
         findById: vi.fn((taskId: string) => tasks.get(taskId)),
         findByStatus: vi.fn(),
@@ -215,11 +225,12 @@ describe("AgentDaemon follow-up startup recovery", () => {
         payload: { messageId: "follow-up", deliveryMode: "follow_up", deliveryStatus: "queued" },
       };
       const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+        attemptStore: { openForTask: () => [], hasUncheckpointedEffect: () => false },
         shutdownRequested: false,
         taskRepo: {
           findById: vi.fn((taskId: string) => (taskId === "stranded" ? stranded : undefined)),
           findByStatus: vi.fn().mockReturnValue([stranded]),
-          update: vi.fn(),
+          update: vi.fn((_id: string, updates: Any) => Object.assign(stranded, updates)),
         },
         eventRepo: {
           findByTaskIdAndTypes: vi.fn((taskId: string) => (taskId === "stranded" ? [receipt] : [])),

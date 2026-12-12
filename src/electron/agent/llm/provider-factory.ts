@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { createHash } from "crypto";
 import * as fs from "fs";
@@ -403,8 +404,30 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
   const alreadyWrapped = (provider as Any).__detailedLLMLoggingWrapped === true;
   if (alreadyWrapped) return provider;
 
+  const outputLimitKey = (model: string) => {
+    const modelBase = model.trim().toLowerCase().split(":", 1)[0];
+    return model && config.type !== "moa" && !dynamicOutputLimitModels.has(modelBase)
+      ? JSON.stringify([route, model])
+      : null;
+  };
+  const boundedRequest = (request: LLMRequest, limit: number | undefined) => {
+    if (limit === undefined || !Number.isFinite(request.maxTokens)) return request;
+    return {
+      ...request,
+      outputTokenCap: Math.min(request.outputTokenCap ?? Infinity, limit),
+      maxTokens: Math.min(request.maxTokens, limit),
+    };
+  };
+
   const wrapped: LLMProvider = {
     type: provider.type,
+    getOutputBudgetSettings(modelId) {
+      const key = outputLimitKey(modelId || config.model);
+      return {
+        endpointMaxOutputTokens: key ? observedModelMaxTokens.get(key) : undefined,
+        reasoningEffort: defaultEffort,
+      };
+    },
     async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
       const request =
         defaultEffort && originalRequest.reasoningEffort === undefined
@@ -416,16 +439,9 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
       // MoA delegates recovery to the concrete slot provider. Retrying the
       // preset here would repeat the entire reference/aggregator workflow.
       const singleRequest = Boolean(model) && config.type !== "moa";
-      const modelBase = model.trim().toLowerCase().split(":", 1)[0];
-      const limitKey =
-        singleRequest && !dynamicOutputLimitModels.has(modelBase)
-          ? JSON.stringify([route, model])
-          : null;
+      const limitKey = outputLimitKey(model);
       const observedLimit = limitKey ? observedModelMaxTokens.get(limitKey) : undefined;
-      const effectiveRequest =
-        observedLimit && Number.isFinite(request.maxTokens) && request.maxTokens > observedLimit
-          ? { ...request, maxTokens: observedLimit }
-          : request;
+      const effectiveRequest = boundedRequest(request, observedLimit);
       // Tag side-channel calls (no tools, very short system, small maxTokens) to avoid
       // confusing them with main agentic loop calls in the logs.
       const isSideCall =
@@ -437,7 +453,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
         `[LLM:${provider.type}] #${callId}${tag} start`,
         summarizeLLMRequest(effectiveRequest),
       );
-      if (effectiveRequest !== request) {
+      if (effectiveRequest.maxTokens !== request.maxTokens) {
         console.log(`[LLM:${provider.type}] #${callId} using observed model token limit`, {
           model: effectiveRequest.model,
           observedLimit,
@@ -459,6 +475,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
         );
         return response;
       } catch (error: Any) {
+        throwIfProviderBlocked(error);
         let effectiveError = error;
         const retryMaxTokens = singleRequest ? parseMaxTokensLimitFromError(error) : null;
         if (
@@ -473,7 +490,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
           });
           try {
             const response = normalizeResponseToolMetadata(
-              await provider.createMessage({ ...effectiveRequest, maxTokens: retryMaxTokens }),
+              await provider.createMessage(boundedRequest(effectiveRequest, retryMaxTokens)),
             );
             if (limitKey) {
               const priorLimit = observedModelMaxTokens.get(limitKey) ?? Infinity;
@@ -489,6 +506,7 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
             );
             return response;
           } catch (retryError: Any) {
+            throwIfProviderBlocked(retryError);
             effectiveError = retryError;
           }
         }

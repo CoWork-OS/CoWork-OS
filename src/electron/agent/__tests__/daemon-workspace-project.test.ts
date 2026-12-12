@@ -38,10 +38,20 @@ const step = (extra: Partial<Task> = {}): Task =>
     ...extra,
   }) as Task;
 
-function host(task: Task, runStatus: OrchestrationGraphRunStatus = "running") {
+function host(
+  task: Task,
+  runStatus: OrchestrationGraphRunStatus = "running",
+  child: Task = step({ status: "completed", terminalStatus: "ok" }),
+) {
   const update = vi.fn();
   const fake = {
-    taskRepo: { findById: (id: string) => (id === task.id ? task : undefined), update },
+    liveOwner: () => false,
+    commitRunTransition: (AgentDaemon.prototype as unknown as { commitRunTransition: unknown })
+      .commitRunTransition,
+    taskRepo: {
+      findById: (id: string) => (id === task.id ? task : id === child.id ? child : undefined),
+      update,
+    },
     logEvent: vi.fn(),
     orchestrationGraphStore: {
       findSnapshotByRunId: (id: string) =>
@@ -55,7 +65,26 @@ function host(task: Task, runStatus: OrchestrationGraphRunStatus = "running") {
 function snapshot(status: OrchestrationGraphRunStatus, nodeStatuses: string[]) {
   return {
     run: { id: RUN, rootTaskId: RUN, workspaceId: "ws-1", status, completedAt: 50 },
-    nodes: nodeStatuses.map((nodeStatus, index) => ({ id: `n${index}`, status: nodeStatus })),
+    nodes: nodeStatuses.map((nodeStatus, index) => ({
+      id: `n${index}`,
+      status: nodeStatus,
+      taskId: "step-1",
+      key: "brief",
+      metadata: {
+        delivery: { version: 1, kind: "file", path: "brief.md" },
+        projectEvidence: {
+          version: 1,
+          kind: "file",
+          path: "brief.md",
+          sha256: "a".repeat(64),
+          artifactId: "artifact-1",
+          taskId: "step-1",
+          taskRunId: "step-1",
+          runId: RUN,
+          taskKey: "brief",
+        },
+      },
+    })),
   };
 }
 
@@ -101,6 +130,35 @@ describe("AgentDaemon workspace project runs", () => {
       expect.objectContaining({ status: "cancelled", completedAt: 50 }),
     );
     expect(cancelled.update.mock.calls[0][1]).not.toHaveProperty("terminalStatus");
+  });
+
+  it("cannot announce ready deliverables for a partial or legacy child even if the graph says completed", () => {
+    for (const terminalStatus of ["partial_success", undefined] as const) {
+      const { fake, update } = host(
+        root(),
+        "completed",
+        step({ status: "completed", terminalStatus }),
+      );
+      daemon.projectWorkspaceProjectRun.call(fake, snapshot("completed", ["completed"]));
+      expect(update).toHaveBeenCalledWith(
+        RUN,
+        expect.objectContaining({ status: "failed", terminalStatus: "failed" }),
+      );
+      expect(update.mock.calls[0][1].resultSummary).not.toContain("ready for review");
+    }
+  });
+  it.each([
+    { workspaceId: "other" },
+    { agentConfig: undefined },
+    { agentConfig: { workspaceProjectTask: { projectId: "unrelated", runId: RUN, key: "brief" } } },
+  ])("does not project a child after its workspace or project changes %#", (patch) => {
+    const { fake, update } = host(
+      root(),
+      "completed",
+      step({ status: "completed", terminalStatus: "ok", ...patch }),
+    );
+    daemon.projectWorkspaceProjectRun.call(fake, snapshot("completed", ["completed"]));
+    expect(update).toHaveBeenCalledWith(RUN, expect.objectContaining({ status: "failed" }));
   });
 
   it("does not resume a task of a stopped run after a restart, but does for a finished run", () => {

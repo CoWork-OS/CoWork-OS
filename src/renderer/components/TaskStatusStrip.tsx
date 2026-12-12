@@ -59,7 +59,7 @@ function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
   if (model.state === "working") {
     return <Loader2 className="task-status-strip-icon spinning" aria-hidden="true" />;
   }
-  if (model.state === "completed") {
+  if (model.state === "completed" && model.tone === "success") {
     return <CheckCircle2 className="task-status-strip-icon" aria-hidden="true" />;
   }
   if (model.state === "paused") {
@@ -118,7 +118,11 @@ export function TaskStatusStrip({
   const announcementSignature = `${model.state}:${model.activeStepId ?? "none"}:${model.primaryLabel}`;
   // Phase labels can change on every tool event. Keep the live region scoped to
   // step/state transitions and actionable blocking details.
-  const announcementDetail = model.failureLabel || model.blockingLabel || "";
+  const announcementDetail =
+    model.failureLabel ||
+    model.blockingLabel ||
+    (model.tone === "warning" ? model.phaseLabel : "") ||
+    "";
   const announceable = shouldAnnounce(model);
 
   useEffect(() => {

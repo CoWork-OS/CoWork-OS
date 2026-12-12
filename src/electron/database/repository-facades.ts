@@ -47,6 +47,7 @@ import type { TaskLabelStore } from "./TaskLabelRepository";
 import type { BrowserHistoryStore } from "./BrowserHistoryRepository";
 import type { DeviceProfileStore } from "./DeviceProfileRepository";
 import type { ThreadSubscriptionStore } from "./thread-subscriptions-sql";
+import type { TaskSubmissionStore } from "./task-submission-sql";
 import type { ToolAttemptStore } from "./tool-attempt-sql";
 import type { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import type { ResourceClaimStore } from "./resource-claims-sql";
@@ -123,8 +124,19 @@ export const TaskSessionMetadataRepository = repositoryFacade<
 
 const TOOL_ATTEMPT_METHODS = [
   "begin",
+  "markDispatched",
+  "bindJob",
+  "hasPendingJob",
+  "settleJob",
+  "settleApplication",
+  "reconcileApplications",
   "finish",
   "listForTask",
+  "unresolvedTaskIds",
+  "inFlightAt",
+  "openForTask",
+  "confirmFile",
+  "resolveAttempt",
   "markStartedUnknown",
   "recoverStartedAttempts",
 ] as const;
@@ -179,6 +191,8 @@ const WORKSPACE_PROJECT_METHODS = [
   "latestRun",
   "startRun",
   "overviewRecords",
+  "revisionContext",
+  "acceptRevision",
 ] as const;
 export type WorkspaceProjectRepository = AsyncStore<
   WorkspaceProjectStore,
@@ -764,6 +778,8 @@ export const WorkSessionProtocolReader = repositoryFacade<
 
 const TASK_METHODS = [
   "create",
+  "createOnce",
+  "transition",
   "update",
   "updateTitleIfUnchanged",
   "togglePin",
@@ -800,8 +816,9 @@ const TASK_METHODS = [
   "removeLabel",
   "assignAgentRole",
 ] as const;
-export type TaskRepository = AsyncStore<TaskStore, (typeof TASK_METHODS)[number]>;
-export const TaskRepository = repositoryFacade<TaskStore, (typeof TASK_METHODS)[number]>(
+type TaskCommands = TaskStore & Pick<TaskSubmissionStore, "createOnce">;
+export type TaskRepository = AsyncStore<TaskCommands, (typeof TASK_METHODS)[number]>;
+export const TaskRepository = repositoryFacade<TaskCommands, (typeof TASK_METHODS)[number]>(
   "task_",
   TASK_METHODS,
   (facade, db) => {

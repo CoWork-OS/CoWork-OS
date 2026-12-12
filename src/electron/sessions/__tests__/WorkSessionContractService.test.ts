@@ -95,6 +95,32 @@ describeWithSqlite("WorkSessionContractService", () => {
     });
   }
 
+  it("closes live approval waits when a run ends and does not restore them on reload", () => {
+    const task = createTask();
+    const waiting = service.ensureForTask(task);
+    const requested = addEvent(task.id, "approval", "approval_requested", { approvalId: "a" });
+    service.recordTaskEvent(task.id, requested);
+    expect(service.getForSession(waiting.session.id).waitStates[0].status).toBe("pending");
+    taskRepo.update(task.id, { status: "completed", terminalStatus: "awaiting_approval" });
+    service.recordTaskTerminal(task.id);
+    expect(service.getForSession(waiting.session.id).waitStates[0].status).toBe("cancelled");
+    const reloaded = service.ensureForTask(taskRepo.findById(task.id)!);
+    expect(reloaded.aggregate.waitStates.some((wait) => wait.status === "pending")).toBe(false);
+  });
+
+  it("ignores an earlier run's approval and terminal events", () => {
+    const task = createTask();
+    const session = service.ensureForTask(task).session;
+    const requested = addEvent(task.id, "approval", "approval_requested", {
+      approvalId: "a",
+      runId: "other-run",
+    });
+    service.recordTaskEvent(task.id, requested);
+    expect(service.getForSession(session.id).waitStates).toHaveLength(0);
+    taskRepo.update(task.id, { status: "completed", terminalStatus: "ok" });
+    expect(service.recordTaskTerminal(task.id, requested)).toEqual({});
+  });
+
   it("initializes a contract from task criteria and policy constraints", () => {
     const task = createTask({
       successCriteria: { type: "shell_command", command: "npm test" },
@@ -984,7 +1010,11 @@ describeWithSqlite("WorkSessionContractService", () => {
     service.ensureChildSession(parent, completeChild);
     service.ensureChildSession(parent, partialChild);
 
-    taskRepo.update(completeChild.id, { status: "completed", resultSummary: "Done" });
+    taskRepo.update(completeChild.id, {
+      status: "completed",
+      terminalStatus: "ok",
+      resultSummary: "Done",
+    });
     taskRepo.update(partialChild.id, {
       status: "completed",
       terminalStatus: "partial_success",

@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../shared/run-outcome-presentation";
 import { registerLiveVoiceMethods } from "../electron/control-plane/registerLiveVoiceMethods";
 import { registerBotWorkControlMethods } from "../electron/control-plane/registerBotWorkControlMethods";
 import { registerBotResponsibilityMethods } from "../electron/control-plane/registerBotResponsibilityMethods";
@@ -64,10 +65,15 @@ import { applyDefaultAccessProfile } from "../electron/security/access-profile-r
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
 import {
   buildTaskEventDetailForTransport,
+  serializeTaskPayloadForTransport,
   buildTaskTimelinePageForTransport,
   sanitizeTaskEventDetailRequest,
   sanitizeTaskTimelinePageRequest,
 } from "../electron/control-plane/task-event-transport";
+import {
+  sanitizeForBroadcast,
+  truncateForBroadcastKey,
+} from "../electron/control-plane/broadcast-payload";
 import { TASK_EVENT_BRIDGE_ALLOWLIST } from "../electron/control-plane/task-event-bridge-contract";
 import { controlPlaneStatements } from "../electron/control-plane/control-plane-statement-port";
 
@@ -650,66 +656,6 @@ function redactObjectSecrets(input: unknown, depth = 0): unknown {
   return out;
 }
 
-const MAX_BROADCAST_STRING_CHARS = 2000;
-const MAX_BROADCAST_ARRAY_ITEMS = 50;
-const MAX_BROADCAST_OBJECT_KEYS = 50;
-const MAX_BROADCAST_DEPTH = 3;
-const SENSITIVE_KEY_RE = /(token|api[_-]?key|secret|password|authorization)/i;
-const ALWAYS_REDACT_KEY_RE = /^(prompt|systemPrompt)$/i;
-
-function truncateForBroadcastKey(value: string, key?: string): string {
-  // Allow longer message bodies, but keep other fields short by default.
-  const maxChars = key === "message" ? 12000 : MAX_BROADCAST_STRING_CHARS;
-  if (value.length <= maxChars) return value;
-  return value.slice(0, maxChars) + `\n\n[... truncated (${value.length} chars) ...]`;
-}
-
-function sanitizeForBroadcast(value: unknown, depth = 0, key?: string): unknown {
-  if (depth > MAX_BROADCAST_DEPTH) {
-    return "[... truncated ...]";
-  }
-
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") return truncateForBroadcastKey(value, key);
-  if (typeof value === "number" || typeof value === "boolean") return value;
-
-  if (Array.isArray(value)) {
-    const next = value
-      .slice(0, MAX_BROADCAST_ARRAY_ITEMS)
-      .map((item) => sanitizeForBroadcast(item, depth + 1));
-    if (value.length > MAX_BROADCAST_ARRAY_ITEMS) {
-      next.push(`[... ${value.length - MAX_BROADCAST_ARRAY_ITEMS} more items truncated ...]`);
-    }
-    return next;
-  }
-
-  if (typeof value === "object") {
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    const out: Record<string, unknown> = {};
-
-    for (const k of keys.slice(0, MAX_BROADCAST_OBJECT_KEYS)) {
-      if (ALWAYS_REDACT_KEY_RE.test(k) || SENSITIVE_KEY_RE.test(k)) {
-        out[k] = "[REDACTED]";
-        continue;
-      }
-      out[k] = sanitizeForBroadcast(obj[k], depth + 1, k);
-    }
-
-    if (keys.length > MAX_BROADCAST_OBJECT_KEYS) {
-      out.__truncated_keys__ = keys.length - MAX_BROADCAST_OBJECT_KEYS;
-    }
-
-    return out;
-  }
-
-  try {
-    return truncateForBroadcastKey(String(value));
-  } catch {
-    return "[unserializable]";
-  }
-}
-
 function getCoworkVersionFromNearestPackageJson(): string | undefined {
   // Try to find a package.json by walking up from this compiled file's directory.
   // Works for both dist/electron/... and dist/daemon/... layouts.
@@ -748,15 +694,14 @@ export function attachAgentDaemonTaskBridge(
             ? ({ ...evt.payload } as Any)
             : {};
 
-        if (eventType === "timeline_step_updated" && typeof payload?.message === "string") {
-          payload.message = truncateForBroadcastKey(payload.message, "message");
-        }
-
         if (eventType === "timeline_command_output" && typeof payload?.output === "string") {
           payload.output = truncateForBroadcastKey(payload.output, "message");
         }
 
-        const sanitizedPayload = sanitizeForBroadcast(payload);
+        const sanitizedPayload = serializeTaskPayloadForTransport(
+          typeof evt.legacyType === "string" ? evt.legacyType : eventType,
+          payload,
+        );
 
         server.broadcastToOperators(Events.TASK_EVENT, {
           taskId,
@@ -830,6 +775,7 @@ export function registerControlPlaneMethods(
   const redactTaskForRead = (task: Any) => ({
     id: task.id,
     title: task.title,
+    ...taskRunSummaryFields(task),
     status: task.status,
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
@@ -1163,13 +1109,12 @@ export function registerControlPlaneMethods(
       }
     }
 
+    const expectedRunId = task.runId ?? task.id;
     try {
       await agentDaemon.startTask(task);
     } catch (error: Any) {
-      await taskRepo.update(task.id, {
-        status: "failed",
-        error: error?.message || "Failed to start task",
-        completedAt: Date.now(),
+      agentDaemon.failTask(task.id, error?.message || "Failed to start task", {
+        expectedRunId,
       });
       throw {
         code: ErrorCodes.METHOD_FAILED,
@@ -1188,10 +1133,12 @@ export function registerControlPlaneMethods(
     const sliced = all.slice(Math.max(all.length - limit, 0));
     const events = sliced.map((e) => ({
       id: e.id,
+      eventId: e.eventId,
+      seq: e.seq,
       taskId: e.taskId,
       timestamp: e.timestamp,
       type: e.type,
-      payload: sanitizeForBroadcast(e.payload),
+      payload: serializeTaskPayloadForTransport(e.legacyType ?? e.type, e.payload),
     }));
 
     return { events };

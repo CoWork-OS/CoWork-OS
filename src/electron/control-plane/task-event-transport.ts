@@ -1,3 +1,5 @@
+import { sanitizeForBroadcast } from "./broadcast-payload";
+import { withAnswerPreviewDigest } from "../agent/timeline-payload-sanitizer";
 import type {
   Task,
   TaskEvent,
@@ -114,13 +116,26 @@ export function buildTaskEventHistoryForTransport(params: {
   return events.length > safeLimit ? events.slice(-safeLimit) : events;
 }
 
+/** Both history and live delivery bind a shortened answer to its original text. */
+export function serializeTaskPayloadForTransport(
+  type: string,
+  payload: unknown,
+  sanitizeValue: (value: unknown) => unknown = sanitizeForBroadcast,
+): unknown {
+  return withAnswerPreviewDigest(type, payload, sanitizeValue(payload));
+}
+
 export function serializeTaskEventForTransport(
   event: TaskEvent,
   sanitizeValue: (value: unknown) => unknown,
 ): TaskEvent {
   return {
     ...event,
-    payload: sanitizeValue(event.payload) as Record<string, unknown>,
+    payload: serializeTaskPayloadForTransport(
+      event.legacyType ?? event.type,
+      event.payload,
+      sanitizeValue,
+    ),
   };
 }
 

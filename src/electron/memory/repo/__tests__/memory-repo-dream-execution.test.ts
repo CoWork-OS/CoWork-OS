@@ -70,6 +70,14 @@ function evidence(
 }
 
 describe("dream execution evidence", () => {
+  it("requires current execution evidence after a new run", () => {
+    const currentTask = task({ runId: "run-2", runRevision: 7 });
+    expect(evidence(currentTask, [completion()])).toBeNull();
+    expect(evidence(currentTask, [completion({ runId: "run-1", runRevision: 7 })])).toBeNull();
+    expect(evidence(currentTask, [completion({ runId: "run-2", runRevision: 4 })])).toBeNull();
+    expect(evidence(currentTask, [completion({ runId: "run-2", runRevision: 7 })])).not.toBeNull();
+  });
+
   it("shows only observed checks, with a stable source receipt hash", () => {
     const result = evidence(task(), [
       event("assistant_message", 200, { message: "All production deployments succeeded." }),

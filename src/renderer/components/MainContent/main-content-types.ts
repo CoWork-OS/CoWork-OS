@@ -5,6 +5,7 @@ import type {
   AgentConfig,
   IntegrationMentionSelection,
 } from "../../../shared/types";
+import type { ComposerAgentMention } from "../../../shared/composer-drafts";
 import type { AccessProfileId } from "../../../shared/access-profiles";
 
 export type SettingsTab =
@@ -54,6 +55,9 @@ export interface CreateTaskOptions {
   videoGenerationMode?: boolean;
   agentConfig?: AgentConfig;
   integrationMentions?: IntegrationMentionSelection[];
+  agentMentions?: ComposerAgentMention[];
+  /** Stops a prepared submission when its workspace or composer has changed. */
+  isSubmissionCurrent?: () => boolean;
   /** False keeps the current view (the task runs in the background); default opens it. */
   openAfterCreate?: boolean;
   /** Called with the new task's id once it is created. */

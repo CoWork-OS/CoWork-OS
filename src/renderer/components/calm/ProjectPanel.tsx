@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileText, FolderOpen, ListChecks, Plus, Trash2 } from "lucide-react";
 import { isTempWorkspaceId, type Workspace } from "../../../shared/types";
 import {
@@ -14,7 +14,15 @@ import {
   type WorkspaceProjectTaskState,
   type WorkspaceProjectTaskView,
 } from "../../../shared/workspace-project";
-import { DocumentAwareFileModal } from "../DocumentAwareFileModal";
+import {
+  PROJECT_MATCH_MAX,
+  PROJECT_PATH_MAX,
+  PROJECT_SOURCE_MAX,
+  projectDeliveryDescription,
+  projectDeliverySchema,
+  type ProjectRevision,
+} from "../../../shared/project-delivery";
+import { ProjectRevisionReview } from "./ProjectRevisionReview";
 import {
   addPlanTask,
   canAddTask,
@@ -155,7 +163,12 @@ export interface ProjectPanelProps {
   onPickFolder?: () => void;
 }
 
-export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPanelProps) {
+export function ProjectPanel(props: ProjectPanelProps) {
+  // Each selection owns its drafts and pending operations, including A → B → A switches.
+  return <WorkspaceProjectPanel key={props.workspace?.id} {...props} />;
+}
+
+function WorkspaceProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPanelProps) {
   const api = window.electronAPI;
   const workspaceId =
     workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id) ? workspace.id : null;
@@ -170,12 +183,17 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [revision, setRevision] = useState<ProjectRevision | null>(null);
   // A Start that failed in transit is retried with the same id, so it cannot start twice.
   const startRequestRef = useRef<{ planId: string; requestId: string } | null>(null);
   const loadSeqRef = useRef(0);
   const workspaceIdRef = useRef(workspaceId);
-  workspaceIdRef.current = workspaceId;
+  useLayoutEffect(() => {
+    workspaceIdRef.current = workspaceId;
+    return () => {
+      workspaceIdRef.current = null;
+    };
+  }, [workspaceId]);
 
   const refresh = useCallback(async () => {
     if (!workspaceId || !api?.getWorkspaceProject) return;
@@ -183,6 +201,9 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
     try {
       const next = await api.getWorkspaceProject(workspaceId);
       if (seq !== loadSeqRef.current || workspaceIdRef.current !== workspaceId) return;
+      if (next?.run?.id && next.run.id === startRequestRef.current?.requestId) {
+        startRequestRef.current = null;
+      }
       setOverview(next);
       setLoadError(null);
     } catch (error) {
@@ -200,7 +221,7 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
     setDraft(null);
     setEditing(false);
     setConfirmStop(false);
-    setPreviewPath(null);
+    setRevision(null);
     startRequestRef.current = null;
     void refresh();
   }, [refresh]);
@@ -264,6 +285,12 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
   ): Promise<WorkspaceProjectPlan> => {
     if (current.plan && !isPlanDraftChanged(edit, current.plan)) return current.plan;
     const saved = await api.saveWorkspaceProjectPlan(planSaveRequest(current.project.id, edit));
+    if (
+      workspaceIdRef.current !== current.project.workspaceId ||
+      saved.projectId !== current.project.id
+    ) {
+      throw new Error("The project changed. Review the saved plan before starting work.");
+    }
     setDraft(draftFromPlan(saved, current.project.goal));
     setOverview((previous) => (previous ? { ...previous, plan: saved } : previous));
     return saved;
@@ -290,13 +317,22 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
   };
 
   const startPlan = async (current: WorkspaceProjectOverview, plan: WorkspaceProjectPlan) => {
+    if (
+      workspaceIdRef.current !== current.project.workspaceId ||
+      plan.projectId !== current.project.id
+    )
+      return;
     const pending = startRequestRef.current;
     const requestId = pending?.planId === plan.id ? pending.requestId : newRequestId();
     startRequestRef.current = { planId: plan.id, requestId };
     await api.startWorkspaceProject({ projectId: current.project.id, planId: plan.id, requestId });
-    startRequestRef.current = null;
     const next = await api.getWorkspaceProject(current.project.workspaceId);
     if (workspaceIdRef.current !== current.project.workspaceId) return;
+    if (next?.run?.id !== requestId)
+      throw new Error(
+        "The project run could not be confirmed. Refresh the project before retrying.",
+      );
+    startRequestRef.current = null;
     loadSeqRef.current += 1;
     setOverview(next);
     setEditing(false);
@@ -452,7 +488,7 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
         onEditPlan={openEditor}
         onStartAgain={() => void handleStartLatest()}
         onOpenTask={onOpenTask}
-        onPreview={setPreviewPath}
+        onPreview={setRevision}
       />
     ) : (
       <p className="project-panel-empty">Loading…</p>
@@ -475,11 +511,11 @@ export function ProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectPan
         </header>
         {body}
       </div>
-      {previewPath && workspace && (
-        <DocumentAwareFileModal
-          filePath={previewPath}
-          workspacePath={workspace.path}
-          onClose={() => setPreviewPath(null)}
+      {revision && workspace && overview?.project.id === revision.projectId && (
+        <ProjectRevisionReview
+          key={`${revision.runId}:${revision.artifactId}:${revision.sha256}`}
+          revision={revision}
+          onClose={() => setRevision(null)}
         />
       )}
     </main>
@@ -590,7 +626,11 @@ export function PlanEditor({
   const problem = planDraftProblem(draft);
 
   return (
-    <section className="calm-card project-panel-card project-panel-editor" aria-label="Plan">
+    <fieldset
+      className="calm-card project-panel-card project-panel-editor"
+      aria-label="Plan"
+      disabled={busy !== null}
+    >
       <div className="project-panel-section-head">
         <h2>{editingRun ? "Edit plan" : "Plan"}</h2>
         {plan && <span className="project-panel-meta">Version {plan.revision}</span>}
@@ -663,7 +703,7 @@ export function PlanEditor({
           {busy === "start" ? "Starting…" : "Start work"}
         </button>
       </div>
-    </section>
+    </fieldset>
   );
 }
 
@@ -678,6 +718,7 @@ function PlanTaskEditor({
 }) {
   const id = useId();
   const task = draft.tasks[index];
+  const delivery = task.delivery;
   const others = draft.tasks.filter((entry) => entry.key !== task.key);
   const patch = (fields: Parameters<typeof updatePlanTask>[2]) =>
     onChange(updatePlanTask(draft, task.key, fields));
@@ -719,17 +760,100 @@ function PlanTaskEditor({
       />
       <div className="project-panel-plan-task-grid">
         <div>
+          <label htmlFor={`${id}-kind`}>Output type</label>
+          <select
+            id={`${id}-kind`}
+            value={delivery?.kind ?? ""}
+            onChange={(event) => {
+              const kind = event.target.value;
+              patch({
+                delivery:
+                  kind === "file"
+                    ? { version: 1, kind, path: "" }
+                    : kind === "text"
+                      ? { version: 1, kind }
+                      : kind === "external_receipt"
+                        ? { version: 1, kind, source: "" }
+                        : undefined,
+              });
+            }}
+          >
+            <option value="">Choose an output</option>
+            <option value="text">Text response</option>
+            <option value="file">File</option>
+            <option value="external_receipt">External receipt</option>
+          </select>
+        </div>
+        {delivery?.kind === "file" && (
+          <div>
+            <label htmlFor={`${id}-path`}>Exact file path in this folder</label>
+            <input
+              id={`${id}-path`}
+              value={delivery.path}
+              maxLength={PROJECT_PATH_MAX}
+              placeholder="reports/brief.md"
+              spellCheck={false}
+              onChange={(event) => patch({ delivery: { ...delivery, path: event.target.value } })}
+            />
+          </div>
+        )}
+        {delivery?.kind === "external_receipt" && (
+          <div>
+            <label htmlFor={`${id}-source`}>Receipt source</label>
+            <input
+              id={`${id}-source`}
+              value={delivery.source}
+              maxLength={PROJECT_SOURCE_MAX}
+              placeholder="mcp:Linear:create_issue"
+              spellCheck={false}
+              onChange={(event) => patch({ delivery: { ...delivery, source: event.target.value } })}
+            />
+          </div>
+        )}
+        {(delivery?.kind === "file" || delivery?.kind === "text") && (
+          <div>
+            <label htmlFor={`${id}-contains`}>
+              Must contain <span className="project-panel-optional">optional</span>
+            </label>
+            <input
+              id={`${id}-contains`}
+              value={delivery.contains ?? ""}
+              maxLength={PROJECT_MATCH_MAX}
+              placeholder="Exact text, case-sensitive"
+              onChange={(event) =>
+                patch({ delivery: { ...delivery, contains: event.target.value } })
+              }
+            />
+          </div>
+        )}
+      </div>
+      {delivery?.kind === "external_receipt" && (
+        <p className="project-panel-hint">
+          Use mcp:server:tool or application:capability. This task needs a verified receipt.
+          Approval rules still apply.
+        </p>
+      )}
+      {delivery?.kind === "file" && (
+        <p className="project-panel-hint">
+          The task must write this file. CoWork checks the recorded version, up to 16 MB. Text
+          checks require UTF-8.
+        </p>
+      )}
+      <div className="project-panel-plan-task-grid">
+        <div>
           <label htmlFor={`${id}-output`}>Delivers</label>
           <input
             id={`${id}-output`}
             value={task.output}
             maxLength={PROJECT_TASK_TEXT_MAX}
-            placeholder="A file, such as brief.md"
+            placeholder="Describe the expected result"
             onChange={(event) => patch({ output: event.target.value })}
           />
         </div>
         <div>
-          <label htmlFor={`${id}-check`}>Done when</label>
+          <label htmlFor={`${id}-check`}>
+            Done when <span className="project-panel-optional">human review</span>
+          </label>
           <input
             id={`${id}-check`}
             value={task.check}
@@ -786,9 +910,13 @@ export function ProjectRunView({
   onEditPlan: () => void;
   onStartAgain: () => void;
   onOpenTask: (taskId: string) => void;
-  onPreview: (path: string) => void;
+  onPreview: (revision: ProjectRevision) => void;
 }) {
   const plan = overview.runPlan ?? overview.plan;
+  const needsOutputReview = overview.plan?.tasks.some(
+    (step) => !projectDeliverySchema.safeParse(step.delivery).success,
+  );
+  const responses = overview.tasks.filter((task) => task.text || task.receiptId);
   const needsYou = useMemo(() => projectNeedsYouRows(overview), [overview]);
   const summary = summarizeProjectCounts(overview);
   const titles = useMemo(
@@ -806,6 +934,11 @@ export function ProjectRunView({
         <p className="project-panel-goal-text">{plan?.goal ?? overview.project.goal}</p>
         {plan?.constraints && <p className="project-panel-help">{plan.constraints}</p>}
         {summary && <p className="project-panel-summary">{summary}</p>}
+        {needsOutputReview && (
+          <p className="project-panel-hint">
+            Edit this plan and choose an output type for each task before starting again.
+          </p>
+        )}
         {newerPlan && (
           <p className="project-panel-hint">
             Plan version {newerPlan.revision} is saved but not started.
@@ -843,7 +976,7 @@ export function ProjectRunView({
                   type="button"
                   className="primary"
                   onClick={onStartAgain}
-                  disabled={busy !== null}
+                  disabled={busy !== null || needsOutputReview}
                 >
                   {busy === "start" ? "Starting…" : newerPlan ? "Start new plan" : "Start again"}
                 </button>
@@ -892,12 +1025,29 @@ export function ProjectRunView({
 
       <section className="project-panel-section" aria-label="Deliverables">
         <h2>Deliverables</h2>
+        {responses.map((task) => (
+          <details className="project-panel-response" key={task.key}>
+            <summary>
+              {task.title} · {task.receiptId ? "Verified receipt" : "Text response"}
+            </summary>
+            {task.receiptId && (
+              <p>
+                {task.delivery?.kind === "external_receipt" && task.delivery.source} ·{" "}
+                {task.receiptId}
+              </p>
+            )}
+            {task.text && <pre>{task.text}</pre>}
+            <p className="project-panel-help">Review for {task.check}</p>
+          </details>
+        ))}
         {overview.deliverables.length === 0 ? (
-          <p className="project-panel-empty">Files the tasks finish show up here.</p>
+          !responses.length && (
+            <p className="project-panel-empty">Verified outputs will appear here.</p>
+          )
         ) : (
           <ul className="project-panel-rows">
             {overview.deliverables.map((file) => (
-              <li key={`${file.taskKey}:${file.path}`} className="project-panel-row">
+              <li key={`${file.runId}:${file.taskKey}:${file.path}`} className="project-panel-row">
                 <FileText size={16} aria-hidden="true" className="project-panel-file-icon" />
                 <span className="project-panel-row-main">
                   <span className="project-panel-row-title project-panel-path" title={file.path}>
@@ -911,13 +1061,27 @@ export function ProjectRunView({
                     · <span title={`SHA-256 ${file.sha256}`}>{file.sha256.slice(0, 8)}</span>
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className="project-panel-row-action"
-                  onClick={() => onPreview(file.path)}
-                >
-                  Preview
-                </button>
+                {file.runId && file.artifactId && file.taskId ? (
+                  <button
+                    type="button"
+                    className="project-panel-row-action"
+                    onClick={() =>
+                      onPreview({
+                        projectId: overview.project.id,
+                        runId: file.runId!,
+                        taskKey: file.taskKey,
+                        taskId: file.taskId!,
+                        artifactId: file.artifactId!,
+                        path: file.path,
+                        sha256: file.sha256,
+                      })
+                    }
+                  >
+                    Preview
+                  </button>
+                ) : (
+                  <span className="project-panel-meta">Historical file · unverified</span>
+                )}
                 {file.taskId && (
                   <button
                     type="button"
@@ -959,6 +1123,14 @@ function ProjectTaskRow({
         <span className="project-panel-row-title" title={task.title}>
           {task.title}
         </span>
+        {task.delivery && (
+          <span
+            className="project-panel-row-meta"
+            title={projectDeliveryDescription(task.delivery)}
+          >
+            {projectDeliveryDescription(task.delivery)}
+          </span>
+        )}
         {detail && (
           <span className="project-panel-row-meta" title={detail}>
             {detail}

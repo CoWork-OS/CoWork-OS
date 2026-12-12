@@ -13,14 +13,20 @@ export function getPlanStepsSignature(planSteps: PlanStep[]): string {
 }
 
 export function getTaskListSignature(tasks: Task[]): string {
-  return tasks.map((task) => `${task.id}:${task.status}:${task.title || task.prompt}`).join("|");
+  return tasks
+    .map(
+      (task) =>
+        `${task.id}:${task.status}:${task.runRevision ?? ""}:${task.terminalStatus ?? ""}:${task.outcomeReason ?? ""}:${task.failureClass ?? ""}:${task.verificationVerdict ?? ""}:${task.title || task.prompt}`,
+    )
+    .join("|");
 }
 
 export function getProgressSectionMaterialSignature(args: {
   expanded: boolean;
   planSteps: PlanStep[];
   taskStatus?: Task["status"];
-  taskTerminalStatus?: Task["terminalStatus"];
+  taskOutcomeLabel?: string;
+  taskOutcomeTone?: string;
   hasActiveChildren: boolean;
   emptyHintText: string;
 }): string {
@@ -28,7 +34,8 @@ export function getProgressSectionMaterialSignature(args: {
     args.expanded ? 1 : 0,
     getPlanStepsSignature(args.planSteps),
     args.taskStatus ?? "none",
-    args.taskTerminalStatus ?? "none",
+    args.taskOutcomeLabel ?? "none",
+    args.taskOutcomeTone ?? "none",
     args.hasActiveChildren ? 1 : 0,
     args.emptyHintText,
   ].join(":");

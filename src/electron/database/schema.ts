@@ -154,6 +154,7 @@ export class DatabaseManager {
 
       phaseStartedAt = Date.now();
       this.initializeSchema();
+      ensureRunStateSchema(this.db);
       TimelineProjectionOutboxRepository.ensureSchema(this.db);
       logStartupPhase("initialize-schema", phaseStartedAt);
 
@@ -3817,6 +3818,19 @@ export class DatabaseManager {
         CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_root
           ON workspace_project_runs(root_task_id);
 
+        -- Acceptance is scoped to the bytes the person reviewed. Never copy file contents here.
+        CREATE TABLE IF NOT EXISTS workspace_project_reviews (
+          run_id TEXT NOT NULL REFERENCES workspace_project_runs(id) ON DELETE CASCADE,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          artifact_id TEXT NOT NULL,
+          original_sha256 TEXT NOT NULL,
+          reviewed_sha256 TEXT NOT NULL,
+          accepted_at INTEGER NOT NULL,
+          PRIMARY KEY (run_id, task_id, artifact_id, original_sha256, reviewed_sha256)
+        );
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_reviews_task
+          ON workspace_project_reviews(task_id);
+
         CREATE TABLE IF NOT EXISTS work_session_rollout_config (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           enabled INTEGER NOT NULL DEFAULT 1,
@@ -5157,6 +5171,7 @@ export class DatabaseManager {
           id TEXT PRIMARY KEY,
           team_id TEXT NOT NULL REFERENCES agent_teams(id),
           root_task_id TEXT NOT NULL REFERENCES tasks(id),
+          root_run_id TEXT,
           status TEXT NOT NULL,
           started_at INTEGER NOT NULL,
           completed_at INTEGER,
@@ -5222,6 +5237,12 @@ export class DatabaseManager {
       `);
     } catch {
       // Table already exists, ignore
+    }
+
+    // Never attach an old team to a later attempt by backfilling from the current task.
+    const teamRunColumns = this.db.pragma("table_info(agent_team_runs)") as Array<{ name: string }>;
+    if (!teamRunColumns.some((column) => column.name === "root_run_id")) {
+      this.db.exec("ALTER TABLE agent_team_runs ADD COLUMN root_run_id TEXT");
     }
 
     // Migration: Add phase and collaborative_mode columns to agent_team_runs
@@ -8658,4 +8679,83 @@ export class DatabaseManager {
       schemaLogger.error("[DatabaseManager] Failed temporal KG edge migration:", error);
     }
   }
+}
+
+/**
+ * The first run uses the task UUID. Even an old writer which only sets status invalidates
+ * outstanding decisions. A title edit or a CLI heartbeat must not invalidate a verifier.
+ */
+export function ensureRunStateSchema(db: Database.Database): void {
+  for (const [table, columns] of [
+    [
+      "tasks",
+      [
+        "run_id TEXT",
+        "run_revision INTEGER NOT NULL DEFAULT 0",
+        "outcome_reason TEXT",
+        "provider_stop TEXT",
+      ],
+    ],
+    [
+      "tool_attempts",
+      [
+        "operation_id TEXT",
+        "run_id TEXT",
+        "expected_hash TEXT",
+        "owner_pid INTEGER",
+        "awaiting_dispatch INTEGER NOT NULL DEFAULT 0",
+        "job_hash TEXT",
+        "application_id TEXT",
+        "resolution TEXT",
+      ],
+    ],
+  ] as const) {
+    const existing = new Set(
+      (db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((row) => row.name),
+    );
+    for (const column of columns) {
+      if (!existing.has(column.split(" ")[0])) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
+    }
+  }
+  // The direct CLI intentionally skips daemon recovery. On first open, a historical
+  // completion must not certify a change the old writer left unconfirmed. Seed the
+  // initial projection before installing the revision trigger. Keep the original
+  // lifecycle and receipts, and leave all active work to its owner or startup recovery.
+  db.exec(`
+    UPDATE tasks SET outcome_reason = 'tool_outcome_unknown',
+      terminal_status = CASE WHEN status = 'completed' THEN 'needs_user_action'
+                             ELSE terminal_status END
+      WHERE outcome_reason IS NULL
+        AND status IN ('completed','cancelled','failed','interrupted','paused','blocked')
+        AND id IN (
+          SELECT task_id FROM tool_attempts
+          WHERE status IN ('started','unknown') AND operation_id IS NULL AND run_id IS NULL
+        );
+    CREATE TRIGGER IF NOT EXISTS task_run_revision
+      AFTER UPDATE OF status, terminal_status, completed_at, current_attempt, outcome_reason, provider_stop ON tasks
+      WHEN NEW.status IS NOT OLD.status OR NEW.terminal_status IS NOT OLD.terminal_status
+           OR NEW.completed_at IS NOT OLD.completed_at OR NEW.current_attempt IS NOT OLD.current_attempt
+           OR NEW.outcome_reason IS NOT OLD.outcome_reason OR NEW.provider_stop IS NOT OLD.provider_stop
+      BEGIN
+        UPDATE tasks SET run_revision = OLD.run_revision + 1,
+          run_id = CASE WHEN (OLD.status IN ('completed','cancelled','failed') OR
+                       NEW.current_attempt IS NOT OLD.current_attempt)
+                     AND NEW.status IN ('pending','queued','planning','executing','blocked','interrupted')
+                     AND NEW.terminal_status IS NOT 'awaiting_verification'
+                     THEN lower(hex(randomblob(16))) ELSE OLD.run_id END
+          WHERE id = NEW.id;
+      END;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_unresolved ON tool_attempts(task_id, status, started_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_attempts_job ON tool_attempts(task_id, job_hash)
+      WHERE job_hash IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_application ON tool_attempts(task_id, application_id)
+      WHERE application_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS task_submission_requests (
+      request_id TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS task_delete_tool_attempts AFTER DELETE ON tasks
+      BEGIN DELETE FROM tool_attempts WHERE task_id = OLD.id; END;
+  `);
 }

@@ -401,7 +401,7 @@ describe("user update on a collaborative root while its team works", () => {
     const { daemon, events } = createRootDaemon({
       children: [
         { id: "anansi", title: "Anansi (explorer)", status: "executing" },
-        { id: "apollo", title: "Apollo (explorer)", status: "completed" },
+        { id: "apollo", title: "Apollo (explorer)", status: "completed", terminalStatus: "ok" },
         { id: "ares", title: "Ares (builder)", status: "pending" },
         { id: "arjuna", title: "Arjuna (planner)", status: "executing" },
       ],

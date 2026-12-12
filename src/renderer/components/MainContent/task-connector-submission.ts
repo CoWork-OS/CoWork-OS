@@ -1,10 +1,15 @@
-import type { ComposerDraft } from "../../../shared/composer-drafts";
+import {
+  selectedAgentMentions,
+  type ComposerAgentMention,
+  type ComposerDraft,
+} from "../../../shared/composer-drafts";
 import { connectorsOffField } from "../../../shared/connectors-off";
 import type { CreateTaskOptions } from "./main-content-types";
 
 export interface SubmittedConnectorDraftMessage {
   text: string;
   attachmentRefIds: readonly (string | undefined)[];
+  agentMentions?: readonly ComposerAgentMention[];
 }
 
 export async function readTaskConnectorSelection({
@@ -43,7 +48,20 @@ export async function readTaskConnectorSelection({
   const connectorsOff = [...(draft?.connectorsOff ?? [])];
   if (message && draft && draft !== currentDraft) {
     const refIds = new Set(message.attachmentRefIds);
-    if (draft.text !== message.text || draft.attachments.some((item) => !refIds.has(item.refId))) {
+    // Two drafts can show the same text but authorize different roles, or none.
+    const restored = selectedAgentMentions(draft.text, draft.mentions);
+    const selected = message.agentMentions ?? [];
+    if (
+      draft.text !== message.text ||
+      draft.attachments.some((item) => !refIds.has(item.refId)) ||
+      restored.length !== selected.length ||
+      restored.some(
+        (role, index) =>
+          role.id !== selected[index].id ||
+          role.source !== selected[index].source ||
+          role.label !== selected[index].label,
+      )
+    ) {
       throw new Error("Your draft changed while loading. Review it and send again.");
     }
   }

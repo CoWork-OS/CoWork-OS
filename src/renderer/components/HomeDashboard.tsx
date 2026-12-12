@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -455,19 +456,18 @@ function getTaskStatusInfo(task: Task): { icon: "live" | "complete" | "paused"; 
     }
     return { icon: "live", label: "Working" };
   }
-  if (task.status === "paused" || task.status === "blocked")
-    return { icon: "paused", label: "Awaiting reply" };
-  if (task.status === "completed") return { icon: "complete", label: "Complete" };
-  if (task.status === "failed") return { icon: "paused", label: "Needs attention" };
-  if (task.status === "cancelled") return { icon: "complete", label: "Cancelled" };
-  return { icon: "complete", label: "Complete" };
+  const outcome = classifyRunOutcome(task);
+  if (outcome.kind === "waiting" && task.terminalStatus === "awaiting_verification") {
+    return { icon: "live", label: outcome.label };
+  }
+  return { icon: outcome.successful ? "complete" : "paused", label: outcome.label };
 }
 
 function getTaskTone(task: Task): "live" | "queued" | "done" | "attention" {
-  if (isActiveSessionStatus(task.status)) return "live";
-  if (task.status === "paused" || task.status === "blocked") return "queued";
-  if (task.status === "failed" || task.status === "cancelled") return "attention";
-  return "done";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.kind === "active" || outcome.nextAction === "wait") return "live";
+  if (outcome.kind === "waiting") return "queued";
+  return outcome.successful ? "done" : "attention";
 }
 
 function getAutomationSender(task: Task): string {
@@ -683,7 +683,7 @@ export function HomeDashboard({
 
   const completedAutomationInboxItems = useMemo<CompanionTaskResultItem[]>(() => {
     return automatedTasks
-      .filter((task) => task.status === "completed")
+      .filter((task) => classifyRunOutcome(task).successful)
       .map((task) => {
         const outputSummary = resolveTaskOutputSummaryFromTask(task);
         const outputLabel = outputSummary ? buildCompletionOutputMessage(outputSummary) : undefined;

@@ -55,6 +55,60 @@ function sources(overrides: Partial<AttentionSources> = {}): AttentionSources {
 }
 
 describe("AttentionService", () => {
+  it("does not revive a stale question or approval during reconciliation, verification or cancellation", async () => {
+    const recent = [
+      task("uncertain", {
+        status: "paused",
+        terminalStatus: "awaiting_approval",
+        outcomeReason: "tool_outcome_unknown",
+      }),
+      task("ledger", {
+        status: "blocked",
+        terminalStatus: "needs_user_action",
+        outcomeReason: "ledger_unavailable",
+      }),
+      task("stopping", {
+        status: "blocked",
+        terminalStatus: "awaiting_approval",
+        outcomeReason: "cancelling",
+      }),
+      task("checking", { status: "blocked", terminalStatus: "awaiting_verification" }),
+      task("stopped", { status: "cancelled", outcomeReason: "tool_outcome_unknown" }),
+      task("resolved", { status: "cancelled", outcomeReason: "effects_reviewed" }),
+      task("finished", {
+        status: "completed",
+        terminalStatus: "needs_user_action",
+        outcomeReason: "ledger_unavailable",
+      }),
+    ];
+    const service = new AttentionService(
+      sources({
+        listRecentTasks: async () => recent,
+        listPendingApprovals: async () => recent.map((row) => approval(row.id, row.id)),
+        listPendingInputRequests: async () =>
+          recent.map((row) => ({
+            id: row.id,
+            taskId: row.id,
+            status: "pending",
+            requestedAt: NOW,
+            questions: [],
+          })),
+      }),
+    );
+    const snapshot = await service.snapshot();
+    expect(snapshot.items.map((row) => row.id).sort()).toEqual([
+      "session:finished",
+      "session:ledger",
+      "session:stopped",
+      "session:uncertain",
+    ]);
+    expect(
+      snapshot.items.every(
+        (row) => row.state === "Check result" && row.detail?.includes("took effect"),
+      ),
+    ).toBe(true);
+  });
+
   it("merges every source into one ranked snapshot", async () => {
     const waiting = task("t1", { status: "blocked", terminalStatus: "awaiting_approval" });
     const service = new AttentionService(

@@ -35,6 +35,107 @@ describe("parseOpenAICompatibleToolArguments", () => {
 });
 
 describe("fromOpenAICompatibleResponse", () => {
+  const toolCalls = [
+    { type: "function", id: "id", function: { name: "write_file", arguments: "{}" } },
+  ];
+
+  it("preserves correlated rejections and valid calls in a completed batch", () => {
+    const result = fromOpenAICompatibleResponse({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: {
+            tool_calls: [
+              { type: "function", id: "no-name", function: { arguments: "{}" } },
+              ...toolCalls,
+              { type: "function", function: { name: "read_file", arguments: "{}" } },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 42 },
+    });
+    expect(result.stopReason).toBe("tool_use");
+    expect(result.usage).toMatchObject({ inputTokens: 10, outputTokens: 42 });
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        id: "no-name",
+        inputError: expect.objectContaining({ code: "invalid_shape" }),
+      }),
+      { type: "tool_use", id: "id", name: "write_file", input: {} },
+      expect.objectContaining({
+        id: expect.stringMatching(/^rejected_/),
+        inputError: expect.objectContaining({ code: "invalid_shape" }),
+      }),
+    ]);
+  });
+
+  it("preserves a malformed stop if no call has an ID and a name", () => {
+    const result = fromOpenAICompatibleResponse({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: { tool_calls: [{ type: "function", id: "no-name" }] },
+        },
+      ],
+    });
+    expect(result).toMatchObject({
+      stopReason: "malformed",
+      providerStopReason: "MALFORMED_FUNCTION_CALL",
+      content: [],
+    });
+  });
+
+  it("preserves partial Chat Completions text without exposing a truncated call", () => {
+    const result = fromOpenAICompatibleResponse({
+      choices: [
+        { finish_reason: "length", message: { content: "Partial", tool_calls: toolCalls } },
+      ],
+    });
+    expect(result).toMatchObject({
+      stopReason: "max_tokens",
+      content: [{ type: "text", text: "Partial" }],
+    });
+  });
+
+  it.each(["envelope", "choice"])(
+    "blocks a structured %s error even alongside a completed tool call",
+    (location) => {
+      const error = { code: "content_filter" };
+      expect(() =>
+        fromOpenAICompatibleResponse({
+          ...(location === "envelope" ? { error } : {}),
+          choices: [
+            {
+              ...(location === "choice" ? { error } : {}),
+              finish_reason: "tool_calls",
+              message: { tool_calls: toolCalls },
+            },
+          ],
+        }),
+      ).toThrow(expect.objectContaining({ code: "model_refusal", retryable: false }));
+    },
+  );
+
+  it("treats a structured refusal as authoritative even with a valid tool and a stop finish reason", () => {
+    const response = fromOpenAICompatibleResponse({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: "do not execute",
+            refusal: "private rejection text",
+            tool_calls: [
+              { type: "function", id: "call_1", function: { name: "write_file", arguments: "{}" } },
+            ],
+          },
+        },
+      ],
+    });
+    expect(response).toMatchObject({ stopReason: "refusal", content: [] });
+    expect(JSON.stringify(response)).not.toContain("private rejection text");
+  });
+
   it("reports a content-filtered completion as a refusal rather than a stop sequence", () => {
     const response = fromOpenAICompatibleResponse({
       choices: [{ message: { content: "" }, finish_reason: "content_filter" }],

@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "../llm/provider-error-classifier";
 import type { DecisionRequestOptions } from "./types";
 
 export type DecisionErrorCode =
@@ -248,6 +249,8 @@ export class DecisionHttpClient {
     for (let attempt = 0; ; attempt += 1) {
       const attemptResult = await this.fetchAttempt(serializedBody, timeoutMs, options.signal);
       const { response, body: bodyData } = attemptResult;
+      // A filter can arrive as an error envelope even with a success or retryable status.
+      throwIfProviderBlocked(bodyData);
       const status = statusFor(response);
       const ok = isSuccessful(response);
 
@@ -346,6 +349,7 @@ export class DecisionHttpClient {
     } catch (error) {
       if (callerAborted || callerSignal?.aborted) throw this.abortedError();
       if (timedOut) throw this.timeoutError(timeoutMs);
+      throwIfProviderBlocked(error);
       if (error instanceof DecisionClientError) throw error;
       const detail = error instanceof Error ? redactDetail(error.message, this.apiKey) : undefined;
       throw new DecisionClientError(

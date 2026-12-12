@@ -1892,6 +1892,38 @@ describe("immutable tool operation dispatch", () => {
     });
     expect(assertToolDispatch).toHaveBeenLastCalledWith("task-1", true, undefined);
   });
+  it.each(["android_phone_observe", "channel_download_discord_attachment"])(
+    "keeps %s out of read-only application observations when it can write a file",
+    async (name) => {
+      const assertToolDispatch = vi.fn(async (_id: string, readOnly: boolean) => {
+        if (!readOnly) throw new Error("Read-only observation");
+      });
+      const dispatch = vi.fn();
+      const registry = {
+        taskId: "task-1",
+        daemon: { getExistingApplicationExecutionService: () => ({ assertToolDispatch }) },
+        getRuntimeMetadata: () => ({ readOnly: true }),
+        handlerRegistry: { has: () => true },
+        executeWithRegisteredHandler: dispatch,
+      } as Any;
+      const applicationAttempt = {
+        operationId: "operation",
+        attemptId: "attempt",
+        generation: 1,
+        phase: "observe",
+      };
+      await expect(
+        ToolRegistry.prototype.executeToolWithRuntime.call(
+          registry,
+          name,
+          {},
+          { applicationAttempt },
+        ),
+      ).rejects.toThrow("Read-only observation");
+      expect(assertToolDispatch).toHaveBeenLastCalledWith("task-1", false, applicationAttempt);
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
   it("blocks direct mutations while a durable application effect needs reconciliation", async () => {
     const assertToolDispatch = vi.fn().mockRejectedValue(new Error("Reconcile pending effects"));
     const dispatch = vi.fn();

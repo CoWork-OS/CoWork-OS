@@ -98,7 +98,7 @@ describe("MCP idempotency passthrough", () => {
     expect(read).toMatchObject({ success: false, structuredContent: { status: "unknown" } });
   });
 
-  it("leaves a successful result whose data happens to say status unknown alone", async () => {
+  it("preserves read data but does not confirm a write when the connector reports unknown", async () => {
     const { registry } = setup({
       content: [{ type: "text", text: '{"job":"42","status":"unknown"}' }],
       structuredContent: { job: "42", status: "unknown" },
@@ -108,6 +108,8 @@ describe("MCP idempotency passthrough", () => {
       {},
       { toolAttempt: { idempotencyKey: KEY, attemptId: "attempt-1" } },
     );
-    expect(result).toBe('{"job":"42","status":"unknown"}');
+    expect(result).toMatchObject({ status: "unknown", success: false, retryable: false });
+    const read = await registry.tryExecuteMCPTool("mcp_jira.create_issue", {}, {});
+    expect(read).toBe('{"job":"42","status":"unknown"}');
   });
 });

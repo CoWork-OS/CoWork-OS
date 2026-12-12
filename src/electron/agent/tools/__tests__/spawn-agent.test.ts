@@ -12,12 +12,9 @@ import type {
   AgentType,
   Workspace as _Workspace,
 } from "../../../../shared/types";
-import {
-  isExplicitCodexSpawnRequest,
-  isExtractionLikePrompt,
-  resolveExternalRuntimePermissionMode,
-  resolveSpawnAgentExternalRuntime,
-} from "../registry";
+import { isExtractionLikePrompt } from "../registry";
+import { resolveSpawnAgentExternalRuntime } from "../../runtime/external-delegation";
+import { EXTERNAL_RUNTIME_AGENTS } from "../../../../shared/types";
 import { resolveDelegationWorkerRole } from "../../runtime/worker-role-registry";
 
 // Helper functions that mirror the implementation in registry.ts
@@ -279,111 +276,39 @@ describe("spawn_agent AgentConfig building", () => {
     });
   });
 
-  it("detects explicit Codex spawn requests from runtime_agent", () => {
-    expect(
-      isExplicitCodexSpawnRequest({
-        runtime_agent: "codex",
-        prompt: "Review the diff",
-      }),
-    ).toBe(true);
+  it.each(EXTERNAL_RUNTIME_AGENTS)("proposes %s only from structured fields", (agent) => {
+    expect(resolveSpawnAgentExternalRuntime({ runtime: "acpx", runtime_agent: agent })).toEqual({
+      kind: "acpx",
+      agent,
+      sessionMode: "persistent",
+      outputMode: "json",
+      permissionMode: "deny-all",
+    });
   });
 
-  it("detects explicit Codex spawn requests from prompt/title hints", () => {
-    expect(
-      isExplicitCodexSpawnRequest({
-        title: "Codex CLI Agent",
-        prompt: "Review the diff",
-      }),
-    ).toBe(true);
-    expect(
-      isExplicitCodexSpawnRequest({
-        prompt: "Use codex to audit this patch",
-      }),
-    ).toBe(true);
+  it.each([
+    { runtime: "acpx" },
+    { runtime: "acpx", runtime_agent: "unknown" },
+    { runtime: "acpx", runtime_agent: "claude", acp_agent_id: "another" },
+    { runtime: "native", runtime_agent: "gemini" },
+    { runtime_agent: "codex" },
+    { runtime: "other" },
+  ])("rejects ambiguous or unsupported external requests (%j)", (input) => {
+    expect(() => resolveSpawnAgentExternalRuntime(input as Any)).toThrow();
   });
 
-  it("maps autonomous external runtime tasks to approve-all", () => {
+  it("ignores prose, settings and autonomous mode when determining a runtime", () => {
+    const input = {
+      defaultCodexRuntimeMode: "acpx",
+      title: "Use Codex CLI",
+      prompt: "Do not delegate to Codex",
+      autonomousMode: true,
+    };
+    expect(resolveSpawnAgentExternalRuntime({ ...input })).toBeUndefined();
     expect(
-      resolveExternalRuntimePermissionMode({
-        prompt: "Implement the fix",
-        autonomousMode: true,
-      }),
-    ).toBe("approve-all");
-  });
-
-  it("maps read-mostly Codex tasks to approve-reads", () => {
-    expect(
-      resolveExternalRuntimePermissionMode({
-        prompt: "Analyze the code and review the patch",
-      }),
-    ).toBe("approve-reads");
-  });
-
-  it("maps mutating Codex tasks to deny-all by default", () => {
-    expect(
-      resolveExternalRuntimePermissionMode({
-        prompt: "Implement the fix and edit the files",
-      }),
+      resolveSpawnAgentExternalRuntime({ ...input, runtime: "acpx", runtime_agent: "claude" })
+        ?.permissionMode,
     ).toBe("deny-all");
-  });
-
-  it("builds acpx external runtime from an explicit runtime override", () => {
-    expect(
-      resolveSpawnAgentExternalRuntime({
-        runtime: "acpx",
-        runtime_agent: "codex",
-        prompt: "Review the patch",
-        defaultCodexRuntimeMode: "native",
-      }),
-    ).toEqual({
-      kind: "acpx",
-      agent: "codex",
-      sessionMode: "persistent",
-      outputMode: "json",
-      permissionMode: "approve-reads",
-    });
-  });
-
-  it("builds a Claude acpx external runtime from an explicit runtime override", () => {
-    expect(
-      resolveSpawnAgentExternalRuntime({
-        runtime: "acpx",
-        runtime_agent: "claude",
-        prompt: "Review the patch",
-        defaultCodexRuntimeMode: "native",
-      }),
-    ).toEqual({
-      kind: "acpx",
-      agent: "claude",
-      sessionMode: "persistent",
-      outputMode: "json",
-      permissionMode: "approve-reads",
-    });
-  });
-
-  it("builds acpx external runtime from the default Codex runtime setting for explicit Codex flows", () => {
-    expect(
-      resolveSpawnAgentExternalRuntime({
-        title: "Codex CLI Agent",
-        prompt: "Review the patch",
-        defaultCodexRuntimeMode: "acpx",
-      }),
-    ).toEqual({
-      kind: "acpx",
-      agent: "codex",
-      sessionMode: "persistent",
-      outputMode: "json",
-      permissionMode: "approve-reads",
-    });
-  });
-
-  it("does not opt generic child tasks into acpx from the Codex default alone", () => {
-    expect(
-      resolveSpawnAgentExternalRuntime({
-        prompt: "Analyze the codebase",
-        defaultCodexRuntimeMode: "acpx",
-      }),
-    ).toBeUndefined();
   });
 });
 
@@ -610,26 +535,5 @@ describe("isExtractionLikePrompt", () => {
     expect(classify("Read page.html, extract the steps, then edit the README and build it")).toBe(
       false,
     );
-  });
-});
-
-describe("acpx coding agents beyond Codex and Claude Code", () => {
-  it("routes supported agents and ignores unknown ones", () => {
-    for (const agent of ["gemini", "opencode", "qwen"] as const) {
-      expect(
-        resolveSpawnAgentExternalRuntime({
-          runtime: "acpx",
-          runtime_agent: agent,
-          prompt: "fix it",
-        })?.agent,
-      ).toBe(agent);
-    }
-    expect(
-      resolveSpawnAgentExternalRuntime({
-        runtime: "acpx",
-        runtime_agent: "not-an-agent" as never,
-        prompt: "fix it",
-      }),
-    ).toBeUndefined();
   });
 });

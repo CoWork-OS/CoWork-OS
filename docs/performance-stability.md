@@ -236,6 +236,8 @@ When serialized grep matches exceed 50 KB, matches are removed from the end unti
 
 Timeline event payloads are sanitized before storage. Base64 images and binary-like values are replaced with metadata stubs, strings exceeding 60k characters are truncated with a notice, circular references and unsupported scalar types are omitted, and arrays/objects are bounded. After field-level sanitization, the serialized payload is capped at 256 KiB; oversized payloads retain a compact summary plus a short serialized preview.
 
+When storage shortens an assistant answer or a completion summary, the event carries a SHA-256 digest of the original text. The CLI can replace the preview with the saved answer only when the digest and run ID both match. Otherwise the preview remains available. JSON attachment keeps the stored events and emits a separate full result when it can restore the text. The same size limits apply to these events.
+
 **Files:** `src/electron/agent/tools/grep-tools.ts`, `src/electron/agent/timeline-payload-sanitizer.ts`
 
 ---

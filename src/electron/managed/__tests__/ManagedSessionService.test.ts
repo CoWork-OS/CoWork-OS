@@ -1314,6 +1314,56 @@ describeWithSqlite("ManagedSessionService", () => {
     expect(health.lastDeploymentError).toBeUndefined();
   });
 
+  it("checks source task outcomes on managed-session events, reload and insights", async () => {
+    const workspace = insertWorkspace("results");
+    const environment = await service.createEnvironment({
+      name: "Env",
+      config: { workspaceId: workspace.id },
+    });
+    const { agent } = await service.createAgent({
+      name: "Example",
+      systemPrompt: "Summarize",
+      executionMode: "solo",
+    });
+    for (const [index, result] of [
+      { terminalStatus: "ok", expected: "completed" },
+      { terminalStatus: "partial_success", expected: "partial_success" },
+      {
+        terminalStatus: "ok",
+        outcomeReason: "tool_outcome_unknown",
+        expected: "needs_user_action",
+      },
+      { terminalStatus: "ok", outcomeReason: "ledger_unavailable", expected: "needs_user_action" },
+      { terminalStatus: undefined, expected: "unverified" },
+    ].entries()) {
+      const session = await service.createSession({
+        agentId: agent.id,
+        environmentId: environment.id,
+        title: `Example ${index}`,
+      });
+      const taskId = session.backingTaskId!;
+      const { expected, ...fields } = result;
+      taskRepo.update(taskId, {
+        status: "completed",
+        ...fields,
+        completedAt: Date.now(),
+      } as Partial<import("../../../shared/types").Task>);
+      const bridged = await service.bridgeTaskEventNotification(taskId, {
+        type: "task_completed",
+        eventId: `event-${index}`,
+      });
+      expect(bridged.session?.status).toBe(expected);
+      expect((await service.getSession(session.id))?.status).toBe(expected);
+      const events = await service.listSessionEvents(session.id);
+      expect(events.filter((event) => event.type === "session.completed")).toHaveLength(
+        expected === "completed" ? 1 : 0,
+      );
+      if (expected !== "completed")
+        db.prepare("UPDATE managed_sessions SET status='completed' WHERE id=?").run(session.id);
+    }
+    expect((await service.getAgentInsights(agent.id)).successCount).toBe(1);
+  });
+
   it("derives unique agent users from recorded requester identities instead of hard-coding one", async () => {
     const workspace = insertWorkspace("agent-insights");
     const environment = await service.createEnvironment({

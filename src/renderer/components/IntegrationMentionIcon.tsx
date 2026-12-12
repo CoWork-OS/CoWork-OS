@@ -22,6 +22,15 @@ const messageIcon: IconNode[] = [
 ];
 
 const ICON_META: Record<string, IntegrationIconMeta> = {
+  agent: {
+    glyph: "@",
+    bg: "#e5f3ff",
+    fg: "#205890",
+    nodes: [
+      { tag: "circle", attrs: { cx: 12, cy: 8, r: 4 } },
+      { tag: "path", attrs: { d: "M4 21a8 8 0 0 1 16 0" } },
+    ],
+  },
   gmail: { glyph: "M", bg: "#f2f4f7", fg: "#d93025", nodes: mailIcon },
   "google-drive": {
     glyph: "D",

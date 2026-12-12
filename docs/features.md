@@ -819,7 +819,7 @@ Centralized agent orchestration and monitoring dashboard. Open **More > Mission 
 
 All panels update in real-time via event subscriptions — no manual refresh needed.
 
-**Dispatched Agents Progress:** When you mention agents in a task prompt (e.g. `@Security Analyst review this codebase`), the parent task's main window shows a live progress panel with:
+**Dispatched Agents Progress**. Choose a role such as **Security Analyst** from the desktop new-task `@` menu. Only selected agent chips can request an assignment. The parent task's main window shows a live progress panel with:
 
 - Agent chips showing each dispatched agent's status (working/completed/failed)
 - Phase indicator (Dispatched → Working → Complete)

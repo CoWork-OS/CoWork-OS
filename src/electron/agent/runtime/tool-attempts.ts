@@ -1,8 +1,9 @@
+import { withRunEvidence } from "./run-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolAttempt, ToolAttemptEffect } from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
-import { normalizeToolOutcome } from "./tool-outcome";
-import { suggestedReadBackTool, toolCallTarget } from "./tool-effect";
+import { normalizeToolOutcome, projectToolResult, type CanonicalToolOutcome } from "./tool-outcome";
+import { resolveToolEffect, suggestedReadBackTool, toolCallTarget } from "./tool-effect";
 
 const logger = createLogger("ToolAttempts");
 
@@ -11,6 +12,12 @@ export interface ToolAttemptPersistence {
   begin(input: {
     id: string;
     taskId: string;
+    runId?: string;
+    operationId: string;
+    ownerPid: number;
+    awaitingDispatch?: boolean;
+    applicationCommand?: { action: "execute" | "cancel"; operationId: string };
+    expectedHash?: string;
     stepId?: string;
     toolName: string;
     argsHash: string;
@@ -19,12 +26,40 @@ export interface ToolAttemptPersistence {
     target?: string;
     startedAt: number;
   }): Promise<ToolAttempt>;
+  markDispatched?(id: string, taskId: string, runId: string): Promise<boolean>;
+  bindJob?(
+    id: string,
+    taskId: string,
+    runId: string,
+    toolName: string,
+    jobHash: string,
+  ): Promise<boolean>;
+  hasPendingJob?(
+    taskId: string,
+    runId: string,
+    toolName: string,
+    jobHash: string,
+  ): Promise<boolean>;
+  settleJob?(
+    taskId: string,
+    runId: string,
+    toolName: string,
+    jobHash: string,
+    status: "completed" | "failed" | "cancelled",
+  ): Promise<boolean>;
   finish(
     id: string,
-    status: "completed" | "failed" | "unknown" | "cancelled" | "checked",
+    status: "completed" | "failed" | "unknown" | "cancelled",
     finishedAt: number,
     reason?: string,
   ): Promise<ToolAttempt | undefined>;
+  confirmFile?(
+    taskId: string,
+    target: string,
+    digest: string,
+    at: number,
+    runId?: string,
+  ): Promise<boolean>;
 }
 
 function canonicalize(value: unknown): unknown {
@@ -47,17 +82,26 @@ export function toolArgsHash(input: unknown): string {
 }
 
 /**
- * Stable across retries and restarts: it depends only on persisted inputs (task, step, tool,
- * canonical arguments), so the same call always carries the same key.
+ * Only a retry explicitly tied to the same durable intent can reuse the key.
+ * Identical arguments alone do not identify a user action.
  */
 export function toolIdempotencyKey(
   taskId: string,
   stepId: string | undefined,
   toolName: string,
   input: unknown,
+  operationId?: string,
 ): string {
   return createHash("sha256")
-    .update([taskId, stepId ?? "", toolName, toolArgsHash(input)].join("\n"))
+    .update(
+      [
+        taskId,
+        stepId ?? "",
+        toolName,
+        toolArgsHash(input),
+        ...(operationId ? [operationId] : []),
+      ].join("\n"),
+    )
     .digest("hex")
     .slice(0, 32);
 }
@@ -77,7 +121,7 @@ export class ToolOutcomeUnknownError extends Error {
       `Outcome unknown: ${toolName} may have completed (${causeMessage}). ` +
         "Do not repeat it blindly. " +
         `First check the current state with ${suggestedReadBackTool(toolName, target)}. ` +
-        `If you must retry, reuse idempotency key ${idempotencyKey}.`,
+        `Review the outstanding change before starting another operation. Reference ${idempotencyKey}.`,
     );
     this.name = "ToolOutcomeUnknownError";
   }
@@ -91,20 +135,184 @@ export interface ToolAttemptHandle {
   attempt: ToolAttempt;
 }
 
-/**
- * Per-task bookkeeping for calls that write or whose effect is unknown. Persistence failures
- * are logged and never block the tool call.
- */
-export class ToolAttemptTracker {
-  /** Unknown-outcome attempts by target, waiting for a read-back. */
-  private readonly unknownByTarget = new Map<string, string[]>();
+function digest(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
 
+function jobKey(toolName: string, provider: string, jobId: string): string {
+  if (!toolName?.trim() || !provider?.trim() || !jobId?.trim())
+    throw new Error("Missing job identity.");
+  return digest(JSON.stringify([toolName, provider, jobId]));
+}
+
+function applicationCommand(toolName: string, input: unknown) {
+  const command = input as { action?: unknown; operationId?: unknown } | undefined;
+  const action = command?.action;
+  if (
+    toolName !== "application_operation" ||
+    (action !== "execute" && action !== "cancel") ||
+    typeof command?.operationId !== "string" ||
+    !command.operationId ||
+    command.operationId.length > 256
+  )
+    return;
+  return { action, operationId: command.operationId } as const;
+}
+
+function expectedFileDigest(name: string, input: unknown): string | undefined {
+  const write = input as {
+    path?: unknown;
+    content?: unknown;
+    append?: unknown;
+    mode?: unknown;
+  } | null;
+  if (
+    name !== "write_file" ||
+    typeof write?.path !== "string" ||
+    write.path !== toolCallTarget(write) ||
+    write.path.length >= 1000 ||
+    typeof write.content !== "string" ||
+    write.append ||
+    write.mode === "append"
+  )
+    return;
+  return digest(write.content);
+}
+
+/** An unrecorded mutation must stop before any tool handler can run. */
+export class IntentNotRecordedError extends Error {
+  constructor(name: string, cause?: unknown) {
+    const message =
+      cause instanceof Error && /outstanding change|no longer active/.test(cause.message)
+        ? cause.message
+        : "The change log is unavailable. Restore storage and retry the request.";
+    super(name + " was not dispatched. " + message, { cause });
+    this.name = "IntentNotRecordedError";
+  }
+}
+
+export class ToolAttemptTracker {
+  private readonly active = new Map<string, ToolAttempt>();
   constructor(
     private readonly store: ToolAttemptPersistence | undefined,
     private readonly taskId: string,
-    /** Told when a call of this task ends with an unknown outcome. */
-    private readonly onUnknownOutcome?: () => void,
+    readonly runId?: string,
   ) {}
+
+  owns(name: string, ref?: { attemptId: string; idempotencyKey: string }): boolean {
+    if (!ref) return false;
+    const attempt = this.active.get(ref.attemptId);
+    return attempt?.toolName === name && attempt.idempotencyKey === ref.idempotencyKey;
+  }
+
+  /** Local approval may span a restart. No command starts until the owning run
+   * moves this specific recorded intent past the dispatch barrier. */
+  async authorizeShellDispatch(ref?: { attemptId: string; idempotencyKey: string }): Promise<void> {
+    if (!this.store?.markDispatched) return;
+    if (!ref || !this.owns("run_command", ref)) throw new IntentNotRecordedError("run_command");
+    try {
+      if (await this.store.markDispatched(ref.attemptId, this.taskId, this.runId ?? this.taskId))
+        return;
+      throw new Error("This run is no longer active.");
+    } catch (error) {
+      throw new IntentNotRecordedError("run_command", error);
+    }
+  }
+
+  /** Bind the receipt before exposing a submitted job. Losing the acknowledgement
+   * must leave this attempt uncertain, never grant permission to submit it again. */
+  async bindJob(
+    ref: { attemptId: string; idempotencyKey: string } | undefined,
+    provider: string,
+    jobId: string,
+    toolName = "generate_video",
+  ): Promise<void> {
+    if (!ref || !this.owns(toolName, ref))
+      throw new Error("The job does not belong to this operation.");
+    const attempt = this.active.get(ref.attemptId)!;
+    try {
+      if (
+        await this.store?.bindJob?.(
+          attempt.id,
+          this.taskId,
+          this.runId ?? this.taskId,
+          toolName,
+          jobKey(toolName, provider, jobId),
+        )
+      )
+        return;
+    } catch (error) {
+      logger.warn("Could not save an accepted job reference", toolName, error);
+    }
+    // This is a failure after dispatch, even if the storage error sounds like a rejection.
+    const reason = "the accepted job reference could not be recorded";
+    await this.record(
+      { attempt },
+      { success: false, status: "unknown", blocked: false, retryable: false, reason },
+    );
+    throw new ToolOutcomeUnknownError(
+      toolName,
+      attempt.idempotencyKey,
+      attempt.id,
+      attempt.target,
+      reason,
+    );
+  }
+
+  async hasPendingJob(
+    provider: string,
+    jobId: string,
+    toolName = "generate_video",
+  ): Promise<boolean> {
+    return !!(await this.store?.hasPendingJob?.(
+      this.taskId,
+      this.runId ?? this.taskId,
+      toolName,
+      jobKey(toolName, provider, jobId),
+    ));
+  }
+
+  async settleJob(
+    provider: string,
+    jobId: string,
+    status: "completed" | "failed" | "cancelled",
+    toolName = "generate_video",
+  ): Promise<boolean> {
+    return !!(await this.store?.settleJob?.(
+      this.taskId,
+      this.runId ?? this.taskId,
+      toolName,
+      jobKey(toolName, provider, jobId),
+      status,
+    ));
+  }
+
+  /** A host callback closes the exact command attempt. Names or matching arguments are not receipts. */
+  backgroundExit(ref?: {
+    attemptId: string;
+    idempotencyKey: string;
+  }): ((exitCode: number | null, stopped: boolean) => void) | undefined {
+    if (!ref || !this.owns("run_command", ref)) return;
+    const attempt = this.active.get(ref.attemptId)!;
+    return (code, stopped) => {
+      if (code == null || stopped) return;
+      void this.lateReceipt(
+        { attempt },
+        normalizeToolOutcome({ success: code === 0, exitCode: code }),
+      );
+    };
+  }
+
+  identity(ref?: { attemptId: string; idempotencyKey: string }): {
+    runId?: string;
+    operationId?: string;
+  } {
+    if (!ref) return {};
+    const attempt = this.active.get(ref.attemptId);
+    return attempt?.idempotencyKey === ref.idempotencyKey
+      ? { runId: attempt.runId, operationId: attempt.operationId }
+      : {};
+  }
 
   async begin(
     toolName: string,
@@ -112,120 +320,220 @@ export class ToolAttemptTracker {
     effect: ToolAttemptEffect,
     stepId?: string,
   ): Promise<ToolAttemptHandle | null> {
-    if (!this.store || effect === "read") return null;
+    if (effect === "read") return null;
+    if (!this.store) throw new IntentNotRecordedError(toolName);
+    const operationId = randomUUID();
+    const id = randomUUID();
     try {
       const attempt = await this.store.begin({
-        id: randomUUID(),
+        id,
         taskId: this.taskId,
-        ...(stepId ? { stepId } : {}),
+        operationId,
+        runId: this.runId ?? this.taskId,
+        ownerPid: process.pid,
+        ...(toolName === "run_command" && this.store.markDispatched
+          ? { awaitingDispatch: true }
+          : {}),
+        applicationCommand: applicationCommand(toolName, input),
+        stepId,
         toolName,
         argsHash: toolArgsHash(input),
-        idempotencyKey: toolIdempotencyKey(this.taskId, stepId, toolName, input),
+        idempotencyKey: toolIdempotencyKey(this.taskId, stepId, toolName, input, operationId),
         effect,
-        ...(toolCallTarget(input) ? { target: toolCallTarget(input) } : {}),
+        target: toolCallTarget(input),
+        expectedHash: expectedFileDigest(toolName, input),
         startedAt: Date.now(),
       });
+      if (attempt?.id !== id || attempt.status !== "started")
+        throw new Error("Intent was not stored.");
+      this.active.set(id, attempt);
       return { attempt };
     } catch (error) {
-      logger.warn(`Could not record the ${toolName} attempt:`, error);
-      return null;
+      throw new IntentNotRecordedError(toolName, error);
     }
   }
 
-  /** The call returned: completed, or failed when the tool reported `success: false`. */
-  async completed(handle: ToolAttemptHandle | null, succeeded = true): Promise<void> {
+  /** Shared by coordinated, direct, and streaming calls. Never reinterpret a thrown storage failure as a tool rejection. */
+  async record(handle: ToolAttemptHandle | null, outcome: CanonicalToolOutcome): Promise<void> {
     if (!handle) return;
-    await this.finish(handle, succeeded ? "completed" : "failed");
-    if (succeeded) this.forgetTarget(handle.attempt);
+    const { attempt } = handle;
+    this.active.delete(attempt.id);
+    const status = outcome.success
+      ? "completed"
+      : outcome.status === "unknown"
+        ? "unknown"
+        : outcome.status === "cancelled"
+          ? "cancelled"
+          : "failed";
+    // Do not store provider exception text or raw payloads in the ledger.
+    let reason = outcome.reason?.slice(0, 200) ?? "no final result";
+    try {
+      const saved = await this.store?.finish(
+        attempt.id,
+        status,
+        Date.now(),
+        status === "completed"
+          ? undefined
+          : status === "unknown"
+            ? outcome.pending
+              ? "awaiting_receipt"
+              : "outcome_unknown"
+            : outcome.status,
+      );
+      if (saved?.status === status && (status !== "unknown" || outcome.pending)) return;
+      if (saved?.status === "cancelled" && saved.reason === "not_dispatched") {
+        if (outcome.success || outcome.pending)
+          throw new IntentNotRecordedError(
+            attempt.toolName,
+            new Error("This run is no longer active."),
+          );
+        return;
+      }
+      // The exit callback may have won the race with a startup acknowledgement.
+      if (
+        outcome.pending &&
+        (saved?.status === "completed" ||
+          saved?.status === "failed" ||
+          saved?.status === "cancelled")
+      )
+        return;
+      if (saved?.status !== status) reason = "the result could not be recorded";
+    } catch (error) {
+      if (error instanceof IntentNotRecordedError) throw error;
+      logger.warn("Could not save tool outcome", attempt.toolName, error);
+      reason = "the result could not be recorded";
+    }
+    throw new ToolOutcomeUnknownError(
+      attempt.toolName,
+      attempt.idempotencyKey,
+      attempt.id,
+      attempt.target,
+      reason,
+    );
   }
 
-  /**
-   * Record a failed or interrupted call. Returns the error to surface: a ToolOutcomeUnknownError
-   * when the call was dispatched and its effect cannot be known, the original error otherwise.
-   */
   async failed(
     handle: ToolAttemptHandle | null,
     error: unknown,
     aborted: boolean,
   ): Promise<unknown> {
-    if (!handle) return error;
-    const { attempt } = handle;
-    const outcome = normalizeToolOutcome(undefined, error, {
-      effect: attempt.effect,
-      aborted,
-    });
-    const causeMessage =
-      error instanceof Error && error.message ? error.message.slice(0, 200) : "no result";
-    if (outcome.status === "unknown") {
-      await this.finish(handle, "unknown", causeMessage);
-      this.onUnknownOutcome?.();
-      if (attempt.target) {
-        const ids = this.unknownByTarget.get(attempt.target) ?? [];
-        this.unknownByTarget.set(attempt.target, [...ids, attempt.id]);
-      }
-      return new ToolOutcomeUnknownError(
-        attempt.toolName,
-        attempt.idempotencyKey,
-        attempt.id,
-        attempt.target,
-        causeMessage,
-      );
-    }
-    await this.finish(
-      handle,
-      outcome.status === "cancelled" ? "cancelled" : "failed",
-      causeMessage,
-    );
-    return error;
-  }
-
-  /** A successful read of a target an unknown write touched: the model has now seen its state. */
-  async readBack(toolName: string, input: unknown): Promise<void> {
-    if (!this.store) return;
-    const target = toolCallTarget(input);
-    const ids = target ? this.unknownByTarget.get(target) : undefined;
-    if (!target || !ids?.length) return;
-    this.unknownByTarget.delete(target);
-    for (const id of ids) {
-      try {
-        await this.store.finish(id, "checked", Date.now(), `read_back:${toolName}`);
-      } catch (error) {
-        logger.warn(`Could not record the read-back of ${target}:`, error);
-      }
-    }
-  }
-
-  private forgetTarget(attempt: ToolAttempt): void {
-    // A later completed call on the same target settles earlier unknown ones by the same key.
-    if (attempt.target) this.unknownByTarget.delete(attempt.target);
-  }
-
-  private async finish(
-    handle: ToolAttemptHandle,
-    status: "completed" | "failed" | "unknown" | "cancelled",
-    reason?: string,
-  ): Promise<void> {
+    if (!handle || isToolOutcomeUnknownError(error)) return error;
     try {
-      await this.store?.finish(handle.attempt.id, status, Date.now(), reason);
-    } catch (error) {
-      logger.warn(`Could not record the ${handle.attempt.toolName} outcome:`, error);
+      await this.record(
+        handle,
+        normalizeToolOutcome(undefined, error, { effect: handle.attempt.effect, aborted }),
+      );
+      return error;
+    } catch (unknownError) {
+      return unknownError;
     }
+  }
+
+  /** An exact receipt may arrive after an outer timeout. It never changes task lifecycle. */
+  async lateReceipt(handle: ToolAttemptHandle, outcome: CanonicalToolOutcome): Promise<void> {
+    if (outcome.status === "unknown") return;
+    const status = outcome.success
+      ? "completed"
+      : outcome.status === "cancelled"
+        ? "cancelled"
+        : "failed";
+    try {
+      await this.store?.finish(handle.attempt.id, status, Date.now(), "late_receipt");
+    } catch (error) {
+      logger.warn("Could not save a late receipt", handle.attempt.toolName, error);
+    }
+  }
+
+  /** A stat, partial read, extracted document or different file cannot resolve a write. */
+  async readBack(name: string, input: unknown, result: unknown): Promise<void> {
+    if (!this.store?.confirmFile || name !== "read_file") return;
+    const path = (input as { path?: unknown })?.path;
+    const file = result as {
+      content?: unknown;
+      path?: unknown;
+      truncated?: unknown;
+      format?: unknown;
+      size?: number;
+      window?: { start: number; end: number; total: number };
+    } | null;
+    if (
+      typeof path !== "string" ||
+      !path ||
+      path.length >= 1000 ||
+      path !== file?.path ||
+      file.truncated !== false ||
+      file.format ||
+      typeof file.content !== "string" ||
+      file.content.includes("\ufffd") ||
+      Buffer.byteLength(file.content) !== file.size ||
+      file.window?.start !== 0 ||
+      file.window.end !== file.size ||
+      file.window.total !== file.size
+    )
+      return;
+    try {
+      await this.store.confirmFile(this.taskId, path, digest(file.content), Date.now(), this.runId);
+    } catch (error) {
+      // The read is usable. The outstanding effect stays open.
+      logger.warn("Could not confirm a file read-back", error);
+    }
+  }
+
+  /** Alternate registry entry points share exactly the same dispatch and verdict rules. */
+  async dispatch<T>(
+    name: string,
+    input: unknown,
+    runtime: Record<string, unknown> | undefined,
+    invoke: (runtime: Record<string, unknown>) => Promise<T>,
+    resultOf: (value: T) => unknown,
+  ): Promise<T> {
+    const effect = resolveToolEffect(name, { input });
+    const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    signal?.throwIfAborted();
+    const handle = await this.begin(
+      name,
+      input,
+      effect,
+      typeof runtime?.stepId === "string" ? runtime.stepId : undefined,
+    );
+    let value: T;
+    if (signal?.aborted) {
+      await this.record(handle, normalizeToolOutcome({ status: "cancelled" }));
+      signal.throwIfAborted();
+    }
+    try {
+      value = await withRunEvidence({ id: this.taskId, runId: this.runId }, () =>
+        invoke({
+          ...runtime,
+          ...(handle
+            ? {
+                toolAttempt: {
+                  attemptId: handle.attempt.id,
+                  idempotencyKey: handle.attempt.idempotencyKey,
+                },
+              }
+            : {}),
+        }),
+      );
+    } catch (error) {
+      throw await this.failed(handle, error, !!signal?.aborted);
+    }
+    const result = resultOf(value);
+    const outcome = normalizeToolOutcome(result, undefined, {
+      toolName: name,
+      effect,
+      aborted: signal?.aborted,
+    });
+    await this.record(handle, outcome);
+    if (!handle && outcome.success) await this.readBack(name, input, result);
+    if (outcome.success) return value;
+    const projected = projectToolResult(result, outcome);
+    return (value === result ? projected : { ...value, result: projected }) as T;
   }
 }
 
-/**
- * Calls whose outcome is still unknown at the end of a task: unknown, never read back, and
- * not followed by a completed call with the same idempotency key.
- */
 export function unresolvedUnknownAttempts(attempts: readonly ToolAttempt[]): ToolAttempt[] {
-  const completedKeys = new Set(
-    attempts
-      .filter((attempt) => attempt.status === "completed")
-      .map((attempt) => attempt.idempotencyKey),
-  );
-  return attempts.filter(
-    (attempt) => attempt.status === "unknown" && !completedKeys.has(attempt.idempotencyKey),
-  );
+  return attempts.filter((attempt) => attempt.status === "unknown" || attempt.status === "started");
 }
 
 export function describeUnverifiedAttempts(attempts: readonly ToolAttempt[]): string {

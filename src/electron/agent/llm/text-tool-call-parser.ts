@@ -829,7 +829,12 @@ export function applyTextToolCallFallback(
   if (!Array.isArray(tools) || tools.length === 0 || request.toolChoice === "none") {
     return response;
   }
-  if (!Array.isArray(response.content) || response.stopReason === "refusal") return response;
+  if (
+    !Array.isArray(response.content) ||
+    !["end_turn", "stop_sequence"].includes(response.stopReason)
+  ) {
+    return response;
+  }
   if (response.content.some((block) => block.type === "tool_use")) return response;
   const textBlocks = response.content.filter(
     (block): block is Extract<LLMContent, { type: "text" }> => block.type === "text",

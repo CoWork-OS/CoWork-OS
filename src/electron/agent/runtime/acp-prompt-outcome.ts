@@ -5,14 +5,28 @@ export interface AcpPromptEvidence {
   assistantText: string;
   /** Files the agent reported changing that CoWork confirmed exist in the workspace. */
   verifiedArtifactPaths: readonly string[];
+  missingOutputs?: readonly string[];
 }
 
 export type AcpPromptOutcome =
   | { kind: "completed" }
   | { kind: "needs_user_action"; reason: string }
-  | { kind: "partial_success"; failureClass: "budget_exhausted"; reason: string }
+  | { kind: "partial_success"; failureClass: "budget_exhausted" | "contract_error"; reason: string }
   | { kind: "failed"; failureClass: "contract_error"; reason: string }
   | { kind: "cancelled"; reason: string };
+
+const ACP_STOP_REASONS = new Set([
+  "end_turn",
+  "max_tokens",
+  "max_turn_requests",
+  "refusal",
+  "cancelled",
+]);
+
+/** Unrecognized strings can include a remote error body or an echoed prompt. */
+export function safeAcpStopReason(raw: string | undefined): string | undefined {
+  return raw ? (ACP_STOP_REASONS.has(raw) ? raw : "unknown") : undefined;
+}
 
 /**
  * Classify one ACP prompt result, exactly once, into a CoWork outcome. A stop reason
@@ -26,10 +40,17 @@ export type AcpPromptOutcome =
 export function classifyAcpPromptResult(evidence: AcpPromptEvidence): AcpPromptOutcome {
   const hasOutput =
     evidence.assistantText.trim().length > 0 || evidence.verifiedArtifactPaths.length > 0;
-  const stopReason = evidence.stopReason;
+  const stopReason = safeAcpStopReason(evidence.stopReason);
 
   switch (stopReason) {
     case "end_turn":
+      if (hasOutput && evidence.missingOutputs?.length) {
+        return {
+          kind: "partial_success",
+          failureClass: "contract_error",
+          reason: `The external agent did not produce verifiable output for ${evidence.missingOutputs.join(", ")}.`,
+        };
+      }
       if (hasOutput) return { kind: "completed" };
       return {
         kind: "needs_user_action",
@@ -68,7 +89,7 @@ export function classifyAcpPromptResult(evidence: AcpPromptEvidence): AcpPromptO
         kind: "failed",
         failureClass: "contract_error",
         reason: stopReason
-          ? `The external agent ended the turn with an unrecognized stop reason (${stopReason}).`
+          ? "The external agent ended the turn with an unrecognized stop reason."
           : "The external agent ended the turn without reporting a stop reason.",
       };
   }

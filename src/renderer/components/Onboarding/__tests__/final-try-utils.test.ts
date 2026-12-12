@@ -3,7 +3,6 @@ import {
   FINAL_TRY_HEADLINE,
   FINAL_TRY_NEXT_STEP,
   selectFinalTrySuggestion,
-  submitFinalTryPrompt,
 } from "../final-try-utils";
 
 describe("onboarding final try prompt", () => {
@@ -22,29 +21,5 @@ describe("onboarding final try prompt", () => {
     );
 
     expect(calls).toEqual(["input:Create a weekly plan", "clear-error"]);
-  });
-
-  it("queues a non-empty prompt before completing onboarding", () => {
-    const calls: string[] = [];
-    const submitted = submitFinalTryPrompt(
-      "  Create a weekly plan  ",
-      (prompt) => calls.push(`queue:${prompt}`),
-      () => calls.push("complete"),
-    );
-
-    expect(submitted).toBe(true);
-    expect(calls).toEqual(["queue:Create a weekly plan", "complete"]);
-  });
-
-  it("does not complete onboarding for a blank prompt", () => {
-    const calls: string[] = [];
-    const submitted = submitFinalTryPrompt(
-      "  ",
-      (prompt) => calls.push(prompt),
-      () => calls.push("complete"),
-    );
-
-    expect(submitted).toBe(false);
-    expect(calls).toEqual([]);
   });
 });

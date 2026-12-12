@@ -245,6 +245,32 @@ export class OrchestrationGraphStore {
     return claimTransaction.immediate();
   }
 
+  /** Apply a result only while the same node is still eligible. Verification may await I/O. */
+  transitionNode(
+    expected: Pick<OrchestrationGraphNode, "id" | "status" | "taskId" | "updatedAt">,
+    updates: Parameters<OrchestrationGraphStore["updateNode"]>[1],
+  ): OrchestrationGraphNode | undefined {
+    return this.db
+      .transaction(() => {
+        const current = this.findNodeById(expected.id);
+        if (
+          !current ||
+          current.status !== expected.status ||
+          current.taskId !== expected.taskId ||
+          current.updatedAt !== expected.updatedAt ||
+          (current.metadata?.cancellation &&
+            !(current.status === "completed" && updates.status === "blocked")) ||
+          !this.db
+            .prepare("SELECT 1 FROM orchestration_graph_runs WHERE id = ? AND status = 'running'")
+            .get(current.runId)
+        ) {
+          return undefined;
+        }
+        return this.updateNode(expected.id, updates);
+      })
+      .immediate();
+  }
+
   updateNodeForDispatchClaim(
     nodeId: string,
     claimId: string,
@@ -268,6 +294,31 @@ export class OrchestrationGraphStore {
       const node = this.findNodeById(nodeId);
       const claim = node?.metadata?.dispatchClaim as OrchestrationDispatchClaim | undefined;
       if (!node || claim?.id !== claimId) return undefined;
+      // Reconciliation can finish a linked child before its creator returns.
+      // Never replace a winner or assign an already linked effect to a new id.
+      if (
+        ["completed", "failed", "cancelled"].includes(node.status) ||
+        (node.taskId && updates.taskId && updates.taskId !== node.taskId) ||
+        (node.remoteTaskId && updates.remoteTaskId && updates.remoteTaskId !== node.remoteTaskId)
+      )
+        return undefined;
+      if (node.status === "blocked" || node.metadata?.cancellation) {
+        // A late identity must still be recorded so the owner can stop it. A
+        // stale result on its own cannot clear a stop or a failed output check.
+        if (!(updates.taskId && !node.taskId) && !(updates.remoteTaskId && !node.remoteTaskId))
+          return undefined;
+        return this.updateNode(nodeId, {
+          taskId: updates.taskId,
+          remoteTaskId: updates.remoteTaskId,
+          publicHandle: updates.publicHandle,
+          status: "blocked",
+          metadata: {
+            ...node.metadata,
+            dispatchClaim: updates.metadata?.dispatchClaim ?? claim,
+            dispatchReceipt: updates.metadata?.dispatchReceipt,
+          },
+        });
+      }
       return this.updateNode(nodeId, updates);
     });
     return updateTransaction.immediate();
@@ -315,9 +366,15 @@ export class OrchestrationGraphStore {
       .prepare(
         `UPDATE orchestration_graph_runs
          SET status = ?, completed_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'running'`,
+         WHERE id = ? AND status = 'running'
+           AND NOT EXISTS (
+             SELECT 1 FROM orchestration_graph_nodes n
+             WHERE n.run_id = orchestration_graph_runs.id
+               AND (n.status NOT IN ('completed','failed','cancelled','blocked')
+                 OR (? = 'completed' AND n.status <> 'completed'))
+           )`,
       )
-      .run(status, now, now, runId);
+      .run(status, now, now, runId, status);
     return result.changes === 1 ? this.findSnapshotByRunId(runId)?.run : undefined;
   }
 
@@ -395,12 +452,17 @@ export class OrchestrationGraphStore {
       const node = this.findNodeById(nodeId);
       if (!node) return undefined;
       const metadata = node.metadata || {};
+      if (["completed", "failed", "cancelled"].includes(node.status)) return node;
+      const previous = metadata.cancellation as OrchestrationNodeCancellationAttempt | undefined;
+      const ownership = node.taskId ? "local" : node.remoteTaskId ? "remote" : "unknown";
+      if (previous?.outcome === "in_flight" && previous.ownership === ownership) return undefined;
       const claim = metadata.dispatchClaim as OrchestrationDispatchClaim | undefined;
       return this.updateNode(nodeId, {
         metadata: {
           ...metadata,
           cancellation: {
             ...attempt,
+            ownership,
             dispatchClaimId: claim?.id,
           },
         },
@@ -437,6 +499,7 @@ export class OrchestrationGraphStore {
       const claim = node?.metadata?.dispatchClaim as OrchestrationDispatchClaim | undefined;
       if (
         !node ||
+        ["completed", "failed", "cancelled"].includes(node.status) ||
         cancellation?.requestId !== attemptId ||
         (claim?.id || undefined) !== dispatchClaimId ||
         cancellation.dispatchClaimId !== dispatchClaimId
@@ -485,7 +548,28 @@ export class OrchestrationGraphStore {
       runId,
     }));
 
-    const tx = this.db.transaction(() => {
+    const tx = this.db.transaction((): OrchestrationGraphSnapshot => {
+      // Desktop and daemon recovery can both observe a published team before the
+      // first graph is committed. Only the writer that wins publication dispatches.
+      const teamRunId = run.metadata?.teamRunId;
+      if (run.kind === "team" && typeof teamRunId === "string" && teamRunId) {
+        const existing = this.findSnapshotByTeamRunId(teamRunId);
+        if (existing) {
+          if (
+            existing.run.kind !== "team" ||
+            existing.run.rootTaskId !== run.rootTaskId ||
+            existing.run.workspaceId !== run.workspaceId ||
+            nodes.some(
+              (node) =>
+                !existing.nodes.some(
+                  (saved) => saved.teamRunId === teamRunId && saved.teamItemId === node.teamItemId,
+                ),
+            )
+          )
+            throw new Error("The existing team graph does not match this publication.");
+          return existing;
+        }
+      }
       this.db
         .prepare(
           `INSERT INTO orchestration_graph_runs (
@@ -562,10 +646,10 @@ export class OrchestrationGraphStore {
           insertEdge.run(edge.id, edge.runId, edge.fromNodeId, edge.toNodeId);
         }
       }
+      return { run, nodes, edges };
     });
 
-    tx();
-    return { run, nodes, edges };
+    return tx.immediate();
   }
 
   appendNodes(input: {
@@ -1000,6 +1084,7 @@ export class OrchestrationGraphStore {
         (row) =>
           row.status === "running" ||
           row.status === "completed" ||
+          row.status === "blocked" ||
           row.status === "failed" ||
           row.status === "cancelled",
       )

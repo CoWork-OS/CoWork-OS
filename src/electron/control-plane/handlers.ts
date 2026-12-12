@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { registerLiveVoiceMethods } from "./registerLiveVoiceMethods";
 import type {
   ManagedEnvironment,
@@ -74,7 +75,8 @@ import type { AgentDaemon } from "../agent/daemon";
 import type { DatabaseManager } from "../database/schema";
 import type { ChannelGateway } from "../gateway";
 import type { RoutineService } from "../routines/service";
-import { invalidateTaskRowReads, TaskEventRepository, TaskStore } from "../database/repositories";
+import { TaskEventRepository, TaskStore } from "../database/repositories";
+import { readRemoteTaskEvent, upsertRemoteShadowTask } from "./remote-task-shadow";
 import { SearchProviderFactory } from "../agent/search";
 import { configureLlmFromControlPlaneParams, getControlPlaneLlmStatus } from "./llm-configure";
 import { checkTailscaleAvailability, getExposureStatus } from "../tailscale";
@@ -106,6 +108,7 @@ import {
 } from "../utils/runtime-mode";
 import { getActiveProfileId, getUserDataDir } from "../utils/user-data-dir";
 import { CanvasManager } from "../canvas/canvas-manager";
+import { sanitizeForBroadcast, truncateForBroadcastKey } from "./broadcast-payload";
 import { TASK_EVENT_BRIDGE_ALLOWLIST } from "./task-event-bridge-contract";
 import { registerControlPlaneCoreMethods } from "./registerControlPlaneCoreMethods";
 import { registerAgentSecurityMethods } from "./registerAgentSecurityMethods";
@@ -132,6 +135,7 @@ import { ManagedSessionRequirementCorrectionEventSchema } from "../../shared/man
 import { ManagedSessionSuccessCriteriaSchema } from "../../shared/managed-session-schemas";
 import {
   buildTaskEventDetailForTransport,
+  serializeTaskPayloadForTransport,
   buildTaskEventHistoryForTransport,
   buildTaskTimelinePageForTransport,
   sanitizeTaskEventDetailRequest,
@@ -765,32 +769,6 @@ async function getLocalStorageSummary(db: Any): Promise<{
   };
 }
 
-async function upsertRemoteShadowTask(
-  db: Any,
-  workspaceId: string,
-  nodeId: string,
-  task: Any,
-): Promise<void> {
-  const id = task?.id || randomUUID();
-  const now = Date.now();
-  const nextUpdatedAt =
-    typeof task?.updatedAt === "number" && Number.isFinite(task.updatedAt) ? task.updatedAt : now;
-  await controlPlaneStatements(db).run("api_upsertRemoteShadowTask", [
-    id,
-    task?.title || task?.prompt || "Remote task",
-    task?.prompt || task?.title || "",
-    task?.status || "pending",
-    workspaceId,
-    nodeId,
-    task?.terminalStatus || null,
-    task?.error || null,
-    task?.completedAt || null,
-    typeof task?.createdAt === "number" && Number.isFinite(task.createdAt) ? task.createdAt : now,
-    nextUpdatedAt,
-  ]);
-  invalidateTaskRowReads(db);
-}
-
 const REMOTE_TASK_SYNC_LIMIT = 200;
 
 async function syncRemoteShadowTasksForNode(nodeId: string): Promise<void> {
@@ -1307,33 +1285,25 @@ async function listManagedDevicesForRenderer(): Promise<ManagedDevice[]> {
 }
 
 async function forwardRemoteTaskEvent(deviceId: string, payload: unknown): Promise<void> {
-  if (!mainWindowRef || mainWindowRef.isDestroyed()) return;
-  const taskEvent = payload as Any;
-  const taskId = taskEvent?.taskId;
-  if (!taskId) return;
-
-  mainWindowRef.webContents.send(IPC_CHANNELS.TASK_EVENT, {
-    ...taskEvent,
-    deviceId,
-  });
-
   if (!controlPlaneDeps?.dbManager) return;
-  const status = taskEvent?.status || taskEvent?.payload?.status;
-  if (!status) return;
+  const device = listStoredManagedDevices().find((d) => d.id === deviceId);
+  if (!device) return;
   try {
     const db = controlPlaneDeps.dbManager.getDatabase();
-    const repo = new TaskRepository(db);
-    const existing = await repo.findById(taskId);
-    if (!existing) return;
-    const remoteNodeId = listStoredManagedDevices().find((d) => d.id === deviceId)?.taskNodeId;
-    const isRemoteShadow =
-      remoteNodeId &&
-      (existing.targetNodeId === remoteNodeId ||
-        existing.targetNodeId === `remote-gateway:${deviceId}`);
-    if (!isRemoteShadow) return;
-    await repo.update(taskId, { status });
+    const event = await readRemoteTaskEvent(
+      db,
+      device.taskNodeId || `remote-gateway:${device.id}`,
+      payload as Parameters<typeof readRemoteTaskEvent>[2],
+      async (taskId) => {
+        const client = getFleetConnectionManager()?.getClient(deviceId);
+        const response = await client?.request<{ task?: Task }>(Methods.TASK_GET, { taskId }, 5000);
+        return response?.task;
+      },
+    );
+    if (event && mainWindowRef && !mainWindowRef.isDestroyed())
+      mainWindowRef.webContents.send(IPC_CHANNELS.TASK_EVENT, { ...event, deviceId });
   } catch (error) {
-    console.error(`[RemoteGateway] Failed to update local task ${taskId}:`, error);
+    console.error("[RemoteGateway] Failed to refresh remote task:", error);
   }
 }
 
@@ -2308,78 +2278,6 @@ export function redactObjectSecrets(input: unknown, depth = 0): unknown {
   return out;
 }
 
-const MAX_BROADCAST_STRING_CHARS = 2000;
-const MAX_BROADCAST_ARRAY_ITEMS = 50;
-const MAX_BROADCAST_OBJECT_KEYS = 50;
-const MAX_BROADCAST_DEPTH = 3;
-const SENSITIVE_KEY_RE = /(token|api[_-]?key|secret|password|authorization)/i;
-
-function truncateForBroadcast(value: string): string {
-  if (value.length <= MAX_BROADCAST_STRING_CHARS) return value;
-  return (
-    value.slice(0, MAX_BROADCAST_STRING_CHARS) + `\n\n[... truncated (${value.length} chars) ...]`
-  );
-}
-
-const ALWAYS_REDACT_KEY_RE = /^(prompt|systemPrompt)$/i;
-
-function truncateForBroadcastKey(value: string, key?: string): string {
-  // Allow longer message bodies, but keep other fields short by default.
-  const maxChars = key === "message" ? 12000 : MAX_BROADCAST_STRING_CHARS;
-  if (value.length <= maxChars) return value;
-  return value.slice(0, maxChars) + `\n\n[... truncated (${value.length} chars) ...]`;
-}
-
-function sanitizeForBroadcast(value: unknown, depth = 0, key?: string): unknown {
-  if (depth > MAX_BROADCAST_DEPTH) {
-    return "[... truncated ...]";
-  }
-
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") return truncateForBroadcastKey(value, key);
-  if (typeof value === "number" || typeof value === "boolean") return value;
-
-  if (Array.isArray(value)) {
-    const next = value
-      .slice(0, MAX_BROADCAST_ARRAY_ITEMS)
-      .map((item) => sanitizeForBroadcast(item, depth + 1));
-    if (value.length > MAX_BROADCAST_ARRAY_ITEMS) {
-      next.push(`[... ${value.length - MAX_BROADCAST_ARRAY_ITEMS} more items truncated ...]`);
-    }
-    return next;
-  }
-
-  if (typeof value === "object") {
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    const out: Record<string, unknown> = {};
-
-    for (const key of keys.slice(0, MAX_BROADCAST_OBJECT_KEYS)) {
-      if (ALWAYS_REDACT_KEY_RE.test(key)) {
-        out[key] = "[REDACTED]";
-        continue;
-      }
-      if (SENSITIVE_KEY_RE.test(key)) {
-        out[key] = "[REDACTED]";
-        continue;
-      }
-      out[key] = sanitizeForBroadcast(obj[key], depth + 1, key);
-    }
-
-    if (keys.length > MAX_BROADCAST_OBJECT_KEYS) {
-      out.__truncated_keys__ = keys.length - MAX_BROADCAST_OBJECT_KEYS;
-    }
-
-    return out;
-  }
-
-  try {
-    return truncateForBroadcast(String(value));
-  } catch {
-    return "[unserializable]";
-  }
-}
-
 function attachAgentDaemonTaskBridge(
   server: ControlPlaneServer,
   daemon: AgentDaemon,
@@ -2399,10 +2297,6 @@ function attachAgentDaemonTaskBridge(
           evt?.payload && typeof evt.payload === "object" && !Array.isArray(evt.payload)
             ? ({ ...evt.payload } as Record<string, unknown>)
             : {};
-
-        if (eventType === "timeline_step_updated" && typeof payload.message === "string") {
-          payload.message = truncateForBroadcastKey(payload.message, "message");
-        }
 
         if (eventType === "timeline_command_output" && typeof payload.output === "string") {
           payload.output = truncateForBroadcastKey(payload.output, "message");
@@ -2432,7 +2326,10 @@ function attachAgentDaemonTaskBridge(
           });
         }
 
-        const sanitizedPayload = sanitizeForBroadcast(payload);
+        const sanitizedPayload = serializeTaskPayloadForTransport(
+          typeof evt.legacyType === "string" ? evt.legacyType : eventType,
+          payload,
+        );
 
         server.broadcastToOperators(Events.TASK_EVENT, {
           taskId,
@@ -2479,7 +2376,10 @@ function attachAgentDaemonTaskBridge(
                 sessionId: bridged.session.id,
                 session: bridged.session,
               });
-            } else if (bridged.session.status === "failed") {
+            } else if (
+              bridged.session.status === "failed" ||
+              bridged.session.status === "verification_failed"
+            ) {
               server.broadcastToOperators(Events.MANAGED_SESSION_FAILED, {
                 sessionId: bridged.session.id,
                 session: bridged.session,
@@ -2807,7 +2707,13 @@ function registerACPMethodsOnServer(
     getTask: async (taskId) => {
       const task = await taskRepo.findById(taskId);
       if (!task) return undefined;
-      return { id: task.id, status: task.status, error: task.error ?? undefined };
+      return {
+        id: task.id,
+        status: task.status,
+        ...taskRunSummaryFields(task),
+        resultSummary: task.resultSummary,
+        error: task.error ?? undefined,
+      };
     },
     cancelTask: async (taskId) => {
       await deps.agentDaemon.cancelTask(taskId);
@@ -3061,6 +2967,7 @@ export function registerTaskAndWorkspaceMethods(
   const redactTaskForRead = (task: Task) => ({
     id: task.id,
     title: task.title,
+    ...taskRunSummaryFields(task),
     status: task.status,
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
@@ -3536,10 +3443,13 @@ export function registerTaskAndWorkspaceMethods(
       }
     }
 
+    const expectedRunId = task.runId ?? task.id;
     try {
       await agentDaemon.startTask(task);
     } catch (error) {
-      await agentDaemon.failTask(task.id, errorMessage(error, "Failed to start task"));
+      agentDaemon.failTask(task.id, errorMessage(error, "Failed to start task"), {
+        expectedRunId,
+      });
       throw {
         code: ErrorCodes.METHOD_FAILED,
         message: errorMessage(error, "Failed to start task. Check LLM provider settings."),
@@ -5008,18 +4918,30 @@ export function setupControlPlaneHandlers(
         }
 
         const remoteTask = remoteTaskRes?.task;
-        const id = remoteTaskRes?.taskId || remoteTask?.id || randomUUID();
-        await upsertRemoteShadowTask(
+        const id = remoteTaskRes?.taskId || remoteTask?.id;
+        if (!id || (remoteTask?.id && remoteTask.id !== id))
+          return {
+            ok: false,
+            error:
+              "Remote task identity is unconfirmed. Check the original device before retrying.",
+          };
+        const stored = await upsertRemoteShadowTask(
           db,
           localWorkspaceId,
           remoteDevice.taskNodeId || `remote-gateway:${remoteDevice.id}`,
           {
             ...remoteTask,
             id,
+            status: remoteTask?.status ?? "pending",
             prompt: params.prompt,
             title: remoteTask?.title || params.prompt.slice(0, 80),
           },
         );
+        if (stored === "unrelated")
+          return {
+            ok: false,
+            error: "Remote task could not be linked. Check the original device before retrying.",
+          };
 
         return { ok: true, taskId: id };
       } catch (error) {

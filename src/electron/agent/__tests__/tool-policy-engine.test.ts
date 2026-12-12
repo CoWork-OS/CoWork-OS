@@ -155,6 +155,26 @@ describe("tool-policy-engine request_user_input gating", () => {
     expect(decision.reason).toContain("only available in plan or debug mode");
   });
 
+  it("only exposes structured input on an opted-in project worker in execute mode", () => {
+    const config = {
+      executionMode: "execute",
+      workspaceProjectInput: true,
+      humanInputPolicy: "structured_plan",
+    } as const;
+    expect(evaluateToolPolicy("request_user_input", config).decision).toBe("allow");
+    for (const patch of [
+      { executionMode: "analyze" },
+      { workspaceProjectInput: false },
+      { humanInputPolicy: "none" },
+      { humanInputPolicy: "hard_blockers" },
+      { humanInputPolicy: "legacy_interactive" },
+    ] as const) {
+      expect(evaluateToolPolicy("request_user_input", { ...config, ...patch }).decision).toBe(
+        "deny",
+      );
+    }
+  });
+
   it("denies request_user_input in analyze mode", () => {
     const decision = evaluateToolPolicy("request_user_input", {
       executionMode: "analyze",

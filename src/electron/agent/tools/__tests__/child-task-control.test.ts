@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Task, TaskEvent, Workspace } from "../../../../shared/types";
 import { BuiltinToolsSettingsManager } from "../builtin-settings";
+import { getACPRegistry } from "../../../acp";
 import { OrchestrationGraphEngine } from "../../orchestration/OrchestrationGraphEngine";
 
 const nativeSqliteAvailable = await import("better-sqlite3")
@@ -172,6 +173,39 @@ describe("ToolRegistry child task control tools", () => {
       permissions: { read: true, write: true, delete: true, network: true, shell: false },
     };
   });
+
+  it.each([
+    ["ok", true, "completed"],
+    ["partial_success", false, "partial"],
+    ["needs_user_action", false, "needs_action"],
+    [undefined, false, "legacy"],
+  ])(
+    "wait_for_agent preserves work but checks terminal outcome %s",
+    async (terminalStatus, success, status) => {
+      const child = {
+        id: "child-task",
+        title: "Child",
+        status: "completed",
+        terminalStatus,
+        workspaceId: workspace.id,
+        parentTaskId: "parent-task",
+        resultSummary: "Saved draft",
+      };
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue(child),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+      const result = await registry.executeTool("wait_for_agent", { task_id: child.id });
+      expect(result).toMatchObject({ success, status, result_summary: child.resultSummary });
+      if (!success) expect(result.error).toBeTruthy();
+      expect(daemon.logEvent).toHaveBeenCalledWith(
+        "parent-task",
+        success ? "agent_completed" : "agent_failed",
+        expect.any(Object),
+      );
+    },
+  );
 
   it("wait_for_agent rejects non-descendant tasks", async () => {
     const tasks = new Map<string, Task>([
@@ -1385,101 +1419,176 @@ describe("ToolRegistry child task control tools", () => {
     }
   });
 
-  it("spawn_agent persists explicit acpx runtime requests into agentConfig", async () => {
-    const daemon = {
-      getTaskById: vi.fn().mockResolvedValue({
-        id: "parent-task",
-        title: "Parent",
-        prompt: "x",
-        status: "executing",
-        workspaceId: workspace.id,
-        createdAt: 1,
-        updatedAt: 1,
-        depth: 0,
-      }),
-      getChildTasks: vi.fn().mockResolvedValue([]),
-      createChildTask: vi.fn().mockResolvedValue({
-        id: "child-acpx",
-        title: "Codex child",
-        prompt: "x",
-        status: "pending",
-        workspaceId: workspace.id,
-        createdAt: 1,
-        updatedAt: 1,
-        parentTaskId: "parent-task",
-        agentType: "sub",
-        depth: 1,
-      }),
-      logEvent: vi.fn(),
-    } as Any;
-
-    const registry = new ToolRegistry(workspace, daemon, "parent-task");
-    const result = await registry.executeTool("spawn_agent", {
-      title: "Codex review",
-      prompt: "Review the patch",
+  describe("external child admission", () => {
+    const input = {
+      prompt: "Implement the given change.",
+      worker_role: "implementer",
       runtime: "acpx",
       runtime_agent: "codex",
-    });
-
-    expect(result.success).toBe(true);
-    const call = daemon.createChildTask.mock.calls[0][0];
-    expect(call.agentConfig.externalRuntime).toEqual({
-      kind: "acpx",
-      agent: "codex",
-      sessionMode: "persistent",
-      outputMode: "json",
-      permissionMode: "approve-reads",
-    });
-  });
-
-  it("spawn_agent persists explicit Claude acpx runtime requests into agentConfig", async () => {
-    const daemon = {
-      getTaskById: vi.fn().mockResolvedValue({
+    };
+    function setup() {
+      Object.assign(workspace.permissions, {
+        shell: true,
+        accessSandboxMode: "danger-full-access",
+        accessNetworkMode: "enabled",
+      });
+      const parent = {
         id: "parent-task",
         title: "Parent",
-        prompt: "x",
+        prompt: "Parent-only private notes",
         status: "executing",
         workspaceId: workspace.id,
-        createdAt: 1,
-        updatedAt: 1,
         depth: 0,
-      }),
-      getChildTasks: vi.fn().mockResolvedValue([]),
-      createChildTask: vi.fn().mockResolvedValue({
-        id: "child-acpx",
-        title: "Claude child",
-        prompt: "x",
-        status: "pending",
-        workspaceId: workspace.id,
-        createdAt: 1,
-        updatedAt: 1,
-        parentTaskId: "parent-task",
-        agentType: "sub",
-        depth: 1,
-      }),
-      logEvent: vi.fn(),
-    } as Any;
+      };
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue(parent),
+        getTaskConsentAuthority: vi.fn().mockResolvedValue("scope-1"),
+        requestApproval: vi.fn().mockResolvedValue(true),
+        getChildTasks: vi.fn().mockResolvedValue([]),
+        createChildTask: vi.fn().mockResolvedValue({ id: "child-acpx" }),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+      return { daemon, registry, parent };
+    }
 
-    const registry = new ToolRegistry(workspace, daemon, "parent-task");
-    const result = await registry.executeTool("spawn_agent", {
-      title: "Claude review",
-      prompt: "Review the patch",
-      runtime: "acpx",
-      runtime_agent: "claude",
+    it.each(["claude", "codex", "gemini"])(
+      "reviews and dispatches exactly the redacted %s brief once",
+      async (agent) => {
+        const { registry, daemon } = setup();
+        const result = await registry.executeTool("spawn_agent", {
+          ...input,
+          prompt: input.prompt + "\napi_key=abcdefgh123456789012345678901234567890",
+          runtime_agent: agent,
+        });
+        expect(result.success).toBe(true);
+        expect(daemon.requestApproval).toHaveBeenCalledOnce();
+        expect(daemon.createChildTask).toHaveBeenCalledOnce();
+        const call = daemon.createChildTask.mock.calls[0][0];
+        expect(call.agentConfig.externalRuntime).toEqual({
+          kind: "acpx",
+          agent,
+          sessionMode: "persistent",
+          outputMode: "json",
+          permissionMode: "deny-all",
+        });
+        expect(call.prompt).not.toContain("Parent-only");
+        expect(call.prompt).not.toContain("abcdefgh");
+        expect(call.prompt).toContain(input.prompt);
+        expect(daemon.requestApproval).toHaveBeenCalledWith(
+          "parent-task",
+          "data_export",
+          expect.any(String),
+          expect.objectContaining({
+            params: expect.objectContaining({ runtime_agent: agent, workspaceId: workspace.id }),
+            approvalPreview: expect.objectContaining({ text: call.prompt }),
+          }),
+          expect.objectContaining({
+            requireExplicitApproval: true,
+            noStandingApproval: true,
+            allowAutoApprove: false,
+          }),
+        );
+      },
+    );
+
+    it("uses the reviewed brief and selected target for the graph dispatch path", async () => {
+      const { registry, daemon } = setup();
+      daemon.createOrchestrationGraphRun = vi.fn().mockResolvedValue({
+        nodes: [{ id: "node-1", publicHandle: "graph-task", status: "running" }],
+      });
+      const result = await registry.executeTool("spawn_agent", input);
+      expect(result.success).toBe(true);
+      expect(daemon.requestApproval).toHaveBeenCalledOnce();
+      expect(daemon.createChildTask).not.toHaveBeenCalled();
+      expect(daemon.createOrchestrationGraphRun).toHaveBeenCalledOnce();
+      expect(daemon.createOrchestrationGraphRun.mock.calls[0][0].nodes).toMatchObject([
+        {
+          dispatchTarget: "external_runtime",
+          prompt: daemon.requestApproval.mock.calls[0][3].approvalPreview.text,
+          agentConfig: { externalRuntime: { agent: input.runtime_agent } },
+        },
+      ]);
     });
 
-    expect(result.success).toBe(true);
-    const call = daemon.createChildTask.mock.calls[0][0];
-    expect(call.agentConfig.externalRuntime).toEqual({
-      kind: "acpx",
-      agent: "claude",
-      sessionMode: "persistent",
-      outputMode: "json",
-      permissionMode: "approve-reads",
+    it("does not add the parent prompt or private findings to a remote ACP request", async () => {
+      const { registry, daemon } = setup();
+      daemon.getActiveAgentRoles = vi.fn(() => []);
+      daemon.createOrchestrationGraphRun = vi.fn().mockResolvedValue({
+        nodes: [{ id: "node-1", publicHandle: "graph-task", status: "running" }],
+      });
+      const getAgent = vi.spyOn(getACPRegistry(), "getAgent").mockReturnValue({
+        origin: "remote",
+        id: "remote-task",
+        name: "Remote agent",
+        endpoint: "https://agent.example.org",
+      } as Any);
+      try {
+        const result = await registry.executeTool("spawn_agent", {
+          acp_agent_id: "remote-task",
+          prompt: input.prompt,
+          worker_role: input.worker_role,
+        });
+        expect(result.success).toBe(true);
+        expect(daemon.createOrchestrationGraphRun.mock.calls[0][0].nodes).toMatchObject([
+          {
+            dispatchTarget: "remote_acp",
+            prompt: input.prompt,
+            acpAgentId: "remote-task",
+          },
+        ]);
+      } finally {
+        getAgent.mockRestore();
+      }
+    });
+
+    it.each([
+      "denied",
+      "no channel",
+      "stale scope",
+      "stale path",
+      "stale run",
+      "cancelled",
+      "other workspace",
+      "read only",
+      "role",
+      "invalid agent",
+      "overlong brief",
+    ])("cannot start either path after %s", async (reason) => {
+      const { registry, daemon, parent } = setup();
+      const params = { ...input };
+      if (reason === "denied") daemon.requestApproval.mockResolvedValue(false);
+      if (reason === "no channel") delete daemon.requestApproval;
+      if (reason === "stale scope") daemon.getTaskConsentAuthority.mockResolvedValueOnce("old");
+      if (reason === "stale path")
+        daemon.requestApproval.mockImplementation(() => {
+          workspace.path += "/other";
+          return true;
+        });
+      if (reason === "stale run")
+        daemon.requestApproval.mockImplementation(() => {
+          (parent as Any).runId = "new";
+          return true;
+        });
+      if (reason === "cancelled")
+        daemon.requestApproval.mockImplementation(() => {
+          parent.status = "cancelled";
+          return true;
+        });
+      if (reason === "other workspace") parent.workspaceId = "other-workspace";
+      if (reason === "read only") workspace.permissions.shell = false;
+      if (reason === "role") params.worker_role = "verifier";
+      if (reason === "invalid agent") params.runtime_agent = "unspecified";
+      if (reason === "overlong brief") params.prompt = "x".repeat(20_001);
+      daemon.createOrchestrationGraphRun = vi.fn();
+      const result = await registry.executeTool("spawn_agent", params);
+      expect(result.success).toBe(false);
+      expect(daemon.createChildTask).not.toHaveBeenCalled();
+      expect(daemon.createOrchestrationGraphRun).not.toHaveBeenCalled();
     });
   });
 
-  it("spawn_agent uses the Codex runtime default only for explicit Codex flows", async () => {
+  it("spawn_agent cannot opt into external execution from title or prompt despite the Codex runtime default", async () => {
     const runtimeSpy = vi
       .spyOn(BuiltinToolsSettingsManager, "getCodexRuntimeMode")
       .mockReturnValue("acpx");
@@ -1518,7 +1627,7 @@ describe("ToolRegistry child task control tools", () => {
       });
 
       const firstCall = daemon.createChildTask.mock.calls[0][0];
-      expect(firstCall.agentConfig.externalRuntime?.kind).toBe("acpx");
+      expect(firstCall.agentConfig.externalRuntime).toBeUndefined();
 
       await registry.executeTool("spawn_agent", {
         title: "Generic analysis",
@@ -1861,6 +1970,31 @@ describe("ToolRegistry child task control tools", () => {
       );
     });
 
+    it("retains each result without certifying a partial batch", async () => {
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue(parentTask),
+        getChildTasks: vi.fn().mockResolvedValue([]),
+        createOrchestrationGraphRun: vi.fn().mockResolvedValue({
+          run: { id: "run-1", maxParallel: 2 },
+          nodes: [node(1), node(2)],
+        }),
+        waitForDelegatedNode: vi
+          .fn()
+          .mockResolvedValueOnce({ success: true, status: "completed", resultSummary: "Ready" })
+          .mockResolvedValueOnce({
+            success: false,
+            status: "failed",
+            error: "Verification failed",
+            resultSummary: "Draft",
+          }),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+      const result = await registry.executeTool("orchestrate_agents", { tasks: tasks.slice(0, 2) });
+      expect(result).toMatchObject({ success: false, completed: 1, failed: 1 });
+      expect(result.results.map((r: Any) => r.result_summary)).toEqual(["Ready", "Draft"]);
+    });
+
     it("queues tasks beyond the active child limit instead of rejecting them", async () => {
       const queued = node(4, { status: "ready", publicHandle: undefined });
       const daemon = {
@@ -1932,6 +2066,7 @@ describe("ToolRegistry child task control tools", () => {
         timeout_seconds: 1,
       });
 
+      expect(result.success).toBe(false);
       expect(result.results[3]).toMatchObject({ title: "Vendor 4", status: "queued" });
       expect(daemon.waitForDelegatedNode).toHaveBeenCalledTimes(3);
       expect(result.run_id).toBe("run-1");

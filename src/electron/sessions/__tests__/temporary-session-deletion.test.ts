@@ -3,11 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentTeam, AgentTeamItem, AgentTeamRun, Task } from "../../../shared/types";
+import type { Task } from "../../../shared/types";
 import { AgentDaemon } from "../../agent/daemon";
 import { LLMProviderFactory } from "../../agent/llm/provider-factory";
 import { OrchestrationGraphEngine } from "../../agent/orchestration/OrchestrationGraphEngine";
 import { AgentTeamOrchestrator } from "../../agents/AgentTeamOrchestrator";
+import { AgentRoleStore } from "../../agents/AgentRoleRepository";
+import { AgentTeamStore } from "../../agents/AgentTeamRepository";
+import { AgentTeamRunStore } from "../../agents/AgentTeamRunRepository";
+import { AgentTeamItemStore } from "../../agents/AgentTeamItemRepository";
 import { createTaskDeleter } from "../task-deletion";
 
 // A temporary session is deleted for good once you leave it, or when the app next starts.
@@ -281,76 +285,52 @@ describeWithSqlite("deleting a temporary session", () => {
       modelKey: "gpt-4o-mini",
     } as Any);
     const temporary = session(true, "executing");
-    const now = Date.now();
-    const team = {
-      id: "team",
+    const role = new AgentRoleStore(db).create({
+      name: "temporary-team-lead",
+      displayName: "Team lead",
+      description: "Test role",
+      capabilities: [],
+    });
+    const team = new AgentTeamStore(db).create({
       workspaceId,
       name: "Team",
-      leadAgentRoleId: "lead",
+      leadAgentRoleId: role.id,
       maxParallelAgents: 2,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    } as AgentTeam;
-    const run = {
-      id: "team-run",
+    });
+    const runs = new AgentTeamRunStore(db);
+    const run = runs.create({
       teamId: team.id,
       rootTaskId: temporary.id,
       status: "running",
-      startedAt: now,
-    } as AgentTeamRun;
-    const items = new Map<string, AgentTeamItem>(
-      ["One", "Two"].map((title, index) => [
-        `item-${index}`,
-        {
-          id: `item-${index}`,
-          teamRunId: run.id,
-          title,
-          status: "todo",
-          sortOrder: (index + 1) * 10,
-          createdAt: now,
-          updatedAt: now,
-        } as AgentTeamItem,
-      ]),
+    });
+    const items = new AgentTeamItemStore(db);
+    ["One", "Two"].forEach((title, index) =>
+      items.create({ teamRunId: run.id, title, status: "todo", sortOrder: index + 1 }),
     );
-    const orchestrator = new AgentTeamOrchestrator(
-      {
-        getDatabase: () => db,
-        getTaskById: async (taskId) => taskRepo.findById(taskId),
-        // The role is not a stored one in this test; the parent link is what matters here.
-        createChildTask: ({ assignedAgentRoleId: _role, ...params }) => createChild(params),
-        cancelTask: async () => {},
-      },
-      {
-        teamRepo: { findById: () => team },
-        runRepo: { findById: () => run, update: () => run },
-        itemRepo: {
-          listByRun: () => Array.from(items.values()),
-          listBySourceTaskId: (taskId) =>
-            Array.from(items.values()).filter((item) => item.sourceTaskId === taskId),
-          update: (request) => {
-            const existing = items.get(request.id);
-            if (!existing) return undefined;
-            const next = { ...existing, ...request } as AgentTeamItem;
-            items.set(request.id, next);
-            return next;
-          },
-          create: () => {
-            throw new Error("not used");
-          },
-        },
-      } as Any,
-    );
+    const orchestrator = new AgentTeamOrchestrator({
+      getDatabase: () => db,
+      getTaskById: async (taskId) => taskRepo.findById(taskId),
+      createChildTask: createChild,
+      cancelTask: async () => {},
+    });
 
     await orchestrator.tickRun(run.id, "dispatch");
 
     const started = taskRepo.findByParent(temporary.id);
     expect(started).toHaveLength(2);
+    expect(
+      items
+        .listByRun(run.id)
+        .map((item) => item.sourceTaskId)
+        .sort(),
+    ).toEqual(started.map((task) => task.id).sort());
     for (const task of started) addEvent(task.id);
 
     taskRepo.update(temporary.id, { status: "completed" });
     await deleter.deleteTaskCompletely(temporary.id);
 
+    expect(runs.findById(run.id)).toBeUndefined();
+    expect(items.listByRun(run.id)).toEqual([]);
     expect(taskRows()).toBe(0);
     expect(eventRows()).toBe(0);
   });

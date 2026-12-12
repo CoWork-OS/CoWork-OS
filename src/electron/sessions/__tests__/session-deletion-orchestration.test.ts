@@ -10,6 +10,10 @@ import {
   type OrchestrationGraphNodeInput,
 } from "../../agent/orchestration/OrchestrationGraphEngine";
 import { OrchestrationGraphStore } from "../../agent/orchestration/OrchestrationGraphRepository";
+import { AgentRoleStore } from "../../agents/AgentRoleRepository";
+import { AgentTeamStore } from "../../agents/AgentTeamRepository";
+import { AgentTeamRunStore } from "../../agents/AgentTeamRunRepository";
+import { AgentTeamItemStore } from "../../agents/AgentTeamItemRepository";
 import { createTaskDeleter } from "../task-deletion";
 
 // An orchestration run is tied to its root task only by `root_task_id`, with no foreign key.
@@ -258,7 +262,11 @@ describeWithSqlite("orchestration records of a deleted session", () => {
     const ordinary = session();
     const run = await delegate(ordinary.id, [helper(ordinary.id, "only")]);
     const childId = run.started("only");
-    taskRepo.update(childId, { status: "completed", resultSummary: "private result" });
+    taskRepo.update(childId, {
+      status: "completed",
+      terminalStatus: "ok",
+      resultSummary: "private result",
+    });
     await engine.tickRun(run.runId);
     expect(runStatus(run.runId)).toBe("completed");
     expect(
@@ -309,30 +317,62 @@ describeWithSqlite("orchestration records of a deleted session", () => {
   });
 
   it("keeps a surviving team work item lane recognizable after its node is gone", async () => {
-    const ordinary = session();
+    // Admit the team while the parent is live. A completed session or an item ID
+    // without an owning team is no longer sufficient authority to start a child.
+    const ordinary = taskRepo.create({
+      title: "Ordinary session",
+      prompt: "private question",
+      status: "executing",
+      workspaceId,
+    });
+    const role = new AgentRoleStore(db).create({
+      name: "session-team-lead",
+      displayName: "Team lead",
+      capabilities: [],
+    });
+    const team = new AgentTeamStore(db).create({
+      workspaceId,
+      name: "Session team",
+      leadAgentRoleId: role.id,
+      maxParallelAgents: 2,
+    });
+    const active = new AgentTeamRunStore(db).create({
+      teamId: team.id,
+      rootTaskId: ordinary.id,
+      status: "running",
+    });
+    const item = (title: string) => ({
+      teamRunId: active.id,
+      teamItemId: new AgentTeamItemStore(db).create({
+        teamRunId: active.id,
+        title,
+        ownerAgentRoleId: role.id,
+      }).id,
+      assignedAgentRoleId: role.id,
+    });
     const run = await delegate(
       ordinary.id,
       [
         // A lane from before tasks carried `teamWorkItemLane`: only its node says so.
         helper(ordinary.id, "lane", {
           kind: "team_work_item",
-          teamItemId: "item-1",
-          teamRunId: "team-run",
+          ...item("Research lane"),
           workerRole: "researcher",
         }),
-        // A delegated researcher, and a lane that is not a researcher: neither gets it.
-        helper(ordinary.id, "researcher", { workerRole: "researcher" }),
         helper(ordinary.id, "implementer", {
           kind: "team_work_item",
-          teamItemId: "item-2",
-          teamRunId: "team-run",
+          ...item("Implementation lane"),
           workerRole: "implementer",
         }),
       ],
       { kind: "team" },
     );
+    // A delegated researcher has its own graph and is not a team work item.
+    const delegated = await delegate(ordinary.id, [
+      helper(ordinary.id, "researcher", { workerRole: "researcher" }),
+    ]);
     const laneId = run.started("lane");
-    const researcherId = run.started("researcher");
+    const researcherId = delegated.started("researcher");
     const implementerId = run.started("implementer");
     const graphStore = new OrchestrationGraphStore(db);
     const before = taskRepo.findById(laneId);
@@ -403,7 +443,7 @@ describeWithSqlite("orchestration records of a deleted session", () => {
       expect(taskRepo.findById(ordinary.id)).toBeDefined();
 
       // Once the work ends the run finishes, and the next pass deletes the session.
-      taskRepo.update(startedId, { status: "completed" });
+      taskRepo.update(startedId, { status: "completed", terminalStatus: "ok" });
       await engine.tickRun(run.runId);
       expect(runStatus(run.runId)).toBe("completed");
       expect(taskRepo.deleteIfSessionPrunable(ordinary.id, ordinary.id)).toBe("deleted");
@@ -429,7 +469,7 @@ describeWithSqlite("orchestration records of a deleted session", () => {
       ]);
       // The session's own tasks are finished and its own run is closed; the sub-agent's
       // run is still going.
-      taskRepo.update(childId, { status: "completed" });
+      taskRepo.update(childId, { status: "completed", terminalStatus: "ok" });
       await engine.tickRun(own.runId);
       expect(runStatus(own.runId)).toBe("completed");
       expect(taskRepo.findBySessionId(ordinary.id).map((task) => task.id)).toEqual([
@@ -441,7 +481,7 @@ describeWithSqlite("orchestration records of a deleted session", () => {
       expect(taskRepo.findById(ordinary.id)).toBeDefined();
       expect(recordsOfRun(own.runId)).toBeGreaterThan(0);
 
-      taskRepo.update(nested.started("unlinked"), { status: "completed" });
+      taskRepo.update(nested.started("unlinked"), { status: "completed", terminalStatus: "ok" });
       await engine.tickRun(nested.runId);
       expect(taskRepo.deleteIfSessionPrunable(ordinary.id, ordinary.id)).toBe("deleted");
       expect(taskRepo.deleteIfSessionPrunable(childId, ordinary.id)).toBe("deleted");

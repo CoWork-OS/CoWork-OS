@@ -14,7 +14,8 @@ describe("bot conversation query isolation", () => {
         agent_type TEXT, worker_role TEXT, board_column TEXT, priority INTEGER,
         branch_from_task_id TEXT, branch_from_event_id TEXT,
         branch_label TEXT, resume_strategy TEXT, strategy_lock TEXT, budget_profile TEXT,
-        terminal_status TEXT, failure_class TEXT, verification_verdict TEXT, continuation_count INTEGER,
+        terminal_status TEXT, outcome_reason TEXT, run_id TEXT, run_revision INTEGER, provider_stop TEXT,
+        failure_class TEXT, verification_verdict TEXT, continuation_count INTEGER,
         awaiting_user_input_reason_code TEXT, worktree_path TEXT, target_node_id TEXT, company_id TEXT,
         goal_id TEXT, project_id TEXT, issue_id TEXT, heartbeat_run_id TEXT, request_depth INTEGER,
         billing_code TEXT, semantic_summary TEXT);
@@ -50,6 +51,9 @@ describe("bot conversation query isolation", () => {
       add("routine-work", "workspace-a", "bot-a", "{}", 6);
       add("side-chat", "workspace-a", "bot-a", '{"botConversation":true}', 7);
       db.exec("UPDATE tasks SET source = 'side_chat' WHERE id = 'side-chat'");
+      db.exec(
+        "UPDATE tasks SET run_id = 'r2', run_revision = 4, terminal_status = 'needs_user_action', outcome_reason = 'tool_outcome_unknown' WHERE id = 'newer-chat'",
+      );
       add("malformed-config", "workspace-a", "bot-a", "not-json", 8);
       add("null-config", "workspace-a", "bot-a", null, 9);
       const insertEvent = db.prepare(
@@ -93,6 +97,12 @@ describe("bot conversation query isolation", () => {
       };
       const newestBotPage = repo.findAll(1, 0, filter);
       expect(newestBotPage.map((task) => task.id)).toEqual(["newer-chat"]);
+      expect(newestBotPage[0]).toMatchObject({
+        runId: "r2",
+        runRevision: 4,
+        terminalStatus: "needs_user_action",
+        outcomeReason: "tool_outcome_unknown",
+      });
       expect(newestBotPage[0]?.sidebarPromptPreview).toBe("The latest findings are ready");
       expect(repo.findAll(1, 1, filter).map((task) => task.id)).toEqual(["older-chat"]);
       expect(

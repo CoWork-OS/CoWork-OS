@@ -1,3 +1,10 @@
+import {
+  normalizeToolOutcome,
+  projectToolResult,
+  toToolEnvelopeStatus,
+  type CanonicalToolOutcome,
+} from "./tool-outcome";
+import { resolveToolEffect } from "./tool-effect";
 import type { ToolPolicyTrace } from "../../../shared/types";
 import type { ToolRegistry } from "../tools/registry";
 import type { ToolInvocationContext } from "./ToolInvocationContext";
@@ -5,6 +12,7 @@ import { buildToolResultEnvelope } from "./tool-result-envelope";
 import { ApplicationNotDispatchedError } from "../../applications/ApplicationAdapterCatalog";
 
 export interface CoordinatedToolExecutionResult {
+  outcome: CanonicalToolOutcome;
   result?: Any;
   error?: unknown;
   durationMs: number;
@@ -32,30 +40,40 @@ export class ToolExecutionCoordinator {
     const toolTimeoutMs = context.timeoutMsResolver?.(toolName, input) ?? 30_000;
     const stopHeartbeat = context.beginHeartbeat?.(toolName, toolTimeoutMs, input);
 
-    try {
-      const executionWithRuntime = await this.toolRegistry.executeToolWithRuntime(toolName, input, {
-        toolPolicyContext: context.toolPolicyContext,
-        toolUseId,
-        signal: context.signal,
-        timeoutMs: toolTimeoutMs,
-        targetPaths: context.targetPaths,
-        followUp: context.followUp,
-        stepId: context.stepId,
-        applicationAttempt: context.applicationAttempt,
-        toolAttempt: context.toolAttempt,
-      });
-      const result = executionWithRuntime?.result;
-      const policyTrace = executionWithRuntime?.policyTrace;
-      const modelReminder = this.getModelReminder(result);
+    const effect = context.toolAttempt ? "unknown" : resolveToolEffect(toolName, { input });
+    const finish = (
+      value: Any,
+      error?: unknown,
+      policyTrace?: ToolPolicyTrace,
+      classified?: CanonicalToolOutcome,
+    ): CoordinatedToolExecutionResult => {
+      const outcome =
+        classified ??
+        normalizeToolOutcome(value, error, { toolName, effect, aborted: context.signal?.aborted });
+      // Preserve the connector payload for diagnostics but never let a contradictory success
+      // flag or missing value reach the model as evidence that the operation completed.
+      const result = projectToolResult(value, outcome);
       const envelope = buildToolResultEnvelope({
         toolUseId,
         toolName,
-        status: result?.success === false ? "error" : "success",
+        status: outcome.pending?.state ?? toToolEnvelopeStatus(outcome.status),
         result,
-        retryable: false,
+        retryable: outcome.retryable && outcome.status !== "unknown",
         policyTrace,
-        modelReminder,
-        userSummary: `${toolName} ${result?.success === false ? "failed" : "completed"}`,
+        modelReminder: this.getModelReminder(value),
+        userSummary:
+          toolName +
+          " " +
+          (outcome.success
+            ? "completed"
+            : outcome.pending
+              ? outcome.pending.state
+              : outcome.status === "unknown"
+                ? "outcome unknown"
+                : outcome.status === "error"
+                  ? "failed"
+                  : outcome.status),
+        ...(!outcome.success ? { evidence: [] } : {}),
       });
       context.emitEvent?.("log", {
         metric: "tool_runtime_trace",
@@ -65,63 +83,41 @@ export class ToolExecutionCoordinator {
         policyTrace,
       });
       return {
+        outcome,
         result,
+        ...(error !== undefined ? { error } : {}),
         durationMs: Date.now() - startedAt,
         resultJson: envelope.modelPayload,
         policyTrace,
         envelope,
       };
-    } catch (error) {
-      const recovery =
-        error instanceof ApplicationNotDispatchedError
-          ? undefined
-          : await context.workspaceRecovery?.({
-              toolName,
-              input,
-              errorMessage: String((error as { message?: string })?.message || error || ""),
-              toolTimeoutMs,
-              stepId: context.stepId,
-              targetPaths: context.targetPaths,
-              followUp: context.followUp,
-            });
-      if (recovery?.recovered) {
-        const recoveredResult = recovery.result;
-        const recoveredReminder = this.getModelReminder(recoveredResult);
-        const envelope = buildToolResultEnvelope({
+    };
+
+    try {
+      let executionWithRuntime;
+      try {
+        executionWithRuntime = await this.toolRegistry.executeToolWithRuntime(toolName, input, {
+          toolPolicyContext: context.toolPolicyContext,
           toolUseId,
-          toolName,
-          status: "success",
-          result: recoveredResult,
-          modelReminder: recoveredReminder,
-          userSummary: `${toolName} recovered and completed`,
+          signal: context.signal,
+          timeoutMs: toolTimeoutMs,
+          targetPaths: context.targetPaths,
+          followUp: context.followUp,
+          stepId: context.stepId,
+          applicationAttempt: context.applicationAttempt,
+          toolAttempt: context.toolAttempt,
         });
-        return {
-          result: recoveredResult,
-          durationMs: Date.now() - startedAt,
-          resultJson: envelope.modelPayload,
-          envelope,
-        };
+      } catch (error) {
+        const outcome = normalizeToolOutcome(undefined, error, {
+          effect,
+          aborted: context.signal?.aborted,
+        });
+        if (error instanceof ApplicationNotDispatchedError) {
+          return finish(undefined, error, undefined, normalizeToolOutcome(undefined, error));
+        }
+        return finish(undefined, error, undefined, outcome);
       }
-      const envelope = buildToolResultEnvelope({
-        toolUseId,
-        toolName,
-        status: "error",
-        error,
-        retryable: false,
-        userSummary: `${toolName} failed`,
-      });
-      context.emitEvent?.("log", {
-        metric: "tool_runtime_trace",
-        tool: toolName,
-        toolUseId,
-        envelope,
-      });
-      return {
-        error,
-        durationMs: Date.now() - startedAt,
-        resultJson: "",
-        envelope,
-      };
+      return finish(executionWithRuntime?.result, undefined, executionWithRuntime?.policyTrace);
     } finally {
       if (typeof stopHeartbeat === "function") {
         stopHeartbeat();

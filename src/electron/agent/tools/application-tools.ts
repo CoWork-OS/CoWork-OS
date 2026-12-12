@@ -12,7 +12,11 @@ import { AndroidPhoneService } from "../../phone/AndroidPhoneService";
 import type { AgentDaemon } from "../daemon";
 import type { LLMTool } from "../llm/types";
 import type { InputRequest, InputRequestResponse } from "../../../shared/types";
-import { ApplicationOperationRequestSchema } from "../../../shared/application-execution";
+import {
+  ApplicationOperationRequestSchema,
+  applicationBelongsToRun,
+  applicationRunIsActive,
+} from "../../../shared/application-execution";
 import { getDefaultRuntimeToolMetadata } from "./runtime-tool-definition";
 import type { ApplicationExecutionService } from "../../applications/ApplicationExecutionService";
 
@@ -99,26 +103,54 @@ export async function runApplicationTool(
   daemon: AgentDaemon,
   taskId: string,
   input: Record<string, unknown>,
+  expectedTaskRunId?: string,
 ): Promise<unknown> {
   const service = daemon.getApplicationExecutionService();
+  const activeTask = () => {
+    const task = daemon.getTask(taskId);
+    if (
+      !task ||
+      !applicationRunIsActive(task) ||
+      service.isTaskCancellationRequested(taskId) ||
+      (expectedTaskRunId !== undefined && expectedTaskRunId !== (task.runId ?? task.id))
+    ) {
+      throw new Error("The original application run is no longer active");
+    }
+    return task;
+  };
+  const assertCurrent = (op: Awaited<ReturnType<typeof service.get>>) => {
+    if (!applicationBelongsToRun(op, activeTask()))
+      throw new Error("Application operation belongs to a different task run");
+  };
   // Keep the projection at the same location for every operation action.
   // The original record supplies ownership and verification provenance to the harness.
-  const present = (operation: Awaited<ReturnType<typeof service.get>>) => ({
-    ...service.projection(operation),
-    operation,
-  });
+  const present = (operation: Awaited<ReturnType<typeof service.get>>) => {
+    const projection = service.projection(operation);
+    // The durable command receipt and the business effect have different lifetimes.
+    // Creating or preparing an operation never claims that its action was executed.
+    return {
+      ...projection,
+      applicationAction: input.action,
+      projection,
+      operation,
+    };
+  };
   if (input.action === "capabilities" || input.action === "create") {
     for (const route of service.catalog.list())
       if (route.id.startsWith("worker.")) service.catalog.remove(route.id);
   }
   if (input.action === "capabilities") return { routes: service.catalog.list() };
-  if (input.action === "list")
+  if (input.action === "list") {
+    const operations = await service.repository.list(taskId, 500);
+    const task = activeTask();
     return {
-      operations: (await service.repository.list(taskId)).map((op) => service.projection(op)),
+      operations: operations
+        .filter((op) => applicationBelongsToRun(op, task))
+        .map((op) => service.projection(op)),
     };
+  }
   if (input.action === "create") {
-    const task = daemon.getTask(taskId);
-    if (!task) throw new Error("Application task not found");
+    const task = activeTask();
     const session = daemon.getWorkSessionContractService().ensureForTask(task).session;
     const request = input.request;
     if (!request || typeof request !== "object" || Array.isArray(request))
@@ -141,26 +173,31 @@ export async function runApplicationTool(
       sessionId: session.id,
       workspaceId: task.workspaceId,
     });
-    return present(await service.create(parsed));
+    const created = await service.create(parsed, task.runId ?? task.id);
+    assertCurrent(created);
+    return present(created);
   }
   if (typeof input.operationId !== "string") throw new Error("operationId is required");
   const operation = await service.get(input.operationId);
   if (operation.request.taskId !== taskId)
     throw new Error("Application operation belongs to a different task");
+  if (
+    expectedTaskRunId !== undefined ||
+    (input.action !== "reconcile" && input.action !== "cancel")
+  )
+    assertCurrent(operation);
   switch (input.action) {
     case "get":
-      return {
-        ...present(operation),
-        projection: service.projection(operation),
-      };
+      return present(operation);
     case "prepare":
       return present(await service.prepare(operation.id));
-    case "execute":
-    case "reconcile": {
-      const finished =
-        input.action === "execute"
-          ? await service.execute(operation.id)
-          : await service.reconcile(operation.id);
+    // Reconciliation is a read-back. Re-running the delivery path here could
+    // write a screenshot or announce a new artifact on every status check.
+    case "reconcile":
+      return present(await service.reconcile(operation.id));
+    case "execute": {
+      const finished = await service.execute(operation.id);
+      assertCurrent(finished);
       if (
         ["local.photoshop.v1", "local.photoshop.edit.v1"].includes(finished.route.id) &&
         finished.verification === "verified"
@@ -199,7 +236,9 @@ export async function runApplicationTool(
           } finally {
             await handle.close();
           }
+          assertCurrent(finished);
           await daemon.registerArtifact(taskId, target.path, target.mime);
+          assertCurrent(finished);
           daemon.logEvent(taskId, "file_created", {
             path: target.path,
             size,
@@ -217,11 +256,13 @@ export async function runApplicationTool(
             taskId,
             observation.captureId,
           );
+          assertCurrent(finished);
           await daemon.registerArtifact(
             taskId,
             AndroidPhoneService.getInstance().capturePath(screen.captureId),
             "image/png",
           );
+          assertCurrent(finished);
           return {
             ...present(finished),
             ...(await publishPhoneScreenshot(
@@ -229,6 +270,7 @@ export async function runApplicationTool(
               taskId,
               AndroidPhoneService.getInstance(),
               screen,
+              () => assertCurrent(finished),
             )),
             phoneOperation: {
               operationId: finished.id,
@@ -245,6 +287,7 @@ export async function runApplicationTool(
       return present(await service.cancel(operation.id));
     case "review": {
       const prepared = await service.prepare(operation.id);
+      assertCurrent(prepared);
       if (!prepared.decision || prepared.decision.status !== "pending") return present(prepared);
       await daemon.requestUserInput(taskId, {
         questions: [

@@ -9,6 +9,9 @@ import {
   VideoResolution,
 } from "../skills/video-generator";
 import { LLMTool } from "../llm/types";
+import { IntentNotRecordedError, type ToolAttemptTracker } from "../runtime/tool-attempts";
+
+type VideoAttempt = { attemptId: string; idempotencyKey: string };
 
 /**
  * VideoTools — Tools for AI video generation
@@ -26,11 +29,13 @@ import { LLMTool } from "../llm/types";
  */
 export class VideoTools {
   private videoGenerator: VideoGenerator;
+  private readonly polling = new Set<string>();
 
   constructor(
     private workspace: Workspace,
     private daemon: AgentDaemon,
     private taskId: string,
+    private readonly attemptSource?: () => ToolAttemptTracker | undefined,
   ) {
     this.videoGenerator = this.createVideoGenerator(workspace);
   }
@@ -86,18 +91,25 @@ export class VideoTools {
    * Returns immediately when the provider uses async jobs (pending=true).
    * Returns the finished video path when generation is synchronous.
    */
-  async generateVideo(input: {
-    prompt: string;
-    mode?: VideoGenerationMode;
-    provider?: VideoProvider | "auto";
-    model?: string;
-    duration?: number;
-    aspectRatio?: VideoAspectRatio;
-    resolution?: VideoResolution;
-    referenceImagePath?: string;
-    referenceVideoPath?: string;
-    filename?: string;
-  }) {
+  async generateVideo(
+    input: {
+      prompt: string;
+      mode?: VideoGenerationMode;
+      provider?: VideoProvider | "auto";
+      model?: string;
+      duration?: number;
+      aspectRatio?: VideoAspectRatio;
+      resolution?: VideoResolution;
+      referenceImagePath?: string;
+      referenceVideoPath?: string;
+      filename?: string;
+    },
+    attempt?: VideoAttempt,
+  ) {
+    const tracker = this.attemptSource?.();
+    if (!tracker?.owns("generate_video", attempt)) {
+      throw new IntentNotRecordedError("generate_video");
+    }
     if (!this.workspace.permissions.write) {
       throw new Error("Write permission not granted for video generation");
     }
@@ -110,7 +122,11 @@ export class VideoTools {
     const result = await this.videoGenerator.generate(input);
 
     if (result.success) {
-      if (!result.pending && result.outputPaths?.length) {
+      if (result.pending) {
+        // Bind before exposing the acknowledgement to the model. A failed bind
+        // leaves the recorded submission unknown rather than retrying the render.
+        await tracker.bindJob(attempt, result.provider!, result.jobId!);
+      } else if (result.outputPaths?.length) {
         for (const filePath of result.outputPaths) {
           this.daemon.logEvent(this.taskId, "file_created", {
             path: filePath,
@@ -118,6 +134,7 @@ export class VideoTools {
             mimeType: "video/mp4",
             model: result.model,
             provider: result.provider,
+            sha256: result.sha256,
           });
         }
       }
@@ -137,36 +154,132 @@ export class VideoTools {
    * Poll an async video generation job.
    * Call this after generate_video returns pending=true.
    */
-  async getVideoGenerationJob(input: {
-    jobId: string;
-    provider: VideoProvider;
-    filename?: string;
-  }) {
+  async getVideoGenerationJob(
+    input: {
+      jobId: string;
+      provider: VideoProvider;
+      filename?: string;
+    },
+    runtime?: Record<string, unknown>,
+  ) {
     if (!input.jobId?.trim()) {
       throw new Error("get_video_generation_job requires a non-empty jobId from generate_video.");
     }
 
-    const status = await this.videoGenerator.pollJob(input.jobId, input.provider, input.filename);
+    const { provider, jobId } = input;
+    const unavailable = {
+      provider,
+      jobId,
+      status: "failed" as const,
+      error: "No matching pending video job is available for this run and workspace.",
+    };
+    const tracker = this.attemptSource?.();
+    const generator = this.videoGenerator;
+    const signal = runtime?.signal instanceof AbortSignal ? runtime.signal : undefined;
+    const current = () =>
+      this.attemptSource?.() === tracker &&
+      this.videoGenerator === generator &&
+      this.workspace.permissions.write === true &&
+      !signal?.aborted;
+    if (
+      !tracker ||
+      !provider ||
+      !current() ||
+      !(await tracker.hasPendingJob(provider, jobId)) ||
+      !current()
+    ) {
+      return unavailable;
+    }
+    const key = JSON.stringify([provider, jobId]);
+    if (this.polling.has(key))
+      return { provider, jobId, status: "running" as const, pending: true };
+    this.polling.add(key);
+    try {
+      const { downloads, confirmedTerminal, ...status } = await generator.pollJob(
+        jobId,
+        provider,
+        input.filename,
+      );
+      if (!current() || status.provider !== provider || status.jobId !== jobId) return unavailable;
+      if (status.status === "running" || status.status === "pending")
+        return { ...status, pending: true };
+      if (!confirmedTerminal) return status;
+      if (!(await tracker.hasPendingJob(provider, jobId)) || !current()) return unavailable;
+      if (status.status === "failed" || status.status === "cancelled") {
+        return (await tracker.settleJob(provider, jobId, status.status)) ? status : unavailable;
+      }
+      if (status.status !== "succeeded") return unavailable;
 
-    if (status.status === "succeeded" && status.outputPaths?.length) {
-      for (const filePath of status.outputPaths) {
+      for (const download of downloads ?? []) {
+        await tracker.dispatch(
+          "write_file",
+          {
+            path: download.path,
+            sha256: download.sha256,
+            provider,
+            source: "get_video_generation_job",
+          },
+          runtime,
+          async () => {
+            if (!(await tracker.hasPendingJob(provider, jobId)) || !current()) {
+              throw new Error(unavailable.error);
+            }
+            download.publish();
+            return { success: true };
+          },
+          (value) => value,
+        );
+        (status.outputPaths ??= []).push(download.path);
+      }
+      if (downloads?.length === 1) status.sha256 = downloads[0].sha256;
+      if (!status.outputPaths?.length && !status.remoteOutputs?.length) return unavailable;
+      if (!current() || !(await tracker.settleJob(provider, jobId, "completed")))
+        return unavailable;
+      for (const filePath of status.outputPaths ?? []) {
         this.daemon.logEvent(this.taskId, "file_created", {
           path: filePath,
           type: "video",
           mimeType: "video/mp4",
-          provider: status.provider,
+          provider,
+          sha256: downloads?.find((item) => item.path === filePath)?.sha256,
         });
       }
+      return status;
+    } finally {
+      this.polling.delete(key);
     }
-
-    return status;
   }
 
   /**
    * Cancel an in-progress video generation job.
    */
-  async cancelVideoGenerationJob(input: { jobId: string; provider: VideoProvider }) {
-    return this.videoGenerator.cancelJob(input.jobId, input.provider);
+  async cancelVideoGenerationJob(
+    input: { jobId: string; provider: VideoProvider },
+    attempt?: VideoAttempt,
+  ) {
+    const { provider, jobId } = input;
+    const tracker = this.attemptSource?.();
+    const generator = this.videoGenerator;
+    if (
+      !tracker?.owns("cancel_video_generation_job", attempt) ||
+      !provider ||
+      !jobId?.trim() ||
+      !(await tracker.hasPendingJob(provider, jobId)) ||
+      this.videoGenerator !== generator ||
+      tracker !== this.attemptSource?.() ||
+      !this.workspace.permissions.write
+    ) {
+      return { success: false, error: "No matching pending video job is available to cancel." };
+    }
+    const result = await generator.cancelJob(jobId, provider);
+    if (result.success && !(await tracker.settleJob(provider, jobId, "cancelled"))) {
+      return {
+        success: false,
+        status: "unknown",
+        error: "The cancellation receipt could not be recorded.",
+      };
+    }
+    return result;
   }
 
   static isAvailable(): boolean {
@@ -193,7 +306,7 @@ Provider support:
 - kling: Kling v2 — text_to_video, image_to_video
 - local: Wan 2.2 on this machine — text_to_video, image_to_video
 
-Most providers use async job submission. When pending=true is returned, call get_video_generation_job with the returned jobId to check status.
+Most providers use async job submission. When pending=true is returned, call get_video_generation_job with the exact returned provider and jobId in this run. Do not submit a second request.
 Generated videos are saved to the workspace folder.`,
         input_schema: {
           type: "object",
@@ -254,10 +367,10 @@ Generated videos are saved to the workspace folder.`,
       },
       {
         name: "get_video_generation_job",
-        description: `Check the status of an async video generation job.
+        description: `Check an async video generation job from this run and save a finished download to the workspace.
 Call this after generate_video returns pending=true.
 Returns status: "pending" | "running" | "succeeded" | "failed" | "cancelled"
-When succeeded, outputPaths contains the path(s) to the generated video(s).`,
+When succeeded, outputPaths contains the local file paths. A remote-only result uses remoteOutputs.`,
         input_schema: {
           type: "object",
           properties: {

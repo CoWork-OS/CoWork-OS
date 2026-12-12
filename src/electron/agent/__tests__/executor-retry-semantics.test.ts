@@ -53,6 +53,11 @@ function createRetryExecutor(overrides?: {
   executor.requiresExecutionToolRun = false;
   executor.allowExecutionWithoutShell = false;
   executor.executionToolRunObserved = false;
+  executor.daemon.beginPlanRetry = vi.fn((_id: string, _runId: string, attempt: number) => ({
+    ...executor.task,
+    runId: "retry-" + attempt,
+    currentAttempt: attempt,
+  }));
   executor.executionToolAttemptObserved = false;
   executor.executionToolLastError = "";
   executor.planCompletedEffectively = false;
@@ -132,9 +137,8 @@ describe("TaskExecutor executeUnlocked retry semantics", () => {
 
     expect(executor.executePlan).toHaveBeenCalledTimes(2);
     expect(executor.verifySuccessCriteria).toHaveBeenCalledTimes(2);
-    expect(
-      executor.emitEvent.mock.calls.filter((call: Any[]) => call[0] === "retry_started"),
-    ).toHaveLength(1);
+    expect((executor as Any).daemon.beginPlanRetry).toHaveBeenCalledOnce();
+    expect((executor as Any).task.runId).toBe("retry-2");
   });
 });
 
@@ -1012,6 +1016,163 @@ describe("TaskExecutor provider error classification with real SDK errors", () =
     expect(outcome.error).toBeInstanceOf(LLMRefusalError);
     expect(requestFn).toHaveBeenCalledTimes(1);
     expect(executor.provider.type).toBe("anthropic");
+  });
+
+  it.each(["initial", "follow-up"])(
+    "blocks subsequent %s recovery calls after explicit prompt filtering",
+    async (turn) => {
+      const executor = createCallExecutor(
+        { providerType: "gemini", modelId: "gemini-2.5-pro" },
+        { providerType: "openai", modelId: "gpt-5.5" },
+      );
+      const request = vi.fn().mockResolvedValue({
+        stopReason: "refusal",
+        providerStopReason: "SAFETY",
+        providerBlock: "prompt",
+        content: [],
+      });
+      const first = await settle(executor.callLLMWithRetry(request, turn, 5));
+      const recovery = await settle(executor.callLLMWithRetry(request, "automated recovery", 5));
+      expect(first.error).toBeInstanceOf(LLMRefusalError);
+      expect(recovery.error).toBeInstanceOf(LLMRefusalError);
+      expect(request).toHaveBeenCalledOnce();
+      expect(executor.task.providerStop).toBe("refusal");
+      expect(executor.emitEvent).toHaveBeenCalledWith(
+        "llm_provider_stop",
+        expect.objectContaining({
+          providerStop: "refusal",
+          providerStopReason: "SAFETY",
+          providerBlock: "prompt",
+        }),
+      );
+    },
+  );
+
+  it.each(["empty", "malformed"])(
+    "does not mistake %s output for a successful answer",
+    async (stopReason) => {
+      const executor = createCallExecutor({ providerType: "gemini", modelId: "gemini-2.5-pro" });
+      const request = vi
+        .fn()
+        .mockResolvedValue({ stopReason, content: [], providerStopReason: "raw private reason" });
+      const result = await settle(executor.callLLMWithRetry(request, "response", 5));
+      expect(result.error).toMatchObject({ code: "model_" + stopReason, retryable: false });
+      expect(executor.task.providerStop).toBe(stopReason);
+      expect(request).toHaveBeenCalledOnce();
+      expect(JSON.stringify(executor.emitEvent.mock.calls)).not.toContain("raw private reason");
+    },
+  );
+
+  it("preserves the partial token stop until a successful continuation", async () => {
+    const executor = createCallExecutor({ providerType: "gemini", modelId: "gemini-2.5-pro" });
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ stopReason: "max_tokens", content: [] })
+      .mockResolvedValue(successResponse);
+    await settle(executor.callLLMWithRetry(request, "initial"));
+    expect(executor.task.providerStop).toBe("max_tokens");
+    await settle(executor.callLLMWithRetry(request, "continuation"));
+    expect(executor.task.providerStop).toBeUndefined();
+  });
+
+  it("records implicit empty output while allowing the bounded empty-answer recovery", async () => {
+    const executor = createCallExecutor({
+      providerType: "anthropic",
+      modelId: "claude-sonnet-4-6",
+    });
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ stopReason: "end_turn", content: [] })
+      .mockResolvedValue(successResponse);
+    await settle(executor.callLLMWithRetry(request, "initial"));
+    expect(executor.task.providerStop).toBe("empty");
+    await settle(executor.callLLMWithRetry(request, "recovery"));
+    expect(executor.task.providerStop).toBeUndefined();
+  });
+
+  it.each([
+    ["connection", "ECONNRESET", "transport_error"],
+    ["malformed_model_output", "malformed_model_output", "malformed"],
+    ["malformed_tool_use", "malformed_tool_use", "malformed"],
+  ])("diagnoses exhausted %s without successful completion", async (_, code, stop) => {
+    const executor = createCallExecutor({ providerType: "bedrock", modelId: "test" });
+    const request = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("provider failed"), { code }));
+    const result = await settle(executor.callLLMWithRetry(request, "final", 0));
+    expect(result.error).toMatchObject({ code });
+    expect(executor.task.providerStop).toBe(stop);
+  });
+
+  it("keeps a filtered tool payload from reaching execution or any agent follow-up", async () => {
+    const executor = createCallExecutor(
+      { providerType: "gemini", modelId: "gemini-2.5-pro" },
+      { providerType: "openai", modelId: "gpt-5.5" },
+    );
+    const request = vi.fn().mockResolvedValue({
+      stopReason: "refusal",
+      providerStopReason: "SAFETY",
+      providerBlock: "response",
+      content: [{ type: "tool_use", name: "write_file", id: "1", input: {} }],
+    });
+    const result = await settle(executor.callLLMWithRetry(request, "initial", 5));
+    expect(result.error).toBeInstanceOf(LLMRefusalError);
+    executor.executeWithAcpxRuntime = vi.fn();
+    executor.sendMessageWithAcpxRuntime = vi.fn();
+    await expect(
+      executor.sendMessageUnlocked("resume", undefined, undefined, { messageSource: "agent" }),
+    ).rejects.toBeInstanceOf(LLMRefusalError);
+    expect(executor.sendMessageWithAcpxRuntime).not.toHaveBeenCalled();
+    expect(executor.provider.type).toBe("gemini");
+    expect(request).toHaveBeenCalledOnce();
+    expect(executor.task.providerStop).toBe("refusal");
+  });
+
+  it("applies budget and refusal checks to best-effort planning calls", async () => {
+    const executor = createCallExecutor({ providerType: "gemini", modelId: "gemini-2.5-pro" });
+    executor.refreshProviderIfSettingsChanged = vi.fn();
+    executor.task.agentConfig.maxTokens = 55;
+    executor.provider.createMessage.mockResolvedValue({
+      stopReason: "refusal",
+      providerStopReason: "SAFETY",
+      providerBlock: "prompt",
+      content: [],
+    });
+    const request = {
+      model: executor.modelId,
+      system: "Break down this task",
+      messages: [],
+      maxTokens: 1024,
+    };
+    await expect(executor.decompositionProvider().createMessage(request)).rejects.toBeInstanceOf(
+      LLMRefusalError,
+    );
+    await expect(executor.decompositionProvider().createMessage(request)).rejects.toBeInstanceOf(
+      LLMRefusalError,
+    );
+    expect(executor.provider.createMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ maxTokens: 55, outputTokenCap: 55 }),
+    );
+    expect(executor.task.providerStop).toBe("refusal");
+  });
+
+  it("prioritizes a structured safety rejection over retry hints and transport status", async () => {
+    const executor = createCallExecutor(
+      { providerType: "anthropic", modelId: "claude-sonnet-4-6" },
+      { providerType: "openai", modelId: "gpt-5.5" },
+    );
+    const request = vi.fn().mockRejectedValue(
+      Object.assign(new Error("private provider echo"), {
+        status: 503,
+        retryable: true,
+        errorData: { error: { code: "content_filter" } },
+      }),
+    );
+    const result = await settle(executor.callLLMWithRetry(request, "filter", 5));
+    expect(result.error).toBeInstanceOf(LLMRefusalError);
+    expect(request).toHaveBeenCalledOnce();
+    expect(executor.task.providerStop).toBe("refusal");
+    expect(JSON.stringify(executor.emitEvent.mock.calls)).not.toContain("private provider echo");
   });
 
   it("waits at least the provider's retry-after before retrying", async () => {

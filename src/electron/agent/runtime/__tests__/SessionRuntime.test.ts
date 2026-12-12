@@ -2612,6 +2612,101 @@ describe("SessionRuntime", () => {
     expect(harness.createMessageWithTimeout.mock.calls[0][1]).toBe(600_000);
   });
 
+  it("reserves the full request before dispatch and rejects exhausted output budgets", async () => {
+    const { runtime, deps, emittedEvents, createMessageWithTimeout } = createHarness();
+    deps.getOutputBudgetLimits = () => ({ remainingTokens: 1 });
+    await expect(
+      runtime.requestLLMResponseWithAdaptiveBudget({
+        messages: [{ role: "user", content: "This input exceeds the remaining budget." }],
+        operation: "Budget boundary",
+        retryLabel: "budget",
+      }),
+    ).rejects.toMatchObject({ code: "output_budget_exhausted", retryable: false });
+    expect(createMessageWithTimeout).not.toHaveBeenCalled();
+    expect(emittedEvents).toContainEqual({
+      type: "llm_output_budget",
+      payload: expect.objectContaining({ limitingFactor: "token_budget", chosenBudget: 0 }),
+    });
+  });
+
+  it("re-evaluates the route, price and endpoint limits on failover below legacy retry floors", async () => {
+    const { runtime, deps, emittedEvents, createMessageWithTimeout } = createHarness();
+    let failover = false;
+    const metadata = deps.getModelMetadata();
+    deps.getModelMetadata = () => ({
+      ...metadata,
+      providerType: failover ? "openrouter" : "deepseek",
+      modelId: failover ? "deepseek/deepseek-v4-pro" : "deepseek-v4-pro",
+    });
+    deps.getOutputBudgetLimits = () => ({
+      endpointMaxOutputTokens: failover ? 75 : 125,
+      remainingCostUsd: 1,
+    });
+    deps.applyRetryTokenCap = () => 256;
+    deps.callLLMWithRetry = async (send) => {
+      await send(0);
+      failover = true;
+      return send(1);
+    };
+    createMessageWithTimeout.mockResolvedValue({
+      stopReason: "end_turn",
+      content: [{ type: "text", text: "OK" }],
+    });
+    const result = await runtime.requestLLMResponseWithAdaptiveBudget({
+      messages: [{ role: "user", content: "Start" }],
+      operation: "Failover",
+      retryLabel: "budget",
+    });
+    expect(createMessageWithTimeout.mock.calls.map(([request]) => request)).toMatchObject([
+      { model: "deepseek-v4-pro", maxTokens: 125, outputTokenCap: 125 },
+      { model: "deepseek/deepseek-v4-pro", maxTokens: 75, outputTokenCap: 75 },
+    ]);
+    expect(result.outputBudget.finalBudget).toBe(75);
+    expect(emittedEvents.filter(({ type }) => type === "llm_output_budget")).toMatchObject([
+      {
+        payload: {
+          limitingFactor: "endpoint",
+          family: "generic",
+          attempt: 0,
+          priceStatus: "priced",
+        },
+      },
+      {
+        payload: {
+          limitingFactor: "endpoint",
+          family: "openrouter",
+          attempt: 1,
+          priceStatus: "priced",
+        },
+      },
+    ]);
+  });
+
+  it("recomputes the adaptive allowance after usage instead of overspending on escalation", async () => {
+    const { runtime, deps, createMessageWithTimeout } = createHarness();
+    vi.stubEnv("COWORK_LLM_OUTPUT_POLICY", "adaptive");
+    try {
+      deps.getOutputBudgetLimits = () => ({
+        remainingTokens: 17_000 - runtime.getCumulativeOutputTokens(),
+      });
+      createMessageWithTimeout.mockResolvedValue({
+        stopReason: "max_tokens",
+        content: [{ type: "text", text: "Usable partial answer" }],
+        usage: { inputTokens: 5, outputTokens: 16_000 },
+      });
+      const result = await runtime.requestLLMResponseWithAdaptiveBudget({
+        messages: [{ role: "user", content: "Start" }],
+        operation: "Adaptive budget",
+        retryLabel: "budget",
+      });
+      expect(createMessageWithTimeout).toHaveBeenCalledOnce();
+      expect(result.outputBudget.escalationAttempted).toBe(false);
+      expect(result.response.stopReason).toBe("max_tokens");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("replays one same-request escalation before continuation recovery in adaptive mode", async () => {
     const previousPolicy = process.env.COWORK_LLM_OUTPUT_POLICY;
     try {

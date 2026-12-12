@@ -103,6 +103,30 @@ describe("first-turn connector selection", () => {
     expect(selection.connectorsOff).toEqual(["mail"]);
   });
 
+  it("requests a review when the same visible text restores a different role selection", async () => {
+    const agent = { id: "qa", source: "agent", iconKey: "agent", label: "QA" } as const;
+    const text = "@QA review this";
+    const mentions = [{ spanId: "qa", start: 0, end: 3, mention: agent }];
+    const restored = { ...draft, revision: 14, text, mentions };
+    const options = { ...submission, readDraft: async () => restored };
+    const message = { text, attachmentRefIds: [], agentMentions: [agent] };
+    await expect(readTaskConnectorSelection({ ...options, message })).resolves.toMatchObject({
+      draft: restored,
+    });
+    for (const agentMentions of [[], [{ ...agent, id: "another" }]]) {
+      await expect(
+        readTaskConnectorSelection({ ...options, message: { ...message, agentMentions } }),
+      ).rejects.toThrow("Review it and send again");
+    }
+    await expect(
+      readTaskConnectorSelection({
+        ...options,
+        message,
+        readDraft: async () => ({ ...restored, mentions: [] }),
+      }),
+    ).rejects.toThrow("Review it and send again");
+  });
+
   it.each([
     { ...draft, text: "Newer text" },
     {

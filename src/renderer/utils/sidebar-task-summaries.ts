@@ -1,3 +1,4 @@
+import { isOlderRunSnapshot } from "./task-run-update";
 import type { Task } from "../../shared/types";
 
 export const SELECTED_TASK_HYDRATION_ATTEMPT_CACHE_MAX = 200;
@@ -70,11 +71,17 @@ export function mergeSidebarTaskSummariesWithExisting(
 
   const merged = summaries.map((summary) => {
     const existing = existingById.get(summary.id);
+    if (existing && isOlderRunSnapshot(existing, summary)) {
+      changed = true;
+      return existing;
+    }
     if (!existing || !hasFullTaskPrompt(existing) || hasFullTaskPrompt(summary)) {
       return summary;
     }
 
     changed = true;
+    const newerRun =
+      summary.runRevision !== undefined && summary.runRevision > (existing.runRevision ?? -1);
     return {
       ...existing,
       ...summary,
@@ -85,9 +92,13 @@ export function mergeSidebarTaskSummariesWithExisting(
       agentConfig: existing.agentConfig
         ? { ...existing.agentConfig, ...summary.agentConfig }
         : summary.agentConfig,
-      resultSummary: existing.resultSummary ?? summary.resultSummary,
-      semanticSummary: existing.semanticSummary ?? summary.semanticSummary,
-      bestKnownOutcome: existing.bestKnownOutcome,
+      resultSummary: newerRun
+        ? summary.resultSummary
+        : (existing.resultSummary ?? summary.resultSummary),
+      semanticSummary: newerRun
+        ? summary.semanticSummary
+        : (existing.semanticSummary ?? summary.semanticSummary),
+      bestKnownOutcome: newerRun ? summary.bestKnownOutcome : existing.bestKnownOutcome,
     };
   });
 

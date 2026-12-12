@@ -164,6 +164,26 @@ export const IMAGE_GENERATION_PRICING: Record<string, number> = {
   "gemini-3-pro-image-preview": 0.04,
 };
 
+/** Shared rate selection for preflight estimates and recorded provider usage. */
+export function getRequestPricing(
+  modelId: string,
+  inputTokens: number,
+  providerType?: string | null,
+): ModelPricing | null {
+  const basePricing = getModelPricing(modelId, providerType);
+  if (!basePricing) return null;
+  // Long-context tiers (e.g. GPT-6 above 272K input tokens) reprice the whole request.
+  const tier = basePricing.longContext;
+  return tier && inputTokens > tier.thresholdTokens
+    ? {
+        inputPer1M: tier.inputPer1M,
+        outputPer1M: tier.outputPer1M,
+        cachedInputPer1M: tier.cachedInputPer1M ?? basePricing.cachedInputPer1M,
+        cacheWritePer1M: tier.cacheWritePer1M ?? basePricing.cacheWritePer1M,
+      }
+    : basePricing;
+}
+
 /**
  * Calculate the cost of an LLM API call.
  * @param modelId The model identifier
@@ -183,11 +203,11 @@ export function calculateCost(
   cacheTokenAccounting?: CacheTokenAccounting,
   cacheCostOptions?: CacheCostOptions,
 ): number {
-  const basePricing = getModelPricing(modelId, cacheCostOptions?.providerType);
+  const pricing = getRequestPricing(modelId, inputTokens, cacheCostOptions?.providerType);
 
   // Unknown model: callers that need to distinguish "unpriced" from "free"
   // must check isModelPriced(); the numeric result stays 0 for compatibility.
-  if (!basePricing) {
+  if (!pricing) {
     return 0;
   }
 
@@ -196,17 +216,6 @@ export function calculateCost(
     .toLowerCase()
     .replace(/^(?:openai-codex|openai)\//, "")
     .split("@", 1)[0];
-  // Long-context tiers (e.g. GPT-6 above 272K input tokens) reprice the whole request.
-  const tier = basePricing.longContext;
-  const pricing: ModelPricing =
-    tier && inputTokens > tier.thresholdTokens
-      ? {
-          inputPer1M: tier.inputPer1M,
-          outputPer1M: tier.outputPer1M,
-          cachedInputPer1M: tier.cachedInputPer1M ?? basePricing.cachedInputPer1M,
-          cacheWritePer1M: tier.cacheWritePer1M ?? basePricing.cacheWritePer1M,
-        }
-      : basePricing;
 
   // Cached tokens are already counted in inputTokens but billed at a discount.
   // Discount rate varies by provider: Anthropic = 10% of input price, OpenAI/Azure = 50%.

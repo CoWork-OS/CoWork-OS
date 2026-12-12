@@ -1,3 +1,7 @@
+import { RunRecoveryPanel } from "../RunRecoveryPanel";
+import { canRetryVerification } from "../../../shared/run-recovery";
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { GoalEvidencePanel } from "./GoalEvidencePanel";
 import { canSaveCompletedTaskAsSkill } from "../../../shared/completed-task-skill";
@@ -67,10 +71,12 @@ import {
 } from "../../../shared/access-profiles";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import { isCliAgentChildTask } from "../../../shared/cli-agent-detection";
-import type {
-  ComposerDraft,
-  ComposerDraftPatch,
-  DraftAttachmentRef,
+import {
+  isComposerAgentMention,
+  selectedAgentMentions,
+  type ComposerDraft,
+  type ComposerDraftPatch,
+  type DraftAttachmentRef,
 } from "../../../shared/composer-drafts";
 import { withConnectorOff } from "../../../shared/connectors-off";
 import { NewTaskConnectors } from "./NewTaskConnectors";
@@ -579,8 +585,9 @@ function extractInboxAskQuery(
   value: string,
   mentionSpans: IntegrationMentionSpan[],
 ): string | null {
+  if (mentionSpans.some((span) => isComposerAgentMention(span.mention))) return null;
   const inboxSpans = mentionSpans
-    .filter((span) => isInboxAgentMention(span.mention))
+    .filter((span) => !isComposerAgentMention(span.mention) && isInboxAgentMention(span.mention))
     .sort((a, b) => b.start - a.start);
   const rawStartsWithInbox = /^\s*@inbox(?:\s+agent)?\b/i.test(value);
   if (inboxSpans.length === 0 && !rawStartsWithInbox) return null;
@@ -2665,7 +2672,8 @@ function MainContentComponent({
   const composerPrediction = useComposerPrediction(
     task?.id,
     composerPredictionRevision,
-    task?.status === "completed" &&
+    !!task &&
+      classifyRunOutcome(task).canAdvance &&
       !isTaskWorking &&
       !isReplayMode &&
       !inputValue &&
@@ -3535,7 +3543,7 @@ function MainContentComponent({
   const selectedIntegrationMentions = useMemo<IntegrationMentionSelection[]>(() => {
     const byId = new Map<string, IntegrationMentionSelection>();
     for (const span of integrationMentionSpans) {
-      byId.set(span.mention.id, span.mention);
+      if (!isComposerAgentMention(span.mention)) byId.set(span.mention.id, span.mention);
     }
     return Array.from(byId.values());
   }, [integrationMentionSpans]);
@@ -5380,6 +5388,9 @@ function MainContentComponent({
     const submittedTaskId = task?.id;
     const submittedPendingAttachments = pendingAttachments;
     const submittedIntegrationMentionSpans = integrationMentionSpans;
+    const agentMentions = newLocalWorkspaceId
+      ? selectedAgentMentions(submittedInputValue, submittedIntegrationMentionSpans)
+      : [];
     const submittedQuotedAssistantMessage = quotedAssistantMessage;
     const submittedWelcomeSuggestionDraft = activeWelcomeSuggestionDraft;
     const isSubmittedDraftCurrent = () =>
@@ -5496,6 +5507,7 @@ function MainContentComponent({
         newLocalWorkspaceId && onCreateTask
           ? await captureTaskConnectorSelection({
               text: submittedInputValue,
+              agentMentions,
               attachmentRefIds: submittedPendingAttachments.map((item) => item.draftRefId),
             })
           : undefined;
@@ -5557,10 +5569,14 @@ function MainContentComponent({
         );
       }
       const message = composeResult.message;
-      const createIntegrationMentionOptions =
-        selectedIntegrationMentions.length > 0
+      const createMentionOptions = {
+        ...(selectedIntegrationMentions.length
           ? { integrationMentions: selectedIntegrationMentions }
-          : {};
+          : {}),
+        ...(agentMentions.length
+          ? { agentMentions, isSubmissionCurrent: taskConnectorSelection?.isCurrentOwner }
+          : {}),
+      };
 
       if (goalSlashCommand.matched && goalSlashCommand.action === "start" && onCreateTask) {
         const objective = String(goalSlashCommand.objective || "").trim();
@@ -5592,7 +5608,7 @@ function MainContentComponent({
             taskDomain,
             agentConfig: goalAgentConfig,
             ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-            ...createIntegrationMentionOptions,
+            ...createMentionOptions,
           },
           imagePayload,
           taskConnectorSelection,
@@ -5665,7 +5681,7 @@ function MainContentComponent({
                 executionMode: "plan",
                 taskDomain,
                 ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                ...createIntegrationMentionOptions,
+                ...createMentionOptions,
               }
             : shortcut.action === "review"
               ? {
@@ -5676,20 +5692,20 @@ function MainContentComponent({
                   multitaskLaneCount: 4,
                   multitaskAssignmentMode: "auto_split",
                   ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                  ...createIntegrationMentionOptions,
+                  ...createMentionOptions,
                 }
               : shortcut.action === "cost" || shortcut.action === "diagnostic"
                 ? {
                     executionMode: "analyze",
                     taskDomain,
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                    ...createIntegrationMentionOptions,
+                    ...createMentionOptions,
                   }
                 : {
                     executionMode: "plan",
                     taskDomain,
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                    ...createIntegrationMentionOptions,
+                    ...createMentionOptions,
                   };
         const created = await onCreateTask(
           title,
@@ -5736,7 +5752,7 @@ function MainContentComponent({
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
           },
-          ...createIntegrationMentionOptions,
+          ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
         };
         const baseOptions: CreateTaskOptions = collaborativeModeEnabled
@@ -5973,13 +5989,15 @@ function MainContentComponent({
     const query = normalizeMentionSearch(mentionQuery);
     const options: MentionOption[] = [];
     const includeEveryone =
-      query.length > 0 && ["everybody", "everyone", "all"].some((alias) => alias.startsWith(query));
+      newLocalWorkspaceId &&
+      query.length > 0 &&
+      ["everybody", "everyone", "all"].some((alias) => alias.startsWith(query));
     if (includeEveryone) {
       options.push({
         type: "everyone",
         id: "everyone",
         label: "Everybody",
-        description: "Auto-pick the best agents for this task",
+        description: "Choose up to four active agents for this task",
         icon: "👥",
         color: "#64748b",
       });
@@ -6004,7 +6022,7 @@ function MainContentComponent({
         type: "agent",
         id: role.id,
         label: role.displayName,
-        description: role.description,
+        description: newLocalWorkspaceId ? role.description : "Mention by name in this message",
         icon: role.icon,
         color: role.color,
       });
@@ -6059,6 +6077,7 @@ function MainContentComponent({
     mentionOpen,
     mentionQuery,
     agentRoles,
+    newLocalWorkspaceId,
     normalizedRoleIndex,
     integrationMentionOptions,
     normalizedIntegrationMentionIndex,
@@ -6387,7 +6406,7 @@ function MainContentComponent({
     const after = inputValue.slice(mentionTarget.end);
     const needsSpace = after.length === 0 ? true : !after.startsWith(" ");
     const nextValue = `${before}${insertText}${needsSpace ? " " : ""}${after}`;
-    const nextSpan =
+    const nextSpan: IntegrationMentionSpan | undefined =
       option.type === "integration" && option.integration
         ? {
             spanId: `${option.integration.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
@@ -6403,18 +6422,30 @@ function MainContentComponent({
               promptHint: option.integration.promptHint,
             },
           }
-        : undefined;
+        : newLocalWorkspaceId && (option.type === "agent" || option.type === "everyone")
+          ? {
+              spanId: crypto.randomUUID(),
+              start: mentionTarget.start,
+              end: mentionTarget.start + insertText.length,
+              mention: {
+                source: option.type,
+                id: option.id,
+                label: insertText.slice(1),
+                iconKey: "agent",
+              },
+            }
+          : undefined;
     const nextMentionSpans = replaceIntegrationMentionRange(
       mentionTarget.start,
       mentionTarget.end,
-      insertText,
+      insertText + (needsSpace ? " " : ""),
       nextSpan,
     );
-    setIntegrationMentionSpans(nextMentionSpans);
-    recordDraftMutation(onDraftPatch?.({ mentions: nextMentionSpans }));
     pendingProgrammaticResizeRef.current = true;
     setInputValue(nextValue);
     recordDraftMutation(onDraftValueChange?.(nextValue));
+    setIntegrationMentionSpans(nextMentionSpans);
+    recordDraftMutation(onDraftPatch?.({ mentions: nextMentionSpans }));
     setMentionOpen(false);
     setMentionQuery("");
     setMentionTarget(null);
@@ -10495,7 +10526,11 @@ function MainContentComponent({
                   <ErrorDiagnosisStrip
                     facts={latestErrorFacts}
                     taskId={task.id}
-                    canRetry={!remoteSession}
+                    canRetry={
+                      !remoteSession &&
+                      !canRetryVerification(task) &&
+                      classifyRunOutcome(task).nextAction !== "reconcile"
+                    }
                   />
                 ) : undefined
               }
@@ -10672,21 +10707,25 @@ function MainContentComponent({
               </div>
             </div>
           )}
-          {task.status === "paused" && !hasActiveStructuredInputRequest && (
-            <TaskPauseBanner
-              message={effectivePauseMessage}
-              reasonCode={effectivePauseReasonCode}
-              markdownComponents={markdownComponents}
-              onStopTask={onWrapUpTask ?? onStopTask}
-              onResumeTask={
-                remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)
-              }
-              onOpenAccessProfilePicker={remoteSession ? undefined : handleOpenAccessProfilePicker}
-              onContinueWithoutCommands={
-                remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
-              }
-            />
-          )}
+          {task.status === "paused" &&
+            classifyRunOutcome(task).nextAction !== "reconcile" &&
+            !hasActiveStructuredInputRequest && (
+              <TaskPauseBanner
+                message={effectivePauseMessage}
+                reasonCode={effectivePauseReasonCode}
+                markdownComponents={markdownComponents}
+                onStopTask={onWrapUpTask ?? onStopTask}
+                onResumeTask={
+                  remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)
+                }
+                onOpenAccessProfilePicker={
+                  remoteSession ? undefined : handleOpenAccessProfilePicker
+                }
+                onContinueWithoutCommands={
+                  remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
+                }
+              />
+            )}
           {task.status === "blocked" && (
             <div className="task-status-banner task-status-banner-blocked">
               <div className="task-status-banner-content">
@@ -10722,12 +10761,23 @@ function MainContentComponent({
               <div className="task-status-banner-content">
                 <strong>Cancelled</strong>
                 <span className="task-status-banner-detail">
-                  The task was stopped by you. No further work is running.
+                  {classifyRunOutcome(task).nextAction === "reconcile"
+                    ? "The task stopped. A change still needs to be checked."
+                    : "The task stopped."}
                 </span>
               </div>
             </div>
           )}
-          {!remoteSession && task.status === "interrupted" ? (
+          {!remoteSession && !isReplayMode && (
+            <RunRecoveryPanel
+              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
+              task={task}
+              onChanged={onTasksChanged}
+            />
+          )}
+          {!remoteSession &&
+          task.status === "interrupted" &&
+          classifyRunOutcome(task).nextAction !== "reconcile" ? (
             <SessionProgressCard
               key={`session-recovery:${task.id}`}
               task={task}
@@ -10736,7 +10786,8 @@ function MainContentComponent({
             />
           ) : (
             task.status === "interrupted" &&
-            task.terminalStatus === "resume_available" && (
+            task.terminalStatus === "resume_available" &&
+            classifyRunOutcome(task).nextAction !== "reconcile" && (
               <div className="task-status-banner task-status-banner-paused">
                 <div className="task-status-banner-content">
                   <strong>Resume available</strong>
@@ -10749,15 +10800,18 @@ function MainContentComponent({
           )}
           {task.status === "completed" &&
             task.terminalStatus === "needs_user_action" &&
-            showPersistentNeedsUserActionBanner && (
+            classifyRunOutcome(task).nextAction !== "reconcile" &&
+            (task.outcomeReason === "review_before_replay" ||
+              showPersistentNeedsUserActionBanner) && (
               <div className="task-status-banner task-status-banner-blocked">
                 <div className="task-status-banner-content">
-                  <strong>Completed - action required</strong>
+                  <strong>Needs attention</strong>
                   <span className="task-status-banner-detail">
-                    {typeof latestCompletionEvent?.payload?.verificationMessage === "string" &&
+                    {task.outcomeReason !== "review_before_replay" &&
+                    typeof latestCompletionEvent?.payload?.verificationMessage === "string" &&
                     latestCompletionEvent.payload.verificationMessage.trim().length > 0
                       ? latestCompletionEvent.payload.verificationMessage
-                      : "Verification is pending user evidence before this can be fully marked done."}
+                      : describeOutcomeFollowUp(task, classifyRunOutcome(task))}
                   </span>
                 </div>
               </div>
@@ -11195,6 +11249,11 @@ function getMainContentTaskSignature(task: Task | undefined): string {
     task.title,
     task.status,
     task.terminalStatus ?? "",
+    task.outcomeReason ?? "",
+    task.failureClass ?? "",
+    task.verificationVerdict ?? "",
+    task.runId ?? "",
+    task.runRevision ?? "",
     task.updatedAt,
     task.completedAt ?? "",
     task.pinned ? "pinned" : "unpinned",

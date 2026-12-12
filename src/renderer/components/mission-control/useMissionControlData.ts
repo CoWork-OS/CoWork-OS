@@ -1,3 +1,6 @@
+import { canRespondToTaskRequest } from "../../../shared/run-outcome-presentation";
+import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
+import { projectTaskRunEvent, isStaleTaskRunEvent } from "../../utils/task-run-update";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type {
@@ -253,9 +256,12 @@ export function isTerminalTaskStatus(status: Task["status"]): boolean {
 }
 
 export function resolveMissionColumnForTask(
-  task: Pick<Task, "status" | "boardColumn" | "assignedAgentRoleId">,
+  task: RunSnapshot & Pick<Task, "status" | "boardColumn" | "assignedAgentRoleId">,
 ): MissionColumn["id"] {
-  if (isTerminalTaskStatus(task.status)) return "done";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.successful) return "done";
+  if (outcome.exitCode !== null) return "review";
+  if (task.terminalStatus === "awaiting_verification") return "in_progress";
   const col: Task["boardColumn"] | undefined = task.boardColumn;
   const isTerminalBoardColumn = col === "done" || col === "review";
   if (col === "done") return "done";
@@ -279,12 +285,25 @@ export function isTaskStaleForUi(
   return now - lastTouchedAt >= STALE_TASK_AGE_MS;
 }
 
-/**
- * Completed or cancelled: work with nothing left to do. Failed and interrupted runs are terminal
- * too, but their work still isn't done, so the board keeps flagging them.
- */
-export function isFinishedTaskStatus(status: Task["status"]): boolean {
-  return status === "completed" || status === "cancelled";
+/** Only a verified result or an explicit cancellation closes the deadline. */
+function isFinishedTask(task: RunSnapshot): boolean {
+  const outcome = classifyRunOutcome(task);
+  return outcome.successful || outcome.kind === "cancelled";
+}
+
+export function missionTaskStatus(task: Task): { label: string; tone: string } {
+  const outcome = classifyRunOutcome(task);
+  if (canRespondToTaskRequest(task)) return { label: task.status, tone: task.status };
+  return {
+    label: outcome.label,
+    tone: outcome.successful
+      ? "completed"
+      : outcome.kind === "failed" || outcome.kind === "verification_failed"
+        ? "failed"
+        : outcome.kind === "cancelled"
+          ? "cancelled"
+          : "paused",
+  };
 }
 
 /**
@@ -292,11 +311,11 @@ export function isFinishedTaskStatus(status: Task["status"]): boolean {
  * shows the plain date and never counts as overdue or due soon.
  */
 export function resolveTaskDueInfo(
-  task: Pick<Task, "status" | "dueDate">,
+  task: RunSnapshot & Pick<Task, "status" | "dueDate">,
   now = Date.now(),
 ): TaskDueInfo | null {
   if (!task.dueDate) return null;
-  if (isFinishedTaskStatus(task.status)) {
+  if (isFinishedTask(task)) {
     return {
       label: new Date(task.dueDate).toLocaleDateString(),
       tone: "muted",
@@ -316,6 +335,8 @@ export function resolveTaskAttentionReason(
     Task,
     | "status"
     | "terminalStatus"
+    | "verificationVerdict"
+    | "outcomeReason"
     | "awaitingUserInputReasonCode"
     | "failureClass"
     | "assignedAgentRoleId"
@@ -327,21 +348,17 @@ export function resolveTaskAttentionReason(
   waitingReason?: string | null,
   now = Date.now(),
 ): string | null {
-  // A pending approval or question can wait on a task whose status still says running.
+  // A queue snapshot can be older than the final result. Closed approvals cannot be answered.
+  const outcome = classifyRunOutcome(task);
+  if (isFinishedTask(task)) return null;
+  if (outcome.exitCode !== null) return outcome.kind === "failed" ? "Run failed" : outcome.label;
+  if (task.terminalStatus === "awaiting_verification") return null;
   if (waitingReason) return waitingReason;
-  // Finished work waits on no one, as in classifyTaskActivity: a run finalized as completed
-  // after a denied or timed-out approval keeps its "needs user action" outcome with nothing
-  // pending, and a missing owner, past due date or age means nothing once it is done. Failed
-  // and interrupted runs are terminal too, but still say so below.
-  if (isFinishedTaskStatus(task.status)) return null;
   if (task.terminalStatus === "awaiting_approval") return "Awaiting approval";
-  if (task.terminalStatus === "awaiting_verification") return "Verifying before completion";
   if (task.terminalStatus === "needs_user_action" || task.awaitingUserInputReasonCode)
     return "Waiting on you";
   if (task.status === "blocked") return "Blocked";
   if (task.status === "paused") return "Paused";
-  if (task.status === "failed") return "Run failed";
-  if (task.status === "interrupted") return "Interrupted";
   if (task.failureClass === "dependency_unavailable") return "Dependency unavailable";
   if (task.failureClass === "provider_quota") return "Provider quota issue";
   if (task.failureClass === "user_blocker") return "Needs decision";
@@ -1138,12 +1155,16 @@ export function useMissionControlData(
         if (status) {
           setTasks((previous) =>
             previous.map((task) =>
-              task.id === event.taskId && task.agentConfig?.missionBoardWorkflow
+              task.id === event.taskId &&
+              task.agentConfig?.missionBoardWorkflow &&
+              !isStaleTaskRunEvent(task, event)
                 ? {
-                    ...task,
-                    status,
+                    ...projectTaskRunEvent(
+                      task,
+                      { ...event, type: effectiveType } as TaskEvent,
+                      status,
+                    ),
                     boardColumn: event.payload.boardColumn,
-                    updatedAt: event.timestamp,
                   }
                 : task,
             ),
@@ -1173,10 +1194,11 @@ export function useMissionControlData(
         setTasks((prev) =>
           prev.map((t) => {
             if (t.id !== event.taskId) return t;
-            // Never downgrade a terminal status — post-completion events (e.g. verification_passed)
-            // must not flip a completed task back to "executing".
-            if (isTerminalTaskStatus(t.status) && !isTerminalTaskStatus(newStatus)) return t;
-            return { ...t, status: newStatus, updatedAt: Date.now() };
+            return projectTaskRunEvent(
+              t,
+              { ...event, type: effectiveType } as TaskEvent,
+              newStatus,
+            );
           }),
         );
       }

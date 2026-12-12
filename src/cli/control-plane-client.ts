@@ -46,17 +46,26 @@ export class ControlPlaneClient {
 
     const ws = new WebSocket(this.options.url);
     this.ws = ws;
+    // Transport errors after the handshake also close the socket. Pending requests reject
+    // on close, and only the read-only task follower elects to reconnect.
+    ws.on("error", () => {});
     ws.on("message", (data) => {
+      if (this.ws !== ws) return;
       const frame = parseFrame(String(data));
       if (!frame || frame.type !== "event") return;
       for (const listener of this.listeners) listener(frame);
     });
 
-    await waitForOpen(ws, this.timeoutMs);
-    await this.request("connect", {
-      token: this.options.token,
-      deviceName: this.options.deviceName ?? "cowork-cli",
-    });
+    try {
+      await waitForOpen(ws, this.timeoutMs);
+      await this.request("connect", {
+        token: this.options.token,
+        deviceName: this.options.deviceName ?? "cowork-cli",
+      });
+    } catch (error) {
+      if (this.ws === ws) this.close();
+      throw error;
+    }
   }
 
   onEvent(listener: (frame: ControlPlaneFrame) => void): () => void {
@@ -72,17 +81,33 @@ export class ControlPlaneClient {
     const ws = this.requireSocket();
     const id = randomUUID();
 
-    const response = new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+    const data = JSON.stringify({
+      type: "req",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    });
+    return new Promise<T>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
         ws.off("message", onMessage);
+        ws.off("close", onClose);
+      };
+      const onClose = () => {
+        cleanup();
+        reject(
+          new ControlPlaneRequestError(`Connection closed waiting for ${method}`, "DISCONNECTED"),
+        );
+      };
+      const timer = setTimeout(() => {
+        cleanup();
         reject(new ControlPlaneRequestError(`Timed out waiting for ${method}`));
       }, timeoutMs);
 
       const onMessage = (data: WebSocket.RawData) => {
         const frame = parseFrame(String(data));
         if (!frame || frame.type !== "res" || frame.id !== id) return;
-        clearTimeout(timer);
-        ws.off("message", onMessage);
+        cleanup();
         if (frame.ok) {
           resolve(frame.payload as T);
           return;
@@ -97,12 +122,14 @@ export class ControlPlaneClient {
       };
 
       ws.on("message", onMessage);
+      ws.once("close", onClose);
+      try {
+        ws.send(data);
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
     });
-
-    ws.send(
-      JSON.stringify({ type: "req", id, method, ...(params !== undefined ? { params } : {}) }),
-    );
-    return response;
   }
 
   close(): void {
@@ -113,7 +140,7 @@ export class ControlPlaneClient {
 
   private requireSocket(): WebSocket {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new ControlPlaneRequestError("Control plane is not connected");
+      throw new ControlPlaneRequestError("Control plane is not connected", "DISCONNECTED");
     }
     return this.ws;
   }
@@ -132,16 +159,19 @@ function waitForOpen(ws: WebSocket, timeoutMs: number): Promise<void> {
     };
     const onError = (error: Error) => {
       cleanup();
-      reject(error);
+      reject(new ControlPlaneRequestError(error.message, "DISCONNECTED"));
     };
+    const onClose = () => onError(new Error("Connection closed before the handshake"));
     const cleanup = () => {
       clearTimeout(timer);
       ws.off("open", onOpen);
       ws.off("error", onError);
+      ws.off("close", onClose);
     };
 
     ws.once("open", onOpen);
     ws.once("error", onError);
+    ws.once("close", onClose);
   });
 }
 

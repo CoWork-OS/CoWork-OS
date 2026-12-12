@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "../../../shared/attention";
 import type { Task } from "../../../shared/types";
@@ -106,11 +107,28 @@ describe("buildTeamModel", () => {
     expect(checkedIn.status).toMatch(/^Last checked in today /);
   });
 
+  it.each(stoppedRunCases)(
+    "retains $label in team history without restoring an old approval",
+    ({ snapshot, label }) => {
+      const model = build({
+        roles: [role("ops")],
+        tasks: [task("t1", { ...snapshot, assignedAgentRoleId: "ops" })],
+        attention: [approval("t1")],
+      });
+      expect(model.members[0].recent[0].statusLabel).toBe(label);
+      expect(model.members[0].waiting).toHaveLength(0);
+    },
+  );
+
   it("puts teammates waiting on you first and counts their decisions", () => {
     const model = build({
       roles: [role("ops"), role("quiet")],
       tasks: [
-        task("t1", { assignedAgentRoleId: "ops", terminalStatus: "awaiting_approval" }),
+        task("t1", {
+          assignedAgentRoleId: "ops",
+          status: "blocked",
+          terminalStatus: "awaiting_approval",
+        }),
         task("t2", { assignedAgentRoleId: "quiet", updatedAt: NOW }),
       ],
       attention: [approval("t1")],

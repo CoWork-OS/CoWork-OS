@@ -5,7 +5,7 @@ import { ArrowRight, Calendar, PackageOpen, Tag, X, Zap } from "lucide-react";
 import { ActivityFeed } from "../ActivityFeed";
 import { MentionInput } from "../MentionInput";
 import { MentionList } from "../MentionList";
-import { BOARD_COLUMNS, TASK_PRIORITY_OPTIONS } from "./useMissionControlData";
+import { BOARD_COLUMNS, TASK_PRIORITY_OPTIONS, missionTaskStatus } from "./useMissionControlData";
 import type { MissionControlData } from "./useMissionControlData";
 import type {
   EvidenceRef,
@@ -212,6 +212,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
   const estimate = formatTaskEstimate(task.estimatedMinutes);
   const stale = isTaskStale(task);
   const terminal = isTaskTerminal(task);
+  const result = missionTaskStatus(task);
   const nextMissionColumn = getTaskNextMissionColumn(task);
   const nextMissionLabel =
     BOARD_COLUMNS.find((column) => column.id === nextMissionColumn)?.label || "Done";
@@ -225,9 +226,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           {isAllWorkspacesSelected && (
             <span className="mc-v2-workspace-tag">{getWorkspaceName(task.workspaceId)}</span>
           )}
-          <span className={`mc-v2-status-pill status-${task.status}`}>
-            {task.status.replace("_", " ")}
-          </span>
+          <span className={`mc-v2-status-pill status-${result.tone}`}>{result.label}</span>
         </div>
         <div className="mc-v2-detail-updated">
           {agentContext.getUiCopy("mcTaskUpdatedAt", { time: formatRelativeTime(task.updatedAt) })}

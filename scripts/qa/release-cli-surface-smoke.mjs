@@ -91,11 +91,16 @@ function run(entry, args, env, timeoutMs = 90000) {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
+    let stdout = "";
     let timedOut = false;
     const capture = (data) => {
       output = (output + data).slice(-1024 * 1024);
     };
-    child.stdout.on("data", capture);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (data) => {
+      stdout = (stdout + data).slice(-1024 * 1024);
+      capture(data);
+    });
     child.stderr.on("data", capture);
     const timer = setTimeout(() => {
       timedOut = true;
@@ -107,7 +112,7 @@ function run(entry, args, env, timeoutMs = 90000) {
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      if (code === 0 && !timedOut) resolve(output);
+      if (code === 0 && !timedOut) resolve({ stdout, combined: output });
       else
         reject(
           new Error(
@@ -213,6 +218,11 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const env = {
   ...inherited,
   COWORK_USER_DATA_DIR: path.join(root, "profile"),
+  COWORK_CLI_CONFIG_DIR: path.join(root, "cli"),
+  // This fresh synthetic profile must never open the user's login keychain.
+  COWORK_DISABLE_OS_KEYCHAIN: "1",
+  COWORK_DISABLE_UPDATE_CHECK: "1",
+  COWORK_BACKGROUND_AUTOSTART: "0",
   COWORK_IMPORT_ENV_SETTINGS: "1",
   COWORK_STARTUP_QUIET: "1",
   OLLAMA_BASE_URL: `http://127.0.0.1:${server.address().port}`,
@@ -221,30 +231,62 @@ const env = {
 fs.mkdirSync(env.COWORK_USER_DATA_DIR);
 try {
   for (const entry of ["cowork-cli.js", "coworkctl.js", "coworkd-node.js"]) {
-    assert.match(await run(entry, ["--help"], env), /Usage|CoWork OS CLI/);
+    // coworkctl writes help to stderr. Task results below must appear on stdout.
+    const { combined } = await run(entry, ["--help"], env);
+    assert.match(combined, /Usage|CoWork OS CLI/);
   }
-  for (const label of ["cold", "warm"]) {
-    const output = await run(
-      "cowork-cli.js",
-      [
-        "run",
-        "who are you?",
-        "--provider",
-        "ollama",
-        "--model",
-        "release-fixture",
-        "--cwd",
-        root,
-        "--timeout-ms",
-        "60000",
-      ],
-      env,
+  const taskArgs = [
+    "run",
+    "who are you?",
+    "--provider",
+    "ollama",
+    "--model",
+    "release-fixture",
+    "--cwd",
+    root,
+    "--timeout-ms",
+    "60000",
+  ];
+  const answer = "I am CoWork OS. Synthetic local CLI validation passed.";
+  // An existing profile misses first-open schema worker diagnostics.
+  const { stdout: json } = await run("cowork-cli.js", [...taskArgs, "--json"], {
+    ...env,
+    COWORK_USER_DATA_DIR: path.join(root, "first-json-profile"),
+    COWORK_CLI_CONFIG_DIR: path.join(root, "first-json-cli"),
+  });
+  const records = json
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line));
+  assert.equal(records.filter((row) => row.type === "task_outcome").length, 1);
+  const result = records.at(-1);
+  assert.equal(result.type, "task_outcome");
+  assert.equal(result.outcome, "verified");
+  assert.equal(result.successful, true);
+  assert.equal(result.exitCode, 0);
+  for (const type of ["assistant_message", "result_summary"]) {
+    assert.ok(
+      records.some(
+        (row) => row.type === type && row.taskId === result.taskId && row.message === answer,
+      ),
     );
-    assert.match(output, /Synthetic local CLI validation passed/);
-    assert.match(output, /Status: completed/);
+  }
+  console.log("Installed CLI cold JSON run passed.");
+  for (const label of ["cold", "warm"]) {
+    const { stdout } = await run("cowork-cli.js", taskArgs, env);
+    const lines = stdout.trimEnd().split(/\r?\n/);
+    assert.deepEqual(
+      lines.filter((line) => line.includes(answer)),
+      [answer],
+    );
+    assert.deepEqual(
+      lines.filter((line) => line === "Completed"),
+      ["Completed"],
+    );
+    assert.equal(lines.at(-1), "Completed");
     console.log(`Installed CLI ${label} local run passed.`);
   }
-  assert.ok(requests >= 2, "Expected the local provider to serve both runs");
+  assert.ok(requests >= 3, "Expected the local provider to serve all three runs");
   if (process.platform !== "linux" || env.DISPLAY || env.WAYLAND_DISPLAY) {
     await checkLauncher(env);
   } else {

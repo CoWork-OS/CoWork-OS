@@ -1,3 +1,4 @@
+import { decideRunOutcome, type RunDecisionInput } from "../../shared/run-outcome";
 import type {
   StepFailureClass,
   Task,
@@ -7,10 +8,7 @@ import type {
   TaskTerminalStatus,
 } from "../../shared/types";
 
-export interface OutcomeDecisionInput {
-  requestedStatus: TaskStatus;
-  terminalStatus?: TaskTerminalStatus;
-  failureClass?: StepFailureClass;
+export interface OutcomeDecisionInput extends RunDecisionInput {
   resultSummary?: string;
   outputSummary?: TaskOutputSummary;
   bestKnownOutcome?: TaskBestKnownOutcome;
@@ -114,95 +112,10 @@ export function mergeBestKnownOutcome(
   };
 }
 
-function isHardFailureWithoutRecovery(failureClass?: StepFailureClass): boolean {
-  return failureClass === "required_verification" || failureClass === "user_blocker";
-}
-
+/** Backwards-compatible task row projection of the shared run decision. */
 export function decideTaskOutcome(input: OutcomeDecisionInput): OutcomeDecision {
-  const requestedTerminalStatus = input.terminalStatus;
-  const failureClass = input.failureClass;
-  const hasEvidence = hasSubstantiveOutcomeEvidence(input);
-
-  if (
-    input.requestedStatus === "blocked" ||
-    requestedTerminalStatus === "awaiting_approval" ||
-    requestedTerminalStatus === "awaiting_verification"
-  ) {
-    return {
-      status: "blocked",
-      terminalStatus:
-        requestedTerminalStatus === "awaiting_verification"
-          ? "awaiting_verification"
-          : "awaiting_approval",
-      failureClass: undefined,
-    };
-  }
-
-  if (input.requestedStatus === "paused" || requestedTerminalStatus === "needs_user_action") {
-    return {
-      status: input.requestedStatus === "completed" ? "completed" : "paused",
-      terminalStatus: "needs_user_action",
-      failureClass: undefined,
-    };
-  }
-
-  if (input.requestedStatus === "interrupted" || requestedTerminalStatus === "resume_available") {
-    return {
-      status: "interrupted",
-      terminalStatus: hasEvidence ? "resume_available" : "failed",
-      failureClass: hasEvidence ? failureClass : failureClass || "unknown",
-    };
-  }
-
-  if (input.requestedStatus === "failed") {
-    if (hasEvidence && !isHardFailureWithoutRecovery(failureClass)) {
-      return {
-        status: "completed",
-        terminalStatus: "partial_success",
-        failureClass: failureClass || "unknown",
-      };
-    }
-    return {
-      status: "failed",
-      terminalStatus: "failed",
-      failureClass: failureClass || "unknown",
-    };
-  }
-
-  if (input.requestedStatus === "completed") {
-    if (requestedTerminalStatus === "failed") {
-      return {
-        status: "failed",
-        terminalStatus: "failed",
-        failureClass: failureClass || "unknown",
-      };
-    }
-    if (requestedTerminalStatus === "partial_success") {
-      return {
-        status: "completed",
-        terminalStatus: "partial_success",
-        failureClass: failureClass || "contract_error",
-      };
-    }
-    if (hasEvidence && failureClass && !isHardFailureWithoutRecovery(failureClass)) {
-      return {
-        status: "completed",
-        terminalStatus: "partial_success",
-        failureClass,
-      };
-    }
-    return {
-      status: "completed",
-      terminalStatus: "ok",
-      failureClass: undefined,
-    };
-  }
-
-  return {
-    status: input.requestedStatus,
-    terminalStatus: requestedTerminalStatus || "ok",
-    failureClass,
-  };
+  const { status, terminalStatus, failureClass } = decideRunOutcome(input);
+  return { status, terminalStatus, failureClass };
 }
 
 export function getTaskBestKnownOutcome(

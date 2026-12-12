@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../../shared/__tests__/run-outcome-cases";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ getToken: vi.fn(), refreshToken: vi.fn() }));
@@ -22,6 +23,8 @@ vi.mock("../../../utils/google-workspace-auth", () => ({
 }));
 
 import { createRoutineWorkflowActionExecutor } from "../action-executor";
+import { RoutineWorkflowSecretStore } from "../secret-store";
+import * as signedWebhook from "../signed-webhook";
 import { routineStepAgentConfig, type RoutineStepAgentTask } from "../step-agent-config";
 
 // As both runtimes wire it; the stand-in daemon holds one task that has read a web page.
@@ -45,7 +48,7 @@ const stepAgentConfig = (step: RoutineStepAgentTask) =>
     },
     step,
   );
-import { WorkflowChatDeliveryUnconfirmedError } from "../engine";
+import { WorkflowActionUnconfirmedError, WorkflowChatDeliveryUnconfirmedError } from "../engine";
 import { MCPClientManager } from "../../../mcp/client/MCPClientManager";
 
 describe("Routine workflow action executor", () => {
@@ -68,6 +71,40 @@ describe("Routine workflow action executor", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    { status: 202, body: { success: true } },
+    { status: 200, body: { success: true, status: "queued" } },
+    { status: 200, body: { success: true, status: "partial" } },
+    { status: 200, body: { success: true, receipt: { status: "unknown" } } },
+  ])("holds a webhook without final confirmation ($status and $body)", async ({ status, body }) => {
+    vi.spyOn(RoutineWorkflowSecretStore.prototype, "resolve").mockReturnValue("fixture");
+    const send = vi.spyOn(signedWebhook, "executeSignedWebhook").mockResolvedValue({
+      status,
+      body,
+      ok: true,
+    });
+    const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
+      createAgentTask: vi.fn(),
+      getTaskSnapshot: vi.fn(),
+    });
+    const step = googleStep("custom.webhook", {
+      secretRef: "fixture",
+      url: "https://hooks.example.invalid/action",
+    });
+    await expect(execute({ ...step, iterationPath: [1, 2] })).rejects.toBeInstanceOf(
+      WorkflowActionUnconfirmedError,
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        beforeSend: expect.any(Function),
+        idempotencyKey: "run-1:google:1:2",
+        signal: step.signal,
+      }),
+    );
   });
 
   it("uses the workflow-bound Google account for first-party actions", async () => {
@@ -119,12 +156,30 @@ describe("Routine workflow action executor", () => {
     expect(result).toMatchObject({ updates: { updatedRows: 1 }, spreadsheetId: "sheet-1" });
   });
 
+  it.each(stoppedRunCases)(
+    "only lets a verified workflow step advance ($label)",
+    async ({ snapshot, kind, label }) => {
+      const execute = createRoutineWorkflowActionExecutor({
+        stepAgentConfig,
+        createAgentTask: async () => ({ id: "decision" }),
+        getTaskSnapshot: async () => ({ ...snapshot, resultSummary: "yes" }),
+      });
+      const decision = execute(googleStep("ai.decide", { input: "Decide." }));
+      if (kind === "verified") await expect(decision).resolves.toMatchObject({ decision: true });
+      else await expect(decision).rejects.toThrow(label);
+    },
+  );
+
   it("starts an agent step marked with the sources of the text its input quotes", async () => {
     const createAgentTask = vi.fn(async (_input: Record<string, unknown>) => ({ id: "next-task" }));
     const execute = createRoutineWorkflowActionExecutor({
       stepAgentConfig,
       createAgentTask,
-      getTaskSnapshot: async () => ({ status: "completed", resultSummary: "Done." }),
+      getTaskSnapshot: async () => ({
+        status: "completed",
+        terminalStatus: "ok",
+        resultSummary: "Done.",
+      }),
     });
     const sourcesOf = (call: number) =>
       ((createAgentTask.mock.calls[call][0].agentConfig as Any).initialUntrustedSources ?? []).map(
@@ -159,7 +214,9 @@ describe("Routine workflow action executor", () => {
   });
 
   it("summarizes actual unread inbox previews from the explicitly bound Gmail account", async () => {
-    const createAgentTask = vi.fn(async (_input: { prompt: string }) => ({ id: "summary-task" }));
+    const createAgentTask = vi.fn(async (_input: { prompt: string; agentConfig: unknown }) => ({
+      id: "summary-task",
+    }));
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json({ emailAddress: "two@example.com" }))
       .mockResolvedValueOnce(Response.json({ messages: [{ id: "gmail123" }] }))
@@ -177,7 +234,11 @@ describe("Routine workflow action executor", () => {
     const execute = createRoutineWorkflowActionExecutor({
       stepAgentConfig,
       createAgentTask,
-      getTaskSnapshot: async () => ({ status: "completed", resultSummary: null }),
+      getTaskSnapshot: async () => ({
+        status: "completed",
+        terminalStatus: "ok",
+        resultSummary: null,
+      }),
       getTaskReply: async () => "Brief is due Friday.",
     });
 
@@ -287,6 +348,112 @@ describe("Routine workflow action executor", () => {
     expect(auth.getToken).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["gmail.notify", { to: "test@example.com", body: "Test" }, {}, { id: "message" }],
+    ["gmail.draft_email", { to: "test@example.com", body: "Draft" }, {}, { id: "draft" }],
+    ["gmail.archive", { threadId: "thread" }, { id: "wrong-thread" }, { id: "thread" }],
+    [
+      "sheets.add_row",
+      { spreadsheetId: "sheet", range: "A:B", values: [["a"], ["b"]] },
+      { updates: { updatedRows: 1 } },
+      { updates: { updatedRows: 2 } },
+    ],
+    [
+      "sheets.update_rows",
+      { spreadsheetId: "sheet", range: "A:B", values: ["a"] },
+      { updatedRows: 0 },
+      { updatedRows: 1 },
+    ],
+    ["sheets.clear_rows", { spreadsheetId: "sheet", range: "A:B" }, {}, { clearedRange: "A:B" }],
+    ["drive.create_folder", { name: "Folder" }, {}, { id: "folder" }],
+    [
+      "calendar.block_time",
+      { summary: "Appointment", start: "2026-03-01T10:00:00Z", end: "2026-03-01T11:00:00Z" },
+      { id: "event", status: "cancelled" },
+      { id: "event", status: "confirmed" },
+    ],
+    ["docs.create", { title: "Notes" }, {}, { documentId: "doc" }],
+    ["tasks.create", { title: "Task" }, { id: "task", success: false }, { id: "task" }],
+  ] as const)(
+    "requires a provider receipt for %s",
+    async (operation, input, missing, confirmed) => {
+      const execute = createRoutineWorkflowActionExecutor({
+        stepAgentConfig,
+        createAgentTask: vi.fn(),
+        getTaskSnapshot: vi.fn(),
+      });
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(Response.json(missing))
+        .mockResolvedValueOnce(Response.json(confirmed));
+      const params = googleStep(operation, input);
+      await expect(execute(params)).rejects.toBeInstanceOf(WorkflowActionUnconfirmedError);
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect(execute({ ...params, runId: "another-run" })).resolves.toBeDefined();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("accepts an empty Gmail batch response only for a completed HTTP request", async () => {
+    const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
+      createAgentTask: vi.fn(),
+      getTaskSnapshot: vi.fn(),
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const input = googleStep("gmail.mark_read", { messageIds: ["one"], read: true });
+    await expect(execute(input)).rejects.toBeInstanceOf(WorkflowActionUnconfirmedError);
+    await expect(execute({ ...input, runId: "another-run" })).resolves.toMatchObject({
+      messageIds: ["one"],
+      read: true,
+    });
+  });
+
+  it("does not claim the content was written after creating a blank document", async () => {
+    const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
+      createAgentTask: vi.fn(),
+      getTaskSnapshot: vi.fn(),
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ documentId: "doc" }))
+      .mockResolvedValueOnce(Response.json({ replies: [] }));
+    await expect(
+      execute(googleStep("docs.create", { title: "Draft", content: "Body" })),
+    ).rejects.toBeInstanceOf(WorkflowActionUnconfirmedError);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["gmail.notify", "drive.create_folder", "calendar.block_time", "tasks.create"])(
+    "rechecks ownership after loading credentials for %s",
+    async (operation) => {
+      const owner = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("Ownership changed"));
+      const execute = createRoutineWorkflowActionExecutor({
+        stepAgentConfig,
+        assertAutomationOwner: owner,
+        createAgentTask: vi.fn(),
+        getTaskSnapshot: vi.fn(),
+      });
+      await expect(
+        execute(
+          googleStep(operation, {
+            to: "test@example.com",
+            name: "Draft",
+            title: "Draft",
+            summary: "Block",
+            start: "10:00",
+            end: "11:00",
+          }),
+        ),
+      ).rejects.toThrow("Ownership changed");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it("blocks custom MCP tools outside the routine connector allowlist", async () => {
     const manager = MCPClientManager.getInstance();

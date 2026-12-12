@@ -723,6 +723,7 @@ export type EventType =
   | "executing"
   | "tool_call"
   | "tool_result"
+  | "tool_receipt_recorded"
   | "tool_error"
   | "assistant_message"
   | "approval_requested"
@@ -814,6 +815,9 @@ export type EventType =
   | "shell_session_closed"
   | "llm_routing_changed"
   | "llm_retry"
+  | "llm_provider_stop"
+  | "llm_output_budget"
+  | "llm_output_budget_escalation"
   | "follow_up_completed"
   | "follow_up_failed"
   | "tool_warning"
@@ -1475,6 +1479,7 @@ export interface PermissionRuntimeInfo {
 }
 
 export type ToolResultEnvelopeStatus =
+  | "unknown"
   | "queued"
   | "running"
   | "success"
@@ -1501,11 +1506,16 @@ export type ToolAttemptStatus =
 /** One dispatched call of a tool that writes or whose effect is unknown. */
 export interface ToolAttempt {
   id: string;
+  operationId?: string;
+  runId?: string;
+  /** Digest of an intended complete file replacement, never the contents. */
+  expectedHash?: string;
+  resolution?: string;
   taskId: string;
   stepId?: string;
   toolName: string;
   argsHash: string;
-  /** Stable across retries and restarts: derived from task, step, tool and canonical args. */
+  /** Stable for one logical operation. A new intent receives a new key even with identical args. */
   idempotencyKey: string;
   effect: Exclude<ToolAttemptEffect, "read">;
   /** File, path or URL the call acts on, when its input names one. */
@@ -1891,6 +1901,9 @@ export const TOOL_GROUPS = {
   // Write operations - medium risk
   "group:write": [
     "proof_lab_verify",
+    "generate_video",
+    "get_video_generation_job",
+    "cancel_video_generation_job",
     "local_photoshop_create",
     "local_photoshop_edit",
     "native_application_create",
@@ -2735,6 +2748,8 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /** Internal read-only verifier scope. Only an answer may be checked from the supplied text alone. */
+  verificationInput?: "answer" | "work";
   /** Internal control-plane record. The graph is the sole executor for these board cards. */
   missionBoardWorkflow?: MissionBoardWorkflowConfig;
   missionBoardStage?: "work" | "review";
@@ -2747,7 +2762,7 @@ export interface AgentConfig {
    * Set on each task a workspace project run started: the run it belongs to and its key in
    * the plan. A task whose run was stopped is not resumed after a restart.
    */
-  workspaceProjectTask?: { projectId: string; runId: string; key: string };
+  workspaceProjectTask?: { projectId: string; runId: string; key: string; filePath?: string };
   /**
    * Internal orchestrator-only marker for team work item lanes that reuse the
    * researcher worker label. These lanes keep the researcher tool denylist but
@@ -2755,6 +2770,8 @@ export interface AgentConfig {
    * follow-up overrides.
    */
   teamWorkItemLane?: boolean;
+  /** Set by the task writer only. Revalidate this item before a queued child executes. */
+  teamWorkItemAdmission?: { teamRunId: string; teamItemId: string };
   /** Require git worktree isolation for this task and fail fast if unavailable. */
   requireWorktree?: boolean;
   /**
@@ -3011,6 +3028,11 @@ export interface ResearchWorkflowConfig {
 
 export interface Task {
   id: string;
+  /** Host-issued execution identity and monotonically increasing lifecycle revision. */
+  runId?: string;
+  runRevision?: number;
+  /** Stable reason for the last decision. Cleared on a new run. */
+  outcomeReason?: string;
   title: string;
   prompt: string;
   rawPrompt?: string; // Original prompt used for intent routing (without strategy decoration)
@@ -3091,6 +3113,8 @@ export interface Task {
   strategyLock?: boolean; // When true, do not re-route intent at runtime
   budgetProfile?: "balanced" | "strict" | "aggressive";
   // Execution result metadata (for partial success + diagnostics)
+  /** Last unresolved provider outcome of this turn, safe to retain across restart. */
+  providerStop?: TaskProviderStop;
   terminalStatus?: TaskTerminalStatus;
   failureClass?: StepFailureClass;
   verificationVerdict?: VerificationVerdict;
@@ -3171,6 +3195,14 @@ export interface SkillApplication {
   appliedAt: number;
   contextDirectives?: SkillContextDirectives;
 }
+
+export type TaskProviderStop =
+  | "refusal"
+  | "malformed"
+  | "empty"
+  | "max_tokens"
+  | "transport_error"
+  | "end_turn";
 
 export type TaskTerminalStatus =
   | "ok"
@@ -3259,7 +3291,15 @@ export interface ResourceOverlap {
   holders: ResourceClaimHolder[];
 }
 
-export interface MergeReviewTask {
+export interface MergeReviewTask extends Pick<
+  Task,
+  | "runId"
+  | "runRevision"
+  | "terminalStatus"
+  | "failureClass"
+  | "verificationVerdict"
+  | "outcomeReason"
+> {
   taskId: string;
   title: string;
   branch: string;
@@ -4849,6 +4889,11 @@ export interface BotWorkItem {
   title: string;
   view: BotWorkView;
   status: TaskStatus | "scheduled";
+  terminalStatus?: TaskTerminalStatus;
+  failureClass?: StepFailureClass;
+  verificationVerdict?: VerificationVerdict;
+  providerStop?: TaskProviderStop;
+  outcomeReason?: string;
   ownership: "assigned" | "delegated";
   assignedAgentRoleId?: string;
   parentTaskId?: string;
@@ -6309,6 +6354,8 @@ export interface AgentTeamRun {
   id: string;
   teamId: string;
   rootTaskId: string;
+  /** Captured by the task store at publication. Legacy rows have no run identity. */
+  rootRunId?: string;
   status: AgentTeamRunStatus;
   startedAt: number;
   completedAt?: number;
@@ -6703,6 +6750,10 @@ export type ManagedSessionStatus =
   | "awaiting_input"
   | "interrupted"
   | "completed"
+  | "partial_success"
+  | "needs_user_action"
+  | "verification_failed"
+  | "unverified"
   | "failed"
   | "cancelled";
 
@@ -8269,6 +8320,7 @@ export const IPC_CHANNELS = {
   TASK_WRAP_UP: "task:wrapUp",
   TASK_PAUSE: "task:pause",
   TASK_RESUME: "task:resume",
+  TASK_RECOVER_RUN: "task:recoverRun",
   TASK_FORK_SESSION: "task:forkSession",
   // Suggested tasks the agent proposed (task-proposals.ts)
   TASK_PROPOSAL_LIST: "taskProposal:list",
@@ -8612,6 +8664,8 @@ export const IPC_CHANNELS = {
   WORKSPACE_PROJECT_START: "workspaceProject:start",
   WORKSPACE_PROJECT_STOP: "workspaceProject:stop",
   WORKSPACE_PROJECT_OVERVIEW: "workspaceProject:overview",
+  WORKSPACE_PROJECT_PREVIEW: "workspaceProject:preview",
+  WORKSPACE_PROJECT_ACCEPT: "workspaceProject:accept",
   TASK_MOVE_COLUMN: "task:moveColumn",
   TASK_SET_PRIORITY: "task:setPriority",
   TASK_SET_DUE_DATE: "task:setDueDate",

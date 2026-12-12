@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { ToolAttemptTracker } from "../../runtime/tool-attempts";
+import { testToolAttemptStore } from "../../__tests__/helpers/tool-attempt-store";
 
 // ToolRegistry instantiates MentionTools which requires a live DatabaseManager. Mock it for unit tests.
 vi.mock("../mention-tools", () => {
@@ -19,6 +21,52 @@ vi.mock("../mention-tools", () => {
 });
 
 describe("ToolRegistry MCP screenshot naming", () => {
+  it("records the local copy of read-only connector data before writing or registering it", async () => {
+    const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-local-copy-"));
+    try {
+      const { ToolRegistry } = await import("../registry");
+      const daemon = { logEvent: vi.fn(), registerArtifact: vi.fn() };
+      const registry = Object.assign(Object.create(ToolRegistry.prototype), {
+        workspace: { id: "local", path: workspacePath, permissions: { read: true, write: true } },
+        taskId: "task",
+        daemon,
+      });
+      const store = testToolAttemptStore();
+      const attempts = new ToolAttemptTracker(store, "task", "run");
+      registry.setToolAttemptSource(() => attempts);
+      const save = () =>
+        registry.formatMCPResult(
+          {
+            content: [
+              {
+                type: "image",
+                mimeType: "image/png",
+                data: Buffer.from("fixture").toString("base64"),
+              },
+            ],
+          },
+          "screenshot",
+          { name: "photo" },
+        );
+      vi.spyOn(store, "begin").mockRejectedValueOnce(new Error("storage offline"));
+      await expect(save()).rejects.toThrow("not dispatched");
+      expect(fs.readdirSync(workspacePath)).toEqual([]);
+      expect(daemon.registerArtifact).not.toHaveBeenCalled();
+      await save();
+      expect([...store.rows.values()]).toEqual([
+        expect.objectContaining({
+          toolName: "write_file",
+          runId: "run",
+          target: "photo.png",
+          status: "completed",
+        }),
+      ]);
+      expect(fs.readFileSync(path.join(workspacePath, "photo.png"), "utf8")).toBe("fixture");
+      expect(daemon.registerArtifact).toHaveBeenCalledOnce();
+    } finally {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+    }
+  });
   it("saves MCP inline image content using input.name as <name>.png and returns the saved filename", async () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-mcp-img-"));
 

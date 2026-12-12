@@ -1096,15 +1096,16 @@ export class WorkSessionContractRepository {
     for (const child of children) {
       if (child.status === "pending") counts.pendingCount += 1;
       else if (child.status === "running") counts.runningCount += 1;
-      else if (child.outcome === "complete" || child.status === "completed")
-        counts.completedCount += 1;
-      else if (child.outcome === "partial" || child.status === "partial") counts.partialCount += 1;
       else if (
         child.outcome === "failed" ||
         child.status === "failed" ||
         child.status === "cancelled"
       ) {
         counts.failedCount += 1;
+      } else if (child.outcome === "complete" && child.status === "completed") {
+        counts.completedCount += 1;
+      } else {
+        counts.partialCount += 1;
       }
     }
     const terminal = counts.pendingCount === 0 && counts.runningCount === 0;

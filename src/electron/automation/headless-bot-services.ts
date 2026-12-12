@@ -101,7 +101,7 @@ export function createHeadlessBotAutomation(input: {
             "interrupted",
           ])
         ).filter((task) => task.assignedAgentRoleId === agentRoleId && !task.heartbeatRunId),
-      getTaskStatus: async (taskId) => (await tasks.findById(taskId))?.status,
+      getTaskStatus: (taskId) => tasks.findById(taskId),
       // No implicit workspace selection: pending work and scoped signals choose it.
       getDefaultWorkspaceId: () => undefined,
       getDefaultWorkspacePath: () => undefined,

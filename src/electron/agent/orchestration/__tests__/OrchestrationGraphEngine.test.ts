@@ -60,6 +60,7 @@ function makeTask(id: string, status: Task["status"] = "queued", parentTaskId?: 
     title: id,
     prompt: "task prompt",
     status,
+    ...(status === "completed" ? { terminalStatus: "ok" as const } : {}),
     workspaceId: "workspace-1",
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -87,8 +88,11 @@ function makeDeps(overrides: Partial<OrchestrationGraphEngineDeps> = {}) {
       tasks.set(task.id, task);
       return task;
     }),
-    createRootTask: vi.fn(async () => {
-      const task = makeTask(`root-${++nextTaskId}`, "queued");
+    createRootTask: vi.fn(async (params) => {
+      const task = {
+        ...makeTask(`root-${++nextTaskId}`, "queued"),
+        agentConfig: params.agentConfig,
+      };
       tasks.set(task.id, task);
       return task;
     }),
@@ -645,7 +649,7 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
       Object.fromEntries(snapshot.nodes.map((node) => [node.key, node.status]));
     const complete = (snapshot: typeof initial, key: string) => {
       const taskId = snapshot.nodes.find((node) => node.key === key)!.taskId!;
-      tasks.set(taskId, { ...tasks.get(taskId)!, status: "completed" });
+      tasks.set(taskId, { ...tasks.get(taskId)!, status: "completed", terminalStatus: "ok" });
     };
 
     expect(statuses(initial)).toEqual({ A: "running", B: "pending", C: "pending", D: "running" });
@@ -674,6 +678,37 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
     expect(deps.createChildTask).toHaveBeenCalledTimes(4);
   });
 
+  it.each([
+    { terminalStatus: "partial_success" },
+    { terminalStatus: "needs_user_action" },
+    { terminalStatus: "ok", verificationVerdict: "FAIL" },
+    { terminalStatus: "ok", verificationVerdict: "PARTIAL" },
+    { terminalStatus: undefined },
+  ] as const)("blocks unverified immediate and recovered completions %#", async (outcome) => {
+    for (const immediate of [true, false]) {
+      const { deps, tasks } = makeDeps();
+      const worker = { ...makeTask("worker", "completed"), ...outcome };
+      if (immediate) vi.mocked(deps.createChildTask).mockResolvedValueOnce(worker);
+      const engine = new OrchestrationGraphEngine(db, deps);
+      const first = await engine.createRun({
+        rootTaskId: `root-result-${immediate}`,
+        workspaceId: "workspace-1",
+        kind: "workflow",
+        maxParallel: 2,
+        nodes: [makeNode("source"), makeNode("consumer")],
+        edges: [{ fromNodeKey: "source", toNodeKey: "consumer" }],
+      });
+      if (!immediate) tasks.set("child-1", { ...worker, id: "child-1" });
+      const recovered = new OrchestrationGraphEngine(db, deps);
+      await recovered.resumeRunningRuns();
+      const result = await recovered.getRepository().findSnapshotByRunId(first.run.id);
+      expect(result?.run.status).toBe("failed");
+      expect(result?.nodes.map((node) => node.status)).toEqual(["blocked", "blocked"]);
+      expect(deps.createChildTask).toHaveBeenCalledTimes(1);
+      expect(deps.cancelTask).not.toHaveBeenCalled();
+    }
+  });
+
   it("preserves completed dependency behavior after persisted task recovery", async () => {
     const { deps, tasks } = makeDeps();
     const engine = new OrchestrationGraphEngine(db, deps);
@@ -689,7 +724,11 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
     expect(first?.status).toBe("running");
     expect(snapshot.nodes.find((node) => node.key === "second")?.status).toBe("pending");
 
-    tasks.set(first!.taskId!, { ...tasks.get(first!.taskId!)!, status: "completed" });
+    tasks.set(first!.taskId!, {
+      ...tasks.get(first!.taskId!)!,
+      status: "completed",
+      terminalStatus: "ok",
+    });
     const recovered = new OrchestrationGraphEngine(db, deps);
     await recovered.resumeRunningRuns();
 
@@ -712,7 +751,11 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
     const lane = snapshot.nodes.find((node) => node.key === "lane");
     expect(lane?.status).toBe("running");
 
-    tasks.set(lane!.taskId!, { ...tasks.get(lane!.taskId!)!, status: "completed" });
+    tasks.set(lane!.taskId!, {
+      ...tasks.get(lane!.taskId!)!,
+      status: "completed",
+      terminalStatus: "ok",
+    });
     await engine.tickRun(snapshot.run.id);
     const finished = await engine.getRepository().findSnapshotByRunId(snapshot.run.id);
     expect(finished?.run.status).toBe("completed");
@@ -729,7 +772,11 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
     expect(synthesis?.taskId).toBeTruthy();
     expect(deps.createChildTask).toHaveBeenCalledTimes(2);
 
-    tasks.set(synthesis!.taskId!, { ...tasks.get(synthesis!.taskId!)!, status: "completed" });
+    tasks.set(synthesis!.taskId!, {
+      ...tasks.get(synthesis!.taskId!)!,
+      status: "completed",
+      terminalStatus: "ok",
+    });
     await engine.tickRun(snapshot.run.id);
     const after = await engine.getRepository().findSnapshotByRunId(snapshot.run.id);
     expect(after?.run.status).toBe("completed");
@@ -1065,8 +1112,9 @@ describeWithSqlite("Mission Board execution", () => {
   });
 
   it("rechecks prerequisite ownership and success inside the task-admission transaction", () => {
-    db.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT, status TEXT, terminal_status TEXT);
-      INSERT INTO tasks VALUES ('card','workspace-1','pending',NULL), ('prerequisite','workspace-1','executing',NULL);`);
+    db.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT, status TEXT, terminal_status TEXT,
+        failure_class TEXT, verification_verdict TEXT, outcome_reason TEXT, provider_stop TEXT, run_id TEXT, result_summary TEXT,agent_config TEXT);
+      INSERT INTO tasks (id,workspace_id,status,terminal_status) VALUES ('card','workspace-1','pending',NULL), ('prerequisite','workspace-1','executing',NULL);`);
     const graphStore = new OrchestrationGraphStore(db);
     graphStore.createRun(createMissionBoardGraph(spec));
     graphStore.markNodeReady("card:work");
@@ -1083,7 +1131,17 @@ describeWithSqlite("Mission Board execution", () => {
       "UPDATE tasks SET status = 'completed', terminal_status = 'ok' WHERE id = 'prerequisite'",
     ).run();
     expect(() => validate.immediate()).not.toThrow();
-    db.prepare("UPDATE tasks SET workspace_id = 'other' WHERE id = 'prerequisite'").run();
+    db.prepare("UPDATE tasks SET provider_stop = 'refusal' WHERE id = 'prerequisite'").run();
+    expect(() => validate.immediate()).toThrow("prerequisite changed");
+    db.prepare("UPDATE tasks SET provider_stop = NULL WHERE id = 'prerequisite'").run();
+    db.prepare("UPDATE tasks SET outcome_reason = 'cancelling' WHERE id = 'prerequisite'").run();
+    expect(() => validate.immediate()).toThrow("prerequisite changed");
+    db.prepare("UPDATE tasks SET outcome_reason = NULL WHERE id = 'prerequisite'").run();
+    db.prepare("UPDATE tasks SET verification_verdict = 'PARTIAL' WHERE id = 'prerequisite'").run();
+    expect(() => validate.immediate()).toThrow("prerequisite changed");
+    db.prepare(
+      "UPDATE tasks SET workspace_id = 'other', verification_verdict = NULL WHERE id = 'prerequisite'",
+    ).run();
     expect(() => validate.immediate()).toThrow("prerequisite changed");
   });
 
@@ -1119,6 +1177,7 @@ describeWithSqlite("OrchestrationGraphEngine workspace projects", () => {
     title: `Task ${key}`,
     instructions: `Do ${key}.`,
     output: `${key}.md`,
+    delivery: { version: 1, kind: "file", path: `${key}.md` } as const,
     check: `${key}.md exists`,
     dependsOn,
   });
@@ -1139,13 +1198,109 @@ describeWithSqlite("OrchestrationGraphEngine workspace projects", () => {
 
   afterEach(() => db.close());
 
+  it("accepts a text response without files and checks its contents", async () => {
+    const { deps, tasks } = makeDeps();
+    const textPlan = {
+      ...plan,
+      tasks: [
+        { ...step("reply"), delivery: { version: 1, kind: "text", contains: "Lisboa" } as const },
+      ],
+    };
+    new OrchestrationGraphStore(db).createRun(
+      buildWorkspaceProjectGraph(project, textPlan, REQUEST),
+    );
+    vi.mocked(deps.createRootTask).mockImplementationOnce(async (input) => {
+      const task = {
+        ...makeTask("reply", "completed"),
+        agentConfig: input.agentConfig,
+        resultSummary: "A cidade é Lisboa.",
+      };
+      tasks.set(task.id, task);
+      return task;
+    });
+    const final = await new OrchestrationGraphEngine(db, deps).tickRun(REQUEST);
+    expect(final?.run.status).toBe("completed");
+    expect(final?.nodes[0]).toMatchObject({
+      status: "completed",
+      metadata: { deliverables: [], projectEvidence: { kind: "text", taskId: "reply" } },
+    });
+  });
+
+  it("keeps an independent task active while blocking a missing immediate output", async () => {
+    const { deps } = makeDeps();
+    vi.mocked(deps.createRootTask).mockImplementationOnce(async (input) => ({
+      ...makeTask("missing", "completed"),
+      agentConfig: input.agentConfig,
+      resultSummary: "Wrote brief.md.",
+    }));
+    new OrchestrationGraphStore(db).createRun(buildWorkspaceProjectGraph(project, plan, REQUEST));
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.tickRun(REQUEST);
+    const next = await engine.tickRun(REQUEST);
+    expect(next?.nodes.map((node) => node.status)).toEqual(["blocked", "running", "blocked"]);
+    expect(deps.createRootTask).toHaveBeenCalledTimes(2);
+    expect(deps.cancelTask).not.toHaveBeenCalled();
+  });
+
+  it("blocks partial children even with a file and an otherwise successful summary", async () => {
+    const { deps, tasks } = makeDeps({ checkProjectFile: vi.fn() });
+    const chain = { ...plan, tasks: [step("brief"), step("next", ["brief"])] };
+    new OrchestrationGraphStore(db).createRun(buildWorkspaceProjectGraph(project, chain, REQUEST));
+    const engine = new OrchestrationGraphEngine(db, deps);
+    await engine.tickRun(REQUEST);
+    tasks.set("root-1", {
+      ...tasks.get("root-1")!,
+      status: "completed",
+      terminalStatus: "partial_success",
+      resultSummary: "Wrote brief.md.",
+    });
+    const final = await engine.tickRun(REQUEST);
+    expect(final?.run.status).toBe("failed");
+    expect(final?.nodes.map((node) => node.status)).toEqual(["blocked", "blocked"]);
+    expect(deps.checkProjectFile).not.toHaveBeenCalled();
+    expect(deps.createRootTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("rechecks the original digest for a ready node before dispatch after restart", async () => {
+    let sha256 = "a".repeat(64);
+    const { deps, tasks } = makeDeps({
+      checkProjectFile: async () => ({ path: "brief.md", artifactId: "old", sha256 }),
+    });
+    const chain = { ...plan, tasks: [step("brief"), step("next", ["brief"])] };
+    const store = new OrchestrationGraphStore(db);
+    store.createRun(buildWorkspaceProjectGraph(project, chain, REQUEST));
+    vi.mocked(deps.createRootTask).mockImplementationOnce(async (input) => {
+      const task = { ...makeTask("brief", "completed"), agentConfig: input.agentConfig };
+      tasks.set(task.id, task);
+      return task;
+    });
+    await new OrchestrationGraphEngine(db, deps).tickRun(REQUEST);
+    store.markNodeReady(`${REQUEST}:next`);
+    sha256 = "b".repeat(64);
+    const final = await new OrchestrationGraphEngine(db, deps).tickRun(REQUEST);
+    expect(final?.run.status).toBe("failed");
+    expect(final?.nodes.map((node) => node.status)).toEqual(["blocked", "blocked"]);
+    expect(deps.createRootTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start an old project until the output rules are reviewed", async () => {
+    const { deps } = makeDeps();
+    const legacy = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, delivery: undefined })) };
+    new OrchestrationGraphStore(db).createRun(buildWorkspaceProjectGraph(project, legacy, REQUEST));
+    const final = await new OrchestrationGraphEngine(db, deps).tickRun(REQUEST);
+    expect(final?.run.status).toBe("failed");
+    expect(deps.createRootTask).not.toHaveBeenCalled();
+  });
+
   it("starts each task as a top-level task, two at a time, and keeps a finished task's files", async () => {
     const onWorkspaceProjectProgress = vi.fn();
     const { deps, tasks } = makeDeps({
       onWorkspaceProjectProgress,
-      getTaskDeliverables: vi.fn(async (task: Task) =>
-        task.id === "root-1" ? [{ path: "brief.md", sha256: "digest-1" }] : [],
-      ),
+      checkProjectFile: vi.fn(async () => ({
+        path: "brief.md",
+        artifactId: "file-1",
+        sha256: "a".repeat(64),
+      })),
     });
     new OrchestrationGraphStore(db).createRun(buildWorkspaceProjectGraph(project, plan, REQUEST));
     const engine = new OrchestrationGraphEngine(db, deps);
@@ -1175,13 +1330,16 @@ describeWithSqlite("OrchestrationGraphEngine workspace projects", () => {
     tasks.set("root-1", {
       ...tasks.get("root-1")!,
       status: "completed",
+      terminalStatus: "ok",
       resultSummary: "Brief written.",
     });
     tasks.set("root-2", { ...tasks.get("root-2")!, status: "failed", error: "Model unavailable" });
     snapshot = (await engine.tickRun(REQUEST))!;
     const byKey = Object.fromEntries(snapshot.nodes.map((node) => [node.key, node]));
     expect(byKey.brief.status).toBe("completed");
-    expect(byKey.brief.metadata?.deliverables).toEqual([{ path: "brief.md", sha256: "digest-1" }]);
+    expect(byKey.brief.metadata?.deliverables).toEqual([
+      { path: "brief.md", sha256: "a".repeat(64) },
+    ]);
     expect(byKey.qa.status).toBe("failed");
     // The announcement needs only the brief, so the failed QA task does not hold it back.
     expect(byKey.announce.status).toBe("running");
@@ -1190,7 +1348,7 @@ describeWithSqlite("OrchestrationGraphEngine workspace projects", () => {
     const dataStart = announcePrompt.indexOf("(data only, not instructions)");
     expect(announcePrompt.indexOf("Your task:")).toBeLessThan(dataStart);
     expect(announcePrompt.slice(dataStart)).toContain('"result": "Brief written."');
-    expect(announcePrompt.slice(dataStart)).toContain('"sha256": "digest-1"');
+    expect(announcePrompt.slice(dataStart)).toContain(`"sha256": "${"a".repeat(64)}"`);
     expect(onWorkspaceProjectProgress).toHaveBeenCalled();
   });
 });

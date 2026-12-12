@@ -147,10 +147,32 @@ const FILE_SCOPE_KEYS = [
   "cwd",
 ];
 
+/** The HTTP adapter also sends writes. Never speculate or share their response. */
+export function isReadOnlyHttpRequest(input: unknown): boolean {
+  const request = input as {
+    method?: unknown;
+    body?: unknown;
+    outputPath?: unknown;
+    saveTo?: unknown;
+  } | null;
+  const method = String(request?.method ?? "GET")
+    .trim()
+    .toUpperCase();
+  return (
+    (method === "GET" || method === "HEAD") &&
+    request?.body == null &&
+    !request?.outputPath &&
+    !request?.saveTo
+  );
+}
+
 export function resolveDefaultRuntimeToolSchedulerSpec(
   args: RuntimeToolSchedulerSpecContext,
 ): RuntimeToolSchedulerSpec {
   const toolName = canonicalizeToolName(String(args.toolName || "").trim());
+  if (toolName === "http_request" && !isReadOnlyHttpRequest(args.input)) {
+    return { concurrencyClass: "exclusive", readOnly: false, idempotent: false };
+  }
   const concurrencyClass = inferSchedulerConcurrencyClass(toolName, args.runtime);
   const readOnly = inferSchedulerReadOnly(toolName, concurrencyClass, args.runtime);
   return {
@@ -166,7 +188,8 @@ export function resolveRuntimeToolSchedulerSpec(
   override?: RuntimeToolSchedulerSpecOverride,
 ): RuntimeToolSchedulerSpec {
   const resolved = resolveDefaultRuntimeToolSchedulerSpec(args);
-  if (!override) return resolved;
+  if (!override || (args.toolName === "http_request" && !isReadOnlyHttpRequest(args.input)))
+    return resolved;
   return {
     ...resolved,
     ...override,

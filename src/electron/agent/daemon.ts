@@ -1,3 +1,17 @@
+import { evidenceOrigin } from "./runtime/run-evidence";
+import { assertFollowUpAdmission } from "./runtime/run-admission";
+import {
+  belongsToTaskRun,
+  type AttemptResolution,
+  type RecoveryCommand,
+  type RecoveryResult,
+} from "../../shared/run-recovery";
+import {
+  recoverRun,
+  verificationState,
+  blocksAutomaticResume,
+  restoreInterruptedPlan,
+} from "./runtime/run-recovery";
 import { requireSuccessfulGoalTaskOutcome, withGoalOutcomeSummary } from "./goal-evidence";
 import { getLifecycleHooksService } from "../lifecycle-hooks/LifecycleHooksService";
 import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifactEvidenceInspector";
@@ -7,7 +21,17 @@ import {
   MISSION_BOARD_WORKER_KEY,
   type CreateMissionBoardWorkflow,
 } from "../../shared/mission-board-workflow";
-import { isWorkspaceProjectRunRecord } from "../../shared/workspace-project";
+import {
+  isWorkspaceProjectRunRecord,
+  projectTaskRoutingPrompt,
+} from "../../shared/workspace-project";
+import { hasProjectEvidence } from "../../shared/project-delivery";
+import {
+  applicationReceipt,
+  captureProjectFileWrite,
+  connectorReceipt,
+  verifyProjectFile,
+} from "../projects/project-delivery";
 import {
   createMissionBoardGraph,
   describeMissionBoardWorkflow,
@@ -47,13 +71,18 @@ import {
   shouldContainBotRun,
 } from "../../shared/bot-containment";
 import {
-  collaborativeExecutionLanes,
-  isCollaborativeExecutionTask,
-} from "../agents/collaborative-execution";
+  configuredTeamForAdmission,
+  insertCollaborativeTeam,
+  prepareCollaborativeTeam,
+} from "../agents/collaborative-admission";
 import { approvalRequestRevisionHash, presentApprovalRevision } from "./approval-revision";
 import type { ChannelDecisionResolutionGuard } from "../gateway/ChannelDecisionStore";
 import { approvalRevisionMatches } from "./approval-revision";
-import type { GraphTaskAdmission } from "./orchestration/graph-task-admission";
+import {
+  assertTeamTaskAdmission,
+  GraphTaskAdmissionClosedError,
+  type GraphTaskAdmission,
+} from "./orchestration/graph-task-admission";
 import { BotWorkControlStore } from "../automation/BotWorkControlStore";
 import type { BotWorkCancellationAuthority } from "../automation/BotWorkControlService";
 import {
@@ -69,6 +98,7 @@ import {
 } from "../automation/responsibility-task-policy";
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
+  MAX_APPROVAL_PREVIEW_LENGTH,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../shared/approval-draft-presentation";
 import { isCodexComputerUseServer } from "../mcp/codex-computer-use";
@@ -85,7 +115,15 @@ import {
   ResourceClaimRepository,
   WorkspacePermissionRuleRepository,
 } from "../database/repository-facades";
-import { describeUnverifiedAttempts, unresolvedUnknownAttempts } from "./runtime/tool-attempts";
+import { describeUnverifiedAttempts } from "./runtime/tool-attempts";
+import {
+  RunReplayBlockedError,
+  ToolAttemptStore,
+  UnresolvedEffectsError,
+} from "../database/tool-attempt-sql";
+import { sameRunState } from "../database/run-state-sql";
+import { classifyRunOutcome, decideRunOutcome } from "../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import {
   FOLLOW_UP_RECOVERY_TASK_STATUSES,
   hasUnstartedFollowUpReceipt,
@@ -149,7 +187,10 @@ import {
   ApplicationTaskToolGateway,
 } from "../applications/daemon-application-execution";
 import type { ApplicationExecutionService } from "../applications/ApplicationExecutionService";
-import type { ApplicationVerification } from "../../shared/application-execution";
+import {
+  applicationBelongsToRun,
+  type ApplicationVerification,
+} from "../../shared/application-execution";
 import type {
   EventTrigger,
   TriggerCondition,
@@ -184,10 +225,6 @@ import { AgentTeamMemberStore } from "../agents/AgentTeamMemberRepository";
 import type { BotTeamPromptContext } from "../agents/bot-team";
 import { MentionStore } from "../agents/MentionRepository";
 import { buildAgentDispatchPrompt } from "../agents/agent-dispatch";
-import { extractMentionedRoles } from "../agents/mentions";
-import { selectAgentsForTask } from "../agents/capabilityMatcher";
-import { MultitaskLanePlanner } from "../agents/MultitaskLanePlanner";
-import { buildSubagentDisplayName } from "../agents/subagent-display-names";
 import {
   afterLlmCallRow,
   commitLlmCallRow,
@@ -198,6 +235,7 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
+import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
 import { createConfiguredJevProvider, isJevActiveHarnessEnabled } from "./jev";
 import { routeModelWithJev } from "./jev/model-routing";
@@ -221,6 +259,7 @@ import {
   RequirementEvidenceManifest,
   TaskStatus,
   TaskEvent,
+  TaskTimelineEventV2,
   TaskTimelinePageCursor,
   EventType,
   TaskOutputSummary,
@@ -285,7 +324,6 @@ import {
   RESOURCE_CONFLICT_WAIT_PREFIX,
   ResourceConflictError,
 } from "./resource-claims";
-import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
 import {
   ComputerUseAppAllowlist,
@@ -417,7 +455,7 @@ import {
   type QueuedAttachmentBytes,
   type QueuedAttachmentRef,
 } from "./runtime/queued-attachment-store";
-import type { AgentTeamOrchestrator } from "../agents/AgentTeamOrchestrator";
+import { AgentTeamOrchestrator } from "../agents/AgentTeamOrchestrator";
 import { AgentTeamItemStore } from "../agents/AgentTeamItemRepository";
 import { AgentTeamRunStore } from "../agents/AgentTeamRunRepository";
 import { AgentTeamThoughtStore } from "../agents/AgentTeamThoughtRepository";
@@ -995,6 +1033,15 @@ export function isBotOwnedTask(
   return false;
 }
 
+function looksLikeCodeMultitaskRequest(text: string): boolean {
+  const codeCue = new RegExp(
+    "\\b(code|repo|repository|bug|fix|implement|refactor|test|build|lint|" +
+      "typescript|javascript|react|electron|api|database|migration)\\b",
+    "i",
+  );
+  return codeCue.test(text);
+}
+
 /**
  * AgentDaemon is the core orchestrator that manages task execution
  * It coordinates between the database, task executors, and UI
@@ -1087,6 +1134,7 @@ export class AgentDaemon extends EventEmitter {
   private pactDatabase!: Database.Database;
   private cleanupIntervalHandle?: ReturnType<typeof setInterval>;
   private maintenanceIntervalHandle?: ReturnType<typeof setInterval>;
+  private maintenanceStartHandle?: ReturnType<typeof setTimeout>;
   /** The event trigger engine `wait_for_event` adds its temporary triggers to. */
   private eventWaitRegistry?: EventWaitRegistry;
   private eventWaitSweepRunning = false;
@@ -1132,7 +1180,6 @@ export class AgentDaemon extends EventEmitter {
   /** Shutdown's bound for background memory work (inside the 10 s shutdown step). */
   static readonly BACKGROUND_WORK_DRAIN_MS = 3_000;
   /** Tasks whose terminalization is waiting for an independent verifier. */
-  private pendingCompletionVerifications: Set<string> = new Set();
   /** Git worktree manager for task isolation. */
   private worktreeManager: WorktreeManager;
   private taskSeqById: Map<string, number> = new Map();
@@ -1177,6 +1224,8 @@ export class AgentDaemon extends EventEmitter {
         this.options.recurringApprovalService || new RecurringApprovalService(db),
     };
     this.taskRepo = new TaskStore(db);
+    this.attemptStore = new ToolAttemptStore(db);
+    this.transitionOutbox = new TimelineProjectionOutboxRepository(db);
     this.taskAdmissionService = new TaskAdmissionService(db);
     this.orchestrationGraphStore = new OrchestrationGraphStore(db);
     this.eventRepo = new TaskEventRepository(db);
@@ -1207,8 +1256,8 @@ export class AgentDaemon extends EventEmitter {
       startTaskImmediate: (task: Task) => this.startTaskImmediate(task),
       emitQueueUpdate: (status: QueueStatus) => this.emitQueueUpdate(status),
       getTaskById: (taskId: string) => this.taskRepo.findById(taskId),
-      updateTaskStatus: (taskId: string, status: TaskStatus) =>
-        this.taskRepo.update(taskId, { status }),
+      updateTaskStatus: (_taskId, status, expected) =>
+        this.commitRunTransition(expected, { status }, "task_queued", { status }),
       onTaskTimeout: (taskId: string) => this.handleTaskTimeout(taskId),
       isWaitingForUser: (taskId: string) => this.hasPendingUserDecisionForTask(taskId),
     });
@@ -1242,7 +1291,27 @@ export class AgentDaemon extends EventEmitter {
       onMissionBoardProgress: (snapshot) => this.projectMissionBoardWorkflow(snapshot),
       getMissionBoardArtifacts: (task) => this.collectMissionBoardArtifacts(task),
       onWorkspaceProjectProgress: (snapshot) => this.projectWorkspaceProjectRun(snapshot),
-      getTaskDeliverables: (task) => this.collectMissionBoardArtifacts(task),
+      checkProjectFile: async (task, spec) => {
+        const [artifacts, events] = await Promise.all([
+          this.artifactRepo.findByTaskId(task.id),
+          this.eventRepo.findByTaskIdAndTypes(task.id, ["file_created", "file_modified"]),
+        ]);
+        const workspace = this.getEffectiveWorkspaceForTask(task.id);
+        if (!workspace) throw new Error("The project workspace is unavailable.");
+        return verifyProjectFile(task, workspace, spec, artifacts, events);
+      },
+      getProjectReceipt: async (task, source) =>
+        source.startsWith("application:")
+          ? applicationReceipt(
+              task,
+              source,
+              (await this.applicationExecutionService?.repository.list(task.id, 500)) ?? [],
+            )
+          : connectorReceipt(
+              task,
+              source,
+              await this.eventRepo.findByTaskIdAndTypes(task.id, ["tool_receipt_recorded"]),
+            ),
       remoteAcpAdmission: {
         evaluate: (request) => this.evaluateRemoteAcpAdmission(request),
         requestApproval: (request, reason) => this.requestRemoteAcpApproval(request, reason),
@@ -1267,7 +1336,9 @@ export class AgentDaemon extends EventEmitter {
     }, 120_000); // Run every 2 minutes
 
     // Deferred database maintenance: prune old events and vacuum
-    setTimeout(() => {
+    this.maintenanceStartHandle = setTimeout(() => {
+      this.maintenanceStartHandle = undefined;
+      if (this.shutdownRequested) return;
       void this.runDatabaseMaintenance();
       this.maintenanceIntervalHandle = setInterval(
         () => void this.runDatabaseMaintenance(),
@@ -1489,12 +1560,8 @@ export class AgentDaemon extends EventEmitter {
   private resourceClaimRepository?: ResourceClaimRepository;
   /** `taskId\nresourceKey` of writes refused for a conflict, whose wait is still open. */
   private readonly openResourceConflicts = new Set<string>();
-  /** Tasks with a call whose outcome became unknown; only these read attempts at completion. */
-  private tasksWithUnknownToolOutcomes?: Set<string>;
-
-  noteToolOutcomeUnknown(taskId: string): void {
-    (this.tasksWithUnknownToolOutcomes ??= new Set()).add(taskId);
-  }
+  private readonly attemptStore: ToolAttemptStore;
+  private readonly transitionOutbox: TimelineProjectionOutboxRepository;
 
   /**
    * Count one use of generated software (a skill applied, a playbook entry recalled) for the
@@ -1522,30 +1589,44 @@ export class AgentDaemon extends EventEmitter {
       tool: string;
       serverName?: string;
       receipt: ApplicationVerification;
+      runId?: string;
+      operationId?: string;
       idempotencyKey?: string;
+      attemptId?: string;
     },
   ): void {
     const { receipt } = input;
+    const currentRun = this.taskRepo?.findById?.(taskId)?.runId ?? taskId;
     try {
-      this.workSessionContractService.recordEvidence(taskId, {
-        claim: receipt.summary,
-        sourceType: "tool_output",
-        sourceRef: `mcp:${input.serverName ?? "connector"}:${input.tool}`,
-        status:
-          receipt.status === "verified"
-            ? "supporting"
-            : receipt.status === "contradicted"
-              ? "contradicting"
-              : "neutral",
-        confidence: receipt.status === "verified" ? 1 : 0,
-        basis: receipt.status === "unavailable" ? "unknown" : "observed",
-        capturedAt: receipt.checkedAt,
-        ...(receipt.expiresAt ? { freshnessExpiresAt: receipt.expiresAt } : {}),
-        snippet: JSON.stringify(receipt.evidence).slice(0, 8_000),
-        idempotencyKey: `mcp_receipt:${input.tool}:${input.idempotencyKey ?? receipt.checkedAt}`,
-      });
+      if (!input.runId || input.runId === currentRun)
+        this.workSessionContractService.recordEvidence(taskId, {
+          claim: receipt.summary,
+          sourceType: "tool_output",
+          sourceRef: `mcp:${input.serverName ?? "connector"}:${input.tool}`,
+          status:
+            receipt.status === "verified"
+              ? "supporting"
+              : receipt.status === "contradicted"
+                ? "contradicting"
+                : "neutral",
+          confidence: receipt.status === "verified" ? 1 : 0,
+          basis: receipt.status === "unavailable" ? "unknown" : "observed",
+          capturedAt: receipt.checkedAt,
+          ...(receipt.expiresAt ? { freshnessExpiresAt: receipt.expiresAt } : {}),
+          snippet: JSON.stringify(receipt.evidence).slice(0, 8_000),
+          idempotencyKey: `mcp_receipt:${input.tool}:${input.idempotencyKey ?? receipt.checkedAt}`,
+        });
       this.logEvent(taskId, "tool_receipt_recorded", {
         tool: input.tool,
+        ...(input.attemptId
+          ? { attemptId: input.attemptId, idempotencyKey: input.idempotencyKey }
+          : {}),
+        source: `mcp:${input.serverName ?? "connector"}:${input.tool}`,
+        taskRunId: input.runId ?? currentRun,
+        ...(input.operationId ? { operationId: input.operationId } : {}),
+        checkedAt: receipt.checkedAt,
+        ...(receipt.expiresAt !== undefined ? { expiresAt: receipt.expiresAt } : {}),
+        observed: receipt.status === "verified" && receipt.evidence.length > 0,
         status: receipt.status,
         summary: receipt.summary.slice(0, 300),
       });
@@ -1561,28 +1642,95 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** Calls a previous process left `started` can no longer report: their outcome is unknown. */
-  private async recoverInterruptedToolAttempts(): Promise<void> {
+  private async recoverInterruptedToolAttempts(
+    protectedIds: Set<string>,
+  ): Promise<Set<string> | null> {
     try {
       const repository = this.getToolAttemptRepository();
-      const running = [...this.activeTasks.keys()];
-      // Each round is bounded; a crash leaves at most a handful of open calls per task.
-      for (let round = 0; round < 20; round += 1) {
-        const taskIds = await repository.recoverStartedAttempts(running, Date.now());
-        if (taskIds.length === 0) break;
-        for (const taskId of taskIds) this.noteToolOutcomeUnknown(taskId);
+      // Each page excludes current owners. A process may have crashed at any point in a backlog.
+      while ((await repository.recoverStartedAttempts([...protectedIds], Date.now())).length > 0) {
+        // The next page reads only rows still marked started.
       }
+      await repository.reconcileApplications?.();
+      return new Set(await repository.unresolvedTaskIds());
     } catch (error) {
       log.warn("Could not recover interrupted tool attempts:", error);
+      return null;
     }
   }
 
+  private liveOwner(task: Task): boolean {
+    const cli = this.getCliTaskOwnership(task);
+    return (
+      this.activeTasks?.get(task.id)?.status === "active" ||
+      !!(cli && cli.mode === "attached" && !cli.endedAt && this.isPidAlive(cli.pid))
+    );
+  }
+
+  /** Recovery never repeats a possible write. Live owners alone may continue their runs. */
+  private async protectInterruptedWork(tasks: Task[]): Promise<Set<string>> {
+    const protectedIds = new Set(
+      tasks.filter((task) => this.liveOwner(task)).map((task) => task.id),
+    );
+    const affected = await this.recoverInterruptedToolAttempts(protectedIds);
+    const candidates = new Set([
+      ...(affected ?? tasks.map((task) => task.id)),
+      ...tasks
+        .filter((task) => task.outcomeReason === "cancelling" || task.providerStop === "refusal")
+        .map((task) => task.id),
+    ]);
+    for (const id of candidates) {
+      const task = this.taskRepo.findById(id);
+      if (!task || protectedIds.has(id)) continue;
+      protectedIds.add(id);
+      if (this.liveOwner(task)) continue;
+      const open = this.findUnverifiedToolAttempts(id);
+      if (open?.some((attempt) => attempt.status === "started")) continue;
+      if (task.outcomeReason === "cancelling") {
+        this.cancelTaskRecord(id, "Stopped before restart");
+        continue;
+      }
+      const terminal = isTerminalTaskStatus(deriveCanonicalTaskStatus(task));
+      if (open?.length === 0) {
+        if (task.providerStop === "refusal" && !terminal) {
+          this.failTask(id, "The provider declined this request. Automatic continuation stopped.", {
+            outcomeReason: "provider_refusal",
+            failureClass: "contract_error",
+          });
+        } else protectedIds.delete(id);
+        continue;
+      }
+      const reason = open ? "tool_outcome_unknown" : "ledger_unavailable";
+      if (task.outcomeReason === reason && (terminal || task.status === "paused")) continue;
+      const message = open
+        ? describeUnverifiedAttempts(open)
+        : "The change log is unavailable. Restore storage and inspect the saved work before continuing.";
+      // Retain a cancelled or failed lifecycle. Old completed rows with no receipt cannot
+      // act as proof for a new dependency, even if they used to carry an 'ok' marker.
+      const updates: Partial<Task> = {
+        ...(terminal ? {} : { status: "paused", completedAt: undefined }),
+        ...(!terminal || task.status === "completed"
+          ? { terminalStatus: "needs_user_action" }
+          : {}),
+        outcomeReason: reason,
+        error: task.error || message,
+      };
+      this.commitRunTransition(task, updates, "task_status", {
+        ...updates,
+        status: updates.status ?? task.status,
+        message,
+      });
+    }
+    return protectedIds;
+  }
+
   /** Write or unknown-effect calls of a task whose outcome is still unknown. */
-  private async findUnverifiedToolAttempts(taskId: string): Promise<ToolAttempt[]> {
+  private findUnverifiedToolAttempts(taskId: string): ToolAttempt[] | null {
     try {
-      return unresolvedUnknownAttempts(await this.getToolAttemptRepository().listForTask(taskId));
+      return this.attemptStore.openForTask(taskId);
     } catch (error) {
-      log.warn(`Could not read tool attempts for ${taskId}:`, error);
-      return [];
+      log.warn("Could not check the tool outcome ledger for " + taskId, error);
+      return null;
     }
   }
 
@@ -1596,33 +1744,24 @@ export class AgentDaemon extends EventEmitter {
   ): Promise<InterruptInFlightCall[]> {
     try {
       const repository = this.getToolAttemptRepository();
-      const closed = await repository.markStartedUnknown(
-        taskId,
-        "stopped_while_running",
-        Date.now(),
-      );
-      if (closed.length > 0) this.noteToolOutcomeUnknown(taskId);
-      const attempts = await repository.listForTask(taskId);
-      return attempts
-        .filter(
-          (attempt) =>
-            attempt.startedAt <= requestedAt &&
-            (attempt.finishedAt === undefined || attempt.finishedAt >= requestedAt),
-        )
-        .slice(-20)
-        .map((attempt) => ({
-          toolName: attempt.toolName,
-          attemptId: attempt.id,
-          idempotencyKey: attempt.idempotencyKey,
-          effect: attempt.effect,
-          outcome:
-            attempt.status === "completed"
-              ? "completed"
-              : attempt.status === "unknown" || attempt.status === "checked"
-                ? "unknown"
-                : "cancelled",
-          ...(attempt.target ? { target: attempt.target } : {}),
-        }));
+      // Cancellation already closed the winning run's attempts in the same transaction.
+      // Never change a later run's rows from this asynchronous reporting path.
+      const attempts = await repository.inFlightAt(taskId, requestedAt);
+      return attempts.map((attempt) => ({
+        toolName: attempt.toolName,
+        attemptId: attempt.id,
+        idempotencyKey: attempt.idempotencyKey,
+        effect: attempt.effect,
+        outcome:
+          attempt.status === "completed"
+            ? "completed"
+            : attempt.status === "unknown" ||
+                attempt.status === "started" ||
+                attempt.status === "checked"
+              ? "unknown"
+              : "cancelled",
+        ...(attempt.target ? { target: attempt.target } : {}),
+      }));
     } catch (error) {
       log.warn(`Could not read in-flight tool calls for ${taskId}:`, error);
       return [];
@@ -1644,11 +1783,13 @@ export class AgentDaemon extends EventEmitter {
     return this.applicationExecutionService;
   }
 
-  async resumeAfterApplicationOperations(taskId: string): Promise<void> {
+  async resumeAfterApplicationOperations(taskId: string, expectedRunId?: string): Promise<void> {
     const task = this.getTask(taskId);
     if (
       !task ||
       task.status !== "paused" ||
+      (expectedRunId && (task.runId ?? task.id) !== expectedRunId) ||
+      blocksAutomaticResume(task) ||
       !this.applicationExecutionService ||
       this.applicationExecutionService.isTaskCancellationRequested(taskId)
     )
@@ -1660,7 +1801,13 @@ export class AgentDaemon extends EventEmitter {
       .getRepository()
       .findWaitStateByRequest(session.id, "external", requestId);
     if (wait?.status !== "pending") return;
-    const operations = await this.applicationExecutionService.repository.list(taskId, 500);
+    const stillWaiting = () =>
+      sameRunState(this.getTask(taskId), task) &&
+      !this.applicationExecutionService?.isTaskCancellationRequested(taskId);
+    const operations = (await this.applicationExecutionService.repository.list(taskId, 500)).filter(
+      (operation) => applicationBelongsToRun(operation, task),
+    );
+    if (!operations.length || !stillWaiting()) return;
     const projections = operations.map((operation) =>
       this.applicationExecutionService!.projection(operation),
     );
@@ -1670,7 +1817,12 @@ export class AgentDaemon extends EventEmitter {
       )
     )
       return;
-    if ((await this.getPendingInputRequests(taskId)).length > 0) return;
+    if (
+      (await this.getPendingInputRequests(taskId)).length > 0 ||
+      !stillWaiting() ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0
+    )
+      return;
     this.workSessionContractService.resolveWait(taskId, "external", requestId, "resolved", {
       operations: projections,
     });
@@ -1768,6 +1920,37 @@ export class AgentDaemon extends EventEmitter {
 
   setTeamOrchestrator(orchestrator: AgentTeamOrchestrator | null): void {
     this.teamOrchestrator = orchestrator;
+  }
+
+  /** Desktop and headless recovery share the same orchestrator, even before IPC mounts. */
+  getOrCreateTeamOrchestrator(): AgentTeamOrchestrator {
+    if (this.teamOrchestrator) return this.teamOrchestrator;
+    this.teamOrchestrator = new AgentTeamOrchestrator({
+      getDatabase: () => this.getDatabase(),
+      getTaskById: (taskId: string) => this.getTaskById(taskId),
+      createChildTask: (params) => this.createChildTask(params as Any),
+      cancelTask: (taskId: string) => this.cancelTask(taskId),
+      wrapUpTask: (taskId: string) => this.wrapUpTask(taskId),
+      carryUntrustedSources: (fromTaskId, toTaskId) =>
+        this.carryUntrustedSources(fromTaskId, toTaskId),
+      createOrchestrationGraphRun: (params) => this.createOrchestrationGraphRun(params as Any),
+      appendOrchestrationGraphNodes: (params) => this.appendOrchestrationGraphNodes(params as Any),
+      findOrchestrationGraphByTeamRunId: (teamRunId: string) =>
+        this.findOrchestrationGraphByTeamRunId(teamRunId),
+      listRootUserUpdates: (rootTaskId: string) => this.listUserFollowUpMessages(rootTaskId),
+      completeRootTask: async (taskId, status, summary, metadata) => {
+        if (status === "failed") {
+          this.failTask(taskId, metadata?.failureReason || summary, {
+            resultSummary: summary,
+            expectedRunId: metadata?.expectedRunId,
+          });
+          return;
+        }
+        await this.completeTask(taskId, summary, metadata);
+      },
+    });
+
+    return this.teamOrchestrator;
   }
 
   getTeamOrchestrator(): AgentTeamOrchestrator | null {
@@ -2457,30 +2640,6 @@ export class AgentDaemon extends EventEmitter {
     this.refreshActiveExecutorsForAccessProfiles();
   }
 
-  private maybeCaptureMentionedAgentRoleIds(task: Task): void {
-    if (task.parentTaskId) return;
-    if ((task.agentType ?? "main") !== "main") return;
-    if (
-      Array.isArray(task.mentionedAgentRoleIds) &&
-      task.mentionedAgentRoleIds.filter(Boolean).length > 0
-    )
-      return;
-
-    try {
-      const activeRoles = this.agentRoleRepo.findAll(false).filter((role) => role.isActive);
-      if (activeRoles.length === 0) return;
-
-      const mentioned = extractMentionedRoles(`${task.title}\n${task.prompt}`, activeRoles);
-      const ids = mentioned.map((role) => role.id).filter(Boolean);
-      if (ids.length === 0) return;
-
-      this.taskRepo.update(task.id, { mentionedAgentRoleIds: ids });
-      task.mentionedAgentRoleIds = ids;
-    } catch (error) {
-      console.warn("[AgentDaemon] Failed to capture mentioned agent roles:", error);
-    }
-  }
-
   private sameAgentConfig(a?: AgentConfig, b?: AgentConfig): boolean {
     return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
   }
@@ -2537,20 +2696,24 @@ export class AgentDaemon extends EventEmitter {
     promptChanged: boolean;
     agentConfigChanged: boolean;
   } {
-    const route = IntentRouter.route(input.title, input.routingPrompt ?? input.prompt);
+    const request = input.routingPrompt ?? input.prompt;
+    const routingPrompt = input.agentConfig?.workspaceProjectTask
+      ? projectTaskRoutingPrompt(request)
+      : request;
+    const route = IntentRouter.route(input.title, routingPrompt);
     if (input.agentConfig?.interactionMode) {
       input = {
         ...input,
         agentConfig: prepareInteractionTurn(
           input.agentConfig,
           input.agentConfig.interactionMode,
-          input.routingPrompt ?? input.prompt,
+          routingPrompt,
         ),
       };
     }
     const strategy = TaskStrategyService.derive(route, input.agentConfig, {
       title: input.title,
-      prompt: input.prompt,
+      prompt: input.agentConfig?.workspaceProjectTask ? routingPrompt : input.prompt,
       lastProgressScore: input.lastProgressScore,
       isCodeProjectWorkspace: () => this.isCodeProjectWorkspace(input.workspaceId),
     });
@@ -2785,22 +2948,20 @@ export class AgentDaemon extends EventEmitter {
       timeoutMs: Math.min(jevSettings.timeoutMs ?? 800, 1_500),
     });
 
-    const activeRoleCount = this.agentRoleRepo
-      .findAll(false)
-      .filter((role) => role.isActive).length;
-    const strategyCanApply =
-      result.strategy === "single_agent" ||
-      result.strategy === "verification" ||
-      (result.strategy === "team" && activeRoleCount >= 2) ||
-      (result.strategy === "multitask" && activeRoleCount >= 2);
-    if (result.status !== "selected" || !strategyCanApply) {
+    const suggestsTeam =
+      result.status === "selected" &&
+      (result.strategy === "team" || result.strategy === "multitask");
+    if (
+      result.status !== "selected" ||
+      (result.strategy !== "single_agent" && result.strategy !== "verification")
+    ) {
       return {
         task,
         changed: false,
         profileSelected: false,
-        status: result.status,
+        status: suggestsTeam ? "suggested" : result.status,
         strategy: result.strategy,
-        reason: result.reason,
+        reason: suggestsTeam ? "explicit_collaboration_required" : result.reason,
         model: result.model,
       };
     }
@@ -2808,15 +2969,6 @@ export class AgentDaemon extends EventEmitter {
     const nextConfig: AgentConfig = {
       ...config,
       ...(result.profile ? { llmProfileHint: result.profile } : {}),
-      ...(result.strategy === "team" ? { collaborativeMode: true } : {}),
-      ...(result.strategy === "multitask"
-        ? {
-            collaborativeMode: true,
-            multitaskMode: true,
-            multitaskLaneCount: Math.max(2, Math.min(4, activeRoleCount)),
-            multitaskAssignmentMode: "auto_split" as const,
-          }
-        : {}),
       ...(result.strategy === "verification"
         ? {
             preflightRequired: true,
@@ -3033,9 +3185,8 @@ export class AgentDaemon extends EventEmitter {
     this.getApplicationExecutionService();
     // Before recovery logs any event: the projection backend is fixed for the run.
     await this.configureTimelineProjection();
-    this.orchestrationGraphEngine.start();
-
     if (this.options.startupRecovery === false) {
+      this.orchestrationGraphEngine.start();
       await this.queueManager.initialize([], []);
       return;
     }
@@ -3068,22 +3219,27 @@ export class AgentDaemon extends EventEmitter {
       }
     }
 
+    // Resolve outstanding effects before the graph or queue can consume an old result.
+    const protectedIds = await this.protectInterruptedWork(activeAndIncompleteTasks);
+    const available = (task: Task) => !protectedIds.has(task.id) && !this.liveOwner(task);
     const inconsistentPersistedTasks = activeAndIncompleteTasks.filter(
-      (task) => deriveCanonicalTaskStatus(task) !== task.status,
+      (task) => available(task) && deriveCanonicalTaskStatus(task) !== task.status,
     );
     if (inconsistentPersistedTasks.length > 0) {
       console.warn(
         `[AgentDaemon] Reconciling ${inconsistentPersistedTasks.length} task(s) with stale persisted lifecycle state`,
       );
       for (const task of inconsistentPersistedTasks) {
-        this.taskRepo.update(task.id, {
-          status: deriveCanonicalTaskStatus(task),
+        const status = deriveCanonicalTaskStatus(task);
+        this.commitRunTransition(task, { status }, "task_status", {
+          status,
+          reason: "startup_reconciliation",
         });
       }
     }
 
-    const staleAttachedCliTasks = activeAndIncompleteTasks.filter((task) =>
-      this.isStaleAttachedCliTask(task),
+    const staleAttachedCliTasks = activeAndIncompleteTasks.filter(
+      (task) => available(task) && this.isStaleAttachedCliTask(task),
     );
     if (staleAttachedCliTasks.length > 0) {
       console.warn(
@@ -3099,7 +3255,8 @@ export class AgentDaemon extends EventEmitter {
     // Approval/input Promises live only in memory.  Rehydrate their durable
     // rows before queue recovery so a restart leaves the task visibly blocked
     // and response handlers can safely resolve the persisted request.
-    await this.reconcileDurableWaitsOnStartup();
+    await this.reconcileDurableWaitsOnStartup(protectedIds);
+    this.orchestrationGraphEngine.start();
     // PACT: interrupted sends become outcome_unknown and still-valid consent waits resume.
     await this.reconcilePactOnStartup();
     await this.retireConnectorConnectWaitsOnStartup();
@@ -3112,21 +3269,17 @@ export class AgentDaemon extends EventEmitter {
     // runs off the host thread; its tasks are recovered with the delayed resume.
     const followUpRecoveryCandidates = this.scanUnstartedUserFollowUps();
 
-    // Tool calls a previous process left running can no longer report their result.
-    void this.recoverInterruptedToolAttempts();
-
     // Recover stale retry tasks that were incorrectly persisted as executing.
     // These should re-enter the queue on startup so retries can continue.
     const staleTransientRetryTasks = this.taskRepo
       .findByStatus("executing")
-      .filter((task) => this.isTransientRetryErrorMessage(task.error));
+      .filter((task) => available(task) && this.isTransientRetryErrorMessage(task.error));
     if (staleTransientRetryTasks.length > 0) {
       console.warn(
         `[AgentDaemon] Recovering ${staleTransientRetryTasks.length} stale transient-retry task(s) stuck in executing state`,
       );
       for (const task of staleTransientRetryTasks) {
-        this.taskRepo.update(task.id, { status: "queued" });
-        this.logEvent(task.id, "task_queued", {
+        this.commitRunTransition(task, { status: "queued" }, "task_queued", {
           reason: "transient_retry_recovered",
           message:
             "Recovered stale transient-retry state after restart. Task re-queued automatically.",
@@ -3137,17 +3290,17 @@ export class AgentDaemon extends EventEmitter {
     // Find queued tasks from database for queue recovery
     const queuedTasks = this.taskRepo
       .findByStatus("queued")
-      .filter((task) => this.prepareInitialTaskMediaForQueuedTask(task));
+      .filter((task) => available(task) && this.prepareInitialTaskMediaForQueuedTask(task));
 
     // Find tasks that were gracefully interrupted (app shutdown while running).
     // These have a conversation snapshot saved and can be resumed.
-    const interruptedTasks = this.taskRepo.findByStatus("interrupted");
+    const interruptedTasks = this.taskRepo.findByStatus("interrupted").filter(available);
 
     // Find orphaned tasks from a crash / force-kill (still in planning/executing
     // without the explicit "interrupted" marker, e.g. Ctrl+C during npm run dev).
     // If they have a conversation snapshot saved from normal execution we can still
     // resume them; otherwise mark as failed.
-    const orphanedTasks = this.taskRepo.findByStatus(["planning", "executing"]);
+    const orphanedTasks = this.taskRepo.findByStatus(["planning", "executing"]).filter(available);
 
     const tasksToResume = interruptedTasks.filter((task) => {
       if (this.shouldResumeTaskOnStartup(task)) {
@@ -3162,6 +3315,12 @@ export class AgentDaemon extends EventEmitter {
         `[AgentDaemon] Found ${orphanedTasks.length} orphaned task(s) from previous session`,
       );
       for (const task of orphanedTasks) {
+        if (
+          task.agentConfig?.collaborativeMode &&
+          !task.agentConfig.childAgentCollaborativeRun &&
+          (await this.getOrCreateTeamOrchestrator().resumePublishedRoot(task))
+        )
+          continue;
         const workspace = this.workspaceRepo.findById(task.workspaceId);
         const effectiveWorkspace = workspace
           ? this.applyTaskWorkspaceOverrides(task, workspace)
@@ -3217,29 +3376,41 @@ export class AgentDaemon extends EventEmitter {
           console.log(
             `[AgentDaemon] Orphaned task ${task.id} has saved state — scheduling for resume`,
           );
-          this.taskRepo.update(task.id, {
-            status: "interrupted" as TaskStatus,
-            error:
-              "Application exited unexpectedly while task was running - will resume on restart",
-          });
-          this.logEvent(task.id, "task_interrupted", {
-            message: "Task interrupted by unexpected application exit. Will resume on restart.",
-          });
-          tasksToResume.push({ ...task, status: "interrupted" as TaskStatus });
+          if (
+            this.commitRunTransition(
+              task,
+              {
+                status: "interrupted",
+                error:
+                  "Application exited unexpectedly while task was running - will resume on restart",
+              },
+              "task_interrupted",
+              {
+                message: "Task interrupted by unexpected application exit. Will resume on restart.",
+              },
+            )
+          ) {
+            const saved = this.taskRepo.findById(task.id);
+            if (saved?.status === "interrupted") tasksToResume.push(saved);
+          }
         } else if (recovery === "await_user") {
           // The session recovery card offers Resume, which runs the request from the start.
           console.log(
             `[AgentDaemon] Orphaned task ${task.id} has no saved state — paused until the user resumes it`,
           );
-          this.taskRepo.update(task.id, {
-            status: "paused" as TaskStatus,
-            error:
-              "The app closed before this turn saved any progress. Resume runs your request again from the start.",
-          });
-          this.logEvent(task.id, "task_paused", {
-            message: "The app closed before this turn saved any progress.",
-            reason: "crashed_before_progress",
-          });
+          this.commitRunTransition(
+            task,
+            {
+              status: "paused",
+              error:
+                "The app closed before this turn saved any progress. Resume runs your request again from the start.",
+            },
+            "task_paused",
+            {
+              message: "The app closed before this turn saved any progress.",
+              reason: "crashed_before_progress",
+            },
+          );
         } else {
           // No saved state — unrecoverable
           console.log(
@@ -3297,7 +3468,7 @@ export class AgentDaemon extends EventEmitter {
     }
   }
 
-  private async reconcileDurableWaitsOnStartup(): Promise<void> {
+  private async reconcileDurableWaitsOnStartup(protectedIds = new Set<string>()): Promise<void> {
     const findByStatus = (this.taskRepo as Any).findByStatus as
       | ((status: TaskStatus | TaskStatus[]) => Task[])
       | undefined;
@@ -3313,29 +3484,33 @@ export class AgentDaemon extends EventEmitter {
           ])
         : [];
     const verificationPendingTasks = (Array.isArray(candidateTasks) ? candidateTasks : []).filter(
-      (task) => task.terminalStatus === "awaiting_verification",
+      (task) => !protectedIds.has(task.id) && task.terminalStatus === "awaiting_verification",
     );
     for (const task of verificationPendingTasks) {
       if (task.status === "failed" || task.status === "cancelled") continue;
 
-      // The verifier runs in a child task and cannot be resumed in-process
-      // after a crash. Re-enter the parent through the normal interrupted-task
-      // recovery path instead of leaving it permanently blocked or claiming a
-      // completion that was never independently verified.
-      this.taskRepo.update(task.id, {
-        status: "interrupted",
-        completedAt: undefined,
-        terminalStatus: undefined,
-        failureClass: undefined,
-        error: "Verification was interrupted by application restart; resuming the task.",
-      });
-      this.logEvent(task.id, "verification_wait_rehydrated", {
-        reason: "daemon_restart",
-      });
-      this.logEvent(task.id, "task_interrupted", {
-        message: "Verification was interrupted by application restart. Task will resume.",
-        reason: "verification_wait_recovered",
-      });
+      // Never replay the original task just because its read-only verifier was interrupted.
+      const message =
+        "Independent verification stopped during restart. The saved work is available for review.";
+      const updates: Partial<Task> = {
+        status: "failed",
+        completedAt: Date.now(),
+        terminalStatus: "failed",
+        failureClass: "required_verification",
+        verificationVerdict: "PARTIAL",
+        verificationReport: message,
+        outcomeReason:
+          task.outcomeReason === "verification_pending"
+            ? "verification_unavailable"
+            : "verification_with_incomplete_work",
+        error: message,
+      };
+      if (this.commitRunTransition(task, updates, "task_status", { ...updates, message })) {
+        this.logEvent(task.id, "verification_wait_rehydrated", {
+          reason: "daemon_restart",
+          message,
+        });
+      }
     }
 
     // Restart reconciliation must inspect the complete durable queue. The
@@ -3351,6 +3526,7 @@ export class AgentDaemon extends EventEmitter {
     const promptsDisabled = approvalPromptsDisabled();
     const retainedActionReviewInputIds = new Set<string>();
     for (const approval of pendingApprovals) {
+      if (protectedIds.has(approval.taskId)) continue;
       const task = this.taskRepo.findById(approval.taskId);
       const recoverableReviewInput = task
         ? await this.findRecoverableResponsibilityActionReviewInput(approval)
@@ -3373,15 +3549,25 @@ export class AgentDaemon extends EventEmitter {
           recoveredAfterRestart: true,
         });
         if (task && !isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) {
-          this.taskRepo.update(approval.taskId, {
-            status: "failed",
-            completedAt: Date.now(),
-            terminalStatus: "failed",
-            failureClass: "tool_error",
-            error: explicitHighImpact
-              ? "Approval request removed because the application restarted before a decision."
-              : "Approval request removed because approval prompts are disabled.",
-          });
+          this.commitRunTransition(
+            task,
+            {
+              status: "failed",
+              completedAt: Date.now(),
+              terminalStatus: "failed",
+              failureClass: "tool_error",
+              error: explicitHighImpact
+                ? "Approval request removed because the application restarted before a decision."
+                : "Approval request removed because approval prompts are disabled.",
+            },
+            "task_status",
+            {
+              status: "failed",
+              terminalStatus: "failed",
+              approvalId: approval.id,
+              reason: "approval_denied_on_restart",
+            },
+          );
         }
         continue;
       }
@@ -3391,13 +3577,26 @@ export class AgentDaemon extends EventEmitter {
         const alreadyRehydrated =
           task.status === "blocked" && task.terminalStatus === "awaiting_approval";
         if (!alreadyRehydrated) {
-          this.taskRepo.update(approval.taskId, {
-            status: "blocked",
-            completedAt: undefined,
-            terminalStatus: "awaiting_approval",
-            failureClass: undefined,
-            error: "Awaiting a reviewed write decision. Resolve the linked task input to resume.",
-          });
+          if (
+            !this.commitRunTransition(
+              task,
+              {
+                status: "blocked",
+                completedAt: undefined,
+                terminalStatus: "awaiting_approval",
+                failureClass: undefined,
+                error:
+                  "Awaiting a reviewed write decision. Resolve the linked task input to resume.",
+              },
+              "task_status",
+              {
+                status: "blocked",
+                terminalStatus: "awaiting_approval",
+                requestId: recoverableReviewInput.id,
+              },
+            )
+          )
+            continue;
         }
         this.logEvent(approval.taskId, "approval_wait_rehydrated", {
           approvalId: approval.id,
@@ -3411,43 +3610,55 @@ export class AgentDaemon extends EventEmitter {
         task.status === "blocked" && task.terminalStatus === "awaiting_approval";
       if (alreadyRehydrated) continue;
 
-      this.taskRepo.update(approval.taskId, {
-        status: "blocked",
-        completedAt: undefined,
-        terminalStatus: "awaiting_approval",
-        failureClass: undefined,
-        error:
-          task.error || "Awaiting approval. Respond to the pending approval request to resume.",
-      });
-      this.logEvent(approval.taskId, "approval_wait_rehydrated", {
-        approvalId: approval.id,
-        reason: "daemon_restart",
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          completedAt: undefined,
+          terminalStatus: "awaiting_approval",
+          failureClass: undefined,
+          error:
+            task.error || "Awaiting approval. Respond to the pending approval request to resume.",
+        },
+        "approval_wait_rehydrated",
+        {
+          approvalId: approval.id,
+          reason: "daemon_restart",
+        },
+      );
     }
 
     // Older builds could leave the task lifecycle marker behind after the
     // approval row had already timed out or been removed. Do not let that stale
     // marker keep a completed/failed task looking approval-blocked forever.
     for (const task of Array.isArray(candidateTasks) ? candidateTasks : []) {
-      if (task.terminalStatus !== "awaiting_approval") continue;
+      if (protectedIds.has(task.id) || task.terminalStatus !== "awaiting_approval") continue;
       if ((await this.approvalRepo.findPendingByTaskId(task.id)).length > 0) continue;
 
       const terminal = isTerminalTaskStatus(deriveCanonicalTaskStatus(task));
-      this.taskRepo.update(task.id, {
-        ...(terminal
-          ? { terminalStatus: task.status === "completed" ? "ok" : "failed" }
-          : {
-              status: "failed",
-              completedAt: Date.now(),
-              terminalStatus: "failed",
-              failureClass: "tool_error",
-            }),
-        error:
-          task.error || "Approval wait cleared because no approval request remains for this task.",
-      });
-      this.logEvent(task.id, "approval_wait_cleared", {
-        reason: "missing_pending_approval",
-      });
+      this.commitRunTransition(
+        task,
+        {
+          ...(terminal
+            ? {
+                terminalStatus: task.status === "completed" ? "needs_user_action" : "failed",
+                outcomeReason: "approval_missing",
+              }
+            : {
+                status: "failed",
+                completedAt: Date.now(),
+                terminalStatus: "failed",
+                failureClass: "tool_error",
+              }),
+          error:
+            task.error ||
+            "Approval wait cleared because no approval request remains for this task.",
+        },
+        "approval_wait_cleared",
+        {
+          reason: "missing_pending_approval",
+        },
+      );
     }
 
     const findAllPendingInputs = (this.inputRequestRepo as Any).findAllPending;
@@ -3460,6 +3671,7 @@ export class AgentDaemon extends EventEmitter {
             status: "pending",
           });
     for (const request of pendingInputs) {
+      if (protectedIds.has(request.taskId)) continue;
       const task = this.taskRepo.findById(request.taskId);
 
       // Assistant approval cards are explicit consent decisions. They must
@@ -3476,13 +3688,24 @@ export class AgentDaemon extends EventEmitter {
           recoveredAfterRestart: true,
         });
         if (task && !isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) {
-          this.taskRepo.update(request.taskId, {
-            status: "failed",
-            completedAt: Date.now(),
-            terminalStatus: "failed",
-            failureClass: "tool_error",
-            error: "Approval request removed because the application restarted before a decision.",
-          });
+          this.commitRunTransition(
+            task,
+            {
+              status: "failed",
+              completedAt: Date.now(),
+              terminalStatus: "failed",
+              failureClass: "tool_error",
+              error:
+                "Approval request removed because the application restarted before a decision.",
+            },
+            "task_status",
+            {
+              status: "failed",
+              terminalStatus: "failed",
+              requestId: request.id,
+              reason: "approval_denied_on_restart",
+            },
+          );
         }
         continue;
       }
@@ -3492,19 +3715,23 @@ export class AgentDaemon extends EventEmitter {
         task.status === "paused" && task.terminalStatus === "needs_user_action";
       if (alreadyRehydrated) continue;
 
-      this.taskRepo.update(request.taskId, {
-        status: "paused",
-        completedAt: undefined,
-        terminalStatus: "needs_user_action",
-        failureClass: undefined,
-        error:
-          task.error ||
-          "Waiting for structured user input. Respond to the pending request to resume.",
-      });
-      this.logEvent(request.taskId, "input_wait_rehydrated", {
-        requestId: request.id,
-        reason: "daemon_restart",
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "paused",
+          completedAt: undefined,
+          terminalStatus: "needs_user_action",
+          failureClass: undefined,
+          error:
+            task.error ||
+            "Waiting for structured user input. Respond to the pending request to resume.",
+        },
+        "input_wait_rehydrated",
+        {
+          requestId: request.id,
+          reason: "daemon_restart",
+        },
+      );
     }
   }
 
@@ -3578,6 +3805,7 @@ export class AgentDaemon extends EventEmitter {
     if (this.shutdownRequested) {
       throw new Error("Agent daemon is shutting down; task was not admitted.");
     }
+    if (!this.isCurrentAdmission(task)) return;
     // Store images transiently until the task starts executing
     if (images && images.length > 0) {
       this.pendingTaskImages.set(task.id, images);
@@ -3590,7 +3818,12 @@ export class AgentDaemon extends EventEmitter {
     // remote gateways (WhatsApp/Telegram/etc) can inform the user instead of
     // appearing to "hang" silently.
     const refreshed = this.taskRepo.findById(task.id);
-    if (refreshed?.status === "queued") {
+    if (
+      refreshed?.status === "queued" &&
+      this.queueManager.isQueued(task.id) &&
+      (refreshed.runId ?? refreshed.id) === (task.runId ?? task.id) &&
+      refreshed.workspaceId === task.workspaceId
+    ) {
       const status = this.queueManager.getStatus();
       const idx = status.queuedTaskIds.indexOf(task.id);
       const position = idx >= 0 ? idx + 1 : undefined;
@@ -3639,18 +3872,22 @@ export class AgentDaemon extends EventEmitter {
     } catch {
       const errorMessage =
         "The task's attached media is unavailable. Reattach the files before retrying.";
-      this.taskRepo.update(task.id, {
-        status: "blocked",
-        terminalStatus: "needs_user_action",
-        awaitingUserInputReasonCode: "queued_attachment_unavailable",
-        error: errorMessage,
-      });
-      this.logEvent(task.id, "task_status", {
-        status: "blocked",
-        terminalStatus: "needs_user_action",
-        awaitingUserInputReasonCode: "queued_attachment_unavailable",
-        message: errorMessage,
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          terminalStatus: "needs_user_action",
+          awaitingUserInputReasonCode: "queued_attachment_unavailable",
+          error: errorMessage,
+        },
+        "task_status",
+        {
+          status: "blocked",
+          terminalStatus: "needs_user_action",
+          awaitingUserInputReasonCode: "queued_attachment_unavailable",
+          message: errorMessage,
+        },
+      );
       return false;
     }
   }
@@ -3697,11 +3934,29 @@ export class AgentDaemon extends EventEmitter {
     return true;
   }
 
-  /**
-   * Start executing a task immediately (internal - called by queue manager)
-   */
-  async startTaskImmediate(task: Task): Promise<void> {
-    if (this.shutdownRequested) return;
+  /** Admission may await policy, routing, or workspace setup. Never start a replaced turn. */
+  private isCurrentAdmission(task: Task): boolean {
+    const current = this.taskRepo.findById(task.id);
+    return (
+      !!current &&
+      sameRunState(current, task) &&
+      current.workspaceId === task.workspaceId &&
+      current.assignedAgentRoleId === task.assignedAgentRoleId &&
+      (current.status === "queued" || current.status === "pending") &&
+      !blocksAutomaticResume(current)
+    );
+  }
+
+  /** Start executing a task immediately (internal - called by queue manager). */
+  async startTaskImmediate(task: Task): Promise<boolean | void> {
+    if (this.shutdownRequested) return false;
+    const stale = () => {
+      if (this.shutdownRequested) {
+        this.finishQueueSlot(task.id);
+        return true;
+      }
+      return !this.isCurrentAdmission(task);
+    };
     let releaseAdmission!: () => void;
     const admission = new Promise<void>((resolve) => {
       releaseAdmission = resolve;
@@ -3709,13 +3964,30 @@ export class AgentDaemon extends EventEmitter {
     this.getAdmittedStartOperations().add(admission);
     try {
       await enforceResponsibilityTaskStart(this.getDatabase(), task.id, task.workspaceId);
-      if (this.shutdownRequested) {
-        this.finishQueueSlot(task.id);
-        return;
+      if (stale()) return false;
+      if (task.agentConfig?.teamWorkItemAdmission) {
+        assertTeamTaskAdmission(this.getDatabase(), {
+          ...task.agentConfig.teamWorkItemAdmission,
+          parentTaskId: task.parentTaskId ?? "",
+          workspaceId: task.workspaceId,
+          childTaskId: task.id,
+        });
       }
       if (task.agentConfig?.missionBoardWorkflow || isWorkspaceProjectRunRecord(task)) {
         this.finishQueueSlot(task.id);
         return;
+      }
+      if (task.agentConfig?.workspaceProjectTask && (task.runId ?? task.id) === task.id) {
+        const eligible = await this.orchestrationGraphEngine.canStartProjectWorker(task);
+        if (stale()) return false;
+        if (!eligible || this.findUnverifiedToolAttempts(task.id)?.length !== 0) {
+          this.failTask(
+            task.id,
+            "This project step cannot start safely. Review the project and its recorded outputs.",
+            { expectedRunId: task.runId ?? task.id, failureClass: "contract_error" },
+          );
+          return false;
+        }
       }
       if (task.agentConfig?.missionBoardStage) {
         const current = this.taskRepo.findById(task.id);
@@ -3750,6 +4022,30 @@ export class AgentDaemon extends EventEmitter {
       }
       console.log(`[AgentDaemon] Starting task ${task.id}: ${task.title}`);
 
+      // Queue pressure may have discarded a restored executor. Starting the original
+      // prompt would repeat already completed effects. Reconstruct the plan in the
+      // slot now held by this queue entry, including for rows saved by older hosts.
+      if (
+        task.status === "queued" &&
+        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id)
+      ) {
+        if (
+          !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
+            reason: "restore_queued_progress",
+            message: "Checking saved changes before continuing.",
+          })
+        )
+          return false;
+        const interrupted = this.taskRepo.findById(task.id);
+        if (
+          !interrupted ||
+          interrupted.status !== "interrupted" ||
+          interrupted.runId !== task.runId
+        )
+          return false;
+        await this.resumeInterruptedTask(interrupted);
+        return;
+      }
       if (this.shouldStartAsQueuedContinuation(task)) {
         this.pendingContinuationTaskIds.delete(task.id);
         await this.startQueuedContinuation(task);
@@ -3772,8 +4068,6 @@ export class AgentDaemon extends EventEmitter {
         }
       }
 
-      // Ensure @mentions are recorded for deferred dispatch regardless of task creation entrypoint.
-      this.maybeCaptureMentionedAgentRoleIds(effectiveTask);
       const runtimeStrategy = this.applyRuntimeTaskStrategy(effectiveTask);
       let executionTask = runtimeStrategy.task;
       if (runtimeStrategy.agentConfigChanged) {
@@ -3800,6 +4094,7 @@ export class AgentDaemon extends EventEmitter {
       }
 
       const jevStrategy = await this.applyJevTaskStrategy(executionTask, runtimeStrategy.route);
+      if (stale()) return false;
       executionTask = jevStrategy.task;
       if (jevStrategy.changed) {
         try {
@@ -3818,7 +4113,9 @@ export class AgentDaemon extends EventEmitter {
           message:
             jevStrategy.status === "selected"
               ? `Jev selected the ${jevStrategy.strategy || "single-agent"} task strategy.`
-              : "Jev task-strategy selection was unavailable or abstained; continuing with the configured route.",
+              : jevStrategy.status === "suggested"
+                ? "Jev suggests a team. Choose Collab or /multitask to start a team run. This task continues in its current mode."
+                : "Jev did not select a strategy. This task continues in its current mode.",
         });
       }
 
@@ -3827,6 +4124,7 @@ export class AgentDaemon extends EventEmitter {
           executionTask,
           runtimeStrategy.route.complexity,
         );
+        if (stale()) return false;
         executionTask = routed.task;
         if (routed.changed) {
           try {
@@ -3861,14 +4159,32 @@ export class AgentDaemon extends EventEmitter {
         }
       }
 
-      if (await this.maybeLaunchCollaborativeTask(executionTask)) {
-        this.finishQueueSlot(executionTask.id);
-        return;
+      try {
+        if (await this.maybeLaunchCollaborativeTask(executionTask)) {
+          this.finishQueueSlot(executionTask.id);
+          return;
+        }
+      } catch (error) {
+        if (!stale()) {
+          const declined = error instanceof LLMRefusalError;
+          this.failTask(
+            task.id,
+            declined
+              ? LLM_REFUSAL_MESSAGE
+              : error instanceof Error
+                ? error.message
+                : "Failed to start team",
+            {
+              expectedRunId: task.runId ?? task.id,
+              ...(declined
+                ? { providerStop: "refusal" as const, outcomeReason: "provider_refusal" }
+                : { failureClass: "contract_error" as const }),
+            },
+          );
+        }
+        return false;
       }
-      if (this.shutdownRequested) {
-        this.finishQueueSlot(executionTask.id);
-        return;
-      }
+      if (stale()) return false;
 
       const wasQueued = executionTask.status === "queued";
       if (wasQueued) {
@@ -3925,10 +4241,7 @@ export class AgentDaemon extends EventEmitter {
         requiresWorktree,
         executionTask.agentConfig?.worktreeMode,
       );
-      if (this.shutdownRequested) {
-        this.finishQueueSlot(executionTask.id);
-        return;
-      }
+      if (stale()) return false;
       if (requiresWorktree && (!canUseWorktree || effectiveWorkspace.permissions.write !== true)) {
         const errorMessage =
           effectiveWorkspace.permissions.write !== true
@@ -3948,6 +4261,7 @@ export class AgentDaemon extends EventEmitter {
           const worktreeStoragePath = await this.worktreeManager.getWorktreeStoragePath(
             workspace.path,
           );
+          if (stale()) return false;
           this.assertTaskBaseWorkspaceFilesystemAccess(
             executionTask.id,
             worktreeStoragePath,
@@ -3969,6 +4283,7 @@ export class AgentDaemon extends EventEmitter {
             executionTask.agentConfig?.worktreeBaseCommit,
           );
 
+          if (stale()) return false;
           // Create a virtual workspace pointing to the worktree
           effectiveWorkspace = this.applyTaskWorkspaceOverridesForPath(
             executionTask,
@@ -4002,6 +4317,7 @@ export class AgentDaemon extends EventEmitter {
             `[AgentDaemon] Worktree created: branch=${worktreeInfo.branchName}, path=${worktreeInfo.worktreePath}`,
           );
         } catch (error: Any) {
+          if (stale()) return false;
           if (requiresWorktree) {
             const errorMessage = `Worktree creation failed: ${error.message}`;
             this.failTask(executionTask.id, errorMessage, {
@@ -4027,10 +4343,7 @@ export class AgentDaemon extends EventEmitter {
       // Setup can outlive the shutdown request. Never activate a new executor
       // after the fence; the admission tracker keeps shutdown waiting for this
       // starter before dependencies are released.
-      if (this.shutdownRequested) {
-        this.finishQueueSlot(executionTask.id);
-        return;
-      }
+      if (stale()) return false;
 
       try {
         await this.taskMutationLedger?.initializeTask(executionTask.id, effectiveWorkspace.path, {
@@ -4040,10 +4353,7 @@ export class AgentDaemon extends EventEmitter {
         console.warn("[AgentDaemon] Failed to initialize task mutation attribution:", error);
       }
 
-      if (this.shutdownRequested) {
-        this.finishQueueSlot(executionTask.id);
-        return;
-      }
+      if (stale()) return false;
 
       // Create task executor - wrapped in try-catch to handle provider initialization errors.
       // Queue-only bot handoffs create an idle executor first so the durable
@@ -4084,17 +4394,29 @@ export class AgentDaemon extends EventEmitter {
         return;
       }
 
+      const precommitted = this.emitPrecommittedTaskCreated(effectiveTask.id);
+      if (
+        !this.commitRunTransition(
+          task,
+          { status: "planning", error: undefined },
+          precommitted ? "task_status" : "task_created",
+          precommitted ? { status: "planning" } : { task: executionTask },
+        )
+      )
+        return false;
+      const planning = this.taskRepo.findById(effectiveTask.id);
+      if (
+        !planning ||
+        planning.status !== "planning" ||
+        blocksAutomaticResume(planning) ||
+        (planning.runId ?? planning.id) !== (task.runId ?? task.id)
+      )
+        return false;
       this.activeTasks.set(effectiveTask.id, {
         executor,
         lastAccessed: Date.now(),
         status: "active",
       });
-
-      // Update task status
-      this.taskRepo.update(effectiveTask.id, { status: "planning", error: undefined });
-      if (!this.emitPrecommittedTaskCreated(effectiveTask.id)) {
-        this.logEvent(effectiveTask.id, "task_created", { task: executionTask });
-      }
       console.log(`[AgentDaemon] Task status updated to 'planning', starting execution...`);
 
       const guardrails = GuardrailManager.loadSettings();
@@ -4127,21 +4449,42 @@ export class AgentDaemon extends EventEmitter {
       execution
         .then(() => {
           MemoryService.clearExecutionSideChannelPolicy();
-          if (this.shutdownRequested) return;
+          if (
+            this.shutdownRequested ||
+            this.activeTasks.get(effectiveTask.id)?.executor !== executor
+          )
+            return;
           // After execution completes, process any follow-ups that were queued
           // while the executor was running but arrived too late for the loop to pick up.
           this.processOrphanedFollowUps(effectiveTask.id, executor);
         })
         .catch((error) => {
           MemoryService.clearExecutionSideChannelPolicy();
-          if (this.shutdownRequested) return;
+          if (
+            this.shutdownRequested ||
+            this.activeTasks.get(effectiveTask.id)?.executor !== executor
+          )
+            return;
           console.error(`[AgentDaemon] Task ${effectiveTask.id} execution failed:`, error);
-          this.failTask(effectiveTask.id, error.message);
+          if (
+            !this.failTask(effectiveTask.id, error.message, {
+              expectedRunId: planning.runId ?? planning.id,
+            })
+          )
+            return;
           this.logEvent(effectiveTask.id, "error", { error: error.message });
           this.activeTasks.delete(effectiveTask.id);
           // Even on failure, process orphaned follow-ups so they aren't silently lost
           this.processOrphanedFollowUps(effectiveTask.id, executor);
         });
+    } catch (error) {
+      if (!(error instanceof GraphTaskAdmissionClosedError)) throw error;
+      if (!stale())
+        this.failTask(task.id, error.message, {
+          expectedRunId: task.runId ?? task.id,
+          failureClass: "contract_error",
+        });
+      return false;
     } finally {
       this.getAdmittedStartOperations().delete(admission);
       releaseAdmission();
@@ -4167,7 +4510,10 @@ export class AgentDaemon extends EventEmitter {
         await this.resumeInterruptedTask(task);
       } catch (error: Any) {
         console.error(`[AgentDaemon] Failed to resume task ${task.id}:`, error);
-        this.failTask(task.id, `Failed to resume after interruption: ${error.message}`);
+        if (!sameRunState(this.taskRepo.findById(task.id), task)) continue;
+        this.failTask(task.id, `Failed to resume after interruption: ${error.message}`, {
+          recoveryFailed: true,
+        });
         this.logEvent(task.id, "error", {
           message: `Failed to resume interrupted task: ${error.message}`,
         });
@@ -4176,6 +4522,8 @@ export class AgentDaemon extends EventEmitter {
   }
 
   private shouldResumeTaskOnStartup(task: Task): boolean {
+    if (task.status === "cancelled" || blocksAutomaticResume(task) || this.liveOwner(task))
+      return false;
     const title = String(task.title || "").trim();
     const source = String(task.source || "manual")
       .trim()
@@ -4254,18 +4602,59 @@ export class AgentDaemon extends EventEmitter {
     const recovered: Task[] = [];
     for (const task of candidates) {
       if (!this.shouldResumeTaskOnStartup(task)) continue;
-      const receipts = readDurableTaskEvents(this, task.id, "user_message");
+      if (this.findUnverifiedToolAttempts(task.id)?.length !== 0) continue;
+      // Reopening a terminal task rotates its run ID. A stale delivery receipt
+      // must not move an already-applied action beyond the recovery guard.
+      // An explicit new follow-up recorded after the boundary remains eligible.
+      const hasEffects =
+        isTerminalTaskStatus(task.status) &&
+        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id);
+      const events = this.eventRepo.findByTaskIdAndTypes(
+        task.id,
+        hasEffects
+          ? ["user_message", "task_status", "task_completed", "task_cancelled"]
+          : ["user_message"],
+      );
+      let first = 0;
+      if (hasEffects) {
+        first = events.length;
+        while (
+          first > 0 &&
+          !(this.isRunTerminalEvent(events[first - 1]) && belongsToTaskRun(task, events[first - 1]))
+        )
+          first--;
+        if (first === 0) continue;
+      }
+      const receipts = events
+        .slice(first)
+        .filter((event) => this.isLegacyEventType(event, "user_message"));
       if (!hasUnstartedFollowUpReceipt(receipts.map((event) => event.payload))) continue;
 
-      this.taskRepo.update(task.id, {
-        status: "interrupted",
-        error: "A queued follow-up was interrupted by application restart; resuming it now.",
-      });
-      this.logEvent(task.id, "task_interrupted", {
-        message: "A queued follow-up was interrupted by application restart. The task will resume.",
-        reason: "user_follow_up_recovered_after_restart",
-      });
-      recovered.push({ ...task, status: "interrupted" });
+      if (
+        !this.commitRunTransition(
+          task,
+          {
+            status: "interrupted",
+            completedAt: undefined,
+            terminalStatus: undefined,
+            failureClass: undefined,
+            providerStop: undefined,
+            outcomeReason: undefined,
+            verificationVerdict: undefined,
+            verificationReport: undefined,
+            error: "A queued follow-up was interrupted by application restart. Resuming it now.",
+          },
+          "task_interrupted",
+          {
+            message:
+              "A queued follow-up was interrupted by application restart. The task will resume.",
+            reason: "user_follow_up_recovered_after_restart",
+          },
+        )
+      )
+        continue;
+      const interrupted = this.taskRepo.findById(task.id);
+      if (interrupted?.status === "interrupted") recovered.push(interrupted);
     }
     if (recovered.length > 0) {
       log.info(`[AgentDaemon] Recovering ${recovered.length} task(s) with queued follow-ups`);
@@ -4297,7 +4686,13 @@ export class AgentDaemon extends EventEmitter {
     if (this.shutdownRequested || this.interruptedDiscards?.has(task.id)) return;
     // Guard against double-resume (e.g. rapid restarts)
     const currentTask = this.taskRepo.findById(task.id);
-    if (!currentTask || currentTask.status !== "interrupted") {
+    if (
+      !currentTask ||
+      currentTask.status !== "interrupted" ||
+      !sameRunState(currentTask, task) ||
+      blocksAutomaticResume(currentTask) ||
+      this.findUnverifiedToolAttempts(task.id)?.length !== 0
+    ) {
       console.log(
         `[AgentDaemon] Task ${task.id} is no longer interrupted (status: ${currentTask?.status}), skipping resume`,
       );
@@ -4342,10 +4737,41 @@ export class AgentDaemon extends EventEmitter {
             this.resolveLegacyEventType(
               event,
             ) as (typeof RESUME_PLAN_DEFINITION_EVENT_TYPES)[number],
-          ) && Boolean(event.payload?.plan),
+          ) &&
+          Boolean(event.payload?.plan) &&
+          belongsToTaskRun(currentTask, event),
       )
       .pop();
     const hasPlan = planEvent && planEvent.payload?.plan;
+    const restored = restoreInterruptedPlan(
+      currentTask,
+      recoveredBotHandoff?.messageSource === "user" ? undefined : hasPlan,
+      events,
+    );
+    if (
+      this.attemptStore.hasUncheckpointedEffect(
+        task.id,
+        task.runId ?? task.id,
+        restored.completedSteps,
+      )
+    ) {
+      // No new effect can start while interrupted. The receipt is authoritative,
+      // but does not prove that the entire step or the rest of the task finished.
+      const review = {
+        status: "completed",
+        terminalStatus: "needs_user_action",
+        outcomeReason: "review_before_replay",
+      } as const;
+      const message = describeOutcomeFollowUp(review, classifyRunOutcome(review));
+      const updates = {
+        ...review,
+        completedAt: Date.now(),
+        error: null,
+        resultSummary: [currentTask.resultSummary, message].filter(Boolean).join("\n\n"),
+      };
+      this.commitRunTransition(currentTask, updates, "task_completed", { ...updates, message });
+      return;
+    }
     const hasQueuedUserFollowUp = events.some((event) => {
       if (!this.isLegacyEventType(event, "user_message")) return false;
       const payload = event.payload as Record<string, unknown> | undefined;
@@ -4380,11 +4806,19 @@ export class AgentDaemon extends EventEmitter {
       console.log(
         `[AgentDaemon] Task ${task.id} has no snapshot or plan - restarting from scratch`,
       );
-      this.taskRepo.update(task.id, { status: "queued", error: undefined });
-      this.logEvent(task.id, "log", {
-        message: "Task interrupted before meaningful progress. Restarting from scratch.",
-      });
-      await this.queueManager.enqueue(task);
+      if (
+        !this.commitRunTransition(
+          currentTask,
+          { status: "queued", error: undefined },
+          "task_queued",
+          {
+            message: "Task interrupted before meaningful progress. Restarting from scratch.",
+          },
+        )
+      )
+        return;
+      const queued = this.taskRepo.findById(task.id);
+      if (queued?.status === "queued") await this.queueManager.enqueue(queued);
       return;
     }
 
@@ -4431,6 +4865,14 @@ export class AgentDaemon extends EventEmitter {
     // executor disappeared. Queue it before starting the resumed executor so
     // the first resumed kernel iteration consumes the answer instead of
     // replaying the same wait and losing the user's decision.
+    if (
+      !sameRunState(this.taskRepo.findById(task.id), currentTask) ||
+      this.shutdownRequested ||
+      this.interruptedDiscards?.has(task.id)
+    ) {
+      await executor.cancel("user");
+      return;
+    }
     const queuedResumeMessage = String(resumeMessage || "").trim();
     if (queuedResumeMessage) {
       if (this.shutdownRequested) return;
@@ -4441,42 +4883,11 @@ export class AgentDaemon extends EventEmitter {
       });
     }
 
-    // Reconstruct the Plan from events with correct step statuses
-    if (hasPlan && recoveredBotHandoff?.messageSource !== "user") {
-      const rawPlan = planEvent!.payload.plan as Plan;
-      const completedStepIds = new Set<string>();
-      const failedStepIds = new Set<string>();
-      const skippedStepIds = new Set<string>();
-      for (const event of events) {
-        if (this.isLegacyEventType(event, "step_completed") && event.payload?.step?.id) {
-          completedStepIds.add(event.payload.step.id);
-        }
-        if (this.isLegacyEventType(event, "step_failed") && event.payload?.step?.id) {
-          failedStepIds.add(event.payload.step.id);
-        }
-        if (this.isLegacyEventType(event, "step_skipped") && event.payload?.step?.id) {
-          skippedStepIds.add(event.payload.step.id);
-        }
-      }
-      const restoredPlan: Plan = {
-        description: rawPlan.description,
-        steps: rawPlan.steps.map((step) => ({
-          ...step,
-          status: completedStepIds.has(step.id)
-            ? ("completed" as const)
-            : failedStepIds.has(step.id)
-              ? ("failed" as const)
-              : skippedStepIds.has(step.id)
-                ? ("skipped" as const)
-                : ("pending" as const),
-        })),
-      };
-      executor.setPlan(restoredPlan);
-    }
+    if (restored.plan) executor.setPlan(restored.plan);
 
     // Media restoration can yield while another client discards this interrupted generation.
     if (
-      this.taskRepo.findById(task.id)?.status === "cancelled" ||
+      !sameRunState(this.taskRepo.findById(task.id), currentTask) ||
       this.interruptedDiscards?.has(task.id)
     ) {
       await executor.cancel("user");
@@ -4498,8 +4909,7 @@ export class AgentDaemon extends EventEmitter {
       // Clean up the executor we just created — it will be rebuilt when the
       // task is dequeued via the normal startTaskImmediate path.
       this.activeTasks.delete(effectiveTask.id);
-      this.taskRepo.update(effectiveTask.id, { status: "queued" });
-      this.logEvent(effectiveTask.id, "task_queued", {
+      this.commitRunTransition(currentTask, { status: "queued" }, "task_queued", {
         reason: "concurrency",
         message:
           "⏳ Queued — concurrency limit reached during resume. Will start when a slot opens.",
@@ -4508,15 +4918,26 @@ export class AgentDaemon extends EventEmitter {
     }
 
     // Update status and log resumption
-    this.taskRepo.update(effectiveTask.id, {
-      status: "executing",
-      error: undefined,
-    });
-    this.logEvent(effectiveTask.id, "task_resumed", {
-      message: "Resuming task after application restart",
-      hadSnapshot: hasSnapshot,
-      hadPlan: !!hasPlan,
-    });
+    if (
+      !this.commitRunTransition(
+        currentTask,
+        {
+          status: "executing",
+          error: undefined,
+        },
+        "task_resumed",
+        {
+          message: "Resuming task after application restart",
+          hadSnapshot: hasSnapshot,
+          hadPlan: !!hasPlan,
+        },
+      )
+    ) {
+      this.activeTasks.delete(task.id);
+      this.finishQueueSlotIfTracked(task.id);
+      await executor.cancel("user");
+      return;
+    }
 
     const guardrails = GuardrailManager.loadSettings();
     MemoryService.applyExecutionSideChannelPolicy(
@@ -4535,6 +4956,12 @@ export class AgentDaemon extends EventEmitter {
       .catch((error) => {
         MemoryService.clearExecutionSideChannelPolicy();
         if (this.shutdownRequested) return;
+        if (
+          this.activeTasks.get(effectiveTask.id)?.executor !== executor ||
+          (this.taskRepo.findById(effectiveTask.id)?.runId ?? effectiveTask.id) !==
+            (effectiveTask.runId ?? effectiveTask.id)
+        )
+          return;
         console.error(`[AgentDaemon] Resumed task ${effectiveTask.id} failed:`, error);
         this.failTask(effectiveTask.id, error.message);
         this.logEvent(effectiveTask.id, "error", { error: error.message });
@@ -4748,8 +5175,14 @@ export class AgentDaemon extends EventEmitter {
       .catch((error) => {
         MemoryService.clearExecutionSideChannelPolicy();
         if (this.shutdownRequested) return;
+        if (
+          this.activeTasks.get(effectiveTask.id)?.executor !== executor ||
+          !this.failTask(effectiveTask.id, error.message, {
+            expectedRunId: effectiveTask.runId ?? effectiveTask.id,
+          })
+        )
+          return;
         console.error(`[AgentDaemon] Continued task ${effectiveTask.id} failed:`, error);
-        this.failTask(effectiveTask.id, error.message);
         if (
           !this.hasRecentEquivalentErrorEvent(
             effectiveTask.id,
@@ -4827,19 +5260,25 @@ export class AgentDaemon extends EventEmitter {
 
     if (this.shutdownRequested) return;
 
+    if (
+      !this.commitRunTransition(
+        task,
+        {
+          status: "executing",
+          error: undefined,
+          completedAt: undefined,
+        },
+        "task_resumed",
+        {
+          message: "Continuing task after queue wait (turn-limit continuation)",
+        },
+      )
+    )
+      return;
     this.activeTasks.set(effectiveTask.id, {
       executor,
       lastAccessed: Date.now(),
       status: "active",
-    });
-
-    this.taskRepo.update(effectiveTask.id, {
-      status: "executing",
-      error: undefined,
-      completedAt: undefined,
-    });
-    this.logEvent(effectiveTask.id, "task_resumed", {
-      message: "Continuing task after queue wait (turn-limit continuation)",
     });
 
     this.launchContinuationExecution(effectiveTask, executor);
@@ -5509,7 +5948,13 @@ export class AgentDaemon extends EventEmitter {
     graphAdmission?: GraphTaskAdmission;
   }) {
     const { input, derived } = this.prepareTaskCreation(params);
-    const task = this.taskRepo.create({ ...input, status: "pending" }, params.graphAdmission);
+    // The local project worker and the graph link must survive a crash before
+    // the in-memory queue is notified. No separate task is created on recovery.
+    const queuedProject = params.graphAdmission && input.agentConfig?.workspaceProjectTask;
+    const task = this.taskRepo.create(
+      { ...input, status: queuedProject ? "queued" : "pending" },
+      params.graphAdmission,
+    );
     const rootLineageUpdates: Partial<Task> = {
       sessionId: input.sessionId || task.id,
       resumeStrategy: input.resumeStrategy,
@@ -6457,7 +6902,7 @@ export class AgentDaemon extends EventEmitter {
     if (task.status === status && task.boardColumn === boardColumn) return;
     const completed = status === "completed";
     const result = view.review?.report || view.worker?.summary;
-    this.taskRepo.update(task.id, {
+    const updates: Partial<Task> = {
       status,
       boardColumn,
       error: view.reason ?? null,
@@ -6465,10 +6910,9 @@ export class AgentDaemon extends EventEmitter {
         ? { terminalStatus: "ok", completedAt: snapshot.run.completedAt ?? Date.now() }
         : {}),
       ...(result ? { resultSummary: result } : {}),
-    });
-    this.logEvent(task.id, "task_status", {
-      status,
-      boardColumn,
+    };
+    this.commitRunTransition(task, updates, "task_status", {
+      ...updates,
       missionBoardChanged: true,
       phase: view.phase,
       message:
@@ -6492,9 +6936,21 @@ export class AgentDaemon extends EventEmitter {
     )
       return;
     const total = snapshot.nodes.length;
-    const done = snapshot.nodes.filter((node) => node.status === "completed").length;
+    const done = snapshot.nodes.filter((node) => {
+      const child = node.taskId ? this.taskRepo.findById(node.taskId) : undefined;
+      return (
+        child?.workspaceId === task.workspaceId &&
+        child.agentConfig?.workspaceProjectTask?.projectId ===
+          task.agentConfig?.workspaceProjectRun?.projectId &&
+        hasProjectEvidence(node, snapshot.run.id, child)
+      );
+    }).length;
     const status: Task["status"] =
-      snapshot.run.status === "running" ? "pending" : snapshot.run.status;
+      snapshot.run.status === "running"
+        ? "pending"
+        : snapshot.run.status === "completed" && (total === 0 || done !== total)
+          ? "failed"
+          : snapshot.run.status;
     const summary =
       status === "completed"
         ? `All ${total} tasks finished. Their deliverables are ready for review.`
@@ -6503,16 +6959,16 @@ export class AgentDaemon extends EventEmitter {
           : undefined;
     if (task.status === status && (summary === undefined || task.resultSummary === summary)) return;
     const finished = status !== "pending";
-    this.taskRepo.update(task.id, {
+    const updates: Partial<Task> = {
       status,
       error: status === "failed" ? summary : null,
       ...(finished ? { completedAt: snapshot.run.completedAt ?? Date.now() } : {}),
       ...(status === "completed" ? { terminalStatus: "ok" as const } : {}),
       ...(status === "failed" ? { terminalStatus: "failed" as const } : {}),
       ...(summary ? { resultSummary: summary } : {}),
-    });
-    this.logEvent(task.id, "task_status", {
-      status,
+    };
+    this.commitRunTransition(task, updates, "task_status", {
+      ...updates,
       message: summary || "Project run updated.",
     });
   }
@@ -7074,14 +7530,22 @@ export class AgentDaemon extends EventEmitter {
     // Link the board child and its queued state in the same write. Startup
     // can recover it if the process stops before startTask gets to the queue.
     const boardStage = Boolean(params.graphAdmission && mergedAgentConfig?.missionBoardStage);
+    const teamItem =
+      params.teamRunId || params.teamItemId
+        ? {
+            teamRunId: params.teamRunId ?? "",
+            teamItemId: params.teamItemId ?? "",
+            graph: params.graphAdmission,
+          }
+        : undefined;
     const task = this.taskRepo.create(
       {
         title: params.title,
         prompt: params.prompt,
         rawPrompt: params.prompt,
         userPrompt: params.userPrompt,
-        status: boardStage ? "queued" : "pending",
-        ...(boardStage ? { assignedAgentRoleId: params.assignedAgentRoleId } : {}),
+        status: boardStage || teamItem ? "queued" : "pending",
+        ...(boardStage || teamItem ? { assignedAgentRoleId: params.assignedAgentRoleId } : {}),
         workspaceId: params.workspaceId,
         parentTaskId: params.parentTaskId,
         agentType: params.agentType,
@@ -7091,7 +7555,7 @@ export class AgentDaemon extends EventEmitter {
         budgetTokens: params.budgetTokens,
         budgetCost: params.budgetCost,
       },
-      params.graphAdmission,
+      teamItem ?? params.graphAdmission,
     );
     // Apply agent squad metadata before starting so role context is available immediately.
     const memoryFeatures = MemoryFeaturesManager.loadSettings();
@@ -7334,7 +7798,7 @@ export class AgentDaemon extends EventEmitter {
         description: childTask.prompt,
         ownerAgentRoleId: assignedRole?.id,
         sourceTaskId: childTask.id,
-        status: this.mapChildTaskStatusToTeamItemStatus(childTask.status),
+        status: this.mapChildTaskStatusToTeamItemStatus(childTask),
         sortOrder: (i + 1) * 10,
       });
       items.push(item);
@@ -7350,8 +7814,9 @@ export class AgentDaemon extends EventEmitter {
     return items;
   }
 
-  private mapChildTaskStatusToTeamItemStatus(status: TaskStatus): AgentTeamItemStatus {
-    if (status === "completed") return "done";
+  private mapChildTaskStatusToTeamItemStatus(task: Task): AgentTeamItemStatus {
+    const status = deriveCanonicalTaskStatus(task);
+    if (status === "completed") return classifyRunOutcome(task).canAdvance ? "done" : "blocked";
     if (status === "failed") return "failed";
     if (status === "cancelled") return "blocked";
     if (status === "planning" || status === "executing" || status === "interrupted") {
@@ -7365,179 +7830,93 @@ export class AgentDaemon extends EventEmitter {
   }
 
   private buildChildAgentRunSummary(childTasks: Task[]): string {
-    const done = childTasks.filter((task) => task.status === "completed").length;
-    const failed = childTasks.filter((task) => task.status === "failed").length;
-    const blocked = childTasks.filter((task) => task.status === "cancelled").length;
+    const statuses = childTasks.map((task) => this.mapChildTaskStatusToTeamItemStatus(task));
+    const done = statuses.filter((status) => status === "done").length;
+    const failed = statuses.filter((status) => status === "failed").length;
+    const blocked = statuses.filter((status) => status === "blocked").length;
     return `Items: ${done} done, ${failed} failed, ${blocked} blocked (total: ${childTasks.length})`;
   }
 
   private async maybeLaunchCollaborativeTask(task: Task): Promise<boolean> {
-    if (!task.agentConfig?.collaborativeMode) {
-      return false;
-    }
-    if (!this.teamOrchestrator) {
-      throw new Error("Team orchestrator is not initialized");
-    }
-
-    this.taskRepo.update(task.id, { status: "executing", updatedAt: Date.now(), error: undefined });
-    this.logEvent(task.id, "log", { message: "Launching collaborative agent team run." });
-
-    const db = this.dbManager.getDatabase();
-    const teamRepo = new AgentTeamStore(db);
-    const teamMemberRepo = new AgentTeamMemberStore(db);
-    const teamRunRepo = new AgentTeamRunStore(db);
-    const teamItemRepo = new AgentTeamItemStore(db);
-    const existingRun = teamRunRepo.findByRootTaskId(task.id);
-
-    if (existingRun) {
-      if (!teamRepo.findById(existingRun.teamId)) {
-        throw new Error(`Collaborative team not found for run ${existingRun.id}`);
-      }
-      const updatedRun =
-        existingRun.status !== "running"
-          ? teamRunRepo.update(existingRun.id, {
-              status: "running",
-              error: null,
-            })
-          : existingRun;
-      if (updatedRun && updatedRun !== existingRun) {
-        this.emitTeamRunEvent({
-          type: "team_run_updated",
-          timestamp: Date.now(),
-          run: updatedRun,
+    if (!task.agentConfig?.collaborativeMode) return false;
+    const current = () => !this.shutdownRequested && this.isCurrentAdmission(task);
+    if (!current()) return true;
+    const db = this.getDatabase();
+    const orchestrator = this.getOrCreateTeamOrchestrator();
+    const workspace = this.workspaceRepo.findById(task.workspaceId);
+    if (!workspace) throw new Error("The selected team workspace is no longer available.");
+    const configured = configuredTeamForAdmission(db, task);
+    const prepared = configured
+      ? undefined
+      : await prepareCollaborativeTeam(task, this.agentRoleRepo.findAll(false), current);
+    if ((!prepared && !configured) || !current()) return true;
+    if (
+      task.agentConfig.multitaskMode &&
+      looksLikeCodeMultitaskRequest(task.title + "\n" + task.prompt)
+    ) {
+      const isolated = await this.worktreeManager.shouldUseWorktree(
+        workspace.path,
+        workspace.isTemp,
+        false,
+      );
+      if (!current()) return true;
+      if (!isolated)
+        this.logEvent(task.id, "log", {
+          message:
+            "Multitask code work is running without git worktree isolation. Enable Git Worktree Isolation for safer parallel edits.",
         });
-      }
-      void this.teamOrchestrator.tickRun(existingRun.id, "daemon_existing_collab_run");
-      return true;
     }
-
-    const activeRoles = this.agentRoleRepo.findAll(false).filter((role) => role.isActive);
-    const fullText = `${task.title}\n${task.prompt}`;
-    const requestedCount = parseSpawnAgentCount(fullText);
-    const { members, leader } = await selectAgentsForTask(
-      fullText,
-      activeRoles,
-      requestedCount ?? undefined,
-      {
-        workspaceId: task.workspaceId,
-        taskId: task.id,
-        sourceKind: "team-selection",
-      },
-    );
-    const team = teamRepo.create({
-      workspaceId: task.workspaceId,
-      name: `Collab-${Date.now()}`,
-      description: `Programmatic collaborative team for: ${task.title}`,
-      leadAgentRoleId: leader.id,
-      maxParallelAgents: members.length,
-    });
-    const run = teamRunRepo.create({
-      teamId: team.id,
-      rootTaskId: task.id,
-      status: "running",
-      collaborativeMode: true,
-    });
-
-    for (let i = 0; i < members.length; i++) {
-      teamMemberRepo.add({
-        teamId: team.id,
-        agentRoleId: members[i].id,
-        memberOrder: (i + 1) * 10,
-        isRequired: true,
+    let run!: AgentTeamRun;
+    if (
+      !this.commitRunTransition(
+        task,
+        { status: "executing", error: undefined },
+        "task_status",
+        { status: "executing", message: "Launching collaborative agent team run." },
+        undefined,
+        () => {
+          if (prepared) run = insertCollaborativeTeam(db, task, prepared);
+          else {
+            const checked = configuredTeamForAdmission(db, task);
+            if (!checked || checked.id !== configured?.id)
+              throw new Error("The selected team changed.");
+            run = checked;
+          }
+        },
+      )
+    )
+      return true;
+    if (prepared) {
+      const { members, leader, source, decisionModel } = prepared.selection;
+      const selectedAgentNames = members.map((member) => member.displayName).join(", ");
+      const selectionLabel =
+        source === "jev"
+          ? "Jev"
+          : source === "chat_model"
+            ? "The configured selection model"
+            : "Capability matching";
+      this.logEvent(task.id, "timeline_step_updated", {
+        stepId: "collaboration:team-selection",
+        status: "completed",
+        actor: "system",
+        legacyType: "progress_update",
+        message: `${selectionLabel} selected ${members.length} agents for this team: ${selectedAgentNames}.`,
+        selectionSource: source,
+        selectionModel: decisionModel,
+        selectedAgentCount: members.length,
+        selectedAgentRoleIds: members.map((member) => member.id),
+        leaderAgentRoleId: leader.id,
       });
-    }
-
-    if (task.agentConfig?.multitaskMode) {
-      const requestedLaneCount =
-        typeof task.agentConfig.multitaskLaneCount === "number"
-          ? task.agentConfig.multitaskLaneCount
-          : members.length;
-      let lanes;
-      try {
-        const settings = LLMProviderFactory.loadSettings();
-        const resolution =
-          settings.jev && isJevActiveHarnessEnabled(settings.jev)
-            ? createConfiguredJevProvider(settings)
-            : null;
-        const decisionService = resolution
-          ? createDecisionService(resolution.provider, {
-              model: resolution.model,
-              providerType: resolution.providerType,
-              telemetryContext: {
-                workspaceId: task.workspaceId,
-                taskId: task.id,
-                sourceKind: "multitask-lane-planning",
-              },
-              timeoutMs: Math.min(settings.jev?.timeoutMs ?? 1_500, 1_500),
-              maxRetries: 0,
-              maxCalls: 1,
-              maxConcurrent: 1,
-              cache: { enabled: true, ttlMs: 5_000, maxEntries: 4 },
-            })
-          : undefined;
-        lanes = await MultitaskLanePlanner.plan(fullText, {
-          requestedLaneCount,
-          ...(resolution
-            ? {
-                decisionProvider: resolution.provider,
-                decisionModel: resolution.model,
-                decisionService,
-              }
-            : {}),
-        });
-      } catch {
-        lanes = await MultitaskLanePlanner.plan(fullText, { requestedLaneCount });
-      }
-      for (let i = 0; i < lanes.length; i++) {
-        const owner = members[i % members.length];
-        teamItemRepo.create({
-          teamRunId: run.id,
-          title: lanes[i].title,
-          description: lanes[i].description,
-          ownerAgentRoleId: owner?.id,
-          status: "todo",
-          sortOrder: (i + 1) * 10,
-        });
-      }
       this.emitTeamRunEvent({ type: "team_run_created", timestamp: Date.now(), run });
-      void this.teamOrchestrator.tickRun(run.id, "daemon_programmatic_multitask");
-      return true;
     }
-
-    if (isCollaborativeExecutionTask(task)) {
-      const reviewer = members.find((member) => member.id !== leader.id) || leader;
-      for (const [i, lane] of collaborativeExecutionLanes(leader.id, reviewer.id).entries()) {
-        teamItemRepo.create({
-          teamRunId: run.id,
-          ...lane,
-          status: "todo",
-          sortOrder: (i + 1) * 10,
-        });
-      }
-      this.emitTeamRunEvent({ type: "team_run_created", timestamp: Date.now(), run });
-      void this.teamOrchestrator.tickRun(run.id, "daemon_programmatic_collab");
-      return true;
-    }
-
-    let subagentIndex = 0;
-    for (let i = 0; i < members.length; i++) {
-      if (members[i].displayName === "Synthesis") continue;
-      teamItemRepo.create({
-        teamRunId: run.id,
-        title: buildSubagentDisplayName({
-          role: members[i],
-          workerRole: "researcher",
-          index: subagentIndex,
-        }),
-        description: task.prompt,
-        ownerAgentRoleId: members[i].id,
-        status: "todo",
-        sortOrder: (i + 1) * 10,
-      });
-      subagentIndex += 1;
-    }
-    this.emitTeamRunEvent({ type: "team_run_created", timestamp: Date.now(), run });
-    void this.teamOrchestrator.tickRun(run.id, "daemon_programmatic_collab");
+    void orchestrator.tickRun(run.id, "collaborative_admission").catch((error) => {
+      log.warn("Unable to start collaborative work items", error);
+      this.failTask(
+        task.id,
+        "Could not start the team. Review the saved work items before retrying.",
+        { expectedRunId: task.runId ?? task.id },
+      );
+    });
     return true;
   }
 
@@ -7547,7 +7926,14 @@ export class AgentDaemon extends EventEmitter {
    */
   async dispatchMentionedAgents(taskId: string, plan?: Plan): Promise<void> {
     const task = this.getTaskWithTransientAgentConfig(this.taskRepo.findById(taskId));
-    if (!task || task.parentTaskId) return;
+    if (
+      !task ||
+      task.parentTaskId ||
+      task.agentConfig?.workspaceProjectRun ||
+      task.agentConfig?.workspaceProjectTask ||
+      classifyRunOutcome(task).kind !== "active"
+    )
+      return;
 
     const mentionedRoleIds = (task.mentionedAgentRoleIds || []).filter(Boolean);
     if (mentionedRoleIds.length === 0) return;
@@ -7577,7 +7963,31 @@ export class AgentDaemon extends EventEmitter {
         .replace(/[^a-z0-9-]/g, "")}`,
     }));
 
-    for (const role of rolesToDispatch) {
+    for (const [index, requested] of rolesToDispatch.entries()) {
+      let role = requested;
+      if (index > 0) {
+        // Starting the previous child awaited the queue. The parent may have
+        // stopped, the permission set changed, or another executor won the role.
+        const current = this.taskRepo.findById(taskId);
+        if (
+          this.shutdownRequested ||
+          !current ||
+          !sameRunState(current, task) ||
+          current.workspaceId !== task.workspaceId ||
+          classifyRunOutcome(current).kind !== "active"
+        )
+          return;
+        if (!current.mentionedAgentRoleIds?.includes(requested.id)) continue;
+        const latest = this.agentRoleRepo.findById(requested.id);
+        if (!latest?.isActive || latest.displayName !== requested.displayName) continue;
+        if (
+          this.taskRepo
+            .findByParent(taskId)
+            .some((child) => child.assignedAgentRoleId === latest.id)
+        )
+          continue;
+        role = latest;
+      }
       const workspacePath = task.workspaceId
         ? this.workspaceRepo.findById(task.workspaceId)?.path
         : undefined;
@@ -7618,6 +8028,9 @@ export class AgentDaemon extends EventEmitter {
           ...(role.providerType ? { providerType: role.providerType } : {}),
           ...(role.modelKey ? { modelKey: role.modelKey } : {}),
           ...(role.personalityId ? { personalityId: role.personalityId } : {}),
+          ...(Array.isArray(role.toolRestrictions?.allowedTools)
+            ? { allowedTools: role.toolRestrictions.allowedTools }
+            : {}),
           ...(Array.isArray(role.toolRestrictions?.deniedTools) &&
           role.toolRestrictions!.deniedTools.length > 0
             ? { toolRestrictions: role.toolRestrictions!.deniedTools }
@@ -7707,20 +8120,66 @@ export class AgentDaemon extends EventEmitter {
         throw new Error("This turn changed or resumed. Refresh the session before discarding it.");
       // discardInterruptedTask holds the lifecycle fence until all cleanup settles.
     }
+    const interruptRequestedAt = Date.now();
+    const stopping = !isTerminalTaskStatus(deriveCanonicalTaskStatus(existing));
+    const request = { taskId, reason: "cancel", actor: "user", requestedAt: interruptRequestedAt };
+    if (stopping && typeof this.taskRepo.transition === "function") {
+      // Retain runtime ownership until cleanup is idle, but prevent a concurrent result, new
+      // dispatch, verification or retry from winning after the user's stop was accepted.
+      if (
+        existing.outcomeReason === "cancelling" ||
+        !this.commitRunTransition(
+          existing,
+          { outcomeReason: "cancelling" },
+          "agent_interrupt_requested",
+          request,
+        )
+      )
+        return;
+    }
     this.logEvent(taskId, "log", {
       message: "Background completion delivery cancelled",
       backgroundCompletionsCancelled: true,
     });
-    await this.applicationExecutionService?.cancelForTask(taskId);
+    // Stop acceptance is durable already. A failing adapter must not strand the run
+    // in "cancelling", interrupt the other cleanup or authorize another dispatch.
+    const cleanupFailures: Array<{ part: string; error: unknown }> = [];
+    const cleanup = async (part: string, action: () => Promise<unknown> | undefined) => {
+      try {
+        await action();
+        return true;
+      } catch (error) {
+        cleanupFailures.push({ part, error });
+        log.error(`[cancel] ${part} cleanup failed for ${taskId}:`, error);
+        return false;
+      }
+    };
+    const reportCleanupFailures = () => {
+      if (!cleanupFailures.length) return;
+      const message =
+        "Stop cleanup could not be confirmed for " +
+        cleanupFailures.map((item) => item.part).join(", ") +
+        ". Check outstanding activity before starting more work.";
+      this.logEvent(taskId, "log", { message, reason: "cancellation_cleanup_incomplete" });
+      if (
+        options.strictCleanup ||
+        cleanupFailures.some((item) => item.part !== "background processes")
+      ) {
+        throw new AggregateError(
+          cleanupFailures.map((item) => item.error),
+          message,
+        );
+      }
+    };
+    await cleanup("application operations", () =>
+      this.applicationExecutionService?.cancelForTask(taskId),
+    );
     // Background processes (run_command background: true) outlive a finished
     // turn so follow-ups can use them; cancelling or deleting the task, even a
     // completed one whose executor is gone, stops them.
-    await getBackgroundProcessManager()
-      .stopAllForTask(taskId, "task_cancelled")
-      .catch((error) => {
-        if (options.strictCleanup) throw error;
-        log.error(`[cancel] Stopping background processes failed for ${taskId}:`, error);
-      });
+    await cleanup("background processes", () =>
+      getBackgroundProcessManager().stopAllForTask(taskId, "task_cancelled"),
+    );
     // Shortened tool results (tool_result_read handles) likewise outlive a finished
     // turn so a follow-up can still page through them; they go with the task.
     try {
@@ -7734,11 +8193,8 @@ export class AgentDaemon extends EventEmitter {
     )
       throw new Error("Task control workspace changed");
     // Don't clobber terminal states.
-    if (
-      existing.status === "completed" ||
-      existing.status === "failed" ||
-      existing.status === "cancelled"
-    ) {
+    if (!stopping) {
+      reportCleanupFailures();
       return;
     }
     const graphCancellation = (
@@ -7749,13 +8205,8 @@ export class AgentDaemon extends EventEmitter {
       log.error(`[cancel] Graph cancellation failed for ${taskId}:`, error);
     });
     this.pendingContinuationTaskIds.delete(taskId);
-    const interruptRequestedAt = Date.now();
-    this.logEvent(taskId, "agent_interrupt_requested", {
-      taskId,
-      reason: "cancel",
-      actor: "user",
-      requestedAt: interruptRequestedAt,
-    });
+    if (typeof this.taskRepo.transition !== "function")
+      this.logEvent(taskId, "agent_interrupt_requested", request);
 
     // Check if task is queued (not yet started)
     if (this.queueManager.cancelQueuedTask(taskId)) {
@@ -7785,21 +8236,26 @@ export class AgentDaemon extends EventEmitter {
         }
       }
       await graphCancellation;
+      reportCleanupFailures();
       return;
     }
 
     // Task is running - cancel it
     const cached = this.activeTasks.get(taskId);
     if (cached) {
-      await cached.executor.cancel("user");
-      if (options.waitForIdle) await cached.executor.waitForIdle();
-      this.activeTasks.delete(taskId);
+      const cancelled = await cleanup("executor", () => cached.executor.cancel("user"));
+      const idle = options.waitForIdle
+        ? await cleanup("executor idle", () => cached.executor.waitForIdle())
+        : cancelled;
+      if (idle && this.activeTasks.get(taskId) === cached) this.activeTasks.delete(taskId);
     }
 
     await this.settleRunningTaskCancellation(
       taskId,
       {
-        message: "Task was stopped by user",
+        message: cleanupFailures.length
+          ? "Stopped by user. Some cleanup is unconfirmed. Check outstanding activity."
+          : "Task was stopped by user",
         actor: "user",
         requestedAt: interruptRequestedAt,
       },
@@ -7807,6 +8263,7 @@ export class AgentDaemon extends EventEmitter {
       options.cascade !== false,
       options.controlAuthority,
     );
+    reportCleanupFailures();
   }
 
   /**
@@ -7815,7 +8272,16 @@ export class AgentDaemon extends EventEmitter {
    * local cancel. Shares the canonical cleanup with cancelTask, but is not recorded as
    * a user cancellation and does not re-enter executor cancellation.
    */
-  recordExternalTaskCancellation(taskId: string, message: string): void {
+  recordExternalTaskCancellation(taskId: string, message: string, expectedRunId?: string): void {
+    const current = this.taskRepo.findById?.(taskId);
+    if (expectedRunId && (!current || (current.runId ?? current.id) !== expectedRunId)) return;
+    if (
+      current &&
+      (current.outcomeReason === "cancelling" ||
+        current.status === "interrupted" ||
+        isTerminalTaskStatus(current.status))
+    )
+      return;
     this.pendingContinuationTaskIds.delete(taskId);
     void this.settleRunningTaskCancellation(taskId, {
       message,
@@ -7834,6 +8300,7 @@ export class AgentDaemon extends EventEmitter {
     cascade = true,
     controlAuthority?: BotWorkCancellationAuthority,
   ): Promise<void> {
+    const expected = this.taskRepo.findById?.(taskId);
     const graphCancellation = (
       existingGraphCancellation || this.orchestrationGraphEngine.cancelRunForRootTask(taskId)
     ).catch((error) => {
@@ -7848,8 +8315,11 @@ export class AgentDaemon extends EventEmitter {
             .join("; ")}`
         : input.message;
     // Persist cancellation for running tasks too (important for remote clients querying task status).
-    if (controlAuthority) this.cancelTaskRecord(taskId, message, { controlAuthority });
-    else this.cancelTaskRecord(taskId, message);
+    if (expected && !sameRunState(this.taskRepo.findById(taskId), expected)) return;
+    const won = controlAuthority
+      ? this.cancelTaskRecord(taskId, message, { controlAuthority })
+      : this.cancelTaskRecord(taskId, message);
+    if (won === false) return;
     this.logEvent(taskId, "agent_interrupt_confirmed", {
       taskId,
       reason: "cancel",
@@ -7904,6 +8374,7 @@ export class AgentDaemon extends EventEmitter {
     }
     this.pendingContinuationTaskIds.delete(taskId);
 
+    if (blocksAutomaticResume(existing)) return;
     if (existing.status === "paused" || existing.terminalStatus === "needs_user_action") {
       await this.acceptTaskCurrentProgress(
         taskId,
@@ -8009,6 +8480,7 @@ export class AgentDaemon extends EventEmitter {
 
     const pendingRequests = await this.inputRequestRepo.findPendingByTaskId(taskId);
     for (const request of pendingRequests) {
+      if (!sameRunState(this.taskRepo.findById(taskId), existing)) return;
       await this.inputRequestRepo.resolve(request.id, "dismissed");
       const pending = this.pendingInputRequests.get(request.id);
       if (pending && !pending.resolved) {
@@ -8024,6 +8496,7 @@ export class AgentDaemon extends EventEmitter {
       });
     }
 
+    if (!sameRunState(this.taskRepo.findById(taskId), existing)) return;
     this.cleanupPendingApprovalsForTask(
       taskId,
       "Task ended because the user accepted the current progress.",
@@ -8032,8 +8505,6 @@ export class AgentDaemon extends EventEmitter {
     const cached = this.activeTasks.get(taskId);
     if (cached) {
       await cached.executor.cancel("user");
-      cached.status = "completed";
-      cached.lastAccessed = Date.now();
     }
 
     const completedAt = Date.now();
@@ -8052,7 +8523,7 @@ export class AgentDaemon extends EventEmitter {
           }
         : undefined);
     const bestKnownOutcome = getTaskBestKnownOutcome(existing);
-    const acceptedProgressIsPartial = Boolean(pausedBlocker);
+    // Keeping a draft never certifies the remaining work or its checks.
     const blockerMessage = pausedBlocker?.message
       ? pausedBlocker.message.slice(0, 800)
       : pausedBlocker?.reasonCode
@@ -8067,29 +8538,22 @@ export class AgentDaemon extends EventEmitter {
       .map((value) => String(value || "").trim())
       .filter(Boolean)
       .slice(0, 6);
-    const resultSummary = acceptedProgressIsPartial
-      ? [
-          "Stopped with current progress accepted, but the task did not reach a verified success.",
-          preservedOutputs.length > 0
-            ? `Preserved output(s) (not verified): ${preservedOutputs.join(", ")}.`
-            : "Partial progress was preserved; treat it as unverified.",
-          blockerMessage
-            ? `${pausedBlocker?.isVerificationFailure ? "Verification blocker" : "Blocker"}: ${blockerMessage}`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
-      : bestKnownOutcome?.resultSummary ||
-        existing.resultSummary ||
-        "Stopped by user with current progress accepted.";
-    const terminalStatus: NonNullable<Task["terminalStatus"]> = acceptedProgressIsPartial
-      ? "partial_success"
-      : "ok";
-    const failureClass: Task["failureClass"] = acceptedProgressIsPartial
-      ? pausedBlocker?.isVerificationFailure
-        ? "required_verification"
-        : "user_blocker"
-      : undefined;
+    const resultSummary = [
+      bestKnownOutcome?.resultSummary || existing.resultSummary,
+      "Stopped with current progress accepted, but the task did not reach a verified success.",
+      preservedOutputs.length > 0
+        ? `Preserved output(s) (not verified): ${preservedOutputs.join(", ")}.`
+        : "Partial progress was preserved; treat it as unverified.",
+      blockerMessage
+        ? `${pausedBlocker?.isVerificationFailure ? "Verification blocker" : "Blocker"}: ${blockerMessage}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const terminalStatus = "partial_success" as const;
+    const failureClass: Task["failureClass"] = pausedBlocker?.isVerificationFailure
+      ? "required_verification"
+      : "user_blocker";
     const acceptedBestKnownOutcome = bestKnownOutcome
       ? {
           ...bestKnownOutcome,
@@ -8112,7 +8576,7 @@ export class AgentDaemon extends EventEmitter {
       existing.createdAt,
     );
 
-    this.taskRepo.update(taskId, {
+    const updates: Partial<Task> = {
       status: "completed",
       completedAt,
       lastRunDurationMs,
@@ -8120,19 +8584,23 @@ export class AgentDaemon extends EventEmitter {
       terminalStatus,
       failureClass,
       resultSummary,
+      outcomeReason: "user_accepted_current_progress",
       ...(acceptedBestKnownOutcome ? { bestKnownOutcome: acceptedBestKnownOutcome } : {}),
-    });
+    };
+    if (
+      !this.commitRunTransition(existing, updates, "task_completed", {
+        ...updates,
+        message,
+        terminalStatusReason: "user_accepted_current_progress",
+      })
+    )
+      return;
+    if (cached) {
+      cached.status = "completed";
+      cached.lastAccessed = Date.now();
+    }
     this.clearRetryState(taskId);
     this.clearTimelineTaskState(taskId);
-
-    this.logEvent(taskId, "task_completed", {
-      message,
-      resultSummary,
-      terminalStatus,
-      lastRunDurationMs,
-      ...(acceptedBestKnownOutcome ? { bestKnownOutcome: acceptedBestKnownOutcome } : {}),
-      terminalStatusReason: "user_accepted_current_progress",
-    });
 
     if (this.teamOrchestrator && existing.status !== "completed") {
       void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
@@ -8148,14 +8616,23 @@ export class AgentDaemon extends EventEmitter {
     taskId: string,
     reason: string,
     delayMs: number = this.retryDelayMs,
+    expectedRunId?: string,
   ): boolean {
+    const expected = this.taskRepo.findById(taskId);
+    if (
+      !expected ||
+      (expectedRunId && (expected.runId ?? expected.id) !== expectedRunId) ||
+      ["paused", "blocked", "interrupted"].includes(expected.status) ||
+      isTerminalTaskStatus(deriveCanonicalTaskStatus(expected)) ||
+      blocksAutomaticResume(expected) ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0
+    )
+      return false;
     const currentCount = this.retryCounts.get(taskId) ?? 0;
     const nextCount = currentCount + 1;
     if (nextCount > this.maxTaskRetries) {
       return false;
     }
-
-    this.retryCounts.set(taskId, nextCount);
 
     if (this.pendingRetries.has(taskId)) {
       return true;
@@ -8164,15 +8641,37 @@ export class AgentDaemon extends EventEmitter {
     // Mark as queued with a helpful message
     const retrySeconds = Math.ceil(delayMs / 1000);
     const queuedError = `Transient provider error. Retry ${nextCount}/${this.maxTaskRetries} in ${retrySeconds}s.`;
-    this.taskRepo.update(taskId, {
-      status: "queued",
-      error: queuedError,
-    });
-
-    this.logEvent(taskId, "task_queued", {
-      reason: "transient_retry",
-      message: `⏳ Temporary provider error. Retrying ${nextCount}/${this.maxTaskRetries} in ${retrySeconds}s.`,
-    });
+    try {
+      if (
+        !this.commitRunTransition(
+          expected,
+          {
+            status: "queued",
+            currentAttempt: (expected.currentAttempt ?? 1) + 1,
+            providerStop: undefined,
+            resultSummary: undefined,
+            bestKnownOutcome: undefined,
+            semanticSummary: undefined,
+            verificationVerdict: undefined,
+            verificationReport: undefined,
+            error: queuedError,
+          },
+          "task_queued",
+          {
+            reason: "transient_retry",
+            previousRunId: expected.runId ?? expected.id,
+            message: `⏳ Temporary provider error. Retrying ${nextCount}/${this.maxTaskRetries} in ${retrySeconds}s.`,
+          },
+        )
+      )
+        return false;
+    } catch (error) {
+      if (error instanceof RunReplayBlockedError) return false;
+      throw error;
+    }
+    const queued = this.taskRepo.findById(taskId);
+    if (!queued || queued.status !== "queued") return false;
+    this.retryCounts.set(taskId, nextCount);
 
     this.logEvent(taskId, "log", {
       message: `Transient provider error detected. Scheduling retry ${nextCount}/${this.maxTaskRetries} in ${Math.ceil(delayMs / 1000)}s.`,
@@ -8187,16 +8686,29 @@ export class AgentDaemon extends EventEmitter {
     this.finishQueueSlot(taskId);
 
     const runRetry = async (): Promise<void> => {
+      if (this.pendingRetries.get(taskId) !== handle) return;
       this.pendingRetries.delete(taskId);
       const task = this.taskRepo.findById(taskId);
       if (!task) {
         this.retryCounts.delete(taskId);
         return;
       }
+      if (
+        (task.runId ?? task.id) !== (queued.runId ?? queued.id) ||
+        task.runRevision !== queued.runRevision ||
+        blocksAutomaticResume(task) ||
+        this.findUnverifiedToolAttempts(taskId)?.length !== 0
+      )
+        return;
       if (task.status === "executing" && this.isTransientRetryErrorMessage(task.error)) {
         // Recover from stale status drift: this task was queued for retry but got
         // flipped back to executing without an active executor.
-        this.taskRepo.update(taskId, { status: "queued" });
+        if (
+          !this.commitRunTransition(task, { status: "queued" }, "task_queued", {
+            reason: "transient_retry_recovered",
+          })
+        )
+          return;
       }
 
       const refreshedTask = this.taskRepo.findById(taskId);
@@ -8229,65 +8741,73 @@ export class AgentDaemon extends EventEmitter {
    * Pause a running task
    */
   async pauseTask(taskId: string): Promise<void> {
+    const task = this.taskRepo.findById(taskId);
+    if (
+      !task ||
+      !["planning", "executing"].includes(deriveCanonicalTaskStatus(task)) ||
+      blocksAutomaticResume(task)
+    )
+      return;
     const cached = this.activeTasks.get(taskId);
-    if (cached) {
-      cached.lastAccessed = Date.now();
-      await cached.executor.pause();
-    }
+    if (!cached) return;
+    cached.lastAccessed = Date.now();
+    await cached.executor.pause();
+    this.commitRunTransition(task, { status: "paused" }, "task_paused", {
+      message: "Task paused",
+      reason: "user",
+    });
   }
 
-  /**
-   * Resume a paused task
-   */
+  /** Resume only the paused generation the person saw. A separate command retries verification. */
   async resumeTask(taskId: string): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
-    const resumable = this.taskRepo.findById(taskId);
-    if (resumable?.agentConfig?.missionBoardWorkflow || isWorkspaceProjectRunRecord(resumable)) {
+    const task = this.taskRepo.findById(taskId);
+    if (
+      !task ||
+      task.agentConfig?.missionBoardWorkflow ||
+      isWorkspaceProjectRunRecord(task) ||
+      blocksAutomaticResume(task) ||
+      isTerminalTaskStatus(deriveCanonicalTaskStatus(task)) ||
+      task.terminalStatus === "awaiting_approval" ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0
+    )
       return false;
-    }
     const cached = this.activeTasks.get(taskId);
     if (cached) {
-      const currentTask = this.taskRepo.findById(taskId);
-      const currentStatus = currentTask ? deriveCanonicalTaskStatus(currentTask) : undefined;
-      if (isTerminalTaskStatus(currentStatus)) {
-        cached.lastAccessed = Date.now();
+      if (
+        task.status !== "executing" &&
+        !this.commitRunTransition(task, { status: "executing" }, "task_resumed", {
+          message: "Task resumed",
+        })
+      )
         return false;
-      }
-
       cached.lastAccessed = Date.now();
       cached.status = "active";
-      if (currentStatus !== "executing") {
-        this.updateTaskStatus(taskId, "executing");
-        this.logEvent(taskId, "task_resumed", { message: "Task resumed" });
-      }
       await cached.executor.resume();
       return true;
     }
-    // A paused task survives a desktop restart, but its executor does not.
-    // Reconstruct it from the same durable checkpoint used for interrupted
-    // tasks so the recovery card's Resume action remains functional.
-    const task = this.taskRepo.findById(taskId);
+    // A paused task survives restart even when its executor does not.
+    if (task.status !== "paused" && task.status !== "interrupted") return false;
     if (
-      task &&
-      (task.status === "paused" || task.status === "interrupted") &&
-      !isTerminalTaskStatus(deriveCanonicalTaskStatus(task))
-    ) {
-      this.taskRepo.update(taskId, { status: "interrupted" });
-      try {
-        await this.resumeInterruptedTask({ ...task, status: "interrupted" });
-        return true;
-      } catch (error) {
-        const current = this.taskRepo.findById(taskId);
-        if (
-          current &&
-          !isTerminalTaskStatus(deriveCanonicalTaskStatus(current)) &&
-          !this.interruptedDiscards?.has(taskId)
-        )
-          this.taskRepo.update(taskId, { status: task.status });
-        throw error;
-      }
+      task.status !== "interrupted" &&
+      !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
+        message: "Restoring the saved task.",
+        reason: "manual_resume",
+      })
+    )
+      return false;
+    const interrupted = this.taskRepo.findById(taskId);
+    if (interrupted?.status !== "interrupted") return false;
+    try {
+      await this.resumeInterruptedTask(interrupted);
+      return this.taskRepo.findById(taskId)?.outcomeReason !== "review_before_replay";
+    } catch (error) {
+      if (task.status === "paused" && !this.interruptedDiscards?.has(taskId))
+        this.commitRunTransition(interrupted, { status: "paused" }, "task_paused", {
+          message: "The saved task could not be restored.",
+        });
+      throw error;
     }
-    return false;
   }
 
   /**
@@ -8332,12 +8852,7 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
-  /**
-   * Release queue bookkeeping when a task reaches a terminal state through a
-   * generic status update. Most completion paths call completeTask/failTask,
-   * but executor error handling persists `status: failed` directly via
-   * updateTask; without this guard the queue slot remains occupied forever.
-   */
+  /** Generic updates can close a task before it has acquired a queue slot. */
   private finishQueueSlotIfTracked(taskId: string): void {
     if (!this.queueManager) return;
 
@@ -9430,6 +9945,16 @@ export class AgentDaemon extends EventEmitter {
     if (isTerminalTaskStatus(deriveCanonicalTaskStatus(rootTask))) {
       return { approved: false, reason: "the parent task has already finished" };
     }
+    const parentRunId = rootTask.runId;
+    if (rootTask.workspaceId !== request.workspaceId) {
+      return { approved: false, reason: "the parent workspace changed" };
+    }
+    if (!request.prompt.trim() || request.prompt.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+      return {
+        approved: false,
+        reason: "Provide a non-empty remote brief that fits in the approval preview.",
+      };
+    }
     let host = "";
     try {
       host = new URL(request.agent.endpoint || "").host;
@@ -9443,18 +9968,30 @@ export class AgentDaemon extends EventEmitter {
       details: {
         acpAgentId: request.agent.id,
         agentName: request.agent.name,
+        workspaceId: request.workspaceId,
         host,
         runId: request.runId,
         nodeId: request.nodeId,
         policyReason: reason,
         promptChars: request.prompt.length,
-        promptPreview: request.prompt.slice(0, 600),
+        approvalPreview: { label: "Remote agent brief", text: request.prompt },
         redactedSecretCount: request.redactedSecretCount,
       },
       // The policy rule demands consent for every remote send; a permissive
       // permission mode must not turn it into a silent allow.
       requireExplicitApproval: true,
+      allowAutoApprove: false,
+      noStandingApproval: true,
     });
+    const current = this.taskRepo.findById(request.rootTaskId);
+    if (
+      !current ||
+      current.workspaceId !== request.workspaceId ||
+      current.runId !== parentRunId ||
+      isTerminalTaskStatus(deriveCanonicalTaskStatus(current))
+    ) {
+      return { approved: false, reason: "the parent task changed while approval was pending" };
+    }
     return approved
       ? { approved: true }
       : {
@@ -10543,6 +11080,21 @@ export class AgentDaemon extends EventEmitter {
       !this.isCanonicalResponsibilityActionReviewInput(request)
     )
       return null;
+    const owner = this.taskRepo.findById(request.taskId);
+    if (
+      !owner ||
+      owner.status === "interrupted" ||
+      isTerminalTaskStatus(owner.status) ||
+      blocksAutomaticResume(owner)
+    )
+      return "duplicate";
+    const expected = {
+      id: owner.id,
+      runId: owner.runId,
+      runRevision: owner.runRevision,
+      status: owner.status,
+      terminalStatus: owner.terminalStatus,
+    };
     const approval = await this.approvalRepo.findById(binding.approvalId);
     if (
       !approval ||
@@ -10581,6 +11133,38 @@ export class AgentDaemon extends EventEmitter {
     const resolvedInputStatus: "submitted" | "dismissed" =
       allow || (explicitDenial && response.status === "submitted") ? "submitted" : "dismissed";
     const decision = allow ? "allow_once" : "deny_once";
+    const resume = allow || (explicitDenial && response.status === "submitted");
+    const disposition = resume
+      ? "resume"
+      : chosen === "allow_once" || malformedDecision
+        ? "fail"
+        : "pause";
+    const failureMessage =
+      disposition !== "fail"
+        ? undefined
+        : malformedDecision
+          ? "Reviewed write was denied because the decision input was invalid."
+          : "Reviewed write was denied because its authority or base revision changed.";
+    this.timelineWriter?.flushTask(request.taskId);
+    const transition = normalizeTaskEventToTimelineV2({
+      taskId: request.taskId,
+      type: "task_status",
+      timestamp: Date.now(),
+      eventId: crypto.randomUUID(),
+      seq: this.nextEventSeq(request.taskId),
+      payload: {
+        approvalId: approval.id,
+        requestId: request.id,
+        status: resume ? "executing" : disposition === "fail" ? "failed" : "paused",
+        terminalStatus: resume
+          ? undefined
+          : disposition === "fail"
+            ? "failed"
+            : "needs_user_action",
+        reason: "review_resolved_after_restart",
+        message: failureMessage,
+      },
+    });
     const won = await this.approvalRepo.resolvePending(
       approval.id,
       allow ? "approved" : "denied",
@@ -10594,32 +11178,28 @@ export class AgentDaemon extends EventEmitter {
         revisionHash: binding.revisionHash,
         status: resolvedInputStatus,
         ...(resolvedInputStatus === "submitted" ? { answers: response.answers } : {}),
-        taskDisposition:
-          allow || (explicitDenial && response.status === "submitted")
-            ? "resume"
-            : chosen === "allow_once" || malformedDecision
-              ? "fail"
-              : "pause",
-        ...(malformedDecision || (chosen === "allow_once" && !allow)
-          ? {
-              failureMessage: malformedDecision
-                ? "Reviewed write was denied because the decision input was invalid."
-                : "Reviewed write was denied because its authority or base revision changed.",
-            }
-          : {}),
+        taskTransition: { disposition, expected, event: transition },
+        failureMessage,
       },
     );
     if (!won) return "duplicate";
 
+    const stored = this.eventRepo.findById(transition.id);
+    if (!stored) throw new Error("The recorded review transition is unavailable.");
+    withTaskRowReadScope(() =>
+      this.logEventWithinTaskRowReadScope(request.taskId, "task_status", stored.payload, {
+        ...transition,
+        payload: stored.payload,
+      }),
+    );
     const currentTask = this.taskRepo.findById(request.taskId);
-    if (allow || (explicitDenial && response.status === "submitted")) {
-      if (currentTask && !isTerminalTaskStatus(deriveCanonicalTaskStatus(currentTask))) {
-        this.updateTask(request.taskId, {
-          status: "executing",
-          terminalStatus: undefined,
-          failureClass: undefined,
-        });
-      }
+    if (
+      !currentTask ||
+      (currentTask.runId ?? currentTask.id) !== stored.payload.taskRunId ||
+      currentTask.runRevision !== stored.payload.runRevision
+    )
+      return "handled";
+    if (resume) {
       this.logEvent(request.taskId, allow ? "approval_granted" : "approval_denied", {
         approvalId: approval.id,
         requestId: request.id,
@@ -10636,23 +11216,6 @@ export class AgentDaemon extends EventEmitter {
       return "handled";
     }
 
-    if (currentTask && !isTerminalTaskStatus(deriveCanonicalTaskStatus(currentTask))) {
-      if (malformedDecision || (chosen === "allow_once" && !allow)) {
-        this.taskRepo.update(request.taskId, {
-          status: "failed",
-          completedAt: Date.now(),
-          terminalStatus: "failed",
-          failureClass: "tool_error",
-          error: "Reviewed write was denied because its authority or base revision changed.",
-        });
-      } else {
-        this.updateTask(request.taskId, {
-          status: "paused",
-          terminalStatus: "needs_user_action",
-          failureClass: undefined,
-        });
-      }
-    }
     this.logEvent(request.taskId, "approval_denied", {
       approvalId: approval.id,
       requestId: request.id,
@@ -12010,33 +12573,36 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
-    this.taskRepo.update(taskId, {
-      status: "interrupted",
-      completedAt: undefined,
-      terminalStatus: undefined,
-      failureClass: undefined,
-      error: "Resuming after a durable approval/input response.",
-    });
-    this.logEvent(taskId, "task_interrupted", {
-      message: "Resuming after a durable approval/input response.",
-      reason: "durable_wait_resolved",
-    });
-
-    try {
-      await this.resumeInterruptedTask(
+    if (blocksAutomaticResume(task) || this.findUnverifiedToolAttempts(taskId)?.length !== 0)
+      return;
+    if (
+      !this.commitRunTransition(
+        task,
         {
-          ...task,
           status: "interrupted",
           completedAt: undefined,
           terminalStatus: undefined,
           failureClass: undefined,
+          error: "Resuming after a durable approval/input response.",
         },
-        responseMessage,
-      );
+        "task_interrupted",
+        {
+          message: "Resuming after a durable approval/input response.",
+          reason: "durable_wait_resolved",
+        },
+      )
+    )
+      return;
+    const interrupted = this.taskRepo.findById(taskId);
+    if (interrupted?.status !== "interrupted") return;
+    try {
+      await this.resumeInterruptedTask(interrupted, responseMessage);
     } catch (error: Any) {
+      if (!sameRunState(this.taskRepo.findById(taskId), interrupted)) return;
       this.failTask(
         taskId,
         `Failed to resume after durable wait response: ${error?.message || error}`,
+        { recoveryFailed: true },
       );
       this.logEvent(taskId, "error", {
         message: `Failed to resume after durable wait response: ${error?.message || error}`,
@@ -12308,25 +12874,6 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /**
-   * The unchanged bootstrap stub a running task wrote at this path, if any. The stub is
-   * scaffolding, so the first real write over it creates the file rather than editing it.
-   */
-  getUnchangedProvisionalBootstrapArtifact(
-    taskId: string,
-    filePath: string,
-  ): { previousContent: Buffer | null } | null {
-    // Daemons restored for a single tool call may not track running executors at all.
-    const executor = this.activeTasks?.get(taskId)?.executor as
-      | {
-          getUnchangedProvisionalBootstrapArtifact?: (
-            filePath: string,
-          ) => { previousContent: Buffer | null } | null;
-        }
-      | undefined;
-    return executor?.getUnchangedProvisionalBootstrapArtifact?.(filePath) ?? null;
-  }
-
-  /**
    * The top task of a task's parent/child tree (bounded, so a cycle cannot hang it). Build
    * Compare variants are alternatives to each other, so a Compare group is one family.
    */
@@ -12474,14 +13021,102 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /**
+   * Flush earlier events in order. The run decision, its event, and the worker's projection
+   * outbox row commit under one SQLite write lock. Only the winner publishes to observers.
+   */
+  private commitRunTransition(
+    expected: Task,
+    updates: Partial<Task>,
+    type: string,
+    payload: Record<string, unknown>,
+    resolution?: AttemptResolution,
+    relatedWrites?: () => void,
+  ): boolean {
+    const taskId = expected.id;
+    if (!sameRunState(this.taskRepo.findById(taskId), expected)) return false;
+    // In-memory hosts without a database keep the same fence semantics.
+    if (typeof this.taskRepo.transition !== "function") {
+      if (resolution || relatedWrites) return false;
+      this.taskRepo.update(taskId, updates);
+      this.logEvent(taskId, type, payload);
+      return true;
+    }
+    this.timelineWriter?.flushTask(taskId);
+    const timestamp = Date.now();
+    const eventId = crypto.randomUUID();
+    const seq = this.nextEventSeq(taskId);
+    const prepare = () =>
+      normalizeTaskEventToTimelineV2({
+        taskId,
+        type,
+        payload: { runId: expected.runId ?? expected.id, ...payload },
+        timestamp,
+        eventId,
+        seq,
+      });
+    let event = prepare();
+    let receipt: ReturnType<TaskStore["transitionAndRead"]>;
+    try {
+      const claim = () =>
+        this.taskRepo.transitionAndRead(expected, updates, event, true, resolution);
+      // The team and all its items must commit before any observer can see an executing root.
+      receipt = relatedWrites
+        ? this.getDatabase()
+            .transaction(() => {
+              const saved = claim();
+              if (saved?.event) relatedWrites();
+              return saved;
+            })
+            .immediate()
+        : claim();
+    } catch (error) {
+      if (!(error instanceof UnresolvedEffectsError) || updates.status !== "completed") throw error;
+      // A call began after the preflight read. Retry only the decision, never the work.
+      const note = error.attempts
+        ? describeUnverifiedAttempts(error.attempts)
+        : "The change log could not be read. Restore storage and review outstanding changes.";
+      updates.terminalStatus = "needs_user_action";
+      updates.failureClass = undefined;
+      updates.outcomeReason = error.attempts ? "tool_outcome_unknown" : "ledger_unavailable";
+      updates.resultSummary = [updates.resultSummary, note].filter(Boolean).join("\n\n");
+      payload = {
+        ...payload,
+        terminalStatus: updates.terminalStatus,
+        outcomeReason: updates.outcomeReason,
+        resultSummary: updates.resultSummary,
+        message: note,
+        failureClass: undefined,
+        memoryExecutionReceipt: undefined,
+      };
+      event = prepare();
+      receipt = this.taskRepo.transitionAndRead(expected, updates, event, true, resolution);
+    }
+    if (!receipt?.event) return false;
+    const saved = receipt.task;
+    updates.outcomeReason = saved.outcomeReason;
+    updates.runId = saved.runId;
+    updates.runRevision = saved.runRevision;
+    event = { ...event, payload: receipt.event.payload };
+    withTaskRowReadScope(() =>
+      this.logEventWithinTaskRowReadScope(taskId, type, event.payload, event),
+    );
+    return true;
+  }
+
   logEvent(taskId: string, type: string, payload: Any): void {
     // One task-row read scope per event (async SQLite plan, DB1): the projections
     // below would otherwise re-read the same task row about ten times.
     withTaskRowReadScope(() => this.logEventWithinTaskRowReadScope(taskId, type, payload));
   }
 
-  private logEventWithinTaskRowReadScope(taskId: string, type: string, payload: Any): void {
-    const timestamp = Date.now();
+  private logEventWithinTaskRowReadScope(
+    taskId: string,
+    type: string,
+    payload: Any,
+    committed?: TaskTimelineEventV2,
+  ): void {
+    const timestamp = committed?.timestamp ?? Date.now();
     if (type === "task_completed" || type === "follow_up_completed") {
       // The agent's turn is over: link what it changed to the annotations it was addressing.
       // Optional call: event logging also runs on partial daemon objects.
@@ -12541,6 +13176,31 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
+    // Keep application, project and workflow runId separate from the task run.
+    // In particular a late receipt belongs to the original dispatch, not the current speaker.
+    const owner = type === "llm_streaming" ? undefined : this.taskRepo?.findById?.(taskId);
+    if (!committed && owner) {
+      payloadObj.taskRunId =
+        evidenceOrigin(taskId) ?? payloadObj.taskRunId ?? owner.runId ?? owner.id;
+    }
+    const matchesRun = !owner || payloadObj.taskRunId === (owner.runId ?? owner.id);
+    if (type === "file_created" || type === "file_modified") {
+      // Record the declared output's digest at the write, never from a summary or a later edit.
+      delete payloadObj.projectWrite;
+      const expectedPath = owner?.agentConfig?.workspaceProjectTask?.filePath;
+      if (expectedPath && owner && matchesRun) {
+        const workspace = this.getEffectiveWorkspaceForTask(taskId);
+        if (workspace) {
+          captureProjectFileWrite(
+            workspace,
+            expectedPath,
+            type,
+            payloadObj,
+            owner.runId ?? owner.id,
+          );
+        }
+      }
+    }
     this.normalizeArtifactEventPayload(taskId, type, payloadObj);
     this.maybeEnrichLlmTelemetryPayload(taskId, type, payloadObj);
 
@@ -12610,16 +13270,18 @@ export class AgentDaemon extends EventEmitter {
     if (requestedSeq !== undefined) {
       this.taskSeqById.set(taskId, requestedSeq);
     }
-    let seq = requestedSeq ?? this.nextEventSeq(taskId);
-    const eventId = crypto.randomUUID();
-    let timelineEvent = normalizeTaskEventToTimelineV2({
-      taskId,
-      type,
-      payload: payloadObj,
-      timestamp,
-      eventId,
-      seq,
-    });
+    let seq = committed?.seq ?? requestedSeq ?? this.nextEventSeq(taskId);
+    const eventId = committed?.eventId ?? crypto.randomUUID();
+    let timelineEvent =
+      committed ??
+      normalizeTaskEventToTimelineV2({
+        taskId,
+        type,
+        payload: payloadObj,
+        timestamp,
+        eventId,
+        seq,
+      });
     // Stage machine: DISCOVER -> BUILD -> VERIFY -> FIX -> DELIVER
     const shouldInferStageFromEvent =
       !isTimelineEventType(type) ||
@@ -12656,7 +13318,7 @@ export class AgentDaemon extends EventEmitter {
         isTerminalTaskStatus(
           persistedTaskForStage ? deriveCanonicalTaskStatus(persistedTaskForStage) : undefined,
         ));
-    if (stageSourceType && !suppressTerminalStageInference) {
+    if (matchesRun && !committed && stageSourceType && !suppressTerminalStageInference) {
       const inferredStage = inferTimelineStageForLegacyType(stageSourceType);
       if (inferredStage) {
         const currentStage = this.activeTimelineStageByTask.get(taskId);
@@ -12688,7 +13350,7 @@ export class AgentDaemon extends EventEmitter {
     // happens, the sequence reserved above is older than the group-close/open
     // events even though the original event is persisted afterward. Reassign
     // locally generated events so persisted replay order matches live order.
-    if (requestedSeq === undefined && this.getCurrentEventSeq(taskId) > seq) {
+    if (!committed && requestedSeq === undefined && this.getCurrentEventSeq(taskId) > seq) {
       seq = this.nextEventSeq(taskId);
       timelineEvent = normalizeTaskEventToTimelineV2({
         taskId,
@@ -12700,8 +13362,10 @@ export class AgentDaemon extends EventEmitter {
       });
     }
 
-    this.trackTimelineStepState(taskId, timelineEvent);
-    this.trackEvidenceRefs(taskId, timelineEvent);
+    if (matchesRun) {
+      this.trackTimelineStepState(taskId, timelineEvent);
+      this.trackEvidenceRefs(taskId, timelineEvent);
+    }
     this.timelineMetrics.totalEvents += 1;
 
     const legacyType: string | undefined = isTimelineEventType(type)
@@ -12715,10 +13379,10 @@ export class AgentDaemon extends EventEmitter {
     })();
 
     this.persistTimelineEvent(timelineEvent, {
+      ...(committed ? { alreadyStored: true } : {}),
       legacyType,
       legacyPayload,
     });
-    // Terminal events also cover executor follow-ups, which bypass completeTask.
     // Close the active stage before callers discard their in-memory timeline state.
     const terminalStage = this.activeTimelineStageByTask.get(taskId);
     if (terminalLifecycleStatus && terminalStage) {
@@ -13587,6 +14251,12 @@ export class AgentDaemon extends EventEmitter {
       if (hasJournaledCompletion(readDurableTaskEvents(this, parentTaskId, "log"), noticeId))
         return;
       const child = notification.taskId ? this.taskRepo.findById(notification.taskId) : undefined;
+      const childStatus =
+        notification.status === "completed" &&
+        notification.taskId &&
+        (!child || !classifyRunOutcome(child).canAdvance)
+          ? "blocked"
+          : notification.status;
       const label = formatSpawnedAgentLabel({
         title: node?.title || child?.title,
         workerRole: node?.workerRole || child?.workerRole,
@@ -13610,12 +14280,12 @@ export class AgentDaemon extends EventEmitter {
       }
       this.logEvent(
         parentTaskId,
-        notification.status === "completed" ? "agent_completed" : "agent_failed",
+        childStatus === "completed" ? "agent_completed" : "agent_failed",
         {
           childTaskId: notification.taskId || notification.remoteTaskId || handle,
           childTaskTitle: node?.title || child?.title,
           childAgentLabel: label,
-          childStatus: notification.status,
+          childStatus,
           resultSummary,
           error,
         },
@@ -13625,7 +14295,7 @@ export class AgentDaemon extends EventEmitter {
         buildAgentCompletionNotice({
           handle,
           label,
-          status: notification.status,
+          status: childStatus,
           resultSummary,
           error,
         }),
@@ -14129,6 +14799,7 @@ export class AgentDaemon extends EventEmitter {
     event: TaskEvent,
     options: {
       legacyType?: string;
+      alreadyStored?: boolean;
       legacyPayload?: Record<string, unknown>;
     } = {},
   ): void {
@@ -14160,7 +14831,10 @@ export class AgentDaemon extends EventEmitter {
       | undefined;
     const writer = (this as Any).timelineWriter as TimelineWriter | null | undefined;
     let storedEvent: TaskEvent;
-    if (writer && projection) {
+    if (options.alreadyStored) {
+      storedEvent = TaskEventRepository.prepareForInsert(eventInput).stored;
+      projection?.notifyEnqueued(storedEvent.taskId, storedEvent.id);
+    } else if (writer && projection) {
       // The worker inserts the row; durable milestones are committed before returning.
       const prepared = TaskEventRepository.prepareForInsert(eventInput);
       storedEvent = prepared.stored;
@@ -14182,20 +14856,26 @@ export class AgentDaemon extends EventEmitter {
 
     const task = this.taskRepo.findById(event.taskId);
     if (!projection) {
-      logTimelineProjectionFailures(
-        projectTimelineEvent(
-          {
-            protocol: (this as Any).workSessionProtocolService as
-              | WorkSessionProtocolService
-              | undefined,
-            contracts: (this as Any).workSessionContractService as
-              | WorkSessionContractService
-              | undefined,
-            progress: this.sessionProgressService,
-          },
-          storedEvent,
-        ),
-      );
+      const services = {
+        protocol: this.workSessionProtocolService,
+        contracts: this.workSessionContractService,
+        progress: this.sessionProgressService,
+      };
+      if (options.alreadyStored && this.transitionOutbox) {
+        try {
+          const failures = this.transitionOutbox.projectCommitted(storedEvent.id, (db) =>
+            projectTimelineEvent(services, storedEvent, db),
+          );
+          if (failures) logTimelineProjectionFailures(failures);
+        } catch (error) {
+          log.error(
+            "Run committed. Its work-session projections remain queued for recovery.",
+            error,
+          );
+        }
+      } else {
+        logTimelineProjectionFailures(projectTimelineEvent(services, storedEvent));
+      }
     }
     this.maybeMaterializeMailComposeInlineFrame(storedEvent, effectiveType, task);
     if (task && effectiveType === "llm_usage") {
@@ -14434,9 +15114,12 @@ export class AgentDaemon extends EventEmitter {
     // attempt's raw output. The orchestrator has already acted on it.
     if (existing.title === SUPERSEDED_SYNTHESIS_ITEM_TITLE) return;
 
+    const child = node.taskId ? this.taskRepo.findById(node.taskId) : undefined;
     const nextStatus =
       notification.status === "completed"
-        ? "done"
+        ? node.taskId && (!child || !classifyRunOutcome(child).canAdvance)
+          ? "blocked"
+          : "done"
         : notification.status === "failed"
           ? "failed"
           : notification.status === "cancelled" || notification.status === "blocked"
@@ -15151,54 +15834,102 @@ export class AgentDaemon extends EventEmitter {
    * Update task status
    */
   updateTaskStatus(taskId: string, status: Task["status"]): void {
-    const existing = this.taskRepo.findById(taskId);
-    const currentStatus = existing ? deriveCanonicalTaskStatus(existing) : undefined;
-    if (isTerminalTaskStatus(currentStatus) && !isTerminalTaskStatus(status)) {
-      return;
-    }
-    this.taskRepo.update(taskId, { status });
-    if (status === "completed" || status === "failed" || status === "cancelled") {
-      const cached = this.activeTasks.get(taskId);
-      if (cached) {
-        cached.status = "completed";
-        cached.lastAccessed = Date.now();
-      }
-      this.clearTimelineTaskState(taskId);
-      this.clearRetryState(taskId);
-      if (this.teamOrchestrator && existing?.status !== status) {
-        void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
-      }
-      this.finishQueueSlotIfTracked(taskId);
-    }
+    this.updateTask(taskId, { status });
   }
 
-  beginFollowUpRun(taskId: string): Task | undefined {
+  /** A model retry of a failed check starts a separate run. Storage rejects
+   * automatic repetition of a plan that already changed something. */
+  beginPlanRetry(
+    taskId: string,
+    expectedRunId: string,
+    attempt: number,
+    maxAttempts: number,
+    retryReason: string,
+  ): Task | undefined {
+    const current = this.taskRepo.findById(taskId);
+    if (
+      !current ||
+      (current.runId ?? current.id) !== expectedRunId ||
+      !["planning", "executing"].includes(current.status) ||
+      blocksAutomaticResume(current)
+    )
+      return;
+    const update: Partial<Task> = {
+      status: "executing",
+      currentAttempt: (current.currentAttempt ?? 1) + 1,
+      providerStop: undefined,
+      resultSummary: undefined,
+      bestKnownOutcome: undefined,
+      semanticSummary: undefined,
+      verificationVerdict: undefined,
+      verificationReport: undefined,
+    };
+    if (
+      !this.commitRunTransition(current, update, "retry_started", {
+        previousRunId: expectedRunId,
+        attempt,
+        maxAttempts,
+        retryReason,
+      })
+    )
+      return;
+    const saved = this.taskRepo.findById(taskId);
+    if (!saved || saved.runId !== update.runId || saved.runRevision !== update.runRevision) return;
+    this.clearTimelineTaskState(taskId);
+    return saved;
+  }
+
+  beginFollowUpRun(taskId: string, admitted?: Task): Task | undefined {
     const existing = this.taskRepo.findById(taskId);
-    if (!existing) return undefined;
-    this.applicationExecutionService?.resetTaskCancellation(taskId);
+    if (
+      !existing ||
+      (admitted && !sameRunState(existing, admitted)) ||
+      existing.status === "interrupted" ||
+      existing.outcomeReason === "cancelling" ||
+      existing.outcomeReason === "tool_outcome_unknown" ||
+      existing.outcomeReason === "ledger_unavailable" ||
+      existing.terminalStatus === "awaiting_verification" ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0
+    )
+      return undefined;
 
     const currentStatus = deriveCanonicalTaskStatus(existing);
     if (!isTerminalTaskStatus(currentStatus)) {
-      this.updateTaskStatus(taskId, "executing");
+      if (this.taskRepo.transition) {
+        if (!this.taskRepo.transition(existing, { status: "executing" })) return undefined;
+      } else this.updateTaskStatus(taskId, "executing");
+      this.applicationExecutionService?.resetTaskCancellation(taskId);
       return this.taskRepo.findById(taskId);
     }
 
-    this.taskRepo.update(taskId, {
-      status: "executing",
-      error: undefined,
-      completedAt: undefined,
-      lastRunDurationMs: undefined,
-      terminalStatus: undefined,
-      failureClass: undefined,
-      awaitingUserInputReasonCode: undefined,
-    });
+    if (
+      !this.commitRunTransition(
+        existing,
+        {
+          status: "executing",
+          error: undefined,
+          completedAt: undefined,
+          lastRunDurationMs: undefined,
+          resultSummary: undefined,
+          bestKnownOutcome: undefined,
+          semanticSummary: undefined,
+          terminalStatus: undefined,
+          failureClass: undefined,
+          awaitingUserInputReasonCode: undefined,
+        },
+        "task_resumed",
+        {
+          message: "Processing follow-up message",
+          previousRunId: existing.runId ?? existing.id,
+          newRunStarted: true,
+          previousStatus: currentStatus,
+        },
+      )
+    )
+      return undefined;
+    this.applicationExecutionService?.resetTaskCancellation(taskId);
     this.clearRetryState(taskId);
     this.clearTimelineTaskState(taskId);
-    this.logEvent(taskId, "task_resumed", {
-      message: "Processing follow-up message",
-      newRunStarted: true,
-      previousStatus: currentStatus,
-    });
 
     return this.taskRepo.findById(taskId);
   }
@@ -16469,7 +17200,8 @@ export class AgentDaemon extends EventEmitter {
     updates: Partial<
       Pick<
         Task,
-        | "currentAttempt"
+        | "providerStop"
+        | "outcomeReason"
         | "status"
         | "error"
         | "completedAt"
@@ -16495,33 +17227,79 @@ export class AgentDaemon extends EventEmitter {
         | "userPrompt"
       >
     >,
+    expectedRunId?: string,
   ): void {
     const existing = this.taskRepo.findById(taskId);
     const currentStatus = existing ? deriveCanonicalTaskStatus(existing) : undefined;
     if (
-      isTerminalTaskStatus(currentStatus) &&
-      updates.status &&
-      !isTerminalTaskStatus(updates.status)
+      !existing ||
+      existing.outcomeReason === "cancelling" ||
+      (expectedRunId && (existing.runId ?? existing.id) !== expectedRunId)
+    )
+      return;
+    if (
+      updates.status ||
+      "terminalStatus" in updates ||
+      "providerStop" in updates ||
+      "outcomeReason" in updates
     ) {
+      if (
+        isTerminalTaskStatus(currentStatus) ||
+        existing.status === "interrupted" ||
+        existing.terminalStatus === "awaiting_verification"
+      )
+        return;
+      if (updates.status === "failed") {
+        this.failTask(taskId, updates.error ?? "Task failed.", {
+          ...updates,
+          terminalStatus: "failed",
+          expectedRunId: existing.runId ?? existing.id,
+        });
+        return;
+      }
+      if (updates.status === "cancelled") {
+        if (this.cancelTaskRecord(taskId, updates.error ?? "Task cancelled."))
+          this.finishQueueSlotIfTracked(taskId);
+        return;
+      }
+      if (updates.status === "completed") {
+        // Compatibility callers can close work, but only completeTask can certify it.
+        if (existing.status === "paused" || existing.status === "blocked") return;
+        const closed: Partial<Task> = {
+          ...updates,
+          status: "completed",
+          terminalStatus: "partial_success",
+          completedAt: updates.completedAt ?? Date.now(),
+          failureClass: "required_contract",
+          outcomeReason: "unverified_completion",
+        };
+        if (
+          !this.commitRunTransition(existing, closed, "task_status", {
+            status: closed.status,
+            terminalStatus: closed.terminalStatus,
+            outcomeReason: closed.outcomeReason,
+            failureClass: closed.failureClass,
+          })
+        )
+          return;
+        this.clearTimelineTaskState(taskId);
+        this.clearRetryState(taskId);
+        const cached = this.activeTasks.get(taskId);
+        if (cached) {
+          cached.status = "completed";
+          cached.lastAccessed = Date.now();
+        }
+        if (this.teamOrchestrator)
+          void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
+        this.finishQueueSlotIfTracked(taskId);
+        return;
+      }
+      if (updates.terminalStatus === "ok") return;
+      if (this.taskRepo.transition) this.taskRepo.transition(existing, updates);
+      else this.taskRepo.update(taskId, updates);
       return;
     }
     this.taskRepo.update(taskId, updates);
-    if (
-      updates.status === "completed" ||
-      updates.status === "failed" ||
-      updates.status === "cancelled"
-    ) {
-      this.clearRetryState(taskId);
-      const cached = this.activeTasks.get(taskId);
-      if (cached) {
-        cached.status = "completed";
-        cached.lastAccessed = Date.now();
-      }
-      if (this.teamOrchestrator && existing?.status !== updates.status) {
-        void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
-      }
-      this.finishQueueSlotIfTracked(taskId);
-    }
   }
 
   failTask(
@@ -16535,6 +17313,8 @@ export class AgentDaemon extends EventEmitter {
         | "resultSummary"
         | "terminalStatus"
         | "failureClass"
+        | "outcomeReason"
+        | "providerStop"
         | "budgetUsage"
         | "continuationCount"
         | "continuationWindow"
@@ -16552,12 +17332,22 @@ export class AgentDaemon extends EventEmitter {
         | "verificationVerdict"
         | "verificationReport"
       >
-    >,
-  ): void {
+    > & { expectedRunId?: string; recoveryFailed?: boolean },
+  ): boolean {
     const existingTask = this.taskRepo.findById(taskId);
     const currentStatus = existingTask ? deriveCanonicalTaskStatus(existingTask) : undefined;
-    if (isTerminalTaskStatus(currentStatus)) {
-      return;
+    if (
+      !existingTask ||
+      existingTask.outcomeReason === "cancelling" ||
+      isTerminalTaskStatus(currentStatus) ||
+      existingTask.terminalStatus === "awaiting_verification" ||
+      (existingTask.status === "interrupted" &&
+        !metadata?.recoveryFailed &&
+        existingTask.providerStop !== "refusal") ||
+      (metadata?.expectedRunId &&
+        (existingTask.runId ?? existingTask.id) !== metadata.expectedRunId)
+    ) {
+      return false;
     }
 
     this.cleanupPendingApprovalsForTask(
@@ -16572,9 +17362,14 @@ export class AgentDaemon extends EventEmitter {
       existingTask?.createdAt,
     );
     const terminalStatus = metadata?.terminalStatus ?? "failed";
+    const providerStop = metadata?.providerStop ?? existingTask.providerStop;
     const goalConfig = requireSuccessfulGoalTaskOutcome(metadata?.agentConfig, "failed");
     const updates: Partial<Task> = {
       status: "failed",
+      ...(metadata?.providerStop ? { providerStop: metadata.providerStop } : {}),
+      outcomeReason:
+        metadata?.outcomeReason ??
+        (providerStop ? "provider_" + providerStop : (metadata?.failureClass ?? "failed")),
       error: errorMessage,
       completedAt,
       lastRunDurationMs,
@@ -16634,7 +17429,36 @@ export class AgentDaemon extends EventEmitter {
         : {}),
     };
 
-    this.taskRepo.update(taskId, updates);
+    if (
+      !this.commitRunTransition(existingTask, updates, "task_status", {
+        outcomeReason: updates.outcomeReason,
+        ...(updates.providerStop ? { providerStop: updates.providerStop } : {}),
+        status: "failed",
+        message: errorMessage,
+        terminalStatus,
+        lastRunDurationMs,
+        ...(typeof metadata?.resultSummary === "string" && metadata.resultSummary.trim().length > 0
+          ? { resultSummary: metadata.resultSummary.trim() }
+          : {}),
+        ...(metadata?.failureClass ? { failureClass: metadata.failureClass } : {}),
+        ...(metadata?.bestKnownOutcome !== undefined
+          ? { bestKnownOutcome: metadata.bestKnownOutcome }
+          : {}),
+        ...(metadata?.budgetUsage !== undefined ? { budgetUsage: metadata.budgetUsage } : {}),
+        ...(typeof metadata?.semanticSummary === "string" &&
+        metadata.semanticSummary.trim().length > 0
+          ? { semanticSummary: metadata.semanticSummary.trim() }
+          : {}),
+        ...(metadata?.verificationVerdict !== undefined
+          ? { verificationVerdict: metadata.verificationVerdict }
+          : {}),
+        ...(typeof metadata?.verificationReport === "string" &&
+        metadata.verificationReport.trim().length > 0
+          ? { verificationReport: metadata.verificationReport.trim() }
+          : {}),
+      })
+    )
+      return false;
     this.clearRetryState(taskId);
 
     const cached = this.activeTasks.get(taskId);
@@ -16643,37 +17467,14 @@ export class AgentDaemon extends EventEmitter {
       cached.lastAccessed = Date.now();
     }
 
-    this.logEvent(taskId, "task_status", {
-      status: "failed",
-      message: errorMessage,
-      terminalStatus,
-      lastRunDurationMs,
-      ...(typeof metadata?.resultSummary === "string" && metadata.resultSummary.trim().length > 0
-        ? { resultSummary: metadata.resultSummary.trim() }
-        : {}),
-      ...(metadata?.failureClass ? { failureClass: metadata.failureClass } : {}),
-      ...(metadata?.bestKnownOutcome !== undefined
-        ? { bestKnownOutcome: metadata.bestKnownOutcome }
-        : {}),
-      ...(metadata?.budgetUsage !== undefined ? { budgetUsage: metadata.budgetUsage } : {}),
-      ...(typeof metadata?.semanticSummary === "string" &&
-      metadata.semanticSummary.trim().length > 0
-        ? { semanticSummary: metadata.semanticSummary.trim() }
-        : {}),
-      ...(metadata?.verificationVerdict !== undefined
-        ? { verificationVerdict: metadata.verificationVerdict }
-        : {}),
-      ...(typeof metadata?.verificationReport === "string" &&
-      metadata.verificationReport.trim().length > 0
-        ? { verificationReport: metadata.verificationReport.trim() }
-        : {}),
-    });
-
     if (this.teamOrchestrator) {
       void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
     }
     this.clearTimelineTaskState(taskId);
+    // onTaskFinished releases the running slot but leaves a queued item intact.
+    if (this.queueManager?.isQueued?.(taskId)) this.queueManager.cancelQueuedTask(taskId);
     this.finishQueueSlot(taskId);
+    return true;
   }
 
   cancelTaskRecord(
@@ -16684,25 +17485,27 @@ export class AgentDaemon extends EventEmitter {
       errorMessage?: string | null;
       controlAuthority?: BotWorkCancellationAuthority;
     },
-  ): void {
+  ): boolean {
     if (metadata?.controlAuthority) {
       const authority = metadata.controlAuthority;
-      this.getDatabase()
+      return this.getDatabase()
         .transaction(() => {
           new BotWorkControlStore(this.getDatabase()).assertTarget(
             authority.control,
             taskId,
             authority.fence,
           );
-          this.cancelTaskRecord(taskId, message, { ...metadata, controlAuthority: undefined });
+          return this.cancelTaskRecord(taskId, message, {
+            ...metadata,
+            controlAuthority: undefined,
+          });
         })
         .immediate();
-      return;
     }
     const existing = this.taskRepo.findById(taskId);
     const currentStatus = existing ? deriveCanonicalTaskStatus(existing) : undefined;
-    if (isTerminalTaskStatus(currentStatus)) {
-      return;
+    if (!existing || isTerminalTaskStatus(currentStatus)) {
+      return false;
     }
 
     this.cleanupPendingApprovalsForTask(
@@ -16721,14 +17524,23 @@ export class AgentDaemon extends EventEmitter {
         ? metadata.errorMessage
         : null;
 
-    this.taskRepo.update(taskId, {
-      status: "cancelled",
-      completedAt,
-      lastRunDurationMs,
-      error: errorMessage,
-      terminalStatus: undefined,
-      failureClass: undefined,
-    });
+    if (
+      !this.commitRunTransition(
+        existing,
+        {
+          status: "cancelled",
+          outcomeReason: "cancelled",
+          completedAt,
+          lastRunDurationMs,
+          error: errorMessage,
+          terminalStatus: undefined,
+          failureClass: undefined,
+        },
+        "task_cancelled",
+        { message },
+      )
+    )
+      return false;
     this.clearRetryState(taskId);
 
     const cached = this.activeTasks.get(taskId);
@@ -16745,15 +17557,13 @@ export class AgentDaemon extends EventEmitter {
         ? { error: errorMessage }
         : {}),
     });
-    this.logEvent(taskId, "task_cancelled", {
-      message,
-    });
 
     this.clearTimelineTaskState(taskId);
 
     if (this.teamOrchestrator && existing?.status !== "cancelled") {
       void this.teamOrchestrator.onTaskTerminal(taskId).catch(() => {});
     }
+    return true;
   }
 
   private clearRetryState(taskId: string): void {
@@ -16776,15 +17586,16 @@ export class AgentDaemon extends EventEmitter {
     this.clearRetryState(taskId);
     const task = this.taskRepo.findById(taskId);
     if (task?.status !== "queued") return;
-    this.taskRepo.update(taskId, { status: "executing", error: null });
-    this.logEvent(taskId, "task_dequeued", { message: "▶️ Continuing with your follow-up." });
+    this.commitRunTransition(task, { status: "executing", error: null }, "task_dequeued", {
+      message: "▶️ Continuing with your follow-up.",
+    });
   }
 
   private runQuickQualityPass(params: {
     resultSummary?: string;
     outputSummary?: TaskOutputSummary;
     explicitEvidenceRequired: boolean;
-    strictCompletionContract: boolean;
+    changedFileCount: number;
     riskReasons: string[];
     verificationEvidenceBundle?: TaskVerificationEvidenceBundle;
   }): { passed: boolean; issues: string[] } {
@@ -16792,14 +17603,12 @@ export class AgentDaemon extends EventEmitter {
     const summary = params.resultSummary?.trim() || "";
     if (!summary) {
       issues.push("missing_result_summary");
-    } else if (summary.length < 20) {
-      issues.push("result_summary_too_short");
     }
 
     const hasArtifactEvidence =
       (params.outputSummary?.created?.length || 0) > 0 ||
       (params.outputSummary?.modifiedFallback?.length || 0) > 0;
-    if (params.explicitEvidenceRequired && !hasArtifactEvidence) {
+    if (params.explicitEvidenceRequired && params.changedFileCount > 0 && !hasArtifactEvidence) {
       issues.push("missing_artifact_or_file_evidence");
     }
     if (
@@ -16816,10 +17625,6 @@ export class AgentDaemon extends EventEmitter {
         issues.push("missing_successful_verification_evidence");
       }
     }
-    if (params.strictCompletionContract && summary.length < 60) {
-      issues.push("strict_mode_requires_more_complete_summary");
-    }
-
     return {
       passed: issues.length === 0,
       issues,
@@ -17460,6 +18265,11 @@ export class AgentDaemon extends EventEmitter {
     });
     if (!result.gated) return result;
 
+    if (
+      parentTask.terminalStatus === "awaiting_verification" &&
+      !sameRunState(this.taskRepo.findById(parentTask.id), parentTask)
+    )
+      return result;
     const eventType = result.verdict === "PASS" ? "verification_passed" : "verification_failed";
     this.logEvent(parentTask.id, eventType, {
       source: "post_completion_review_gate",
@@ -17517,7 +18327,7 @@ export class AgentDaemon extends EventEmitter {
         entropySweepPolicy: "off",
       },
     });
-    if (result.status === "completed") {
+    if (classifyRunOutcome(result).successful) {
       const text = result.summary || "";
       const clean = /ENTROPY:\s*CLEAN/i.test(text) || /\bNO_ISSUES_FOUND\b/i.test(text);
       this.logEvent(parentTask.id, "entropy_sweep_completed", {
@@ -17637,8 +18447,9 @@ export class AgentDaemon extends EventEmitter {
   /** Exports and releases task computers before either initial or follow-up completion. */
   async prepareTaskComputerCompletion(taskId: string): Promise<boolean> {
     // A computer's unknown work or unexported results cannot be reported as completed.
-    const computerBinding =
-      this.taskRepo.findById(taskId)?.agentConfig?.executionEnvironmentBinding;
+    const computerTask = this.taskRepo.findById(taskId);
+    const expectedComputerRun = computerTask && { ...computerTask };
+    const computerBinding = computerTask?.agentConfig?.executionEnvironmentBinding;
     if (computerBinding && computerBinding.state !== "released") {
       let computerBlocker: string | undefined;
       if (computerBinding.pending || ["unknown", "allocating"].includes(computerBinding.state)) {
@@ -17659,6 +18470,8 @@ export class AgentDaemon extends EventEmitter {
           }
         }
       }
+      if (expectedComputerRun && !sameRunState(this.taskRepo.findById(taskId), expectedComputerRun))
+        return false;
       if (computerBlocker) {
         this.updateTask(taskId, { status: "paused", terminalStatus: "needs_user_action" });
         this.workSessionContractService.beginWait(taskId, {
@@ -17679,6 +18492,37 @@ export class AgentDaemon extends EventEmitter {
     return true;
   }
 
+  async recoverTaskRun(command: RecoveryCommand, principalId: string): Promise<RecoveryResult> {
+    return recoverRun(
+      {
+        get: (id) => this.taskRepo.findById(id),
+        open: (id) => this.findUnverifiedToolAttempts(id),
+        commit: (expected, updates, type, payload, resolution) =>
+          this.commitRunTransition(expected, updates, type, payload, resolution),
+        verify: async (task) => {
+          // Restore only the output references from the exact failed run. The read-only child
+          // obtains the task's requirement manifest independently of the earlier verdict.
+          const evidence = this.getTaskEventsForReplay(task.id)
+            .slice()
+            .reverse()
+            .find(
+              (event) =>
+                event.payload?.runId === command.runId &&
+                event.payload?.outputSummary &&
+                (event.legacyType === "task_status" || event.legacyType === "task_completed"),
+            );
+          return this.runPostCompletionVerification(task, task.resultSummary, undefined, 120_000, {
+            explicit: true,
+            highRisk: task.riskLevel === "high",
+            outputSummary: evidence?.payload?.outputSummary,
+          });
+        },
+      },
+      command,
+      principalId,
+    );
+  }
+
   /**
    * Mark task as completed
    * Note: We keep the executor in memory for follow-up messages (with TTL-based cleanup)
@@ -17687,6 +18531,8 @@ export class AgentDaemon extends EventEmitter {
     taskId: string,
     resultSummary?: string,
     metadata?: {
+      expectedRunId?: string;
+      followUp?: { message: string; userMessage?: string };
       terminalStatus?: Task["terminalStatus"];
       failureClass?: Task["failureClass"];
       budgetUsage?: Task["budgetUsage"];
@@ -17720,18 +18566,33 @@ export class AgentDaemon extends EventEmitter {
       verificationReport?: string;
       agentConfig?: AgentConfig;
     },
-  ): Promise<void> {
+  ): Promise<Task | undefined> {
     const existingTask = this.taskRepo.findById(taskId);
     if (!existingTask) {
       console.warn(`[AgentDaemon] completeTask called for unknown task ${taskId}`);
       return;
     }
+    if (
+      metadata?.expectedRunId &&
+      (existingTask.runId ?? existingTask.id) !== metadata.expectedRunId
+    )
+      return;
+    if (existingTask.status === "paused" || existingTask.status === "blocked") return;
+    if (
+      existingTask.outcomeReason === "cancelling" ||
+      existingTask.status === "interrupted" ||
+      existingTask.terminalStatus === "awaiting_verification"
+    )
+      return;
+    let expected = { ...existingTask };
+    const stillCurrent = () => sameRunState(this.taskRepo.findById(taskId), expected);
     // Bot conversations have a second completion contract: a terminal-looking
     // task row is not authoritative until every durable teammate handoff has
     // either received a correlated reply or reached a terminal delivery state.
     // Reconcile before the generic terminal short-circuit because an older
     // runtime could persist `completed` before the handoff gate ran.
-    const historicalEvents = this.getTaskEventsForReplay(taskId);
+    const sessionEvents = this.getTaskEventsForReplay(taskId);
+    const historicalEvents = sessionEvents.filter((event) => belongsToTaskRun(existingTask, event));
     let botHandoffCompletion: { deferred: boolean; replySent: boolean } = {
       deferred: false,
       replySent: false,
@@ -17739,7 +18600,7 @@ export class AgentDaemon extends EventEmitter {
     if (existingTask.agentConfig?.botConversation === true) {
       botHandoffCompletion = this.reconcileBotHandoffBeforeCompletion(
         existingTask,
-        historicalEvents,
+        sessionEvents,
         typeof resultSummary === "string" && resultSummary.trim().length > 0
           ? resultSummary.trim()
           : undefined,
@@ -17754,10 +18615,11 @@ export class AgentDaemon extends EventEmitter {
     // wait_for_event: park instead of completing until the event arrives or the wait times out.
     if (this.parkForEventWait(taskId)) return;
 
-    let hasApplicationOperations = false;
     if (this.applicationExecutionService) {
-      const operations = await this.applicationExecutionService.repository.list(taskId, 500);
-      hasApplicationOperations = operations.length > 0;
+      const operations = (
+        await this.applicationExecutionService.repository.list(taskId, 500)
+      ).filter((operation) => applicationBelongsToRun(operation, existingTask));
+      if (!stillCurrent()) return;
       const projections = operations.map((operation) =>
         this.applicationExecutionService!.projection(operation),
       );
@@ -17807,25 +18669,21 @@ export class AgentDaemon extends EventEmitter {
     )
       return;
 
-    // A write whose outcome stayed unknown (timeout, lost transport) and was never read back or
-    // repeated successfully: the work cannot count as done until someone checks it.
-    const unverifiedToolCalls = this.tasksWithUnknownToolOutcomes?.delete(taskId)
-      ? await this.findUnverifiedToolAttempts(taskId)
-      : [];
-    if (unverifiedToolCalls.length > 0) {
-      const note = describeUnverifiedAttempts(unverifiedToolCalls);
-      resultSummary =
-        typeof resultSummary === "string" && resultSummary.trim()
-          ? `${resultSummary.trim()}\n\n${note}`
-          : note;
-      const current = metadata?.terminalStatus;
-      if (current === undefined || current === "ok" || current === "partial_success") {
-        metadata = {
-          ...metadata,
-          terminalStatus: "needs_user_action",
-          terminalStatusReason: "tool_outcome_unknown",
-        };
-      }
+    if (!stillCurrent()) return;
+    // The durable state includes attempts inherited from previous turns and previous processes.
+    // The transaction below repeats this check in case a write begins during verification.
+    const unverifiedToolCalls = this.findUnverifiedToolAttempts(taskId);
+    const unresolved = !unverifiedToolCalls || unverifiedToolCalls.length > 0;
+    if (unresolved) {
+      const note = unverifiedToolCalls
+        ? describeUnverifiedAttempts(unverifiedToolCalls)
+        : "The change log could not be read. Restore storage and review outstanding changes.";
+      resultSummary = [resultSummary?.trim(), note].filter(Boolean).join("\n\n");
+      metadata = {
+        ...metadata,
+        terminalStatus: metadata?.terminalStatus === "failed" ? "failed" : "needs_user_action",
+        terminalStatusReason: unverifiedToolCalls ? "tool_outcome_unknown" : "ledger_unavailable",
+      };
     }
 
     this.cleanupPendingApprovalsForTask(
@@ -17836,48 +18694,10 @@ export class AgentDaemon extends EventEmitter {
     const isChatSession =
       existingTask.agentConfig?.executionMode === "chat" &&
       existingTask.agentConfig?.executionModeSource === "user";
-    if (isChatSession && !hasApplicationOperations) {
-      // A child chat task (team synthesis) hands its answer to the parent through
-      // resultSummary; an interactive chat turn has no summary to keep.
-      const handoffSummary =
-        existingTask.parentTaskId && typeof resultSummary === "string" && resultSummary.trim()
-          ? resultSummary.trim()
-          : undefined;
-      const completedAt = Date.now();
-      const lastRunDurationMs = this.calculateLatestRunDurationMs(
-        taskId,
-        completedAt,
-        existingTask.createdAt,
-      );
-      this.taskRepo.update(taskId, {
-        status: "completed",
-        completedAt,
-        lastRunDurationMs,
-        error: null,
-        terminalStatus: undefined,
-        failureClass: undefined,
-        resultSummary: handoffSummary,
-        bestKnownOutcome: undefined,
-        budgetUsage: metadata?.budgetUsage,
-        // Reliability outcomes (coreOutcome, dependencyOutcome, failureDomains,
-        // stopReasons) live only on the in-memory task; they have no columns, so they
-        // are not part of this update.
-      });
-      this.clearRetryState(taskId);
-      this.clearTimelineTaskState(taskId);
-      const cached = this.activeTasks.get(taskId);
-      if (cached) {
-        cached.status = "completed";
-        cached.lastAccessed = Date.now();
-      }
-      this.logEvent(taskId, "task_status", {
-        status: "completed",
-        message: resultSummary || "Chat turn completed",
-        lastRunDurationMs,
-      });
-      this.finishQueueSlot(taskId);
-      return;
-    }
+    // Chat has the same checks as every other turn. Only its presentation differs.
+    const chatAnswerMissing = isChatSession && !unresolved && !resultSummary?.trim();
+    if (chatAnswerMissing)
+      metadata = { ...metadata, terminalStatus: "failed", failureClass: "required_contract" };
 
     const normalizeStepIdForComparison = (raw: string): string =>
       String(raw || "")
@@ -17903,7 +18723,9 @@ export class AgentDaemon extends EventEmitter {
       typeof resultSummary === "string" && resultSummary.trim().length > 0
         ? resultSummary.trim()
         : undefined;
-    const bestKnownOutcome = metadata?.bestKnownOutcome || getTaskBestKnownOutcome(existingTask);
+    const bestKnownOutcome =
+      metadata?.bestKnownOutcome ??
+      (metadata?.followUp ? undefined : getTaskBestKnownOutcome(existingTask));
     const unresolvedFailedSteps = this.getUnresolvedFailedSteps(taskId);
     const timelineErrorStepIds = Array.from(
       this.timelineErrorsByTask.get(taskId) || new Set<string>(),
@@ -18133,22 +18955,11 @@ export class AgentDaemon extends EventEmitter {
 
     const autoWaivedVerificationStepIds: string[] = [];
     const autoWaivedBudgetStepIds: string[] = [];
-    const autoWaivedEvidenceBackedStepIds = new Set<string>();
     const mutationContractBlockers = Array.from(failedMutationRequiredStepIds.values());
-    const mutationContractBlockersNormalized = new Set(
-      mutationContractBlockers.map((id) => normalizeStepIdForComparison(id)),
-    );
     const allowBudgetAutoWaive =
       metadata?.terminalStatus === "partial_success" &&
       metadata?.failureClass === "budget_exhausted" &&
       (metadata?.waiveFailedStepIds || []).length === 0;
-    const allowEvidenceBackedAutoWaive =
-      metadata?.terminalStatus === "partial_success" &&
-      hasSubstantiveOutcomeEvidence({
-        resultSummary: trimmedSummary,
-        outputSummary: metadata?.outputSummary,
-        bestKnownOutcome,
-      });
     let blockingFailedSteps = unresolvedFailedSteps.filter((id) => {
       const normalized = normalizeStepIdForComparison(id);
       if (waivedFailedStepIds.has(id) || waivedNormalizedStepIds.has(normalized)) {
@@ -18166,24 +18977,9 @@ export class AgentDaemon extends EventEmitter {
         autoWaivedBudgetStepIds.push(id);
         return false;
       }
-      if (allowEvidenceBackedAutoWaive && !isVerificationFailureStep(id)) {
-        autoWaivedEvidenceBackedStepIds.add(id);
-        return false;
-      }
-      if (
-        failedMutationRequiredStepIds.has(id) ||
-        failedMutationRequiredNormalizedStepIds.has(normalized) ||
-        mutationContractBlockersNormalized.has(normalized)
-      ) {
-        return true;
-      }
       return true;
     });
     for (const stepId of mutationContractBlockers) {
-      if (allowEvidenceBackedAutoWaive && !isVerificationFailureStep(stepId)) {
-        autoWaivedEvidenceBackedStepIds.add(stepId);
-        continue;
-      }
       const normalized = normalizeStepIdForComparison(stepId);
       if (
         !blockingFailedSteps.some(
@@ -18242,33 +19038,6 @@ export class AgentDaemon extends EventEmitter {
         (id) => !autoWaivedBudgetStepIds.includes(id),
       );
     }
-    if (autoWaivedEvidenceBackedStepIds.size > 0) {
-      const autoWaivedStepIds = Array.from(autoWaivedEvidenceBackedStepIds.values());
-      for (const stepId of autoWaivedStepIds) {
-        waivedFailedStepIds.add(stepId);
-        waivedNormalizedStepIds.add(normalizeStepIdForComparison(stepId));
-      }
-      this.logEvent(taskId, "log", {
-        metric: "completion_gate_auto_waive_evidence_backed_steps",
-        blocked: false,
-        autoWaivedStepIds,
-        outputSummary: metadata?.outputSummary,
-        terminalStatusReason: metadata?.terminalStatusReason,
-      });
-      this.logEvent(taskId, "timeline_step_updated", {
-        stepId: "completion_gate:auto_waive_evidence_backed",
-        status: "in_progress",
-        actor: "system",
-        message:
-          "Auto-waived failed steps because the task already produced substantive outputs/results and is completing as partial_success.",
-        autoWaivedStepIds,
-        gate: "completion_failed_step_gate",
-        legacyType: "progress_update",
-      });
-      blockingFailedSteps = blockingFailedSteps.filter(
-        (id) => !autoWaivedEvidenceBackedStepIds.has(id),
-      );
-    }
     blockingFailedSteps = Array.from(
       new Set(
         blockingFailedSteps.map((id) => String(id || "").trim()).filter((id) => id.length > 0),
@@ -18304,6 +19073,11 @@ export class AgentDaemon extends EventEmitter {
         );
       });
       if (nonMutationBlockers.length > 0) {
+        metadata = {
+          ...metadata,
+          terminalStatus: "partial_success",
+          failureClass: metadata?.failureClass ?? "contract_error",
+        };
         this.logEvent(taskId, "timeline_step_updated", {
           stepId: "completion_gate:best_effort_auto_waive",
           status: "in_progress",
@@ -18359,6 +19133,8 @@ export class AgentDaemon extends EventEmitter {
       this.failTask(taskId, message, {
         terminalStatus: terminalFailureStatus,
         failureClass: terminalFailureClass,
+        resultSummary: trimmedSummary,
+        outcomeReason: hasMutationContractBlockers ? "missing_requirement" : "failed_steps",
         agentConfig: metadata?.agentConfig,
         ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
       });
@@ -18434,7 +19210,7 @@ export class AgentDaemon extends EventEmitter {
         resultSummary: trimmedSummary,
         outputSummary: metadata?.outputSummary,
         explicitEvidenceRequired: reviewDecision.explicitEvidenceRequired,
-        strictCompletionContract: reviewDecision.strictCompletionContract,
+        changedFileCount: risk.signals.changedFileCount,
         riskReasons: risk.reasons,
         verificationEvidenceBundle: metadata?.verificationEvidenceBundle,
       });
@@ -18491,7 +19267,9 @@ export class AgentDaemon extends EventEmitter {
     }
 
     const shouldGateWithVerification =
-      reviewDecision.runVerificationAgent &&
+      !unresolved &&
+      (reviewDecision.runVerificationAgent ||
+        existingTask.agentConfig?.verificationAgent === true) &&
       terminalStatus !== "failed" &&
       terminalStatus !== "needs_user_action" &&
       terminalStatus !== "awaiting_approval" &&
@@ -18501,33 +19279,52 @@ export class AgentDaemon extends EventEmitter {
       (existingTask.agentType ?? "main") === "main";
     let postVerificationResult: VerificationRuntimeResult | undefined;
     if (shouldGateWithVerification) {
-      const pendingCompletionVerifications = (this as Any).pendingCompletionVerifications as
-        | Set<string>
-        | undefined;
-      if (pendingCompletionVerifications?.has(taskId)) {
+      const retryEligible =
+        terminalStatus === "ok" &&
+        !failureClass &&
+        !metadata?.incompleteStepIds?.length &&
+        (!existingTask.providerStop || existingTask.providerStop === "end_turn");
+      const pendingReason = retryEligible ? "verification_pending" : "verification_pending_partial";
+      if (
+        !this.commitRunTransition(
+          expected,
+          {
+            status: "blocked",
+            completedAt: undefined,
+            terminalStatus: "awaiting_verification",
+            failureClass: undefined,
+            outcomeReason: pendingReason,
+            error: "Awaiting independent verification before completion.",
+            ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
+          },
+          "task_status",
+          {
+            status: "blocked",
+            terminalStatus: "awaiting_verification",
+            ...(metadata?.outputSummary ? { outputSummary: metadata.outputSummary } : {}),
+            message: "Awaiting independent verification before completion.",
+          },
+        )
+      )
         return;
-      }
-      pendingCompletionVerifications?.add(taskId);
-      // Keep the in-memory projection aligned with the durable marker. This
-      // also lets lightweight callers observe the gate without waiting for a
-      // database round-trip.
-      existingTask.status = "blocked";
-      existingTask.completedAt = undefined;
-      existingTask.terminalStatus = "awaiting_verification";
-      existingTask.failureClass = undefined;
-      this.taskRepo.update(taskId, {
-        status: "blocked",
-        completedAt: undefined,
-        terminalStatus: "awaiting_verification",
-        failureClass: undefined,
-        error: "Awaiting independent verification before completion.",
-        ...(trimmedSummary ? { resultSummary: trimmedSummary } : {}),
-      });
-      this.logEvent(taskId, "task_status", {
-        status: "blocked",
-        terminalStatus: "awaiting_verification",
-        message: "Awaiting independent verification before completion.",
-      });
+      // Keep hosts that hold the task object aligned with the committed marker.
+      if (!this.taskRepo.transition)
+        Object.assign(existingTask, {
+          status: "blocked",
+          completedAt: undefined,
+          terminalStatus: "awaiting_verification",
+          failureClass: undefined,
+          outcomeReason: pendingReason,
+        });
+      const blocked = this.taskRepo.findById(taskId);
+      if (
+        !blocked ||
+        blocked.status !== "blocked" ||
+        blocked.terminalStatus !== "awaiting_verification" ||
+        (blocked.runId ?? blocked.id) !== (expected.runId ?? expected.id)
+      )
+        return;
+      expected = { ...blocked };
       this.logEvent(taskId, "verification_started", {
         source: "post_completion_review_gate",
         policy: reviewPolicy,
@@ -18536,7 +19333,7 @@ export class AgentDaemon extends EventEmitter {
       });
       try {
         postVerificationResult = await this.runPostCompletionVerification(
-          existingTask,
+          expected,
           trimmedSummary,
           metadata?.verificationEvidenceBundle,
           120_000,
@@ -18546,7 +19343,12 @@ export class AgentDaemon extends EventEmitter {
             outputSummary: metadata?.outputSummary,
           },
         );
-        if (!postVerificationResult?.gated) {
+        if (!stillCurrent()) return;
+        if (
+          !postVerificationResult?.gated ||
+          !postVerificationResult.report?.trim() ||
+          !["PASS", "PARTIAL", "FAIL"].includes(postVerificationResult.verdict)
+        ) {
           throw new Error("Required independent verification returned no gated result.");
         }
         if (postVerificationResult.gated) {
@@ -18562,7 +19364,8 @@ export class AgentDaemon extends EventEmitter {
           }
         }
       } catch (error: Any) {
-        terminalStatus = "partial_success";
+        if (!stillCurrent()) return;
+        terminalStatus = "failed";
         failureClass = "required_verification";
         postVerificationResult = {
           gated: true,
@@ -18577,36 +19380,29 @@ export class AgentDaemon extends EventEmitter {
           message: postVerificationResult.report,
           verificationVerdict: postVerificationResult.verdict,
         });
-      } finally {
-        pendingCompletionVerifications?.delete(taskId);
       }
     }
 
-    if (shouldGateWithVerification) {
-      const taskAfterVerification = this.taskRepo.findById(taskId);
-      const taskAfterVerificationStatus = taskAfterVerification
-        ? deriveCanonicalTaskStatus(taskAfterVerification)
-        : undefined;
-      // A user cancellation, retry, follow-up, or another terminal path may
-      // race the verifier. Respect whichever durable lifecycle state won the
-      // race instead of overwriting it with a stale completion.
-      if (
-        !taskAfterVerification ||
-        isTerminalTaskStatus(taskAfterVerificationStatus) ||
-        (taskAfterVerification.status !== "blocked" &&
-          taskAfterVerification.terminalStatus !== "awaiting_verification")
-      ) {
-        return;
-      }
-    }
-
-    let resolvedOutcome = decideTaskOutcome({
+    if (!stillCurrent()) return;
+    const verification = postVerificationResult?.gated
+      ? verificationState(postVerificationResult)
+      : metadata?.verificationOutcome === "fail_blocking" ||
+          metadata?.verificationVerdict === "FAIL"
+        ? ("failed" as const)
+        : metadata?.verificationVerdict === "PARTIAL"
+          ? ("partial" as const)
+          : undefined;
+    const resolvedOutcome = decideRunOutcome({
       requestedStatus: "completed",
-      terminalStatus,
+      terminalStatus:
+        failureClass === "required_verification" && terminalStatus === "failed"
+          ? undefined
+          : terminalStatus,
       failureClass,
-      resultSummary: trimmedSummary,
-      outputSummary: metadata?.outputSummary,
-      bestKnownOutcome,
+      providerStop: existingTask.providerStop,
+      verification,
+      unresolvedEffects: unverifiedToolCalls?.map((call) => call.id) ?? ["ledger_unavailable"],
+      checks: metadata?.incompleteStepIds?.map((id) => ({ id, required: false, state: "missing" })),
     });
     terminalStatus = resolvedOutcome.terminalStatus;
     failureClass = resolvedOutcome.failureClass;
@@ -18619,7 +19415,11 @@ export class AgentDaemon extends EventEmitter {
         : metadata?.verificationReport;
 
     const completionTelemetry = {
-      ...this.computeTimelineTelemetryFromEvents(this.getTaskEventsForReplay(taskId)),
+      ...this.computeTimelineTelemetryFromEvents(
+        this.getTaskEventsForReplay(taskId).filter((event) =>
+          belongsToTaskRun(existingTask, event),
+        ),
+      ),
       telemetry_source: "runtime_v2",
     };
     const isCompletedOutcome = resolvedOutcome.status === "completed";
@@ -18641,20 +19441,36 @@ export class AgentDaemon extends EventEmitter {
     );
     const updates: Partial<Task> = {
       status: resolvedOutcome.status,
+      outcomeReason: !unverifiedToolCalls
+        ? "ledger_unavailable"
+        : failureClass === "required_verification" &&
+            expected.outcomeReason !== "verification_pending"
+          ? "verification_with_incomplete_work"
+          : resolvedOutcome.reason,
       completedAt,
       lastRunDurationMs,
       // Preserve a helpful prompt for resumable states; otherwise clear stale failures.
       error:
         resolvedOutcome.status === "completed"
           ? null
-          : existingTask.error ||
+          : effectiveVerificationReport ||
+            (shouldGateWithVerification ? null : existingTask.error) ||
             (resolvedOutcome.terminalStatus === "resume_available" ? "Resume available" : null),
       terminalStatus,
       failureClass,
       ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
       budgetUsage: metadata?.budgetUsage,
       riskLevel: risk.level,
-      ...(finalSummary ? { resultSummary: finalSummary } : {}),
+      // Successful interactive chat already renders the assistant message. A child
+      // still needs to hand off its answer. Failed checks retain the text for review.
+      ...(isChatSession &&
+      !metadata?.followUp &&
+      !existingTask.parentTaskId &&
+      terminalStatus === "ok"
+        ? { resultSummary: undefined }
+        : finalSummary
+          ? { resultSummary: finalSummary }
+          : {}),
       ...(typeof metadata?.semanticSummary === "string" &&
       metadata.semanticSummary.trim().length > 0
         ? { semanticSummary: metadata.semanticSummary.trim() }
@@ -18668,7 +19484,128 @@ export class AgentDaemon extends EventEmitter {
         : {}),
       ...(finalGoalConfig ? { agentConfig: finalGoalConfig } : {}),
     };
-    this.taskRepo.update(taskId, updates);
+    const completionMessage =
+      terminalStatus === "needs_user_action"
+        ? "Task completed - action required"
+        : terminalStatus === "partial_success"
+          ? "Task completed with partial results"
+          : "Task completed successfully";
+    const terminalStatusMessage =
+      resolvedOutcome.status === "completed"
+        ? completionMessage
+        : resolvedOutcome.status === "failed"
+          ? "Task failed"
+          : resolvedOutcome.status === "interrupted"
+            ? "Task interrupted - resume available"
+            : "Task is waiting for approval or further input";
+    const memoryExecutionReceipt = buildMemoryExecutionReceipt({
+      status: resolvedOutcome.status,
+      terminalStatus,
+      verificationVerdict: effectiveVerificationVerdict,
+      evidenceBundle: metadata?.verificationEvidenceBundle,
+    });
+    if (
+      !this.commitRunTransition(
+        expected,
+        updates,
+        isCompletedOutcome ? "task_completed" : "task_status",
+        {
+          outcomeReason: updates.outcomeReason,
+          ...(resolvedOutcome.remaining.length ? { remaining: resolvedOutcome.remaining } : {}),
+          message:
+            metadata?.followUp && terminalStatus === "ok"
+              ? metadata.followUp.message
+              : terminalStatusMessage,
+          lastRunDurationMs,
+          ...(updates.resultSummary ? { resultSummary: updates.resultSummary } : {}),
+          ...(isCompletedOutcome && metadata?.answerCitations
+            ? { answerCitations: metadata.answerCitations }
+            : {}),
+          ...(resolvedOutcome.status !== "completed" ? { status: resolvedOutcome.status } : {}),
+          terminalStatus,
+          ...(memoryExecutionReceipt ? { memoryExecutionReceipt } : {}),
+          ...(failureClass ? { failureClass } : {}),
+          ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
+          ...(metadata?.budgetUsage ? { budgetUsage: metadata.budgetUsage } : {}),
+          ...(metadata?.outputSummary ? { outputSummary: metadata.outputSummary } : {}),
+          ...(typeof metadata?.semanticSummary === "string" &&
+          metadata.semanticSummary.trim().length > 0
+            ? { semanticSummary: metadata.semanticSummary.trim() }
+            : {}),
+          ...(effectiveVerificationVerdict
+            ? { verificationVerdict: effectiveVerificationVerdict }
+            : {}),
+          ...(typeof effectiveVerificationReport === "string" &&
+          effectiveVerificationReport.trim().length > 0
+            ? { verificationReport: effectiveVerificationReport.trim() }
+            : {}),
+          ...(metadata?.verificationOutcome
+            ? { verificationOutcome: metadata.verificationOutcome }
+            : {}),
+          ...(metadata?.verificationScope ? { verificationScope: metadata.verificationScope } : {}),
+          ...(metadata?.verificationEvidenceMode
+            ? { verificationEvidenceMode: metadata.verificationEvidenceMode }
+            : {}),
+          ...(Array.isArray(metadata?.pendingChecklist) && metadata?.pendingChecklist.length > 0
+            ? { pendingChecklist: metadata.pendingChecklist }
+            : {}),
+          ...(metadata?.verificationMessage
+            ? { verificationMessage: metadata.verificationMessage }
+            : {}),
+          ...(Array.isArray(metadata?.failedMutationRequiredStepIds) &&
+          metadata.failedMutationRequiredStepIds.length > 0
+            ? { failedMutationRequiredStepIds: metadata.failedMutationRequiredStepIds }
+            : {}),
+          ...(Array.isArray(metadata?.waivedVerificationStepIds) &&
+          metadata.waivedVerificationStepIds.length > 0
+            ? { waivedVerificationStepIds: metadata.waivedVerificationStepIds }
+            : {}),
+          ...(metadata?.terminalKind ? { terminalKind: metadata.terminalKind } : {}),
+          ...(Array.isArray(metadata?.failedStepIds) && metadata.failedStepIds.length > 0
+            ? { failedStepIds: metadata.failedStepIds }
+            : {}),
+          ...(recoveredResolvedStepIds.length > 0
+            ? { recoveredFailedStepIds: recoveredResolvedStepIds }
+            : {}),
+          ...(Array.isArray(metadata?.incompleteStepIds) && metadata.incompleteStepIds.length > 0
+            ? { incompleteStepIds: metadata.incompleteStepIds }
+            : {}),
+          ...(metadata?.terminalStatusReason
+            ? { terminalStatusReason: metadata.terminalStatusReason }
+            : {}),
+          ...(timelineErrorStepIds.length > 0 ? { timelineErrorStepIds } : {}),
+          risk: {
+            score: risk.score,
+            level: risk.level,
+            reasons: risk.reasons,
+            signals: risk.signals,
+          },
+          reviewPolicy,
+          reviewGate: reviewDecision,
+          telemetry: completionTelemetry,
+        },
+      )
+    )
+      return;
+    const committed = this.taskRepo.findById(taskId);
+    if (
+      updates.runRevision !== undefined &&
+      (!committed ||
+        committed.runRevision !== updates.runRevision ||
+        committed.runId !== updates.runId)
+    )
+      return;
+    const successful = classifyRunOutcome({ ...updates, status: updates.status! }).successful;
+    if (successful && metadata?.followUp) {
+      this.logEvent(taskId, "follow_up_completed", {
+        message: metadata.followUp.message,
+        followUpMessage: metadata.followUp.userMessage,
+        runId: committed?.runId,
+        runRevision: committed?.runRevision,
+        status: "completed",
+        terminalStatus: "ok",
+      });
+    }
     this.clearRetryState(taskId);
     // Mark executor as completed for TTL-based cleanup
     const cached = this.activeTasks.get(taskId);
@@ -18691,97 +19628,6 @@ export class AgentDaemon extends EventEmitter {
       }
     }
 
-    const completionMessage =
-      terminalStatus === "needs_user_action"
-        ? "Task completed - action required"
-        : terminalStatus === "partial_success"
-          ? "Task completed with partial results"
-          : "Task completed successfully";
-    const terminalStatusMessage =
-      resolvedOutcome.status === "completed"
-        ? completionMessage
-        : resolvedOutcome.status === "failed"
-          ? "Task failed"
-          : resolvedOutcome.status === "interrupted"
-            ? "Task interrupted - resume available"
-            : "Task is waiting for approval or further input";
-    const memoryExecutionReceipt = buildMemoryExecutionReceipt({
-      status: resolvedOutcome.status,
-      terminalStatus,
-      verificationVerdict: effectiveVerificationVerdict,
-      evidenceBundle: metadata?.verificationEvidenceBundle,
-    });
-    this.logEvent(taskId, isCompletedOutcome ? "task_completed" : "task_status", {
-      message: terminalStatusMessage,
-      lastRunDurationMs,
-      ...(updates.resultSummary ? { resultSummary: updates.resultSummary } : {}),
-      ...(isCompletedOutcome && metadata?.answerCitations
-        ? { answerCitations: metadata.answerCitations }
-        : {}),
-      ...(resolvedOutcome.status !== "completed" ? { status: resolvedOutcome.status } : {}),
-      terminalStatus,
-      ...(memoryExecutionReceipt ? { memoryExecutionReceipt } : {}),
-      ...(failureClass ? { failureClass } : {}),
-      ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
-      ...(metadata?.budgetUsage ? { budgetUsage: metadata.budgetUsage } : {}),
-      ...(metadata?.outputSummary ? { outputSummary: metadata.outputSummary } : {}),
-      ...(typeof metadata?.semanticSummary === "string" &&
-      metadata.semanticSummary.trim().length > 0
-        ? { semanticSummary: metadata.semanticSummary.trim() }
-        : {}),
-      ...(effectiveVerificationVerdict
-        ? { verificationVerdict: effectiveVerificationVerdict }
-        : {}),
-      ...(typeof effectiveVerificationReport === "string" &&
-      effectiveVerificationReport.trim().length > 0
-        ? { verificationReport: effectiveVerificationReport.trim() }
-        : {}),
-      ...(metadata?.verificationOutcome
-        ? { verificationOutcome: metadata.verificationOutcome }
-        : {}),
-      ...(metadata?.verificationScope ? { verificationScope: metadata.verificationScope } : {}),
-      ...(metadata?.verificationEvidenceMode
-        ? { verificationEvidenceMode: metadata.verificationEvidenceMode }
-        : {}),
-      ...(Array.isArray(metadata?.pendingChecklist) && metadata?.pendingChecklist.length > 0
-        ? { pendingChecklist: metadata.pendingChecklist }
-        : {}),
-      ...(metadata?.verificationMessage
-        ? { verificationMessage: metadata.verificationMessage }
-        : {}),
-      ...(Array.isArray(metadata?.failedMutationRequiredStepIds) &&
-      metadata.failedMutationRequiredStepIds.length > 0
-        ? { failedMutationRequiredStepIds: metadata.failedMutationRequiredStepIds }
-        : {}),
-      ...(Array.isArray(metadata?.waivedVerificationStepIds) &&
-      metadata.waivedVerificationStepIds.length > 0
-        ? { waivedVerificationStepIds: metadata.waivedVerificationStepIds }
-        : {}),
-      ...(metadata?.terminalKind ? { terminalKind: metadata.terminalKind } : {}),
-      ...(Array.isArray(metadata?.failedStepIds) && metadata.failedStepIds.length > 0
-        ? { failedStepIds: metadata.failedStepIds }
-        : {}),
-      ...(recoveredResolvedStepIds.length > 0
-        ? { recoveredFailedStepIds: recoveredResolvedStepIds }
-        : {}),
-      ...(Array.isArray(metadata?.incompleteStepIds) && metadata.incompleteStepIds.length > 0
-        ? { incompleteStepIds: metadata.incompleteStepIds }
-        : {}),
-      ...(metadata?.terminalStatusReason
-        ? { terminalStatusReason: metadata.terminalStatusReason }
-        : {}),
-      ...(timelineErrorStepIds.length > 0 ? { timelineErrorStepIds } : {}),
-      risk: {
-        score: risk.score,
-        level: risk.level,
-        reasons: risk.reasons,
-        signals: risk.signals,
-      },
-      reviewPolicy,
-      reviewGate: reviewDecision,
-      telemetry: completionTelemetry,
-    });
-
     if (quality) {
       this.logEvent(taskId, quality.passed ? "review_quality_passed" : "review_quality_failed", {
         policy: reviewPolicy,
@@ -18802,7 +19648,7 @@ export class AgentDaemon extends EventEmitter {
         inferMutationFromSummary(metadata?.outputSummary) || risk.signals.changedFileCount > 0,
       deepWorkMode: existingTask.agentConfig?.deepWorkMode === true,
     });
-    if (isCompletedOutcome && entropyDecision.runEntropySweep) {
+    if (successful && entropyDecision.runEntropySweep) {
       this.logEvent(taskId, "entropy_sweep_started", {
         source: "post_completion_entropy_sweep",
         policy: entropyPolicy,
@@ -18819,11 +19665,7 @@ export class AgentDaemon extends EventEmitter {
 
     // === WORKTREE AUTO-COMMIT ===
     // If the task has an active worktree, auto-commit changes on completion.
-    if (
-      isCompletedOutcome &&
-      existingTask?.worktreeStatus === "active" &&
-      existingTask.worktreePath
-    ) {
+    if (successful && existingTask?.worktreeStatus === "active" && existingTask.worktreePath) {
       const worktreePath = existingTask.worktreePath;
       const worktreeSettings = this.worktreeManager.getSettings();
       if (worktreeSettings.autoCommitOnComplete) {
@@ -18863,7 +19705,7 @@ export class AgentDaemon extends EventEmitter {
       const isTopLevelTask =
         existingTask && !existingTask.parentTaskId && (existingTask.agentType ?? "main") === "main";
       if (
-        isCompletedOutcome &&
+        successful &&
         isTopLevelTask &&
         !taskDisablesMemoryCapture(existingTask) &&
         DurableContextService.canCapture(existingTask.workspaceId, taskId)
@@ -18904,6 +19746,7 @@ export class AgentDaemon extends EventEmitter {
     // Callers see completion only once its milestone rows are committed, by the worker
     // when it runs (DB6 slice C2); this waits without blocking the host thread.
     await this.timelineRowsCommitted(taskId);
+    return committed;
   }
 
   /** Point at the result (WP14): annotation revisions, results and undo. */
@@ -19377,8 +20220,23 @@ export class AgentDaemon extends EventEmitter {
         if (!recoveringQueuedFollowUp) return existing;
       }
     }
+    const mode =
+      options?.deliveryMode === "message"
+        ? "inbox"
+        : options?.queuedFollowUp || options?.messageSource === "agent"
+          ? "queued"
+          : "user";
+    const assertRunCurrent = () => {
+      if (this.shutdownRequested || this.interruptedDiscards?.has(taskId))
+        throw new Error("The session is stopping.");
+      assertFollowUpAdmission(storedTask, this.taskRepo.findById(taskId), mode);
+    };
+    const assertStillAdmitted = () => {
+      options?.admissionGuard?.();
+      assertRunCurrent();
+    };
     await enforceResponsibilityTaskStart(this.getDatabase(), task.id, task.workspaceId);
-    options?.admissionGuard?.();
+    assertStillAdmitted();
     // Bot conversations are created dormant and their first user turn enters
     // through sendMessage rather than startTaskImmediate. Attach the
     // workspace-scoped persistent team here as well so the initial executor
@@ -19389,6 +20247,7 @@ export class AgentDaemon extends EventEmitter {
       // a stale client must not mutate a newer turn. The turn is derived state, so wait
       // for this task's pending projections first.
       await this.flushTimelineProjections(taskId);
+      assertRunCurrent();
       this.workSessionProtocolService.assertExpectedTurnForTask(taskId, options.expectedTurnId);
     }
 
@@ -19408,7 +20267,7 @@ export class AgentDaemon extends EventEmitter {
       images,
       options,
     );
-    options?.admissionGuard?.();
+    assertStillAdmitted();
     if (collaborativeUpdate) return collaborativeUpdate;
     // Renderer retries may arrive after the IPC call returned but before the
     // composer receives the acceptance callback. A stable message_id is the
@@ -19565,7 +20424,7 @@ export class AgentDaemon extends EventEmitter {
     this.taskRepo.touch(taskId);
     const annotationContext = await this.buildAnnotationFollowUpContext(taskId, message);
     const turnUndo = await this.buildTurnUndoFollowUpNote(taskId);
-    effectiveOptions?.admissionGuard?.();
+    assertStillAdmitted();
     const effectiveMessage = turnUndo.note
       ? `${annotationContext.message}\n\n${turnUndo.note}`
       : annotationContext.message;
@@ -19730,7 +20589,7 @@ export class AgentDaemon extends EventEmitter {
       // The active executor may drain its queue as soon as an item is added.
       // Commit the receipt before making the follow-up visible to that loop.
       await this.timelineRowsCommitted(taskId);
-      effectiveOptions?.admissionGuard?.();
+      assertStillAdmitted();
       executor.queueFollowUp(
         effectiveMessage,
         images,
@@ -19841,6 +20700,7 @@ export class AgentDaemon extends EventEmitter {
       });
       if (directUserFollowUpId) {
         await this.timelineRowsCommitted(taskId);
+        assertRunCurrent();
       }
     }
     if (effectiveOptions?.messageSource !== "agent") {
@@ -19972,9 +20832,10 @@ export class AgentDaemon extends EventEmitter {
             throw new Error(`Follow-up ${trackedUserFollowUpId} has no active receipt.`);
           }
         }
-        effectiveOptions?.admissionGuard?.();
+        assertStillAdmitted();
         this.supersedeTransientRetry(taskId);
         await executor.sendMessage(effectiveMessage, images, quotedAssistantMessage, {
+          assertRunCurrent,
           agentConfigOverride: effectiveOptions?.agentConfigOverride,
           interactionMode:
             effectiveOptions?.interactionMode ?? effectiveTask.agentConfig?.interactionMode,
@@ -21170,17 +22031,21 @@ export class AgentDaemon extends EventEmitter {
       // is no durable pending handoff to wake, so stop advertising a wait.
       const reason =
         "No outstanding teammate reply is pending for this conversation. Review the prior result or retry.";
-      this.taskRepo.update(task.id, {
-        status: "blocked",
-        terminalStatus: "needs_user_action",
-        failureClass: "contract_error",
-        error: reason,
-      });
-      this.logEvent(task.id, "task_status", {
-        status: "blocked",
-        message: reason,
-        recovery: "stale_bot_handoff_wait",
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          terminalStatus: "needs_user_action",
+          failureClass: "contract_error",
+          error: reason,
+        },
+        "task_status",
+        {
+          status: "blocked",
+          message: reason,
+          recovery: "stale_bot_handoff_wait",
+        },
+      );
     }
   }
 
@@ -21204,12 +22069,25 @@ export class AgentDaemon extends EventEmitter {
     }
     const reason = `No correlated reply arrived from ${handoff.recipientLabel} within ${Math.round(BOT_HANDOFF_REPLY_TIMEOUT_MS / 1000)} seconds. Review the partial result or retry.`;
     if (!this.markBotHandoffTimedOut(events, handoff, reason)) return;
-    this.taskRepo.update(taskId, {
-      status: "blocked",
-      terminalStatus: "needs_user_action",
-      failureClass: "contract_error",
-      error: reason,
-    });
+    if (
+      !this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          terminalStatus: "needs_user_action",
+          failureClass: "contract_error",
+          error: reason,
+        },
+        "task_status",
+        {
+          status: "blocked",
+          message: reason,
+          handoffMessageId: handoff.messageId,
+          recipientTaskId: handoff.recipientTaskId,
+        },
+      )
+    )
+      return;
     this.logEvent(taskId, "log", {
       metric: "bot_handoff_reply_timeout",
       code: "BOT_HANDOFF_REPLY_TIMEOUT",
@@ -21218,12 +22096,6 @@ export class AgentDaemon extends EventEmitter {
       recipientLabel: handoff.recipientLabel,
       reason,
       partialResultAvailable: Boolean(task.resultSummary),
-    });
-    this.logEvent(taskId, "task_status", {
-      status: "blocked",
-      message: reason,
-      handoffMessageId: handoff.messageId,
-      recipientTaskId: handoff.recipientTaskId,
     });
   }
 
@@ -21285,23 +22157,30 @@ export class AgentDaemon extends EventEmitter {
     }
     if (pendingHandoff) {
       const detail = `Waiting for ${pendingHandoff.recipientLabel} to reply before finishing this conversation.`;
-      this.taskRepo.update(task.id, {
-        status: "blocked",
-        completedAt: undefined,
-        terminalStatus: undefined,
-        failureClass: undefined,
-        error: detail,
-        ...(resultSummary ? { resultSummary } : {}),
-      });
-      this.logEvent(task.id, "task_status", {
-        status: "blocked",
-        message: detail,
-        botHandoffWaiting: true,
-        handoffMessageId: pendingHandoff.messageId,
-        recipientTaskId: pendingHandoff.recipientTaskId,
-        recipientLabel: pendingHandoff.recipientLabel,
-        deliveryStatus: pendingHandoff.deliveryStatus,
-      });
+      if (
+        !this.commitRunTransition(
+          task,
+          {
+            status: "blocked",
+            completedAt: undefined,
+            terminalStatus: undefined,
+            failureClass: undefined,
+            error: detail,
+            ...(resultSummary ? { resultSummary } : {}),
+          },
+          "task_status",
+          {
+            status: "blocked",
+            message: detail,
+            botHandoffWaiting: true,
+            handoffMessageId: pendingHandoff.messageId,
+            recipientTaskId: pendingHandoff.recipientTaskId,
+            recipientLabel: pendingHandoff.recipientLabel,
+            deliveryStatus: pendingHandoff.deliveryStatus,
+          },
+        )
+      )
+        return { deferred: true, replySent: false };
       this.scheduleBotHandoffTimeout(task.id, pendingHandoff);
       return { deferred: true, replySent: false };
     }
@@ -21317,20 +22196,24 @@ export class AgentDaemon extends EventEmitter {
     if (cannotReply) {
       const detail =
         "The teammate reply could not be delivered because the sender is no longer available in the same bot team.";
-      this.taskRepo.update(task.id, {
-        status: "blocked",
-        completedAt: undefined,
-        terminalStatus: "needs_user_action",
-        failureClass: "contract_error",
-        error: detail,
-        ...(resultSummary ? { resultSummary } : {}),
-      });
-      this.logEvent(task.id, "error", {
-        code: "BOT_HANDOFF_REPLY_REQUIRED",
-        message: detail,
-        inboundMessageId: requirement.inboundMessageId,
-        senderTaskId: requirement.senderTaskId,
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          completedAt: undefined,
+          terminalStatus: "needs_user_action",
+          failureClass: "contract_error",
+          error: detail,
+          ...(resultSummary ? { resultSummary } : {}),
+        },
+        "error",
+        {
+          code: "BOT_HANDOFF_REPLY_REQUIRED",
+          message: detail,
+          inboundMessageId: requirement.inboundMessageId,
+          senderTaskId: requirement.senderTaskId,
+        },
+      );
       return { deferred: true, replySent: false };
     }
 
@@ -21403,20 +22286,24 @@ export class AgentDaemon extends EventEmitter {
       return { deferred: false, replySent: true };
     } catch (error) {
       const detail = `The teammate reply could not be delivered: ${String(error)}`;
-      this.taskRepo.update(task.id, {
-        status: "blocked",
-        completedAt: undefined,
-        terminalStatus: "needs_user_action",
-        failureClass: "contract_error",
-        error: detail,
-        ...(resultSummary ? { resultSummary } : {}),
-      });
-      this.logEvent(task.id, "error", {
-        code: "BOT_HANDOFF_REPLY_DELIVERY_FAILED",
-        message: detail,
-        inboundMessageId: requirement.inboundMessageId,
-        senderTaskId: requirement.senderTaskId,
-      });
+      this.commitRunTransition(
+        task,
+        {
+          status: "blocked",
+          completedAt: undefined,
+          terminalStatus: "needs_user_action",
+          failureClass: "contract_error",
+          error: detail,
+          ...(resultSummary ? { resultSummary } : {}),
+        },
+        "error",
+        {
+          code: "BOT_HANDOFF_REPLY_DELIVERY_FAILED",
+          message: detail,
+          inboundMessageId: requirement.inboundMessageId,
+          senderTaskId: requirement.senderTaskId,
+        },
+      );
       return { deferred: true, replySent: false };
     }
   }
@@ -21638,12 +22525,12 @@ export class AgentDaemon extends EventEmitter {
       if (isSynthesisChildTask(child)) {
         if (child.id !== latestSynthesis?.id) continue;
         if (acceptedLaneIds.has(child.id)) delivery.synthesisForwarded = true;
-        else if (status === "completed") delivery.synthesisFinished = true;
+        else if (classifyRunOutcome(child).successful) delivery.synthesisFinished = true;
         continue;
       }
       if (child.title === SUPERSEDED_SYNTHESIS_ITEM_TITLE) continue;
       if (acceptedLaneIds.has(child.id)) delivery.forwarded.push(label);
-      else if (status === "completed") delivery.finished.push(label);
+      else if (classifyRunOutcome(child).successful) delivery.finished.push(label);
       else if (!isTerminalTaskStatus(status)) delivery.notRunning.push(label);
     }
     const acknowledgement = buildCollaborativeUpdateAcknowledgement(delivery);
@@ -22419,20 +23306,37 @@ export class AgentDaemon extends EventEmitter {
       task.status === "planning" ||
       task.status === "interrupted" ||
       (options.allowFailed === true && task.status === "failed");
-    if (!recoverable) return false;
+    if (
+      !recoverable ||
+      blocksAutomaticResume(task) ||
+      task.failureClass === "required_verification" ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0 ||
+      // A failed -> interrupted transition rotates the run. Check before the old
+      // receipt would fall outside the new run's recovery scope.
+      (task.status === "failed" &&
+        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id))
+    )
+      return false;
     if (task.status !== "interrupted" || task.terminalStatus !== "resume_available") {
       // resume_available keeps the canonical status interrupted (a failed task's "failed"
       // terminal status would otherwise still read as terminal), so resumeTask accepts it.
-      this.taskRepo.update(taskId, {
-        status: "interrupted",
-        terminalStatus: "resume_available",
-        error: reason,
-      });
-      this.logEvent(taskId, "task_interrupted", {
-        message: `Watchdog: ${reason}`,
-        reason: "watchdog",
-        terminalStatus: "resume_available",
-      });
+      if (
+        !this.commitRunTransition(
+          task,
+          {
+            status: "interrupted",
+            terminalStatus: "resume_available",
+            error: reason,
+          },
+          "task_interrupted",
+          {
+            message: `Watchdog: ${reason}`,
+            reason: "watchdog",
+            terminalStatus: "resume_available",
+          },
+        )
+      )
+        return false;
     }
     // An idle or finished executor kept for follow-ups would make resumeTask reuse it instead
     // of rebuilding from the saved state; queued follow-ups are journaled and recovered.
@@ -22443,13 +23347,14 @@ export class AgentDaemon extends EventEmitter {
   /** Pause with a reason the person sees in the task. The watchdog never cancels this way. */
   async pauseTaskForWatchdog(taskId: string, message: string): Promise<boolean> {
     const task = this.taskRepo.findById(taskId);
-    if (!task || task.status === "paused") return false;
+    if (!task || task.status === "paused" || blocksAutomaticResume(task)) return false;
     if (isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) return false;
     const cached = this.activeTasks.get(taskId);
     if (cached?.status === "active") await cached.executor.pause();
-    this.taskRepo.update(taskId, { status: "paused" });
-    this.logEvent(taskId, "task_paused", { message, reason: "watchdog" });
-    return true;
+    return this.commitRunTransition(task, { status: "paused" }, "task_paused", {
+      message,
+      reason: "watchdog",
+    });
   }
 
   /** Put a task stuck in transient retry (no timer armed) back in the queue. */
@@ -22459,8 +23364,15 @@ export class AgentDaemon extends EventEmitter {
     if (this.activeTasks.get(taskId)?.executor.isRunning) return false;
     const task = this.taskRepo.findById(taskId);
     if (!task || (task.status !== "queued" && task.status !== "executing")) return false;
-    if (task.status !== "queued") this.taskRepo.update(taskId, { status: "queued" });
-    this.logEvent(taskId, "task_queued", { reason: "watchdog_requeue", message: reason });
+    if (
+      blocksAutomaticResume(task) ||
+      this.findUnverifiedToolAttempts(taskId)?.length !== 0 ||
+      !this.commitRunTransition(task, { status: "queued" }, "task_queued", {
+        reason: "watchdog_requeue",
+        message: reason,
+      })
+    )
+      return false;
     const refreshed = this.taskRepo.findById(taskId);
     if (!refreshed || refreshed.status !== "queued") return false;
     await this.startTask(refreshed);
@@ -22541,6 +23453,10 @@ export class AgentDaemon extends EventEmitter {
     }
 
     // Clear the database maintenance interval
+    if (this.maintenanceStartHandle) {
+      clearTimeout(this.maintenanceStartHandle);
+      this.maintenanceStartHandle = undefined;
+    }
     if (this.vacuumRetryHandle) {
       clearTimeout(this.vacuumRetryHandle);
       this.vacuumRetryHandle = undefined;
@@ -22598,7 +23514,12 @@ export class AgentDaemon extends EventEmitter {
       const currentTask = this.taskRepo.findById(taskId);
       // A retained executor may have completed a follow-up via a direct task
       // update. Never turn a durable terminal result into a restart request.
-      if (currentTask && isTerminalTaskStatus(deriveCanonicalTaskStatus(currentTask))) return;
+      if (
+        !currentTask ||
+        isTerminalTaskStatus(deriveCanonicalTaskStatus(currentTask)) ||
+        blocksAutomaticResume(currentTask)
+      )
+        return;
       // Bot turns return to pending when idle, while their executor stays cached.
       // Do not resume the synthetic conversation seed after a clean restart.
       if (
@@ -22638,16 +23559,20 @@ export class AgentDaemon extends EventEmitter {
           bestKnownOutcome: getTaskBestKnownOutcome(currentTask),
           error: "Application shutdown while task was running - will resume on restart",
         });
-        this.taskRepo.update(taskId, {
-          status: interruptedOutcome.status as TaskStatus,
-          terminalStatus: interruptedOutcome.terminalStatus,
-          failureClass: interruptedOutcome.failureClass,
-          error: "Application shutdown while task was running - will resume on restart",
-        });
-        this.logEvent(taskId, "task_interrupted", {
-          message: "Task interrupted by application shutdown. Will resume on restart.",
-          terminalStatus: interruptedOutcome.terminalStatus,
-        });
+        this.commitRunTransition(
+          currentTask,
+          {
+            status: interruptedOutcome.status as TaskStatus,
+            terminalStatus: interruptedOutcome.terminalStatus,
+            failureClass: interruptedOutcome.failureClass,
+            error: "Application shutdown while task was running - will resume on restart",
+          },
+          "task_interrupted",
+          {
+            message: "Task interrupted by application shutdown. Will resume on restart.",
+            terminalStatus: interruptedOutcome.terminalStatus,
+          },
+        );
       } catch (err) {
         console.error(`[AgentDaemon] Failed to update task ${taskId} status on shutdown:`, err);
       }

@@ -52,7 +52,7 @@ async function main() {
     assert.equal(await page.getByRole('textbox', { name: 'Your first task', exact: true }).inputValue(), prompt);
     assert.equal(await page.evaluate(async () => (await window.electronAPI.listTasks()).length), baseline.count);
     console.log('PASS: cancel restores the exact prompt and creates no task.');
-    await page.getByRole('button', { name: 'Start task', exact: true }).click();
+    await page.getByRole('button', { name: 'Retry task', exact: true }).click();
     await dialog.waitFor({ timeout: 30000 });
     await page.getByRole('button', { name: 'Set up', exact: true }).click();
     await page.getByRole('button', { name: 'Connect', exact: true }).click();

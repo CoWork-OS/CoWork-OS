@@ -28,6 +28,7 @@ import { imageToTextFallback } from "./image-utils";
 import { loadPiAiModule } from "./pi-ai-loader";
 import { GPT_6_3_ASTRA_MODEL } from "../../../shared/llm-provider-catalog";
 import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import {
   buildOpenAIPromptCacheFields,
   applyExplicitSystemBlockMarker,
@@ -210,12 +211,15 @@ export class PiProvider implements LLMProvider {
       // pi-ai returns failed/aborted requests as AssistantMessages, not rejected
       // promises. Surface them before conversion so fallback and cancellation work.
       if (response.stopReason === "aborted") throw new Error("Request cancelled");
-      if (response.stopReason === "error")
+      if (response.stopReason === "error") {
+        throwIfProviderBlocked(response);
         throw new Error(response.errorMessage || "Pi request failed");
+      }
 
       // Convert pi-ai response to CoWork OS format
       return replay.bind(this.convertPiAiResponse(response));
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       if (
         error.name === "AbortError" ||
         error.message?.includes("aborted") ||

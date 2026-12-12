@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
 import type { RefObject, MutableRefObject } from "react";
 import type { TaskEvent, Task, CustomSkill, CanvasSession } from "../../../shared/types";
@@ -447,10 +448,7 @@ export function isDeliveryCompletionEvent(event: TaskEvent, eventStream: TaskEve
   const outputSummary = resolveTaskOutputSummaryFromCompletionEvent(event, eventStream);
   if (hasTaskOutputs(outputSummary)) return true;
   if (getCompletionSummaryText(event).length > 0) return true;
-  return (
-    event.payload?.terminalStatus === "needs_user_action" ||
-    event.payload?.terminalStatus === "partial_success"
-  );
+  return !classifyRunOutcome({ ...event.payload, status: "completed" }).successful;
 }
 
 export function isDeliveryCriticalEvent(event: TaskEvent): boolean {
@@ -502,9 +500,9 @@ export function isCompletionSummaryCoveredByAssistantEvent(
   ) {
     return false;
   }
+  const result = classifyRunOutcome({ ...completionEvent.payload, status: "completed" });
   if (
-    (typeof completionEvent.payload?.terminalStatus === "string" &&
-      completionEvent.payload.terminalStatus !== "ok") ||
+    (!result.successful && result.kind !== "legacy") ||
     (Array.isArray(completionEvent.payload?.pendingChecklist) &&
       completionEvent.payload.pendingChecklist.length > 0)
   ) {

@@ -1,3 +1,4 @@
+import type { RunSnapshot } from "../../shared/run-outcome";
 import type { AgentConfig } from "../../shared/types";
 import type { ChannelType } from "../gateway/channels/types";
 import type { CronSchedule } from "../cron/types";
@@ -240,8 +241,7 @@ export interface RoutineRun {
   updatedAt: number;
 }
 
-export interface RoutineTaskSnapshot {
-  status: string;
+export interface RoutineTaskSnapshot extends RunSnapshot {
   error?: string | null;
   resultSummary?: string | null;
   terminalStatus?: string | null;

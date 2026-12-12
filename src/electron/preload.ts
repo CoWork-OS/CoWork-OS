@@ -1,3 +1,4 @@
+import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
   CompletedTaskSkillDraft,
@@ -15,6 +16,12 @@ import type {
   WorkspaceProjectStartRequest,
   WorkspaceProjectStartResult,
 } from "../shared/workspace-project";
+import type {
+  ProjectAcceptance,
+  ProjectAcceptRequest,
+  ProjectPreview,
+  ProjectPreviewRequest,
+} from "../shared/project-delivery";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
   type BrowserToolbarMenuAction,
@@ -2855,6 +2862,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   wrapUpTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_WRAP_UP, id),
   pauseTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_PAUSE, id),
   resumeTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_RESUME, id),
+  recoverTaskRun: (command: RecoveryCommand) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_RECOVER_RUN, command),
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -5054,6 +5063,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_STOP, projectId),
   getWorkspaceProjectOverview: (projectId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_OVERVIEW, projectId),
+  previewProjectRevision: (request: ProjectPreviewRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW, request),
+  acceptProjectRevision: (request: ProjectAcceptRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT, request),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -6576,6 +6589,7 @@ export interface ElectronAPI {
   wrapUpTask: (id: string) => Promise<void>;
   pauseTask: (id: string) => Promise<void>;
   resumeTask: (id: string) => Promise<void>;
+  recoverTaskRun: (command: RecoveryCommand) => Promise<RecoveryResult>;
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -9136,6 +9150,8 @@ export interface ElectronAPI {
   ) => Promise<WorkspaceProjectStartResult>;
   stopWorkspaceProject: (projectId: string) => Promise<WorkspaceProjectOverview>;
   getWorkspaceProjectOverview: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  previewProjectRevision: (request: ProjectPreviewRequest) => Promise<ProjectPreview>;
+  acceptProjectRevision: (request: ProjectAcceptRequest) => Promise<ProjectAcceptance>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;

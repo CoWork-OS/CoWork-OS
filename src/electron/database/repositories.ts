@@ -1,3 +1,7 @@
+import type { AttemptResolution } from "../../shared/run-recovery";
+import { TimelineProjectionOutboxRepository } from "./TimelineProjectionOutboxRepository";
+import { sameRunState, type RunFence } from "./run-state-sql";
+import { ToolAttemptStore, UnresolvedEffectsError } from "./tool-attempt-sql";
 import { isAssistantApprovalInputRequest } from "../agent/assistant-approval";
 import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surface-state-sql";
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
@@ -19,9 +23,12 @@ import {
 } from "../agent/security/untrusted-content-source";
 import { APPROVAL_REQUEST_TIMEOUT_MS, approvalGrantUsable } from "../agent/approval-timeouts";
 import { assertBotFutureAdmission } from "../automation/BotWorkControlStore";
+import { AgentTeamRunStore } from "../agents/AgentTeamRunRepository";
 import {
   assertGraphTaskAdmission,
+  assertTeamTaskAdmission,
   linkGraphTaskAdmission,
+  linkTeamTaskAdmission,
   type GraphTaskAdmission,
 } from "../agent/orchestration/graph-task-admission";
 import {
@@ -683,6 +690,10 @@ function readTaskRow(
   return row;
 }
 
+type TaskAdmission =
+  | GraphTaskAdmission
+  | { teamRunId: string; teamItemId: string; graph?: GraphTaskAdmission };
+
 export class TaskStore {
   private static readonly UPDATE_FIELD_TO_COLUMN: Partial<Record<keyof Task, string>> = {
     prompt: "prompt",
@@ -710,6 +721,8 @@ export class TaskStore {
     strategyLock: "strategy_lock",
     budgetProfile: "budget_profile",
     terminalStatus: "terminal_status",
+    outcomeReason: "outcome_reason",
+    providerStop: "provider_stop",
     failureClass: "failure_class",
     verificationVerdict: "verification_verdict",
     verificationReport: "verification_report",
@@ -851,10 +864,10 @@ export class TaskStore {
 
   create(
     task: Omit<Task, "id" | "createdAt" | "updatedAt"> & { id?: string },
-    graphAdmission?: GraphTaskAdmission,
+    admission?: TaskAdmission,
   ): Task {
     if (
-      graphAdmission === undefined &&
+      admission === undefined &&
       task.assignedAgentRoleId === undefined &&
       task.agentConfig?.backgroundDispatchTicket === undefined &&
       task.agentConfig?.backgroundSchedulerFence === undefined &&
@@ -864,14 +877,23 @@ export class TaskStore {
       task.parentTaskId === undefined
     )
       return this.createInTransaction(task);
-    return this.db.transaction(() => this.createInTransaction(task, graphAdmission)).immediate();
+    return this.db.transaction(() => this.createInTransaction(task, admission)).immediate();
   }
 
   private createInTransaction(
     task: Omit<Task, "id" | "createdAt" | "updatedAt"> & { id?: string },
-    graphAdmission?: GraphTaskAdmission,
+    admission?: TaskAdmission,
   ): Task {
+    const team = admission && "teamRunId" in admission ? admission : undefined;
+    const graphAdmission = admission && "teamRunId" in admission ? admission.graph : admission;
     if (graphAdmission) assertGraphTaskAdmission(this.db, graphAdmission, task.workspaceId);
+    if (team)
+      assertTeamTaskAdmission(this.db, {
+        teamRunId: team.teamRunId,
+        teamItemId: team.teamItemId,
+        parentTaskId: task.parentTaskId ?? "",
+        workspaceId: task.workspaceId,
+      });
     const requestedId = task.id;
     if (
       requestedId !== undefined &&
@@ -896,6 +918,19 @@ export class TaskStore {
       updatedAt: Date.now(),
     };
 
+    // A user-supplied config or the parent's config cannot create a team assignment.
+    if (team || newTask.agentConfig?.teamWorkItemAdmission) {
+      newTask.agentConfig = { ...newTask.agentConfig };
+      if (team)
+        newTask.agentConfig.teamWorkItemAdmission = {
+          teamRunId: team.teamRunId,
+          teamItemId: team.teamItemId,
+        };
+      else delete newTask.agentConfig.teamWorkItemAdmission;
+    }
+    newTask.runId = newTask.id;
+    newTask.runRevision = 0;
+    delete newTask.outcomeReason;
     captureResponsibilityRun(this.db, newTask);
     assertBotFutureAdmission(this.db, newTask, !!graphAdmission);
     const responsibilitySignal = newTask.agentConfig?.responsibilitySignal;
@@ -922,11 +957,11 @@ export class TaskStore {
     }
 
     const stmt = this.db.prepare(`
-      INSERT INTO tasks (id, title, prompt, raw_prompt, user_prompt, status, workspace_id, created_at, updated_at, budget_tokens, budget_cost, success_criteria, max_attempts, current_attempt, parent_task_id, agent_type, agent_config, depth, result_summary, source, strategy_lock, budget_profile, terminal_status, failure_class, verification_verdict, verification_report, best_known_outcome, budget_usage, continuation_count, continuation_window, lifetime_turns_used, last_progress_score, auto_continue_block_reason, compaction_count, last_compaction_at, last_compaction_tokens_before, last_compaction_tokens_after, no_progress_streak, last_loop_fingerprint, risk_level, eval_case_id, eval_run_id, issue_id, heartbeat_run_id, company_id, goal_id, project_id, request_depth, billing_code, assigned_agent_role_id, worker_role, semantic_summary, target_node_id, prompt_provenance)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, title, prompt, raw_prompt, user_prompt, status, workspace_id, created_at, updated_at, budget_tokens, budget_cost, success_criteria, max_attempts, current_attempt, parent_task_id, agent_type, agent_config, depth, result_summary, source, strategy_lock, budget_profile, terminal_status, failure_class, verification_verdict, verification_report, best_known_outcome, budget_usage, continuation_count, continuation_window, lifetime_turns_used, last_progress_score, auto_continue_block_reason, compaction_count, last_compaction_at, last_compaction_tokens_before, last_compaction_tokens_after, no_progress_streak, last_loop_fingerprint, risk_level, eval_case_id, eval_run_id, issue_id, heartbeat_run_id, company_id, goal_id, project_id, request_depth, billing_code, assigned_agent_role_id, worker_role, semantic_summary, target_node_id, prompt_provenance, mentioned_agent_role_ids)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    stmt.run(
+    const inserted = stmt.run(
       newTask.id,
       newTask.title,
       newTask.prompt,
@@ -985,8 +1020,22 @@ export class TaskStore {
       newTask.semanticSummary || null,
       newTask.targetNodeId || null,
       newTask.promptProvenance ?? null,
+      newTask.mentionedAgentRoleIds?.length ? JSON.stringify(newTask.mentionedAgentRoleIds) : null,
     );
+    if (inserted.changes !== 1) throw new Error("Could not record the task.");
     if (graphAdmission) linkGraphTaskAdmission(this.db, graphAdmission, newTask.id);
+    if (team) {
+      if (!graphAdmission) {
+        linkTeamTaskAdmission(this.db, team.teamRunId, team.teamItemId, newTask.id);
+      }
+      assertTeamTaskAdmission(this.db, {
+        teamRunId: team.teamRunId,
+        teamItemId: team.teamItemId,
+        parentTaskId: newTask.parentTaskId ?? "",
+        workspaceId: newTask.workspaceId,
+        childTaskId: newTask.id,
+      });
+    }
     persistResponsibilityTaskRun(this.db, newTask);
     commitResponsibilitySignal(this.db, newTask, responsibilitySignal);
     if (backgroundDispatchTicket) {
@@ -1042,6 +1091,8 @@ export class TaskStore {
     "strategyLock",
     "budgetProfile",
     "terminalStatus",
+    "outcomeReason",
+    "providerStop",
     "failureClass",
     "verificationVerdict",
     "verificationReport",
@@ -1084,6 +1135,163 @@ export class TaskStore {
     "source",
   ]);
 
+  /** Recheck lifecycle and write evidence under the same SQLite write lock as the event. */
+  transition(
+    expected: RunFence,
+    updates: Partial<Task>,
+    event?: TaskEvent,
+    enqueueProjection = false,
+    resolution?: AttemptResolution,
+  ): boolean {
+    return !!this.transitionAndRead(expected, updates, event, enqueueProjection, resolution);
+  }
+
+  /** Return the exact committed snapshot, rather than performing a separate read
+   * which could already see a later turn from another host. */
+  transitionAndRead(
+    expected: RunFence,
+    updates: Partial<Task>,
+    event?: TaskEvent,
+    enqueueProjection = true,
+    resolution?: AttemptResolution,
+  ): { task: Task; event?: TaskEvent } | undefined {
+    const events = new TaskEventRepository(this.db);
+    const committed = this.db
+      .transaction(() => {
+        invalidateTaskRowReads(this.db);
+        const current = this.findById(expected.id);
+        if (!current || !sameRunState(current, expected)) return undefined;
+        if (
+          (current.status === "queued" || current.status === "pending") &&
+          (updates.status === "planning" || updates.status === "executing") &&
+          current.agentConfig?.teamWorkItemAdmission
+        ) {
+          assertTeamTaskAdmission(this.db, {
+            ...current.agentConfig.teamWorkItemAdmission,
+            parentTaskId: current.parentTaskId ?? "",
+            workspaceId: current.workspaceId,
+            childTaskId: current.id,
+          });
+        }
+        if (
+          isTerminalTaskStatus(current.status) &&
+          isTerminalTaskStatus(updates.status) &&
+          !(current.status === "completed" && current.terminalStatus === "awaiting_verification")
+        )
+          return undefined;
+        if (current.outcomeReason === "cancelling" && updates.status !== "cancelled")
+          return undefined;
+        if (
+          updates.currentAttempt !== undefined &&
+          updates.currentAttempt !== (current.currentAttempt ?? 1)
+        ) {
+          // Check under the same writer lock that rotates the run ID. A late
+          // dispatch must either win before this read or see a stale run ID.
+          new ToolAttemptStore(this.db).assertReplayable(current.id, current.runId ?? current.id);
+        }
+        if (updates.outcomeReason === "effects_reviewed") {
+          // A delayed receipt or recovered database can leave a review marker with no
+          // open changes. Checking the ledger and dismissing that marker are one decision.
+          if (
+            !event ||
+            !["tool_outcome_unknown", "ledger_unavailable"].includes(current.outcomeReason ?? "") ||
+            new ToolAttemptStore(this.db).openForTask(expected.id, 1).length
+          )
+            return undefined;
+        }
+        if (resolution) {
+          const ledger = new ToolAttemptStore(this.db);
+          if (
+            !event ||
+            !ledger.resolveAttempt(
+              expected.id,
+              resolution.attemptId,
+              resolution.operationId,
+              resolution.decision,
+              Date.now(),
+            )
+          )
+            return undefined;
+          updates = {
+            ...updates,
+            outcomeReason: ledger.openForTask(expected.id, 1).length
+              ? "tool_outcome_unknown"
+              : "effects_reviewed",
+          };
+        }
+        if (isTerminalTaskStatus(updates.status) || updates.status === "interrupted") {
+          const ledger = new ToolAttemptStore(this.db);
+          let open;
+          try {
+            open = ledger.openForTask(expected.id);
+            if (
+              open.length &&
+              (updates.status !== "completed" || updates.terminalStatus === "needs_user_action")
+            ) {
+              ledger.markStartedUnknown(expected.id, "run_stopped", Date.now());
+              open = ledger.openForTask(expected.id);
+            }
+          } catch {
+            open = null;
+          }
+          if (!open || open.length) {
+            if (updates.status === "completed" && updates.terminalStatus !== "needs_user_action") {
+              throw new UnresolvedEffectsError(open);
+            }
+            updates = {
+              ...updates,
+              outcomeReason: open ? "tool_outcome_unknown" : "ledger_unavailable",
+            };
+            if (event)
+              event = {
+                ...event,
+                payload: { ...event.payload, outcomeReason: updates.outcomeReason },
+              };
+          }
+        }
+        if (event && event.taskId !== current.id) throw new Error("Run event task mismatch.");
+        this.applyUpdate(expected.id, updates, false, !!event, true);
+        const saved = this.findById(expected.id)!;
+        if (
+          current.agentConfig?.collaborativeMode &&
+          !current.agentConfig.childAgentCollaborativeRun &&
+          (saved.status === "cancelled" || saved.status === "failed")
+        ) {
+          new AgentTeamRunStore(this.db).stopForRoot(
+            current.id,
+            current.runId ?? current.id,
+            saved.status,
+            saved.completedAt ?? Date.now(),
+          );
+        }
+        let stored: TaskEvent | undefined;
+        if (event) {
+          const prepared = TaskEventRepository.prepareForInsert({
+            ...event,
+            payload: {
+              ...event.payload,
+              runId: saved.runId ?? saved.id,
+              taskRunId: saved.runId ?? saved.id,
+              runRevision: saved.runRevision,
+              ...(saved.outcomeReason ? { outcomeReason: saved.outcomeReason } : {}),
+              ...(saved.providerStop ? { providerStop: saved.providerStop } : {}),
+            },
+          });
+          if (!events.insertPreparedIfAbsent(prepared))
+            throw new Error("Could not record the run event.");
+          stored = prepared.stored;
+          if (enqueueProjection)
+            new TimelineProjectionOutboxRepository(this.db).enqueue(stored.id, stored.taskId);
+        }
+        return { before: current, task: saved, event: stored };
+      })
+      .immediate();
+    if (!committed) return;
+    if (committed.event) events.afterInsert(committed.event);
+    UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(committed.before, committed.task);
+    return { task: committed.task, event: committed.event };
+  }
+
   update(id: string, updates: Partial<Task>): void {
     this.applyUpdate(id, updates, false);
   }
@@ -1092,13 +1300,27 @@ export class TaskStore {
    * `quiet` is for `addUntrustedSourceRead` alone: the same checked write, without marking
    * the task as edited (`updated_at`) and without reporting a task update to usage insights.
    */
-  private applyUpdate(id: string, updates: Partial<Task>, quiet: boolean): void {
+  private applyUpdate(
+    id: string,
+    updates: Partial<Task>,
+    quiet: boolean,
+    committingEvent = false,
+    transition = false,
+  ): void {
     const before = this.findById(id);
+    if (before?.outcomeReason === "cancelling" && updates.status && updates.status !== "cancelled")
+      return;
     const normalizedUpdates: Partial<Task> = { ...updates };
     // Untrusted sources stored with a task are add-only. They are added while the task runs,
     // so a config written from an older copy of the task (or one that clears the config) must
     // not drop them.
     if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "agentConfig")) {
+      const assignment = before?.agentConfig?.teamWorkItemAdmission;
+      if (assignment || normalizedUpdates.agentConfig?.teamWorkItemAdmission) {
+        normalizedUpdates.agentConfig = { ...normalizedUpdates.agentConfig };
+        if (assignment) normalizedUpdates.agentConfig.teamWorkItemAdmission = assignment;
+        else delete normalizedUpdates.agentConfig.teamWorkItemAdmission;
+      }
       const untrustedSources = mergeInitialUntrustedSources(
         before?.agentConfig,
         normalizedUpdates.agentConfig,
@@ -1111,6 +1333,14 @@ export class TaskStore {
       }
     }
     if (isActiveTaskStatus(normalizedUpdates.status)) {
+      if (!("outcomeReason" in normalizedUpdates)) normalizedUpdates.outcomeReason = undefined;
+      if (before && isTerminalTaskStatus(before.status)) {
+        if (!("providerStop" in normalizedUpdates)) normalizedUpdates.providerStop = undefined;
+        if (!("verificationVerdict" in normalizedUpdates))
+          normalizedUpdates.verificationVerdict = undefined;
+        if (!("verificationReport" in normalizedUpdates))
+          normalizedUpdates.verificationReport = undefined;
+      }
       if (!Object.prototype.hasOwnProperty.call(normalizedUpdates, "completedAt")) {
         normalizedUpdates.completedAt = undefined;
       }
@@ -1166,6 +1396,9 @@ export class TaskStore {
       }
     });
 
+    // Two review decisions can keep the same visible status. Invalidate the prior
+    // revision even then. The lifecycle trigger likewise assigns OLD.run_revision + 1.
+    if (committingEvent) fields.push("run_revision = run_revision + 1");
     if (fields.length === 0) {
       return; // No valid fields to update
     }
@@ -1177,9 +1410,11 @@ export class TaskStore {
     values.push(id);
 
     const stmt = this.db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`);
-    stmt.run(...values);
+    const changed = stmt.run(...values);
+    if (transition && changed.changes !== 1)
+      throw new Error("Could not record the run transition.");
     invalidateTaskRowReads(this.db);
-    if (quiet) return;
+    if (quiet || transition) return;
     const after = this.findById(id);
     UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(before, after);
   }
@@ -1569,6 +1804,7 @@ export class TaskStore {
         strategy_lock,
         budget_profile,
         terminal_status,
+        outcome_reason, run_id, run_revision, provider_stop,
         failure_class,
         verification_verdict,
         continuation_count,
@@ -2235,6 +2471,10 @@ export class TaskStore {
       strategyLock: Number(row.strategy_lock) === 1,
       budgetProfile: row.budget_profile || undefined,
       terminalStatus: row.terminal_status || undefined,
+      outcomeReason: row.outcome_reason ?? undefined,
+      providerStop: row.provider_stop ?? undefined,
+      runId: row.run_id ?? row.id,
+      runRevision: row.run_revision ?? 0,
       failureClass: row.failure_class || undefined,
       verificationVerdict: row.verification_verdict || undefined,
       verificationReport: row.verification_report || undefined,
@@ -2375,6 +2615,10 @@ export class TaskStore {
       strategyLock: Number(row.strategy_lock) === 1,
       budgetProfile: row.budget_profile || undefined,
       terminalStatus: row.terminal_status || undefined,
+      outcomeReason: row.outcome_reason ?? undefined,
+      providerStop: row.provider_stop ?? undefined,
+      runId: row.run_id ?? row.id,
+      runRevision: row.run_revision ?? 0,
       failureClass: row.failure_class || undefined,
       verificationVerdict: row.verification_verdict || undefined,
       continuationCount:
@@ -4843,7 +5087,11 @@ export class ApprovalStore {
       revisionHash: string;
       status: "submitted" | "dismissed";
       answers?: Record<string, { optionLabel?: string; otherText?: string }>;
-      taskDisposition?: "resume" | "pause" | "fail";
+      taskTransition?: {
+        disposition: "resume" | "pause" | "fail";
+        expected: RunFence;
+        event: TaskEvent;
+      };
       failureMessage?: string;
     },
   ): boolean {
@@ -4873,6 +5121,21 @@ export class ApprovalStore {
       const now = Date.now();
       let serializedInputAnswers: string | null = null;
       if (linkedInputResolution) {
+        const change = linkedInputResolution.taskTransition;
+        if (change) {
+          invalidateTaskRowReads(this.db);
+          const current = new TaskStore(this.db).findById(linkedInputResolution.taskId);
+          if (
+            !current ||
+            !sameRunState(current, change.expected) ||
+            current.outcomeReason === "cancelling" ||
+            current.terminalStatus === "awaiting_verification" ||
+            current.status === "interrupted" ||
+            isTerminalTaskStatus(current.status)
+          )
+            return false;
+        }
+
         const linked = prepareApprovalInputLinkForResolution(this.db).get(
           linkedInputResolution.inputId,
         ) as Any;
@@ -4972,35 +5235,36 @@ export class ApprovalStore {
           linkedInputResolution.taskId,
         ).changes;
         if (inputUpdated !== 1) throw new Error("Linked restart input changed during resolution");
-        if (linkedInputResolution.taskDisposition) {
-          const disposition = linkedInputResolution.taskDisposition;
-          const tasks = new TaskStore(this.db);
-          const task = tasks.findById(linkedInputResolution.taskId);
-          if (!task || ["completed", "failed", "cancelled"].includes(task.status))
+        const change = linkedInputResolution.taskTransition;
+        if (change) {
+          // The approval, reply, run state and timeline entry either commit together
+          // or all stay pending. No delayed callback gets to edit a newer turn.
+          const updates: Partial<Task> =
+            change.disposition === "resume"
+              ? {
+                  status: "executing",
+                  completedAt: undefined,
+                  terminalStatus: undefined,
+                  failureClass: undefined,
+                  error: undefined,
+                }
+              : change.disposition === "pause"
+                ? {
+                    status: "paused",
+                    completedAt: undefined,
+                    terminalStatus: "needs_user_action",
+                    failureClass: undefined,
+                  }
+                : {
+                    status: "failed",
+                    completedAt: now,
+                    terminalStatus: "failed",
+                    failureClass: "tool_error",
+                    outcomeReason: "review_denied",
+                    error: linkedInputResolution.failureMessage || "Reviewed write was denied.",
+                  };
+          if (!new TaskStore(this.db).transition(change.expected, updates, change.event, true))
             throw new Error("Linked review task changed during resolution");
-          if (disposition === "resume")
-            tasks.update(linkedInputResolution.taskId, {
-              status: "executing",
-              completedAt: undefined,
-              terminalStatus: undefined,
-              failureClass: undefined,
-              error: undefined,
-            });
-          else if (disposition === "pause")
-            tasks.update(linkedInputResolution.taskId, {
-              status: "paused",
-              completedAt: undefined,
-              terminalStatus: "needs_user_action",
-              failureClass: undefined,
-            });
-          else
-            tasks.update(linkedInputResolution.taskId, {
-              status: "failed",
-              completedAt: now,
-              terminalStatus: "failed",
-              failureClass: "tool_error",
-              error: linkedInputResolution.failureMessage || "Reviewed write was denied.",
-            });
         }
       }
       if (won && status === "approved" && channelGuard)

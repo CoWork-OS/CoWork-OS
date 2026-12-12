@@ -230,9 +230,38 @@ These command groups are local-first and do not require a Control Plane token:
 
 `cowork drill interrupt <fixture>` is the interrupt drill: start a task, stop it halfway, and print what actually changed. The report lists the task's contract requirements with their status, the files it changed, the calls that were running at the stop with their outcome (`unknown` means check before retrying; the idempotency key is shown), the waits still open, and the `cowork handoff` commands to resume elsewhere. A fixture is a JSON file, or a name under `scripts/qa/drills/` in a checkout. By default the drill replays the fixture's recorded events without the app and checks them against its `expected` block (exit 1 on any difference); `stop-in-flight` is the one shipped. `--live [--workspace <id>] [--timeout-ms <ms>]` runs the fixture's prompt as a real task through the desktop Control Plane, stops it after `interruptAfterToolCalls` tool calls, and reads back the contract (`workSession.contract.get`) and the replay evaluation; add `--check` to compare it with `expected` too. `--json` prints the report as JSON.
 
-Exit codes: `0` success, `1` failure, `3` a person must act (for example a PACT sign-in; resume with `cowork pact authorization wait <id>`), `130` interrupted. `cowork run` keeps waiting for a sign-in in an interactive terminal; pass `--exit-on-input` (or run without a terminal) to stop with code `3` instead. With `--exit-on-input`, `cowork run` also stops with code `3` at any other pause that needs a person, such as a question for you, and prints a `needs_user_action` event with the reason. Pauses that clear on their own, such as independent verification, are waited out.
+## Task results and exit codes
 
-`cowork run --timeout-ms <ms>` limits a local run: if the task hasn't finished that long after it starts, the task is cancelled and the run exits with code `1`. Use `--exit-on-input --timeout-ms <ms>` together for unattended runs so the run always ends.
+A local `cowork run`, `cowork tasks attach <taskId>` and remote follow commands report the recorded outcome for the current run. When following a run, treat a final `task_outcome` event as authoritative. A previous turn, tool or step can finish while the task is still running.
+
+| Result | Exit code |
+| --- | --- |
+| Completed with all requirements met | `0` |
+| Partly done, including usable output with work remaining | `1` (previously `0`) |
+| Failed, cancelled, timed out, interrupted run, or required verification failed or unavailable | `1` |
+| Needs attention, including an uncertain change requiring inspection | `3` |
+| CLI process interrupted | `130` |
+| Older completed task without a recorded outcome | `0` for compatibility, shown as unverified |
+
+In plain text, the final line gives the result, such as **Completed** or **Partly done**. A final summary that repeats the answer you just saw is displayed only once.
+
+With `--json`, read the JSONL stream from stdout. Diagnostics and first-launch build messages go to stderr. The stream retains individual message and summary events even when their text matches. Local runs and local or remote attachments end the stream with a record like this one. Check `successful` before starting dependent work. Older unverified results set it to `false`. A timeout or client interruption does not prove that outstanding work stopped. Inspect the task before retrying a change.
+
+```json
+{"type":"task_outcome","taskId":"example","status":"completed","terminalStatus":"partial_success","outcome":"partial","label":"Partly done","successful":false,"exitCode":1,"nextAction":"review","guidance":"Review the available work and remaining steps."}
+```
+
+Submission-only commands acknowledge creation with `0` once they have a task ID. These include `--detach`, `cowork run --remote --no-follow` and `cowork run --remote --json`. A missing confirmation returns `1`. If you see `submission_unconfirmed`, check the task list before retrying. The task might already exist.
+
+Use `cowork tasks attach <taskId> --remote --json` to follow the submitted task. The remote follower reconnects using read requests and checks the latest stored run without submitting the work again. Attachment preserves the original JSON history. If a limited page leaves out the current answer or contains only a preview, the CLI can emit a separate `result_summary` from the saved task. A shortened event can stand in for the full text only when the run ID and answer digest match. A readable answer can still have a failed verification. Check the final `task_outcome` before using it.
+
+To check this behavior in a source checkout, build the CLI and Node daemon and run `node scripts/qa/smoke-remote-outcomes.cjs`. It starts a disposable daemon and a synthetic model on `127.0.0.1`, checks a real file write against a false completion claim, then interrupts the CLI and verifies that the remote task continues. It uses a temporary workspace and profile.
+
+After a full build, `npm run qa:outcomes:cli` checks the JSONL stream and actual process exit codes for all stored outcome cases through both local and remote attachment. It uses a disposable profile. On macOS, the local runner starts Electron in the background.
+
+Interactive runs keep waiting through a sign-in. Use `--exit-on-input` to stop with code `3` at a pause that needs a person, such as a question for you. The CLI prints a `needs_user_action` event with the reason. A local unattended PACT sign-in also yields code `3`. Resume with `cowork pact authorization wait <id>`. Automatic verification and live approval requests keep waiting.
+
+Use `cowork run --timeout-ms <ms>` to bound the local wait. On timeout, the runner requests cancellation and exits with code `1`. Combine it with `--exit-on-input` for unattended runs.
 
 ## Runtime Model
 

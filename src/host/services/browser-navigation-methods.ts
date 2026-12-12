@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import { PluginRegistry } from "../../electron/extensions/registry";
 import {
@@ -267,6 +268,7 @@ function publicForkTask(task: Task): RecordLike {
     id: task.id,
     title: task.title,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -1444,6 +1446,10 @@ function parseSessionListParams(value: unknown): RecordLike | undefined {
     "pending",
     "running",
     "awaiting_input",
+    "partial_success",
+    "needs_user_action",
+    "verification_failed",
+    "unverified",
     "interrupted",
     "completed",
     "failed",
@@ -2348,7 +2354,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
               status: task.status,
               error: task.error || undefined,
               resultSummary: task.resultSummary || undefined,
-              terminalStatus: task.terminalStatus || undefined,
+              ...taskRunSummaryFields(task),
               completedAt: task.completedAt || undefined,
             }
           : null;

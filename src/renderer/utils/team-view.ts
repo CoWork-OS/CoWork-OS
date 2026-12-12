@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import {
   classifyTaskActivity,
   indexDevicesByNode,
@@ -220,14 +222,11 @@ export function describeTeamSchedule(schedule: TeamSchedule): string {
 }
 
 function taskStatusLabel(task: Task, waiting: boolean): string {
-  if (waiting) return "Needs you";
-  const activity = classifyTaskActivity(task);
-  if (activity?.category) return activity.label;
-  const status = deriveCanonicalTaskStatus(task);
-  if (status === "failed") return "Failed";
-  if (status === "cancelled") return "Cancelled";
-  if (status === "pending" || status === "queued") return "Queued";
-  return task.terminalStatus === "partial_success" ? "Partly done" : "Done";
+  const snapshot = { ...task, status: deriveCanonicalTaskStatus(task) };
+  const outcome = classifyRunOutcome(snapshot);
+  if (outcome.exitCode !== null) return outcome.label;
+  if (waiting && canRespondToTaskRequest(snapshot)) return "Needs you";
+  return classifyTaskActivity(task)?.label ?? outcome.label;
 }
 
 /** A user-made bot, as opposed to a built-in or template-backed role. */
@@ -258,8 +257,13 @@ export function buildTeamModel(input: {
   const { now } = input;
   const roots = input.tasks.filter((task) => !task.parentTaskId);
   const tasksById = new Map(input.tasks.map((task) => [task.id, task]));
+  const attention = input.attention.filter((item) => {
+    if (!item.taskId || (item.kind !== "approval" && item.kind !== "question")) return true;
+    const task = tasksById.get(item.taskId);
+    return !task || canRespondToTaskRequest(task);
+  });
   const waitingByTask = new Map<string, AttentionItem[]>();
-  for (const item of input.attention) {
+  for (const item of attention) {
     if (!item.taskId) continue;
     waitingByTask.set(item.taskId, [...(waitingByTask.get(item.taskId) ?? []), item]);
   }
@@ -279,7 +283,7 @@ export function buildTeamModel(input: {
     // The queue attributes each decision to the roles whose work it is in, including work
     // they delegated, as Bots does. An item without owners falls back to its session's own
     // assignee.
-    const waiting = input.attention.filter((item) => {
+    const waiting = attention.filter((item) => {
       if (item.ownerAgentRoleIds) return item.ownerAgentRoleIds.includes(role.id);
       const task = item.taskId ? tasksById.get(item.taskId) : undefined;
       return task?.assignedAgentRoleId === role.id;
@@ -452,7 +456,7 @@ export function buildTeamModel(input: {
       (task) => deviceOf(task) === deviceId && classifyTaskActivity(task)?.category === "running",
     ).length;
   const waiting = (deviceId?: string) =>
-    input.attention.filter((item) =>
+    attention.filter((item) =>
       deviceId ? item.place.deviceId === deviceId : item.place.kind === "local" && item.taskId,
     ).length;
   const devices: TeamDevice[] = [

@@ -1,3 +1,5 @@
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type Database from "better-sqlite3";
 import type { BotOutcomeMetrics } from "../../shared/bot-outcome-metrics";
 import { botWorkOwnedScope } from "./bot-work-store";
@@ -37,28 +39,81 @@ export class BotOutcomeMetricsStore {
     const count = (sql: string, args: unknown[] = []) =>
       Number((this.db.prepare(`${owned.sql} ${sql}`).get(...owned.args, ...args) as Count).n ?? 0);
 
-    const outcome = (status: string) =>
-      count(
-        `SELECT COUNT(*) n FROM tasks t JOIN owned o ON o.id=t.id
-         WHERE t.status=? AND COALESCE(t.completed_at,t.updated_at,t.created_at)>=?`,
-        [status, since],
-      );
-    const verified = count(
-      `SELECT COUNT(*) n FROM tasks t JOIN owned o ON o.id=t.id
-       WHERE t.status='completed' AND COALESCE(t.completed_at,t.updated_at,t.created_at)>=?
-         AND (UPPER(COALESCE(t.verification_verdict,''))='PASS'
-           OR EXISTS (SELECT 1 FROM work_session_outcome_contracts c
-             WHERE c.task_id=t.id AND c.status='satisfied'))`,
-      [since],
-    );
-    const oldest = (this.db
+    // Group first so the worker classifies a bounded set of status combinations, not
+    // every task. A prior PASS or satisfied contract cannot promote this run's partial work.
+    const groups = this.db
       .prepare(
-        `${owned.sql} SELECT MIN(requested_at) n FROM (
-           SELECT a.requested_at FROM approvals a JOIN owned o ON o.id=a.task_id WHERE a.status='pending'
-           UNION ALL
-           SELECT i.requested_at FROM input_requests i JOIN owned o ON o.id=i.task_id WHERE i.status='pending')`,
+        `${owned.sql} SELECT t.status, t.terminal_status AS terminalStatus, t.failure_class AS failureClass,
+        t.verification_verdict AS verificationVerdict, t.outcome_reason AS outcomeReason,
+        t.provider_stop AS providerStop,
+        COUNT(*) n, SUM(CASE WHEN t.verification_verdict='PASS' OR EXISTS (
+          SELECT 1 FROM work_session_outcome_contracts c WHERE c.task_id=t.id AND c.status='satisfied'
+        ) THEN 1 ELSE 0 END) checked
+        FROM tasks t JOIN owned o ON o.id=t.id
+        WHERE t.status IN ('completed','failed','cancelled') AND COALESCE(t.completed_at,t.updated_at,t.created_at)>=?
+        GROUP BY t.status, t.terminal_status, t.failure_class, t.verification_verdict, t.outcome_reason, t.provider_stop`,
       )
-      .get(...owned.args) ?? { n: null }) as Count;
+      .all(...owned.args, since) as Array<RunSnapshot & { n: number; checked: number }>;
+    const outcomes: BotOutcomeMetrics["outcomes"] = {
+      completed: 0,
+      verified: 0,
+      partial: 0,
+      needsAction: 0,
+      unverified: 0,
+      failed: 0,
+      cancelled: 0,
+    };
+    for (const group of groups) {
+      switch (classifyRunOutcome(group).kind) {
+        case "verified":
+          outcomes.completed += group.n;
+          outcomes.verified += group.checked;
+          break;
+        case "partial":
+          outcomes.partial += group.n;
+          break;
+        case "needs_action":
+          outcomes.needsAction += group.n;
+          break;
+        case "legacy":
+          outcomes.unverified += group.n;
+          break;
+        case "failed":
+        case "verification_failed":
+          outcomes.failed += group.n;
+          break;
+        case "cancelled":
+          outcomes.cancelled += group.n;
+          break;
+      }
+    }
+    const pending = this.db
+      .prepare(
+        `${owned.sql} SELECT t.status, t.terminal_status AS terminalStatus, t.outcome_reason AS outcomeReason,
+        p.kind, COUNT(*) n, MIN(p.requested_at) oldest
+      FROM (
+        SELECT task_id, requested_at, 'approvals' kind FROM approvals WHERE status='pending'
+        UNION ALL
+        SELECT task_id, requested_at, 'inputRequests' kind FROM input_requests WHERE status='pending'
+      ) p JOIN owned o ON o.id=p.task_id JOIN tasks t ON t.id=p.task_id
+      GROUP BY t.status, t.terminal_status, t.outcome_reason, p.kind`,
+      )
+      .all(...owned.args) as Array<
+      RunSnapshot & { kind: "approvals" | "inputRequests"; n: number; oldest: number }
+    >;
+    const unresolvedWaits: BotOutcomeMetrics["unresolvedWaits"] = {
+      approvals: 0,
+      inputRequests: 0,
+      oldestRequestedAt: null,
+    };
+    for (const group of pending) {
+      if (!canRespondToTaskRequest(group)) continue;
+      unresolvedWaits[group.kind] += group.n;
+      unresolvedWaits.oldestRequestedAt = Math.min(
+        unresolvedWaits.oldestRequestedAt ?? group.oldest,
+        group.oldest,
+      );
+    }
 
     const claims = (outcomeName: string) =>
       has("responsibility_action_review_claims")
@@ -166,21 +221,8 @@ export class BotOutcomeMetricsStore {
     return {
       scope: { workspaceId: request.workspaceId, agentRoleId: request.agentRoleId ?? null },
       window: { since, until: now, days: request.windowDays },
-      outcomes: {
-        completed: outcome("completed"),
-        verified,
-        failed: outcome("failed"),
-        cancelled: outcome("cancelled"),
-      },
-      unresolvedWaits: {
-        approvals: count(
-          "SELECT COUNT(*) n FROM approvals a JOIN owned o ON o.id=a.task_id WHERE a.status='pending'",
-        ),
-        inputRequests: count(
-          "SELECT COUNT(*) n FROM input_requests i JOIN owned o ON o.id=i.task_id WHERE i.status='pending'",
-        ),
-        oldestRequestedAt: oldest.n === null ? null : Number(oldest.n),
-      },
+      outcomes,
+      unresolvedWaits,
       effects: { committed: claims("committed"), uncertain: claims("uncertain") },
       recovery: {
         interruptedTasks: count(

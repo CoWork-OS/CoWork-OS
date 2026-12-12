@@ -25,6 +25,28 @@ describe("configured bot team guidance", () => {
     "Do not create schedules or then delegate work.",
     "Explain how to ask Quality Crew for a review.",
     "What does send_agent_message do?",
+    "Do not translate this: spawn agents",
+    "How can you spawn agents?",
+    "How can you ask Quality Crew?",
+    "Why would you use agents?",
+    "Do you have agents?",
+    "Explain:\nspawn agents",
+    "Translate into Portuguese:\nAsk Quality Crew",
+    "Não use agentes",
+    "Não delegue. Não use agents.",
+    "Sem permissão, não faça isto:\nspawn agents",
+    "No hagas lo siguiente:\nspawn agents",
+    "Bunu yapma:\nspawn agents",
+    "Ne fais pas ceci : spawn agents",
+    "Discuss `spawn 3 agents`.",
+    "Please review this quote: “Please use subagents for each region.”",
+    "Review the label 'Then ask Quality Crew'.",
+    "Summarize this:\n> Please delegate the task.",
+    "Review this example:\n```text\nspawn 3 agents\n```",
+    "Spawn a child process to run my tests.",
+    "Orchestrate the build pipeline.",
+    "Use the API to list available agents.",
+    "Read the documentation and explain how you can spawn agents.",
   ])("does not route a prohibition to delegation: %s", (text) => {
     expect(hasBotTeamDelegationRequest(text, context)).toBe(false);
     expect(TaskStrategyService.hasExplicitDelegationRequest(text)).toBe(false);
@@ -46,6 +68,10 @@ describe("configured bot team guidance", () => {
     "Use a subagent to research the market",
     "Can you get a sub-agent to check the logs?",
     "Please use subagents for each region.",
+    "Spawn 3 agents to check the sources.",
+    "Use subagents in parallel where possible, test everything thoroughly.",
+    "Orchestrate independent agents for the reviews.",
+    "Read the brief, then ask a helper agent to summarize it.",
   ])("offers delegation for plain helper-agent wording: %s", (text) => {
     expect(TaskStrategyService.hasExplicitDelegationRequest(text)).toBe(true);
   });

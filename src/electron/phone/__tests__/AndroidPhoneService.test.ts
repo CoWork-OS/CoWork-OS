@@ -225,6 +225,25 @@ describe("Android selected-device boundaries", () => {
   });
 });
 describe("Android tool approval and image delivery", () => {
+  it("does not capture for a replacement task run after approval", async () => {
+    const f = await fixture();
+    let runId = "original";
+    const tools = new AndroidPhoneTools(
+      {
+        getTask: () => ({ runId, status: "executing" }),
+        requestApproval: async () => {
+          runId = "replacement";
+          return true;
+        },
+      } as never,
+      "task",
+      f.service,
+    );
+    await expect(tools.run("android_phone_observe", { deviceId: "selected" })).rejects.toThrow(
+      "no longer active",
+    );
+    expect(f.runner.mock.calls.every((call) => call[1][0] === "devices")).toBe(true);
+  });
   it("cancels an open approval immediately when phone activity is stopped", async () => {
     const f = await fixture();
     let entered!: () => void;

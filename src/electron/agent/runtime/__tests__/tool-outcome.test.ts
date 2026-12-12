@@ -18,7 +18,7 @@ describe("normalizeToolOutcome", () => {
         error: "transport failed",
       }),
     ).toMatchObject({ status: "error", success: false, error: "transport failed" });
-    expect(toToolEnvelopeStatus("unknown")).toBe("error");
+    expect(toToolEnvelopeStatus("unknown")).toBe("unknown");
   });
 
   it("recognizes legacy ok:false failure envelopes", () => {
@@ -61,6 +61,32 @@ describe("normalizeToolOutcome", () => {
     ).toMatchObject({ status: "error", success: false });
   });
 
+  it.each([
+    { success: true, pending: true, jobId: "job-1", provider: "gemini" },
+    { result: { success: true, pending: true, jobId: "job-1" } },
+    { success: true, status: "completed", pending: true, jobId: "job-1" },
+  ])("holds a pending job open even without a status: %j", (result) => {
+    expect(
+      normalizeToolOutcome(result, undefined, { effect: "write", toolName: "generate_video" }),
+    ).toMatchObject({
+      success: false,
+      status: "unknown",
+      retryable: false,
+      pending: { id: "job-1", state: "queued" },
+    });
+    expect(normalizeToolOutcome(result).success).toBe(false);
+  });
+
+  it("does not promote a pending acknowledgement missing its job id", () => {
+    expect(
+      normalizeToolOutcome({ success: true, pending: true }, undefined, { effect: "write" }),
+    ).toMatchObject({
+      status: "unknown",
+      success: false,
+      retryable: false,
+    });
+  });
+
   it("does not turn a missing result into a success", () => {
     expect(normalizeToolOutcome(undefined)).toMatchObject({
       status: "unknown",
@@ -75,6 +101,32 @@ describe("normalizeToolOutcome", () => {
       success: false,
     });
   });
+
+  it.each([
+    undefined,
+    null,
+    { success: true, timedOut: true },
+    { result: { ok: true, timed_out: true } },
+    { tool: "read_file", toolUseId: "call-1" },
+  ])("treats a missing or timed-out read as a failed read %j", (value) => {
+    expect(normalizeToolOutcome(value, undefined, { effect: "read" })).toMatchObject({
+      status: "error",
+      success: false,
+    });
+    expect(normalizeToolOutcome(value, undefined, { effect: "write" })).toMatchObject({
+      status: "unknown",
+      success: false,
+    });
+  });
+
+  it.each(["partial", "unverified", "needs_decision"])(
+    "withholds write success for a %s receipt",
+    (status) => {
+      expect(
+        normalizeToolOutcome({ success: true, status }, undefined, { effect: "write" }),
+      ).toMatchObject({ status: "unknown", success: false });
+    },
+  );
 
   it("reports a timed-out or disconnected write as an unknown outcome, not an error", () => {
     for (const message of [
@@ -96,6 +148,20 @@ describe("normalizeToolOutcome", () => {
     expect(
       normalizeToolOutcome({ status: "timeout" }, undefined, { effect: "write" }),
     ).toMatchObject({ status: "unknown" });
+  });
+
+  it.each([
+    [{ status: "failed", error: "connection reset" }, "unknown"],
+    [{ success: true, timedOut: true }, "unknown"],
+    [{ status: "failed", error: "timed out", dispatched: false }, "error"],
+    [{ status: "blocked", error: "approval timed out" }, "blocked"],
+    [{ isError: true, structuredContent: { status: "unknown" } }, "unknown"],
+    [{ success: true, structuredContent: { success: false } }, "error"],
+    [{ success: true, envelope: { status: "ok", structuredData: { isError: true } } }, "error"],
+    [{ result: { ok: true, is_error: true } }, "error"],
+    [{ result: { success: true, error: false } }, "success"],
+  ] as const)("makes the same effect-aware decision on wrapped results %j", (input, status) => {
+    expect(normalizeToolOutcome(input, undefined, { effect: "write" }).status).toBe(status);
   });
 
   it("treats a connector's write statuses as success, and its unknown as unknown", () => {

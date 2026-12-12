@@ -1,3 +1,11 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  canRespondToTaskRequest,
+  channelResultText,
+  currentRunStartEvent,
+  describeOutcomeFollowUp,
+  matchesRunEvent,
+} from "../../shared/run-outcome-presentation";
 import { ChannelDecisionService } from "./ChannelDecisionService";
 import { toPlainAnswerText } from "../../shared/answer-surfaces/blocks";
 import { ChannelDecisionRepository } from "./ChannelDecisionRepository";
@@ -14,7 +22,11 @@ import {
   GEMINI_DEFAULT_MODEL,
   OPENROUTER_DEFAULT_MODEL_ID,
 } from "../../shared/llm-provider-catalog";
-import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
+import {
+  TaskEventReplayRepository,
+  TaskRepository,
+  WorkspaceRepository,
+} from "../database/repository-facades";
 import { ThreadSubscriptionRepository } from "../database/repository-facades";
 import { EventGateSettingsManager } from "../settings/event-gate-manager";
 import { runSemanticGate } from "../triggers/semantic-gate";
@@ -226,6 +238,7 @@ export class MessageRouter {
   private specializationRepo: ChannelSpecializationRepository;
   private workspaceRepo: WorkspaceRepository;
   private taskRepo: TaskRepository;
+  private taskEventReplayRepo?: TaskEventReplayRepository;
   private threadSubscriptionRepo?: ThreadSubscriptionRepository;
   private artifactRepo: ArtifactRepository;
   private agentRoleRepo: AgentRoleRepository;
@@ -233,6 +246,8 @@ export class MessageRouter {
   private decisionService?: ChannelDecisionService;
   private rawAdapterSendMessages: WeakMap<ChannelAdapter, ChannelAdapter["sendMessage"]> =
     new WeakMap();
+
+  private readonly claimedCompletions = new WeakSet<object>();
 
   // Track pending responses for tasks
   private pendingTaskResponses: Map<
@@ -3412,11 +3427,30 @@ export class MessageRouter {
       return;
     }
 
+    const outcome = classifyRunOutcome(task);
+    if (
+      outcome.nextAction === "reconcile" ||
+      outcome.nextAction === "retry_verification" ||
+      (outcome.kind === "waiting" && !canRespondToTaskRequest(task))
+    ) {
+      await adapter.sendMessage({
+        chatId: message.chatId,
+        text: channelResultText(task, ""),
+        replyTo: message.messageId,
+      });
+      return;
+    }
     if (task.status !== "paused") {
       if (task.status === "completed" || task.status === "failed" || task.status === "cancelled") {
         await adapter.sendMessage({
           chatId: message.chatId,
-          text: `🛑 This task is already ${task.status}. Send a new message to start a fresh request.`,
+          text: [
+            outcome.label,
+            describeOutcomeFollowUp(task, outcome),
+            "Send a new message to start a fresh request.",
+          ]
+            .filter(Boolean)
+            .join(" · "),
           replyTo: message.messageId,
         });
         return;
@@ -3515,7 +3549,10 @@ export class MessageRouter {
     const startedAt = formatLocalTimestamp(new Date(task.createdAt));
     const updatedAt = formatLocalTimestamp(new Date(task.updatedAt));
 
+    const outcome = classifyRunOutcome(task);
     const statusLine = (() => {
+      if (outcome.exitCode !== null) return `${outcome.successful ? "✅" : "⚠️"} ${outcome.label}`;
+      if (task.terminalStatus === "awaiting_verification") return "⚙️ Verifying";
       switch (task.status) {
         case "paused":
           return "⏸️ Paused";
@@ -3529,19 +3566,13 @@ export class MessageRouter {
           return "📥 Queued";
         case "blocked":
           return "🚧 Waiting for input";
-        case "completed":
-          return "✅ Completed";
-        case "failed":
-          return "❌ Failed";
-        case "cancelled":
-          return "🚫 Cancelled";
         default:
           return `⚠️ ${task.status}`;
       }
     })();
 
     const title = task.title.length > 72 ? `${task.title.substring(0, 72)}...` : task.title;
-    const isFinished = ["completed", "failed", "cancelled"].includes(task.status);
+    const isFinished = outcome.exitCode !== null;
 
     const messageText =
       "🧭 Task Snapshot\n\n" +
@@ -3552,7 +3583,8 @@ export class MessageRouter {
       `• Updated: ${updatedAt}\n` +
       `• Task ID: ${task.id}\n\n` +
       (isFinished
-        ? "This task is finished. Send /newtask for a fresh context."
+        ? describeOutcomeFollowUp(task, outcome) ||
+          "This task is finished. Send /newtask for a fresh context."
         : task.status === "paused"
           ? "Use /resume to continue this task."
           : "Reply here to continue.");
@@ -7585,20 +7617,39 @@ export class MessageRouter {
    * Send any artifacts (images, documents) created during task execution
    * Called when follow-ups complete to deliver screenshots, etc.
    */
-  async sendArtifacts(taskId: string): Promise<void> {
+  async sendArtifacts(taskId: string, expected?: Task): Promise<void> {
     const pending = this.pendingTaskResponses.get(taskId);
-    if (!pending) {
+    if (!pending || !this.isPendingTaskResponseCurrent(pending)) return;
+    const task = await this.taskRepo.findById(taskId);
+    if (
+      !task ||
+      !classifyRunOutcome(task).canAdvance ||
+      (expected && !matchesRunEvent(task, expected)) ||
+      this.pendingTaskResponses.get(taskId) !== pending
+    )
       return;
-    }
+    await this.sendTaskArtifacts(taskId, pending.adapter, pending.chatId, task);
+  }
 
-    await this.sendTaskArtifacts(taskId, pending.adapter, pending.chatId);
+  private async isCurrentDelivery(taskId: string, expected: Task): Promise<boolean> {
+    const latest = await this.taskRepo.findById(taskId);
+    return (
+      !!latest &&
+      matchesRunEvent(latest, expected) &&
+      latest.status === expected.status &&
+      classifyRunOutcome(latest).kind === classifyRunOutcome(expected).kind
+    );
   }
 
   /**
    * Handle task completion
    * Note: We keep the session linked to the task for follow-up messages
    */
-  async handleTaskCompletion(taskId: string, result?: string): Promise<void> {
+  async handleTaskCompletion(
+    taskId: string,
+    result?: string,
+    expected?: { runId?: string; runRevision?: number },
+  ): Promise<void> {
     const pending = this.pendingTaskResponses.get(taskId);
     if (!pending) {
       this.suppressedTaskUpdateIds.delete(taskId);
@@ -7617,11 +7668,32 @@ export class MessageRouter {
       return;
     }
 
+    // A follow-up may have started while an old completion was in flight. Never consume
+    // the new response slot or send an older result. Duplicate event aliases share a slot.
+    const task = await this.taskRepo.findById(taskId);
+    if (!task || task.status !== "completed" || (expected && !matchesRunEvent(task, expected)))
+      return;
+    const outcome = classifyRunOutcome(task);
+    if (
+      outcome.exitCode === null ||
+      this.pendingTaskResponses.get(taskId) !== pending ||
+      !this.isPendingTaskResponseCurrent(pending) ||
+      this.claimedCompletions.has(pending)
+    )
+      return;
+    this.claimedCompletions.add(pending);
     this.clearStreamingUpdate(taskId);
-    await this.clearProgressRelayMessage(taskId);
-
+    let superseded = false;
+    const stillCurrent = async () => {
+      superseded =
+        !(await this.isCurrentDelivery(taskId, task)) ||
+        this.pendingTaskResponses.get(taskId) !== pending ||
+        !this.isPendingTaskResponseCurrent(pending);
+      return !superseded;
+    };
     try {
-      const task = await this.taskRepo.findById(taskId);
+      await this.clearProgressRelayMessage(taskId);
+      if (!(await stillCurrent())) return;
       const taskGatewayContext = task?.agentConfig?.gatewayContext;
       const contextType: "dm" | "group" =
         taskGatewayContext === "group" || taskGatewayContext === "public" ? "group" : "dm";
@@ -7632,7 +7704,9 @@ export class MessageRouter {
         pending.adapter.type === "whatsapp" || pending.adapter.type === "imessage";
       const msgCtx = this.getMessageContext();
       const trimmedResult = typeof result === "string" ? result.trim() : "";
-      const message = trimmedResult || getCompletionMessage(msgCtx, undefined, !isSimpleMessaging);
+      const message = outcome.successful
+        ? trimmedResult || getCompletionMessage(msgCtx, undefined, !isSimpleMessaging)
+        : channelResultText(task, trimmedResult || task.resultSummary || "");
       const normalizedMessage =
         pending.adapter.type === "whatsapp"
           ? this.normalizeSimpleChannelMessage(message, msgCtx)
@@ -7665,9 +7739,11 @@ export class MessageRouter {
           console.warn("[Router] Failed to log outgoing Telegram message:", logError);
         }
 
-        // Update reaction from 👀 to ✅ on the original message
-        if (pending.originalMessageId) {
-          await pending.adapter.sendCompletionReaction(pending.chatId, pending.originalMessageId);
+        // Update the original reaction only for the run that produced this result.
+        if (pending.originalMessageId && (await stillCurrent())) {
+          if (outcome.successful)
+            await pending.adapter.sendCompletionReaction(pending.chatId, pending.originalMessageId);
+          else await pending.adapter.removeAckReaction(pending.chatId, pending.originalMessageId);
         }
       } else {
         // Split long messages (Telegram has 4096 char limit, WhatsApp/iMessage ~65k but keep it reasonable)
@@ -7675,6 +7751,7 @@ export class MessageRouter {
         const chunks = this.splitMessage(normalizedMessage, maxLen);
         let lastMessageId = "";
         for (const chunk of chunks) {
+          if (lastMessageId && !(await stillCurrent())) return;
           lastMessageId = await this.sendMessage(pending.adapter.type, {
             chatId: pending.chatId,
             text: chunk,
@@ -7684,24 +7761,29 @@ export class MessageRouter {
         completionMessageId = lastMessageId || null;
       }
 
-      await this.maybeSendTaskFeedbackControls({
-        taskId,
-        pending,
-        completionMessageId,
-        contextType,
-      });
+      if (outcome.successful && (await stillCurrent()))
+        await this.maybeSendTaskFeedbackControls({
+          taskId,
+          pending,
+          completionMessageId,
+          contextType,
+        });
 
-      // Send artifacts if any were created
-      await this.sendTaskArtifacts(taskId, pending.adapter, pending.chatId);
+      // Drafts stay available in the task. Only a verified run may automatically publish files.
+      if (outcome.canAdvance && (await stillCurrent()))
+        await this.sendTaskArtifacts(taskId, pending.adapter, pending.chatId, task);
 
       // Don't unlink session - keep it linked for follow-up messages
       // User can use /newtask to explicitly start a new task
     } catch (error) {
       console.error("Error sending task completion:", error);
     } finally {
-      this.pendingTaskResponses.delete(taskId);
-      this.suppressedTaskUpdateIds.delete(taskId);
-      this.detachedTaskResponseIds.delete(taskId);
+      if (superseded) this.claimedCompletions.delete(pending);
+      else if (this.pendingTaskResponses.get(taskId) === pending) {
+        this.pendingTaskResponses.delete(taskId);
+        this.suppressedTaskUpdateIds.delete(taskId);
+        this.detachedTaskResponseIds.delete(taskId);
+      }
     }
   }
 
@@ -7792,10 +7874,23 @@ export class MessageRouter {
     taskId: string,
     adapter: ChannelAdapter,
     chatId: string,
+    task: Task,
   ): Promise<void> {
     try {
       const artifacts = await this.artifactRepo.findByTaskId(taskId);
       if (artifacts.length === 0) return;
+      // Artifact rows are task-wide. A later successful reply cannot approve files
+      // left by a partial turn. Keep them in the task if its start marker was pruned.
+      let from = task.createdAt;
+      if (task.runId && task.runId !== task.id) {
+        this.taskEventReplayRepo ??= new TaskEventReplayRepository(this.db);
+        const events = await this.taskEventReplayRepo.findByTaskIdAndTypes(taskId, [
+          "task_resumed",
+        ]);
+        const start = currentRunStartEvent(task, events);
+        if (!start) return;
+        from = start.timestamp;
+      }
 
       // Image extensions
       const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
@@ -7819,6 +7914,11 @@ export class MessageRouter {
 
       // Filter for sendable file types
       const sendableArtifacts = artifacts.filter((artifact) => {
+        if (
+          artifact.createdAt < from ||
+          (task.completedAt && artifact.createdAt > task.completedAt)
+        )
+          return false;
         const ext = path.extname(artifact.path).toLowerCase();
         return (
           (imageExtensions.includes(ext) || documentExtensions.includes(ext)) &&
@@ -7831,6 +7931,15 @@ export class MessageRouter {
       // Send each artifact
       for (const artifact of sendableArtifacts) {
         try {
+          if (!(await this.isCurrentDelivery(taskId, task))) return;
+          const slot = this.pendingTaskResponses.get(taskId);
+          if (
+            !slot ||
+            slot.adapter !== adapter ||
+            slot.chatId !== chatId ||
+            !this.isPendingTaskResponseCurrent(slot)
+          )
+            return;
           const ext = path.extname(artifact.path).toLowerCase();
           const fileName = path.basename(artifact.path);
 
@@ -7857,7 +7966,7 @@ export class MessageRouter {
   /**
    * Handle task failure
    */
-  async handleTaskFailure(taskId: string, error: string): Promise<void> {
+  async handleTaskFailure(taskId: string, error: string, expected?: Task): Promise<void> {
     const pending = this.pendingTaskResponses.get(taskId);
     if (!pending) {
       this.suppressedTaskUpdateIds.delete(taskId);
@@ -7878,6 +7987,12 @@ export class MessageRouter {
 
     this.clearStreamingUpdate(taskId);
     await this.clearProgressRelayMessage(taskId);
+    if (
+      (expected && !(await this.isCurrentDelivery(taskId, expected))) ||
+      this.pendingTaskResponses.get(taskId) !== pending ||
+      !this.isPendingTaskResponseCurrent(pending)
+    )
+      return;
 
     try {
       // Cancel any draft stream
@@ -7900,15 +8015,21 @@ export class MessageRouter {
       // Only unlink the session if it is actually linked to this task.
       // Some one-shot command tasks intentionally do not attach to the chat session.
       const session = await this.sessionRepo.findById(pending.sessionId);
-      if (session?.taskId === taskId) {
+      if (
+        session?.taskId === taskId &&
+        this.pendingTaskResponses.get(taskId) === pending &&
+        (!expected || (await this.isCurrentDelivery(taskId, expected)))
+      ) {
         await this.sessionManager.unlinkSessionFromTask(pending.sessionId);
       }
     } catch (err) {
       console.error("Error sending task failure:", err);
     } finally {
-      this.pendingTaskResponses.delete(taskId);
-      this.suppressedTaskUpdateIds.delete(taskId);
-      this.detachedTaskResponseIds.delete(taskId);
+      if (this.pendingTaskResponses.get(taskId) === pending) {
+        this.pendingTaskResponses.delete(taskId);
+        this.suppressedTaskUpdateIds.delete(taskId);
+        this.detachedTaskResponseIds.delete(taskId);
+      }
     }
   }
 
@@ -7916,12 +8037,16 @@ export class MessageRouter {
    * Handle task cancellation.
    * Note: Cancelling unlinks the session from the task.
    */
-  async handleTaskCancelled(taskId: string, reason?: string): Promise<void> {
+  async handleTaskCancelled(taskId: string, reason?: string, expected?: Task): Promise<void> {
     const pending = this.pendingTaskResponses.get(taskId);
     if (!pending) {
       // Best-effort cleanup if the response tracking entry was already removed.
       const session = await this.sessionRepo.findByTaskId(taskId);
-      if (session) {
+      if (
+        session &&
+        !this.pendingTaskResponses.has(taskId) &&
+        (!expected || (await this.isCurrentDelivery(taskId, expected)))
+      ) {
         await this.sessionManager.unlinkSessionFromTask(session.id);
       }
       this.suppressedTaskUpdateIds.delete(taskId);
@@ -7937,6 +8062,12 @@ export class MessageRouter {
 
     this.clearStreamingUpdate(taskId);
     await this.clearProgressRelayMessage(taskId);
+    if (
+      (expected && !(await this.isCurrentDelivery(taskId, expected))) ||
+      this.pendingTaskResponses.get(taskId) !== pending ||
+      !this.isPendingTaskResponseCurrent(pending)
+    )
+      return;
 
     try {
       // Cancel any draft stream
@@ -7964,15 +8095,21 @@ export class MessageRouter {
 
       // Only unlink the session if it is actually linked to this task.
       const session = await this.sessionRepo.findById(pending.sessionId);
-      if (session?.taskId === taskId) {
+      if (
+        session?.taskId === taskId &&
+        this.pendingTaskResponses.get(taskId) === pending &&
+        (!expected || (await this.isCurrentDelivery(taskId, expected)))
+      ) {
         await this.sessionManager.unlinkSessionFromTask(pending.sessionId);
       }
     } catch (err) {
       console.error("Error sending task cancelled message:", err);
     } finally {
-      this.pendingTaskResponses.delete(taskId);
-      this.suppressedTaskUpdateIds.delete(taskId);
-      this.detachedTaskResponseIds.delete(taskId);
+      if (this.pendingTaskResponses.get(taskId) === pending) {
+        this.pendingTaskResponses.delete(taskId);
+        this.suppressedTaskUpdateIds.delete(taskId);
+        this.detachedTaskResponseIds.delete(taskId);
+      }
     }
   }
 
@@ -7987,6 +8124,7 @@ export class MessageRouter {
     if (!route) return;
 
     const task = await this.taskRepo.findById(taskId);
+    if (task && !canRespondToTaskRequest(task)) return;
     const taskGatewayContext = task?.agentConfig?.gatewayContext;
     const contextType: "dm" | "group" =
       taskGatewayContext === "group" || taskGatewayContext === "public" ? "group" : "dm";

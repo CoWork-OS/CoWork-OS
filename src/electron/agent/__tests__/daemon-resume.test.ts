@@ -4,7 +4,8 @@ import { TranscriptStore } from "../../memory/TranscriptStore";
 import { AgentDaemon, orphanedTaskRecovery } from "../daemon";
 
 function createDaemonLike(overrides?: Partial<Any>) {
-  return {
+  return Object.assign(Object.create(AgentDaemon.prototype), {
+    attemptStore: { openForTask: () => [] },
     activeTasks: new Map([
       [
         "task-1",
@@ -18,6 +19,7 @@ function createDaemonLike(overrides?: Partial<Any>) {
       ],
     ]),
     taskRepo: {
+      update: vi.fn(),
       findById: vi.fn().mockReturnValue({
         id: "task-1",
         status: "paused",
@@ -28,7 +30,7 @@ function createDaemonLike(overrides?: Partial<Any>) {
     updateTaskStatus: vi.fn(),
     logEvent: vi.fn(),
     ...overrides,
-  } as Any;
+  }) as Any;
 }
 
 describe("AgentDaemon bounded resume history", () => {
@@ -100,7 +102,10 @@ describe("AgentDaemon.resumeTask", () => {
       const task = { id: "task-1", status, terminalStatus: "resume_available" };
       const daemon = createDaemonLike({
         activeTasks: new Map(),
-        taskRepo: { findById: vi.fn(() => task), update: vi.fn() },
+        taskRepo: {
+          findById: vi.fn(() => ({ ...task })),
+          update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
+        },
         resumeInterruptedTask: vi.fn().mockResolvedValue(undefined),
       });
       expect(await AgentDaemon.prototype.resumeTask.call(daemon, task.id)).toBe(true);
@@ -116,6 +121,7 @@ describe("AgentDaemon.resumeTask", () => {
     };
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       shutdownRequested: false,
+      attemptStore: { openForTask: () => [], hasUncheckpointedEffect: () => false },
       taskRepo: { findById: vi.fn().mockReturnValue(task), update: vi.fn() },
       workspaceRepo: {
         findById: vi
@@ -213,7 +219,7 @@ describe("AgentDaemon.resumeTask", () => {
     const resumed = await AgentDaemon.prototype.resumeTask.call(daemonLike, "task-1");
 
     expect(resumed).toBe(true);
-    expect(daemonLike.updateTaskStatus).toHaveBeenCalledWith("task-1", "executing");
+    expect(daemonLike.taskRepo.update).toHaveBeenCalledWith("task-1", { status: "executing" });
     expect(daemonLike.logEvent).toHaveBeenCalledWith("task-1", "task_resumed", {
       message: "Task resumed",
     });
@@ -225,8 +231,8 @@ describe("AgentDaemon.resumeTask", () => {
     const daemonLike = createDaemonLike({
       activeTasks: new Map(),
       taskRepo: {
-        findById: vi.fn().mockReturnValue(task),
-        update: vi.fn(),
+        findById: vi.fn(() => ({ ...task })),
+        update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
       },
       resumeInterruptedTask: vi.fn().mockResolvedValue(undefined),
     });
@@ -246,8 +252,8 @@ describe("AgentDaemon.resumeTask", () => {
     const daemonLike = createDaemonLike({
       activeTasks: new Map(),
       taskRepo: {
-        findById: vi.fn().mockReturnValue(task),
-        update: vi.fn(),
+        findById: vi.fn(() => ({ ...task })),
+        update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
       },
       resumeInterruptedTask: vi.fn().mockRejectedValue(new Error("checkpoint unavailable")),
     });

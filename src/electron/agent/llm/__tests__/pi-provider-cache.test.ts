@@ -218,6 +218,22 @@ describe("Pi provider prompt caching", () => {
     }
   });
 
+  it.each(["returned", "thrown"])("halts a %s policy block before cache recovery", async (kind) => {
+    const message = "Unsupported parameter: cache_control";
+    if (kind === "returned")
+      complete.mockResolvedValueOnce({
+        stopReason: "error",
+        errorMessage: message,
+        code: "content_filter",
+      });
+    else
+      complete.mockRejectedValueOnce(Object.assign(new Error(message), { code: "content_filter" }));
+    await expect(provider().createMessage(request())).rejects.toMatchObject({
+      code: "model_refusal",
+    });
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it.each(["error", "aborted"])(
     "does not report an SDK %s response as a completed turn",
     async (stopReason) => {

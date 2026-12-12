@@ -1,3 +1,4 @@
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import { assertBotFutureAdmission } from "../automation/BotWorkControlStore";
 import Database from "better-sqlite3";
 import { randomUUID } from "crypto";
@@ -337,9 +338,13 @@ export class HeartbeatRunStore {
     }
     const db = this.db;
     const terminal = TERMINAL_TASK_STATUSES.map(() => "?").join(", ");
-    const rows = db
-      .prepare(
-        `SELECT r.id, t.status AS task_status
+    const settle = db.transaction(() => {
+      const rows = db
+        .prepare(
+          `SELECT r.id, t.status, t.terminal_status AS terminalStatus, t.failure_class AS failureClass,
+                t.verification_verdict AS verificationVerdict, t.outcome_reason AS outcomeReason,
+                t.provider_stop AS providerStop,
+                COALESCE(r.started_at, r.created_at) AS startedAt
          FROM heartbeat_runs r
          LEFT JOIN tasks t ON t.id = r.task_id
          WHERE r.status = 'running'
@@ -348,10 +353,12 @@ export class HeartbeatRunStore {
              (r.task_id IS NOT NULL AND (t.id IS NULL OR t.status IN (${terminal}))) OR
              COALESCE(r.started_at, r.created_at) < ?
            )`,
-      )
-      .all(...TERMINAL_TASK_STATUSES, cutoff) as Array<{ id: string; task_status: string | null }>;
-    if (rows.length === 0) return 0;
-    const settle = db.transaction(() => {
+        )
+        .all(...TERMINAL_TASK_STATUSES, cutoff) as Array<
+        Omit<RunSnapshot, "status"> & { id: string; status: string | null; startedAt: number }
+      >;
+      if (rows.length === 0) return 0;
+      let settled = 0;
       const update = db.prepare(
         `UPDATE heartbeat_runs
          SET status = ?, error = CASE WHEN ? = 'failed' THEN COALESCE(error, ?) ELSE error END,
@@ -362,17 +369,24 @@ export class HeartbeatRunStore {
         "UPDATE issues SET active_run_id = NULL, updated_at = ? WHERE active_run_id = ?",
       );
       for (const row of rows) {
-        const status = row.task_status === "completed" ? "completed" : "failed";
-        update.run(status, status, input.message, now, now, row.id);
+        const outcome = row.status ? classifyRunOutcome({ ...row, status: row.status }) : null;
+        if (outcome?.exitCode === null && row.startedAt >= cutoff) continue;
+        const status = outcome?.successful ? "completed" : "failed";
+        const error =
+          outcome && outcome.exitCode !== null
+            ? `Dispatched task ended as ${outcome.label}`
+            : input.message;
+        if (!update.run(status, status, error, now, now, row.id).changes) continue;
+        settled += 1;
         try {
           releaseIssue.run(now, row.id);
         } catch {
           // The issues table is optional in some deployments.
         }
       }
+      return settled;
     });
-    settle();
-    return rows.length;
+    return settle();
   }
 
   /** Agent dispatch runs (not issue-linked) that are still marked running. */

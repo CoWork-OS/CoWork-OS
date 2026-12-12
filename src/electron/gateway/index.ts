@@ -1,3 +1,10 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  canRespondToTaskRequest,
+  channelResultText,
+  describeOutcomeFollowUp,
+  matchesRunEvent,
+} from "../../shared/run-outcome-presentation";
 import { TeamsConversationReferenceRepository } from "./TeamsConversationReferenceRepository";
 import { authorizationFingerprint } from "../security/authorization-identity";
 /**
@@ -206,6 +213,15 @@ export class ChannelGateway {
    * Set up listeners for agent daemon events
    */
   private setupAgentDaemonListeners(agentDaemon: AgentDaemon): void {
+    const isCurrent = (task: NonNullable<ReturnType<AgentDaemon["getTask"]>>) => {
+      const current = agentDaemon.getTask(task.id);
+      return (
+        !!current &&
+        current.status === task.status &&
+        matchesRunEvent(current, task) &&
+        classifyRunOutcome(current).kind === classifyRunOutcome(task).kind
+      );
+    };
     // Track the last assistant message for each task to send as completion result
     const lastMessages = new Map<string, string>();
     // Track whether any user-visible assistant messages were sent during a follow-up window.
@@ -217,6 +233,7 @@ export class ChannelGateway {
     // reset per-task follow-up tracking so we don't incorrectly carry state from
     // the original task execution.
     const onUserMessage = (data: { taskId: string; message?: string }) => {
+      lastMessages.delete(data.taskId);
       followUpMessagesSent.set(data.taskId, false);
       followUpLatestAssistantText.set(data.taskId, "");
     };
@@ -275,11 +292,21 @@ export class ChannelGateway {
     // Listen for task completion
     const onTaskCompleted = (data: {
       taskId: string;
+      runId?: unknown;
+      runRevision?: unknown;
       resultSummary?: string;
       verificationVerdict?: string;
       verificationReport?: string;
       message?: string;
     }) => {
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (
+        current &&
+        (current.status !== "completed" ||
+          !matchesRunEvent(current, data) ||
+          classifyRunOutcome(current).exitCode === null)
+      )
+        return;
       const messageResult =
         typeof data.message === "string" && data.message.trim() !== "Task completed successfully"
           ? data.message.trim()
@@ -313,7 +340,9 @@ export class ChannelGateway {
         result = fallbackMessage;
       }
       this.detachRouterWork(
-        this.router.handleTaskCompletion(data.taskId, result),
+        current
+          ? this.router.handleTaskCompletion(data.taskId, result, current)
+          : this.router.handleTaskCompletion(data.taskId, result),
         "handleTaskCompletion",
       );
       lastMessages.delete(data.taskId);
@@ -322,9 +351,13 @@ export class ChannelGateway {
 
     // Listen for task cancellation
     const onTaskCancelled = (data: { taskId: string; message?: string }) => {
-      const reason = typeof data.message === "string" ? data.message.trim() : undefined;
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (current && current.status !== "cancelled") return;
+      const guidance = current ? describeOutcomeFollowUp(current, classifyRunOutcome(current)) : "";
+      const reason =
+        guidance || (typeof data.message === "string" ? data.message.trim() : undefined);
       this.detachRouterWork(
-        this.router.handleTaskCancelled(data.taskId, reason),
+        this.router.handleTaskCancelled(data.taskId, reason, current),
         "handleTaskCancelled",
       );
       lastMessages.delete(data.taskId);
@@ -334,9 +367,13 @@ export class ChannelGateway {
     // Listen for task errors
     // Note: daemon emits { taskId, error } or { taskId, message }
     const onError = (data: { taskId: string; error?: string; message?: string }) => {
-      const errorMsg = data.error || data.message || "Unknown error";
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (current && current.status !== "failed") return;
+      const errorMsg = current
+        ? channelResultText(current, "")
+        : data.error || data.message || "Unknown error";
       this.detachRouterWork(
-        this.router.handleTaskFailure(data.taskId, errorMsg),
+        this.router.handleTaskFailure(data.taskId, errorMsg, current),
         "handleTaskFailure",
       );
       lastMessages.delete(data.taskId);
@@ -366,7 +403,20 @@ export class ChannelGateway {
     };
 
     // Listen for follow-up message completion
-    const onFollowUpCompleted = async (data: { taskId: string }) => {
+    const onFollowUpCompleted = async (data: {
+      taskId: string;
+      runId?: unknown;
+      runRevision?: unknown;
+    }) => {
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (
+        !current ||
+        current.status !== "completed" ||
+        !matchesRunEvent(current, data) ||
+        classifyRunOutcome(current).exitCode === null
+      )
+        return;
+      const outcome = classifyRunOutcome(current);
       const followUpText = (followUpLatestAssistantText.get(data.taskId) || "").trim();
       const sentAnyAssistant = followUpMessagesSent.get(data.taskId) === true;
 
@@ -374,40 +424,46 @@ export class ChannelGateway {
       // so transcripts/digests don't miss assistant output from follow-ups.
       if (sentAnyAssistant && followUpText) {
         await this.router.flushStreamingUpdateForTask(data.taskId);
+        if (!isCurrent(current)) return;
         await this.router.finalizeDraftStreamForTask(data.taskId, followUpText);
+        if (!isCurrent(current)) return;
       }
 
       // If no assistant messages were sent during the follow-up, send a confirmation
-      if (!sentAnyAssistant) {
-        const message = getChannelMessage("followUpProcessed", this.getMessageContext());
+      if (!sentAnyAssistant || !outcome.successful) {
+        const message = outcome.successful
+          ? getChannelMessage("followUpProcessed", this.getMessageContext())
+          : channelResultText(current, sentAnyAssistant ? "" : current.resultSummary || "");
         this.detachRouterWork(this.router.sendTaskUpdate(data.taskId, message), "sendTaskUpdate");
       }
       followUpMessagesSent.delete(data.taskId);
       followUpLatestAssistantText.delete(data.taskId);
 
       // Send any artifacts (images, screenshots) created during the follow-up
-      await this.router.sendArtifacts(data.taskId);
+      if (outcome.successful) await this.router.sendArtifacts(data.taskId, current);
     };
 
     // Listen for follow-up failures
     const onFollowUpFailed = async (data: { taskId: string; error?: string }) => {
-      const errorMsg = data.error || "Unknown error";
-      const message = getChannelMessage("followUpFailed", this.getMessageContext(), {
-        error: errorMsg,
-      });
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (!current || current.status !== "failed") return;
+      const message = channelResultText(current, "");
       const followUpText = (followUpLatestAssistantText.get(data.taskId) || "").trim();
       const sentAnyAssistant = followUpMessagesSent.get(data.taskId) === true;
 
       if (sentAnyAssistant && followUpText) {
         try {
           await this.router.flushStreamingUpdateForTask(data.taskId);
+          if (!isCurrent(current)) return;
           await this.router.finalizeDraftStreamForTask(data.taskId, followUpText);
         } catch {
           // Best-effort; still send the failure message below.
         }
       }
 
+      if (!isCurrent(current)) return;
       await this.router.sendTaskUpdate(data.taskId, message);
+      if (!isCurrent(current)) return;
       followUpMessagesSent.delete(data.taskId);
       followUpLatestAssistantText.delete(data.taskId);
     };
@@ -416,12 +472,24 @@ export class ChannelGateway {
     // This is important for Telegram draft streaming: without a task_completed event,
     // the draft can remain with the typing cursor and the final question may not be persisted.
     const onTaskPaused = async (data: { taskId: string; message?: string; reason?: string }) => {
-      const explicit = typeof data.message === "string" ? data.message.trim() : "";
+      const current = agentDaemon.getTask?.(data.taskId);
+      if (current && !["paused", "blocked", "interrupted"].includes(current.status)) return;
+      const outcome = current && classifyRunOutcome(current);
+      const explicit =
+        current && outcome && outcome.exitCode !== null
+          ? channelResultText(current, current.resultSummary || "")
+          : typeof data.message === "string"
+            ? data.message.trim()
+            : "";
       try {
         await this.router.clearTransientTaskProgress(data.taskId);
+        if (current && !isCurrent(current)) return;
         if (explicit) {
           await this.router.flushStreamingUpdateForTask(data.taskId);
-          await this.router.finalizeDraftStreamForTask(data.taskId, explicit);
+          if (current && !isCurrent(current)) return;
+          if (outcome && outcome.exitCode !== null)
+            await this.router.sendTaskUpdate(data.taskId, explicit);
+          else await this.router.finalizeDraftStreamForTask(data.taskId, explicit);
         }
       } catch {
         // Best-effort only.
@@ -513,8 +581,28 @@ export class ChannelGateway {
       const effectiveType =
         legacyTypeRaw && !String(legacyTypeRaw).startsWith("timeline_") ? legacyTypeRaw : undefined;
 
+      if (
+        agentDaemon.getTask &&
+        (timelineType === "timeline_error" ||
+          (effectiveType &&
+            [
+              "task_completed",
+              "task_cancelled",
+              "task_interrupted",
+              "task_paused",
+              "error",
+              "follow_up_completed",
+              "follow_up_failed",
+              "approval_requested",
+            ].includes(effectiveType)))
+      ) {
+        const task = agentDaemon.getTask(taskId);
+        if (!task || !matchesRunEvent(task, payload)) return;
+        if (effectiveType === "approval_requested" && !canRespondToTaskRequest(task)) return;
+      }
       switch (effectiveType) {
         case "assistant_message":
+          if (payload.internal === true) return;
           onAssistantMessage({ taskId, message: payload.message as string });
           return;
         case "user_message":
@@ -534,6 +622,8 @@ export class ChannelGateway {
         case "task_completed":
           onTaskCompleted({
             taskId,
+            runId: payload.runId,
+            runRevision: payload.runRevision,
             resultSummary: payload.resultSummary as string,
             verificationVerdict: payload.verificationVerdict as string,
             verificationReport: payload.verificationReport as string,
@@ -558,11 +648,18 @@ export class ChannelGateway {
           });
           return;
         case "follow_up_completed":
-          void onFollowUpCompleted({ taskId });
+          this.detachRouterWork(
+            onFollowUpCompleted({ taskId, runId: payload.runId, runRevision: payload.runRevision }),
+            "onFollowUpCompleted",
+          );
           return;
         case "follow_up_failed":
-          void onFollowUpFailed({ taskId, error: payload.error as string });
+          this.detachRouterWork(
+            onFollowUpFailed({ taskId, error: payload.error as string }),
+            "onFollowUpFailed",
+          );
           return;
+        case "task_interrupted":
         case "task_paused":
           void onTaskPaused({
             taskId,

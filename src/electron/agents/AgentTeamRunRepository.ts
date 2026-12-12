@@ -13,6 +13,20 @@ import {
 export class AgentTeamRunStore {
   constructor(private db: Database.Database) {}
 
+  /** Called inside the task transition. A stopped root releases only its own team. */
+  stopForRoot(
+    taskId: string,
+    runId: string,
+    status: "failed" | "cancelled",
+    completedAt: number,
+  ): void {
+    this.db
+      .prepare(`UPDATE agent_team_runs SET status=?,completed_at=?
+        WHERE root_task_id=? AND COALESCE(root_run_id,root_task_id)=?
+        AND status IN ('pending','paused','running')`)
+      .run(status, completedAt, taskId, runId);
+  }
+
   /**
    * Create a new run for a team.
    */
@@ -33,15 +47,17 @@ export class AgentTeamRunStore {
 
     const stmt = this.db.prepare(`
       INSERT INTO agent_team_runs (
-        id, team_id, root_task_id, status, started_at, completed_at, error, summary,
+        id, team_id, root_task_id, root_run_id, status, started_at, completed_at, error, summary,
         phase, collaborative_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) SELECT ?, ?, id, COALESCE(run_id, id), ?, ?, ?, ?, ?, ?, ?
+        FROM tasks WHERE id = ?
+        RETURNING root_run_id
     `);
 
-    stmt.run(
+    // Pin the persisted attempt in the same statement. Callers cannot supply this ID.
+    const owner = stmt.get(
       run.id,
       run.teamId,
-      run.rootTaskId,
       run.status,
       run.startedAt,
       null,
@@ -49,9 +65,11 @@ export class AgentTeamRunStore {
       null,
       run.phase || null,
       run.collaborativeMode ? 1 : 0,
-    );
+      run.rootTaskId,
+    ) as { root_run_id: string } | undefined;
 
-    return run;
+    if (!owner) throw new Error("Cannot publish a team without its root task.");
+    return { ...run, rootRunId: owner.root_run_id };
   }
 
   /**
@@ -71,7 +89,7 @@ export class AgentTeamRunStore {
       SELECT *
       FROM agent_team_runs
       WHERE root_task_id = ?
-      ORDER BY started_at DESC
+      ORDER BY started_at DESC, rowid DESC
       LIMIT 1
     `);
     const row = stmt.get(rootTaskId) as Any;
@@ -184,6 +202,7 @@ export class AgentTeamRunStore {
       id: row.id,
       teamId: row.team_id,
       rootTaskId: row.root_task_id,
+      rootRunId: row.root_run_id ?? undefined,
       status: row.status as AgentTeamRunStatus,
       startedAt: row.started_at,
       completedAt: row.completed_at || undefined,

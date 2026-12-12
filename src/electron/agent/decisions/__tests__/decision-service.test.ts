@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { OpenRouterDecisionProvider } from "../openrouter-provider";
 import { DecisionService } from "../decision-service";
 import type { DecisionProvider } from "../decision-provider";
 import type { JevRequest, JevResponse } from "../types";
@@ -119,5 +120,42 @@ describe("DecisionService", () => {
       status: "cancelled",
       reason: "cancelled",
     });
+  });
+});
+
+describe("team decisions preserve provider blocks", () => {
+  it.each([200, 429])(
+    "prevents transport and caller retries on a structured HTTP %s block",
+    async (status) => {
+      const fetchImpl = vi.fn(async () =>
+        Response.json({ error: { code: "content_filter", message: "private" } }, { status }),
+      );
+      const provider = new OpenRouterDecisionProvider({
+        apiKey: "local-test",
+        fetchImpl,
+        retryDelayMs: 0,
+      });
+      const service = new DecisionService({ provider, maxRetries: 2, circuitFailureThreshold: 1 });
+      await expect(service.decide(request, { propagateProviderBlock: true })).rejects.toMatchObject(
+        { code: "model_refusal", providerCode: "content_filter" },
+      );
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(service.getUsage()).toEqual({ calls: 1, activeCalls: 0, circuitOpen: false });
+      expect(service.getTelemetry().snapshot()).toMatchObject({
+        total: 1,
+        last: { reason: "model_refusal" },
+      });
+      expect(JSON.stringify(service.getTelemetry().snapshot())).not.toContain("private");
+    },
+  );
+
+  it("preserves ordinary unavailable behavior for advisory callers", async () => {
+    const decide = vi.fn().mockRejectedValue({ error: { code: "content_filter" } });
+    const service = new DecisionService({ provider: fakeProvider(decide) });
+    expect(await service.decide(request)).toMatchObject({
+      status: "unavailable",
+      reason: "provider_error",
+    });
+    expect(decide).toHaveBeenCalledOnce();
   });
 });

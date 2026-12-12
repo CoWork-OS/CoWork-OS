@@ -45,7 +45,7 @@ describe("classifyAcpPromptResult", () => {
     expect(classify("made_up_reason", "text")).toMatchObject({
       kind: "failed",
       failureClass: "contract_error",
-      reason: expect.stringContaining("(made_up_reason)"),
+      reason: expect.stringContaining("unrecognized stop reason"),
     });
   });
 
@@ -122,6 +122,7 @@ function acpExecutor() {
   executor.closeAcpxRuntimeSession = vi.fn(async () => undefined);
   executor.daemon = {
     updateTask: vi.fn(),
+    failTask: vi.fn(() => true),
     recordExternalTaskCancellation: vi.fn(),
   };
   return { executor, workspace };
@@ -211,10 +212,11 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
     const { executor } = acpExecutor();
     executor.applyAcpPromptResult({ assistantText: "Some text", stopReason: reason }, phase);
     expect(executor.finalizeTaskBestEffort).not.toHaveBeenCalled();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-acp",
+      expect.any(String),
       expect.objectContaining({
-        status: "failed",
+        expectedRunId: "task-acp",
         terminalStatus: "failed",
         failureClass: "contract_error",
         bestKnownOutcome: { resultSummary: "Some text" },
@@ -222,8 +224,12 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
     );
     expect(executor.emitEvent).toHaveBeenCalledWith(
       "log",
-      expect.objectContaining({ acpStopReason: reason ?? null, acpOutcome: "failed" }),
+      expect.objectContaining({
+        acpStopReason: reason === "unexpected_value" ? "unknown" : (reason ?? null),
+        acpOutcome: "failed",
+      }),
     );
+    expect(JSON.stringify(executor.emitEvent.mock.calls)).not.toContain("unexpected_value");
     expect(executor.capturePlaybookOutcome).not.toHaveBeenCalled();
   });
 
@@ -269,6 +275,143 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
     expect(executor.finalizeTaskBestEffort).not.toHaveBeenCalled();
     expect(executor.daemon.updateTask).not.toHaveBeenCalled();
     expect(executor.daemon.recordExternalTaskCancellation).not.toHaveBeenCalled();
+  });
+
+  it.each(["initial", "follow_up"])(
+    "%s: requires a fresh, valid file even with a factual final answer",
+    async (phase) => {
+      const { executor, workspace } = acpExecutor();
+      const file = path.join(workspace, "export.pdf");
+      fs.writeFileSync(file, "%PDF-1.6\n%%EOF");
+      const old = new Date(Date.now() - 3_600_000);
+      fs.utimesSync(file, old, old);
+      const answer = "The plan only supports CSV. PDF is not supported.";
+      const runner = {
+        createSession: vi.fn(),
+        ensureSession: vi.fn(),
+        prompt: vi.fn().mockResolvedValue({
+          assistantText: answer,
+          stopReason: "end_turn",
+          changedPaths: ["export.pdf"],
+        }),
+      };
+      executor.getAcpxRuntimeRunner = () => runner;
+      executor.daemon.updateTaskStatus = vi.fn();
+      executor.buildQuotedAssistantContextMessage = (prompt: string) => prompt;
+      executor.daemon.beginFollowUpRun = vi.fn(() => ({ ...executor.task, runId: "new-turn" }));
+      const prompt = "Create a PDF report named export.pdf.";
+      if (phase === "initial") await executor.executeWithAcpxRuntime(prompt);
+      else
+        await executor.sendMessageWithAcpxRuntime(prompt, undefined, undefined, {
+          suppressUserMessageEvent: true,
+        });
+      expect(runner.prompt).toHaveBeenCalledOnce();
+      expect(executor.finalizeTaskBestEffort.mock.calls[0][0]).toContain(answer);
+      expect(executor.finalizeTaskBestEffort.mock.calls[0][2]).toMatchObject({
+        terminalStatus: "partial_success",
+        failureClass: "contract_error",
+      });
+      if (phase === "follow_up") expect(executor.task.runId).toBe("new-turn");
+    },
+  );
+
+  it("accepts a reported write when the exact expected file can be verified", async () => {
+    const { executor, workspace } = acpExecutor();
+    const prompt = "Write Next.md.";
+    executor.getAcpxRuntimeRunner = () => ({
+      createSession: vi.fn(),
+      prompt: async () => {
+        fs.writeFileSync(path.join(workspace, "Next.md"), "# Next steps");
+        return { assistantText: "", stopReason: "end_turn", changedPaths: ["Next.md"] };
+      },
+    });
+    executor.daemon.updateTaskStatus = vi.fn();
+    await executor.executeWithAcpxRuntime(prompt);
+    expect(executor.finalizeTaskBestEffort.mock.calls[0][0]).toContain("Next.md");
+    expect(executor.finalizeTaskBestEffort.mock.calls[0][2]).toBeUndefined();
+  });
+
+  it("does not send a follow-up when the previous run is still stopping", async () => {
+    const { executor } = acpExecutor();
+    const runner = { ensureSession: vi.fn(), prompt: vi.fn() };
+    executor.getAcpxRuntimeRunner = () => runner;
+    executor.daemon.beginFollowUpRun = vi.fn(() => undefined);
+    executor.daemon.updateTaskStatus = vi.fn();
+    executor.buildQuotedAssistantContextMessage = (prompt: string) => prompt;
+    await expect(
+      executor.sendMessageWithAcpxRuntime("Continue", undefined, undefined, {
+        suppressUserMessageEvent: true,
+      }),
+    ).rejects.toThrow("Run changed");
+    expect(runner.ensureSession).not.toHaveBeenCalled();
+    expect(runner.prompt).not.toHaveBeenCalled();
+  });
+
+  it.each(["initial", "follow_up"])(
+    "%s ignores a late external refusal for a prior run",
+    async (turn) => {
+      const { executor } = acpExecutor();
+      executor.task.runId = "first";
+      let active = executor.task;
+      executor.daemon.getTask = () => active;
+      executor.daemon.updateTaskStatus = vi.fn();
+      executor.buildQuotedAssistantContextMessage = (prompt: string) => prompt;
+      const runner = {
+        createSession: vi.fn(),
+        ensureSession: vi.fn(),
+        prompt: vi.fn(async () => {
+          active = { ...executor.task, runId: "second" };
+          return { assistantText: "old answer", stopReason: "refusal" };
+        }),
+      };
+      executor.getAcpxRuntimeRunner = () => runner;
+      if (turn === "initial") await executor.executeWithAcpxRuntime("Check");
+      else
+        await executor.sendMessageWithAcpxRuntime("Check", undefined, undefined, {
+          suppressUserMessageEvent: true,
+        });
+      expect(runner.prompt).toHaveBeenCalledOnce();
+      expect(executor.daemon.updateTask).not.toHaveBeenCalled();
+      expect(executor.daemon.failTask).not.toHaveBeenCalled();
+      expect(executor.emitTerminalFailureOnce).not.toHaveBeenCalled();
+      expect(executor.task.providerStop).toBeUndefined();
+    },
+  );
+
+  it("does not send a prompt when cancelled during ACP session setup", async () => {
+    const { executor } = acpExecutor();
+    executor.daemon.updateTaskStatus = vi.fn();
+    const runner = {
+      createSession: async () => {
+        executor.cancelled = true;
+      },
+      prompt: vi.fn(),
+    };
+    executor.getAcpxRuntimeRunner = () => runner;
+    await executor.executeWithAcpxRuntime("Check");
+    expect(runner.prompt).not.toHaveBeenCalled();
+  });
+
+  it("fails an admitted ACP follow-up when the adapter becomes unavailable", async () => {
+    const { executor } = acpExecutor();
+    executor.daemon.beginFollowUpRun = () => ({ ...executor.task, runId: "next" });
+    executor.buildQuotedAssistantContextMessage = (prompt: string) => prompt;
+    const runner = {
+      ensureSession: vi.fn().mockRejectedValue(new Error("Adapter unavailable")),
+      prompt: vi.fn(),
+    };
+    executor.getAcpxRuntimeRunner = () => runner;
+    await expect(
+      executor.sendMessageWithAcpxRuntime("Continue", undefined, undefined, {
+        suppressUserMessageEvent: true,
+      }),
+    ).rejects.toThrow("Adapter unavailable");
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
+      "task-acp",
+      "Adapter unavailable",
+      expect.objectContaining({ expectedRunId: "next" }),
+    );
+    expect(runner.prompt).not.toHaveBeenCalled();
   });
 
   it("executeWithAcpxRuntime classifies the prompt, not the session create result", async () => {

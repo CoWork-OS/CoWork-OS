@@ -68,8 +68,58 @@ describe("durable bot notifications", () => {
       title: "Fixture",
       prompt: "PRIVATE",
       status,
+      terminalStatus: status === "completed" ? "ok" : undefined,
       resultSummary: "A useful report",
     });
+  it.each(["partial_success", "needs_user_action"] as const)(
+    "routes %s to review without reopening old requests",
+    (terminalStatus) => {
+      enable();
+      const row = task();
+      tasks.update(row.id, { terminalStatus });
+      manager
+        .getDatabase()
+        .prepare(
+          "INSERT INTO approvals(id,task_id,type,description,details,status,requested_at) VALUES(?,?,'network','PRIVATE','{}','pending',?)",
+        )
+        .run(randomUUID(), row.id, now);
+      store.discover(now, fence);
+      const receipts = store.claim(now, fence);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]).toMatchObject({
+        kind: "review",
+        outcomeLabel: terminalStatus === "partial_success" ? "Partly done" : "Needs attention",
+      });
+      expect(JSON.stringify(receipts)).not.toContain("PRIVATE");
+      tasks.update(row.id, { status: "cancelled" });
+      expect(() => store.assertDelivery([receipts[0].id], fence)).toThrow("changed");
+    },
+  );
+
+  it.each([
+    ["max_tokens", "review", "Partly done"],
+    ["refusal", "failure", "Failed"],
+  ] as const)("never publishes a stale success after %s", (providerStop, kind, outcomeLabel) => {
+    enable();
+    const row = task();
+    store.discover(now, fence);
+    tasks.update(row.id, { providerStop });
+    expect(store.claim(now, fence)).toEqual([]);
+    store.discover(now, fence);
+    expect(store.claim(now, fence)).toMatchObject([{ kind, outcomeLabel }]);
+  });
+
+  it("does not revive a prior result after a newer run finishes", () => {
+    enable();
+    const row = task();
+    store.discover(now, fence);
+    tasks.update(row.id, { status: "executing" });
+    tasks.update(row.id, { status: "completed", terminalStatus: "ok" });
+    expect(store.claim(now, fence)).toEqual([]);
+    store.discover(now, fence);
+    expect(store.claim(now, fence)).toMatchObject([{ kind: "result" }]);
+  });
+
   it("requires strict scoped CAS preferences and replays the exact saved request", () => {
     expect(store.get(scope).enabled).toBe(false);
     const request = {

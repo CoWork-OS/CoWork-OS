@@ -1,3 +1,4 @@
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type Database from "better-sqlite3";
 
 /** One UTC day's raw Pulse aggregates; the service turns them into the daily package. */
@@ -78,17 +79,41 @@ export class PulseReportStore {
        FROM tasks WHERE created_at >= ? AND created_at < ? ${rootClause} ${evalClause} ${sampleClause}`,
       )
       .get(start, end) as Record<string, number>;
-    const terminal = this.db
+    // Older databases may predate any subset of the result fields. Group locally and
+    // classify with the same rule as the task view. Only the aggregate counters leave here.
+    const optionalColumn = (name: string) => (taskColumns.has(name) ? name : "NULL");
+    const groups = this.db
       .prepare(
-        `SELECT
-         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS tasks_completed,
-         SUM(CASE WHEN status = 'completed' AND (terminal_status IS NULL OR terminal_status IN ('ok','partial_success')) THEN 1 ELSE 0 END) AS useful_tasks,
-         SUM(CASE WHEN status = 'failed' OR terminal_status = 'failed' THEN 1 ELSE 0 END) AS failed_tasks,
-         SUM(CASE WHEN status = 'cancelled' OR terminal_status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_tasks,
-         SUM(CASE WHEN status = 'completed' THEN COALESCE(last_run_duration_ms, 0) ELSE 0 END) AS active_ms
-       FROM tasks WHERE completed_at >= ? AND completed_at < ? ${rootClause} ${evalClause} ${sampleClause}`,
+        `SELECT status, ${optionalColumn("terminal_status")} AS terminalStatus,
+          ${optionalColumn("failure_class")} AS failureClass,
+          ${optionalColumn("verification_verdict")} AS verificationVerdict,
+          ${optionalColumn("outcome_reason")} AS outcomeReason,
+          ${optionalColumn("provider_stop")} AS providerStop,
+          COUNT(*) AS count, SUM(COALESCE(${optionalColumn("last_run_duration_ms")}, 0)) AS duration
+         FROM tasks WHERE completed_at >= ? AND completed_at < ? ${rootClause} ${evalClause} ${sampleClause}
+         GROUP BY status, terminalStatus, failureClass, verificationVerdict, outcomeReason, providerStop`,
       )
-      .get(start, end) as Record<string, number>;
+      .all(start, end) as Array<RunSnapshot & { count: number; duration: number }>;
+    const terminal = {
+      tasks_completed: 0,
+      useful_tasks: 0,
+      failed_tasks: 0,
+      cancelled_tasks: 0,
+      active_ms: 0,
+    };
+    for (const group of groups) {
+      const outcome = classifyRunOutcome(group);
+      if (group.status === "completed" && outcome.exitCode !== null)
+        terminal.active_ms += group.duration;
+      if (outcome.successful) {
+        terminal.tasks_completed += group.count;
+        terminal.useful_tasks += group.count;
+      } else if (outcome.kind === "failed" || outcome.kind === "verification_failed") {
+        terminal.failed_tasks += group.count;
+      } else if (outcome.kind === "cancelled") {
+        terminal.cancelled_tasks += group.count;
+      }
+    }
     const eventRows = this.db
       .prepare(
         `SELECT e.type, e.legacy_type, e.payload FROM task_events e

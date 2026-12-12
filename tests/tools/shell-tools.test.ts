@@ -317,6 +317,21 @@ describe("ShellTools auto-approval", () => {
     }
   });
 
+  it.each([false,true])("rechecks the recorded intent after local approval (background=%s)",async background=>{
+    const approval=Promise.withResolvers<boolean>();
+    (mockDaemon.requestApproval as Any).mockReturnValueOnce(approval.promise);
+    const authorizeDispatch=vi.fn().mockRejectedValue(new Error("Run is no longer active"));
+    const operation=background ? shellTools.startBackgroundCommand(SAFE_CMD_1,{authorizeDispatch}) :
+      shellTools.runCommand(SAFE_CMD_1,{authorizeDispatch});
+    await vi.waitFor(()=>expect(mockDaemon.requestApproval).toHaveBeenCalledOnce());
+    expect(authorizeDispatch).not.toHaveBeenCalled();
+    approval.resolve(true);
+    await expect(operation).rejects.toThrow("Run is no longer active");
+    expect(authorizeDispatch).toHaveBeenCalledOnce();
+    expect(sandboxMocks.sandbox.execute).not.toHaveBeenCalled();
+    expect(mockShellSessionManager.runCommand).not.toHaveBeenCalled();
+  });
+
   it("refuses a policy change while command approval is pending", async () => {
     (mockDaemon.requestApproval as Any).mockImplementation(async () => {
       shellTools.setWorkspace({

@@ -92,13 +92,16 @@ describe("SpawnedAgentSidebar", () => {
 
   it("renders switchable tabs for multiple spawned agents", () => {
     const markup = renderSidebar({
-      childTasks: [makeTask("child-1"), makeTask("child-2", { status: "completed" })],
+      childTasks: [
+        makeTask("child-1"),
+        makeTask("child-2", { status: "completed", terminalStatus: "ok" }),
+      ],
       selectedTaskId: "child-2",
     });
 
     expect(markup).toContain('role="tablist"');
     expect(markup).toContain('aria-selected="true"');
     expect(markup).toContain("Ada");
-    expect(markup).toContain("Done");
+    expect(markup).toContain("Completed");
   });
 });

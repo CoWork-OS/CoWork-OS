@@ -6,6 +6,7 @@ import {
   inferOutputBudgetRequestKind,
   resolveOutputTokenBudget,
   resolveOutputTokenParamName,
+  withReasoningOutputHeadroom,
 } from "../output-token-policy";
 
 describe("output-token-policy", () => {
@@ -13,6 +14,188 @@ describe("output-token-policy", () => {
 
   afterEach(() => {
     process.env = { ...envSnapshot };
+  });
+
+  const direct = {
+    providerType: "deepseek",
+    modelId: "deepseek-v4-pro",
+    messages: [],
+    system: "",
+    requestKind: "continuation",
+    phase: "escalated",
+  } as const;
+  const routed = { ...direct, providerType: "openrouter", modelId: "deepseek/deepseek-v4-pro" };
+
+  it.each(["legacy", "adaptive"])(
+    "aligns direct and routed DeepSeek under equivalent %s constraints",
+    (mode) => {
+      process.env.COWORK_LLM_OUTPUT_POLICY = mode;
+      const budgets = [direct, routed].map((route) =>
+        resolveOutputTokenBudget({ ...route, messages: [] }),
+      );
+      expect(budgets.map((b) => b.knownHardCap)).toEqual([393_216, 393_216]);
+      expect(budgets.map((b) => b.chosenBudget)).toEqual([16_000, 16_000]);
+      for (const budget of budgets) {
+        expect(budget.modelIdentity).toBe("deepseek-v4-pro");
+        expect(budget.limitingFactor).toBe("policy");
+        expect(budget.reasoning).toBe("standard");
+      }
+    },
+  );
+
+  it("explains an intentional endpoint difference and still honors smaller overrides", () => {
+    const route = { ...routed, messages: [], endpointMaxOutputTokens: 9_000 };
+    const limited = resolveOutputTokenBudget(route);
+    expect(limited).toMatchObject({
+      chosenBudget: 9_000,
+      limitingFactor: "endpoint",
+      endpointLimit: 9_000,
+    });
+    expect(resolveOutputTokenBudget({ ...route, taskMaxTokens: 5_000 })).toMatchObject({
+      chosenBudget: 5_000,
+      limitingFactor: "task",
+    });
+  });
+
+  it("reports the specific environment override independently of the default", () => {
+    process.env.COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS = "4012";
+    process.env.COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS = "19123";
+    const request = { ...direct, messages: [] };
+    expect(
+      resolveOutputTokenBudget({ ...request, requestKind: "agentic_main", phase: "initial" }),
+    ).toMatchObject({
+      capSource: "env",
+      envLimit: 4012,
+      policyDefault: 16000,
+      hardOutputLimit: 4012,
+    });
+    expect(resolveOutputTokenBudget(request)).toMatchObject({
+      capSource: "env",
+      envLimit: 19123,
+      policyDefault: 16000,
+      hardOutputLimit: 19123,
+    });
+    process.env.COWORK_LLM_MAX_OUTPUT_TOKENS = "1234";
+    expect(resolveOutputTokenBudget(request)).toMatchObject({
+      chosenBudget: 1234,
+      capSource: "env",
+    });
+    expect(resolveOutputTokenBudget({ ...request, taskMaxTokens: 2345 })).toMatchObject({
+      chosenBudget: 2345,
+      capSource: "task",
+    });
+  });
+
+  it("reserves estimated input including tool schemas before spending the remaining budget", () => {
+    const request = {
+      ...direct,
+      messages: [],
+      system: "Instructions",
+      remainingTokens: 500,
+      tools: [
+        {
+          name: "test",
+          description: "Test",
+          input_schema: { type: "object" as const, properties: {} },
+        },
+      ],
+    };
+    const budget = resolveOutputTokenBudget(request);
+    expect(budget.inputEstimateTokens).toBeGreaterThan(0);
+    expect(budget.chosenBudget).toBe(500 - budget.inputEstimateTokens);
+    expect(budget.limitingFactor).toBe("token_budget");
+    expect(resolveOutputTokenBudget({ ...request, remainingTokens: 0 }).chosenBudget).toBe(0);
+  });
+
+  it("explains route pricing differences when a spend ceiling binds", () => {
+    const [a, b] = [direct, routed].map((route) =>
+      resolveOutputTokenBudget({ ...route, messages: [], remainingCostUsd: 0.00198 }),
+    );
+    expect(a).toMatchObject({ limitingFactor: "cost", chosenBudget: 1_000, priceStatus: "priced" });
+    expect(b.limitingFactor).toBe("cost");
+    expect(b.chosenBudget).toBe(Math.floor(1_980 / 1.5069));
+    expect(
+      resolveOutputTokenBudget({ ...direct, messages: [], remainingCostUsd: 0 }).chosenBudget,
+    ).toBe(0);
+  });
+
+  it("does not mistake an unknown price for free output", () => {
+    const request = {
+      ...direct,
+      messages: [],
+      modelId: "unpriced-custom-model",
+      remainingCostUsd: 0.5,
+    };
+    expect(resolveOutputTokenBudget(request)).toMatchObject({
+      priceStatus: "unpriced",
+      costLimit: null,
+    });
+    expect(resolveOutputTokenBudget({ ...request, costCeilingSource: "task" })).toMatchObject({
+      priceStatus: "unpriced",
+      costLimit: 0,
+      chosenBudget: 0,
+      limitingFactor: "cost",
+    });
+    expect(
+      resolveOutputTokenBudget({
+        ...request,
+        costCeilingSource: "global",
+        requirePricedRoute: true,
+      }),
+    ).toMatchObject({
+      priceStatus: "unpriced",
+      costLimit: 0,
+      chosenBudget: 0,
+      limitingFactor: "cost",
+    });
+  });
+
+  it.each([
+    ["deepseek", "deepseek-v4-pro", "deepseek/deepseek-v4-pro"],
+    ["anthropic", "claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+    ["openai", "gpt-5.4", "openai/gpt-5.4"],
+    ["gemini", "gemini-2.5-pro", "google/gemini-2.5-pro"],
+    ["custom", "unlisted-1", "vendor/unlisted-1"],
+  ])(
+    "aligns %s and routed limits when capabilities and reasoning match",
+    (providerType, modelId, routedId) => {
+      for (const phase of ["initial", "escalated"] as const) {
+        for (const reasoningEffort of ["none", "high"]) {
+          const request = {
+            messages: [],
+            system: "",
+            phase,
+            requestKind: "agentic_main" as const,
+            reasoningEffort,
+          };
+          const a = resolveOutputTokenBudget({ ...request, providerType, modelId });
+          const b = resolveOutputTokenBudget({
+            ...request,
+            providerType: "openrouter",
+            modelId: routedId,
+          });
+          expect(b.modelIdentity).toBe(a.modelIdentity);
+          expect(b.policyDefault).toBe(a.policyDefault);
+          expect(b.chosenBudget).toBe(a.chosenBudget);
+        }
+      }
+    },
+  );
+
+  it("respects a context manager reporting zero remaining tokens", () => {
+    expect(
+      resolveOutputTokenBudget({
+        ...direct,
+        messages: [],
+        contextManager: { estimateMaxOutputTokens: () => 0 } as Any,
+      }),
+    ).toMatchObject({ chosenBudget: 0, limitingFactor: "context" });
+  });
+
+  it("keeps reasoning headroom inside the user and cost ceilings", () => {
+    expect(withReasoningOutputHeadroom(128, "high", 160)).toBe(160);
+    expect(withReasoningOutputHeadroom(1024, "high", 1024)).toBe(1024);
+    expect(withReasoningOutputHeadroom(4096, "high", 2048)).toBe(2048);
   });
 
   it("infers tool follow-up turns from tool_result history", () => {

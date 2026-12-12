@@ -153,32 +153,58 @@ canaried and compared in production.
 
 ## Lifecycle contract
 
-A work session may move through these states:
+A session keeps the conversation. A task records a lifecycle. Each run of that task carries a
+result, evidence and a revision. A project reviewer can still decline a verified deliverable.
+The shared decision is in `src/shared/run-outcome.ts`.
 
-```text
-pending -> executing -> completed
-                    \-> partial_success
-                    \-> failed
-                    \-> cancelled
-                    \-> paused / needs_user_action -> executing
-```
+| What happened | What a person sees | Followed CLI run | May unlock work |
+| --- | --- | --- | --- |
+| All required checks passed | Completed | 0 | Yes, subject to declared review |
+| Only some work is usable | Partly done | 1 | No |
+| Outstanding change or final human action | Needs attention | 3 | No |
+| Required verification failed or unavailable | Verification failed or unavailable | 1 | No |
+| Approval or input is pending | A live question | Wait, or exit on input as configured | No |
+| Verification or Stop is in progress | Verifying or Stopping | Wait | No |
+| Work failed, stopped, or was interrupted | Failed, Cancelled, or Interrupted | 1 | No |
+| Historical completion lacks evidence | Unverified | 0 for compatibility | No |
 
-The exact task status vocabulary remains defined by the shared task contract.
-The important behavioral rules are:
+Submission-only CLI commands acknowledge creation. Interrupting a following client returns 130.
+Read the [CLI guide](cli.md) for reattachment, event reconciliation and machine-readable output.
 
-- a pause for approval, structured input, or unattended input is durable and
-  visible as a wait, not an unexplained failure;
-- a process restart rebuilds state from the database, transcript/checkpoint,
-  and event history rather than renderer memory;
-- compaction preserves a structured summary and the evidence needed for a
-  later continuation;
-- a follow-up after completion creates a valid continuation path without
-  reopening a terminal task accidentally;
-- cancellation and timeout are distinct from provider failure;
-- verification can downgrade an apparent result to partial success or needs
-  user action when the required contract was not met;
-- every externally visible terminal outcome has a persisted reason and the
-  relevant evidence or missing-evidence explanation.
+When an older profile opens, a recorded completion with an unresolved change shows **Needs
+attention**, even if the CLI opens the database first. Cancelled and failed tasks retain their
+status and offer inspection when a change is uncertain. Opening the profile never repeats the
+change.
+
+An onboarding draft can be edited, skipped or cancelled. Starting it creates a stable submission
+identity. A retry of that submission can recover its original task after a lost reply. A fresh
+follow-up after completion gets a new run ID. The previous answer is still in the transcript.
+Only the new run's writes, outputs and checks can substantiate its result. An outstanding change
+from any earlier run continues to block automatic replay.
+
+### Recovery actions
+
+- **Stop** records the request before asynchronous cleanup. A delayed provider reply or verifier
+  cannot change a stopped run to completed. A stopped command may have produced a real effect.
+- **Inspect changes** shows unsettled attempts. Check the target or obtain the provider's final
+  receipt. Choose the decision that matches what you observed, then save it. A recorded decision
+  applies to that attempt and revision only. If someone else resolved it, refresh first. Closing
+  the review leaves the original lifecycle intact.
+- **Needs attention after a restart** can also mean the change succeeded, but the app
+  stopped before it could finish the step. Check the recorded change. Send a follow-up that
+  describes only the remaining work. Automatic recovery skips a completed step only when
+  its checkpoint belongs to this run and covers the receipt.
+- **Retry verification** runs the read-only check on the saved result when the required check
+  was the remaining obstacle. Missing work still requires review. This action never replays
+  the original writes.
+- **Resume** uses an eligible saved checkpoint. A still-open approval or question remains a
+  wait after restart. A closed approval is history. Unknown effects require inspection before
+  a new attempt can start.
+
+The source of truth survives a renderer reload. The daemon checks the exact run ID, revision,
+and allowed prior state for lifecycle changes and operator decisions. See
+[dispatch and reconciliation](execution-runtime-model.md#tool-attempts-and-unknown-outcomes)
+and [project revision review](project-delivery.md) for the corresponding evidence rules.
 
 ## Roadmap status
 

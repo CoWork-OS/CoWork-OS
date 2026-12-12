@@ -24,8 +24,9 @@ import {
 import {
   buildOpenAICompatibleSystemMessages,
   createToolCallIdMapper,
+  finalizeCompatibleToolCalls,
   fromOpenAICompatibleResponse,
-  mapResponsesApiStopReason,
+  fromResponsesApiOutput,
   parseOpenAICompatibleToolArguments,
   toOpenAICompatibleMessages,
   toOpenAICompatibleTools,
@@ -36,7 +37,9 @@ import {
   isPromptCacheRequestUnsupportedError,
   splitSystemBlocksForOpenAIPrefix,
 } from "./prompt-cache";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import { withReasoningOutputHeadroom } from "./output-token-policy";
+import { throwIfResponsesStreamBlocked } from "./responses-stream";
 import { createLogger } from "../../utils/logger";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 
@@ -398,6 +401,7 @@ export class AzureOpenAIProvider implements LLMProvider {
       .json()
       .catch(() => undefined);
     if (!details || typeof details !== "object" || !("error" in details)) return response;
+    throwIfProviderBlocked(details);
     const error = details.error;
     if (!error || typeof error !== "object") return response;
     const message = "message" in error ? String(error.message) : "";
@@ -455,7 +459,7 @@ export class AzureOpenAIProvider implements LLMProvider {
 
   private async consumeSseEvents(
     response: Response,
-    onEvent: (eventData: string) => void,
+    onEvent: (eventData: string) => void | false,
   ): Promise<void> {
     const reader = response.body?.getReader();
     if (!reader) {
@@ -467,9 +471,11 @@ export class AzureOpenAIProvider implements LLMProvider {
     const textDecoder = new TextDecoder();
 
     const flushEvent = () => {
-      if (eventDataLines.length === 0) return;
-      onEvent(eventDataLines.join("\n"));
+      if (eventDataLines.length === 0) return true;
+      const keepReading = onEvent(eventDataLines.join("\n")) !== false;
       eventDataLines = [];
+      if (!keepReading) void reader.cancel().catch(() => undefined);
+      return keepReading;
     };
 
     try {
@@ -488,7 +494,7 @@ export class AzureOpenAIProvider implements LLMProvider {
           }
 
           if (line === "") {
-            flushEvent();
+            if (!flushEvent()) return;
           } else if (line.startsWith("data:")) {
             eventDataLines.push(line.slice(5).trimStart());
           }
@@ -513,6 +519,10 @@ export class AzureOpenAIProvider implements LLMProvider {
           break;
         }
       }
+    } catch (error) {
+      // Stop consuming the HTTP body immediately, keeping the original failure.
+      void reader.cancel().catch(() => undefined);
+      throw error;
     } finally {
       reader.releaseLock();
     }
@@ -536,6 +546,7 @@ export class AzureOpenAIProvider implements LLMProvider {
     let streamError: Error | undefined;
     let sawTerminalEvent = false;
     let sawFinishReason = false;
+    let refusal: "refusal" | "content_filter" | undefined;
 
     await this.consumeSseEvents(response, (eventData) => {
       if (!eventData) return;
@@ -551,6 +562,7 @@ export class AzureOpenAIProvider implements LLMProvider {
       }
 
       if (payload?.error) {
+        throwIfProviderBlocked(payload);
         streamError = new Error(payload.error.message || "Azure OpenAI streaming request failed");
         return;
       }
@@ -564,6 +576,21 @@ export class AzureOpenAIProvider implements LLMProvider {
       }
 
       const choice = Array.isArray(payload?.choices) ? payload.choices[0] : undefined;
+      if (
+        [choice?.delta, choice?.message].some(
+          (message) =>
+            message?.refusal ||
+            (Array.isArray(message?.content) &&
+              message.content.some((part: Any) => part?.type === "refusal")),
+        ) ||
+        choice?.finish_reason === "refusal" ||
+        choice?.finish_reason === "content_filter"
+      ) {
+        // Do not wait for [DONE]. A stream error after this event cannot
+        // override a refusal or send its text to the progress callback.
+        refusal = choice.finish_reason === "content_filter" ? "content_filter" : "refusal";
+        return false;
+      }
       const deltaText = choice?.delta?.content;
       if (typeof deltaText === "string" && deltaText.length > 0) {
         contentText += deltaText;
@@ -630,11 +657,6 @@ export class AzureOpenAIProvider implements LLMProvider {
           finishReason = "end_turn";
           sawFinishReason = true;
           break;
-        case "content_filter":
-          finishReason = "refusal";
-          sawFinishReason = true;
-          sawTerminalEvent = true;
-          break;
         case null:
         case undefined:
           break;
@@ -648,6 +670,14 @@ export class AzureOpenAIProvider implements LLMProvider {
       }
     });
 
+    if (refusal) {
+      return {
+        content: [],
+        stopReason: "refusal",
+        providerStopReason: refusal,
+        usage: { inputTokens, outputTokens, cachedTokens, cacheWriteTokens },
+      };
+    }
     if (streamError) throw streamError;
     if (!sawTerminalEvent || !sawFinishReason) {
       throw new Error("Azure OpenAI stream ended without a terminal response");
@@ -672,17 +702,14 @@ export class AzureOpenAIProvider implements LLMProvider {
     const finalFinishReason: LLMResponse["stopReason"] = finishReason;
     const shouldExposeToolCalls =
       String(finalFinishReason) !== "max_tokens" && String(finalFinishReason) !== "refusal";
-    for (const [index, toolCall] of shouldExposeToolCalls
+    for (const [, toolCall] of shouldExposeToolCalls
       ? [...streamedToolCalls.entries()].sort((a, b) => a[0] - b[0])
       : []) {
-      if (!toolCall.name) {
-        continue;
-      }
       const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.argumentsText);
       content.push({
         type: "tool_use",
-        id: toolCall.id || `call_${index}`,
-        name: toolCall.name,
+        id: toolCall.id ?? "",
+        name: toolCall.name ?? "",
         input: parsedArguments.input,
         ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
       });
@@ -691,7 +718,7 @@ export class AzureOpenAIProvider implements LLMProvider {
       content.push({ type: "text", text: "" });
     }
 
-    return {
+    return finalizeCompatibleToolCalls({
       content,
       stopReason: finishReason,
       usage:
@@ -703,7 +730,7 @@ export class AzureOpenAIProvider implements LLMProvider {
               ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
             }
           : undefined,
-    };
+    });
   }
 
   private async fromResponsesStreamResponse(
@@ -731,6 +758,7 @@ export class AzureOpenAIProvider implements LLMProvider {
     let streamError: Error | undefined;
     let sawTerminalEvent = false;
     let allowStreamedTools = true;
+    let incompleteToolItem = false;
 
     const normalizeStreamedToolCallIdentifier = (value: unknown): string | undefined => {
       if (value === undefined || value === null) {
@@ -762,7 +790,8 @@ export class AzureOpenAIProvider implements LLMProvider {
       const key = existingKey ?? `streamed_tool_call_${nextToolOrder}`;
       const existing = streamedToolCalls.get(key) ?? {
         order: nextToolOrder++,
-        id: callId || itemId || key,
+        // The stream assembly key is local, never a provider-issued call ID.
+        id: callId || itemId || "",
         argumentsText: "",
       };
 
@@ -796,6 +825,7 @@ export class AzureOpenAIProvider implements LLMProvider {
         return;
       }
 
+      throwIfResponsesStreamBlocked(payload);
       if (payload?.type === "response.failed" || payload?.type === "error" || payload?.error) {
         const detail = payload?.response?.error || payload?.error;
         const message = typeof detail === "string" ? detail : detail?.message;
@@ -840,6 +870,14 @@ export class AzureOpenAIProvider implements LLMProvider {
             streamedReasoning.set(payload.output_index ?? item.id, item);
           }
           if (item?.type === "function_call") {
+            if (
+              payload.type === "response.output_item.done" &&
+              item.status !== undefined &&
+              item.status !== "completed"
+            ) {
+              incompleteToolItem = true;
+              break;
+            }
             const existing = getStreamedToolCall({
               callId: item.call_id,
               itemId: item.id,
@@ -889,7 +927,10 @@ export class AzureOpenAIProvider implements LLMProvider {
           if (payload.type === "response.completed") {
             allowStreamedTools = true;
           }
-          completedResponse = payload.response;
+          completedResponse =
+            payload.type === "response.incomplete"
+              ? { ...payload.response, status: "incomplete" }
+              : payload.response;
           if (payload.response?.usage) {
             inputTokens = payload.response.usage.input_tokens ?? inputTokens;
             outputTokens = payload.response.usage.output_tokens ?? outputTokens;
@@ -947,7 +988,11 @@ export class AzureOpenAIProvider implements LLMProvider {
         completedResponse,
         request.model || this.deployment,
       );
-      if (streamedReasoning.size) {
+      if (
+        streamedReasoning.size &&
+        parsed.stopReason !== "refusal" &&
+        parsed.stopReason !== "malformed"
+      ) {
         const terminal = parsed.reasoning ?? [];
         const seen = new Set(
           terminal.map((item) => (item.data as Any).id ?? (item.data as Any).encrypted_content),
@@ -961,10 +1006,9 @@ export class AzureOpenAIProvider implements LLMProvider {
         ];
       }
       const shouldFallbackToStreamedText =
+        (parsed.stopReason === "end_turn" || parsed.stopReason === "max_tokens") &&
         contentText.length > 0 &&
-        parsed.content.length === 1 &&
-        parsed.content[0]?.type === "text" &&
-        parsed.content[0].text === "";
+        parsed.content.length === 0;
       return {
         ...parsed,
         content: shouldFallbackToStreamedText
@@ -983,6 +1027,14 @@ export class AzureOpenAIProvider implements LLMProvider {
       };
     }
 
+    if (incompleteToolItem) {
+      return {
+        content: [],
+        stopReason: "malformed",
+        providerStopReason: "MALFORMED_FUNCTION_CALL",
+        usage: { inputTokens, outputTokens, cachedTokens, cacheWriteTokens },
+      };
+    }
     if (allowStreamedTools && streamedToolCalls.size > 0) {
       finishReason = "tool_use";
     }
@@ -994,14 +1046,11 @@ export class AzureOpenAIProvider implements LLMProvider {
     for (const toolCall of allowStreamedTools && finishReason === "tool_use"
       ? [...streamedToolCalls.values()].sort((a, b) => a.order - b.order)
       : []) {
-      if (!toolCall.name) {
-        continue;
-      }
       const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.argumentsText);
       content.push({
         type: "tool_use",
         id: toolCall.id,
-        name: toolCall.name,
+        name: toolCall.name ?? "",
         input: parsedArguments.input,
         ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
       });
@@ -1010,9 +1059,9 @@ export class AzureOpenAIProvider implements LLMProvider {
       content.push({ type: "text", text: "" });
     }
 
-    return {
+    return finalizeCompatibleToolCalls({
       content,
-      stopReason: content.some((block) => block.type === "tool_use") ? "tool_use" : finishReason,
+      stopReason: finishReason,
       ...(streamedReasoning.size
         ? {
             reasoning: reasoningFromResponsesOutput(
@@ -1030,57 +1079,17 @@ export class AzureOpenAIProvider implements LLMProvider {
               ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
             }
           : undefined,
-    };
+    });
   }
 
   private fromResponsesApiResponse(response: Any, model = this.deployment): LLMResponse {
-    const content: LLMContent[] = [];
-    let sawToolCall = false;
-    const responseAllowsTools =
-      (response?.status === undefined || response?.status === "completed") &&
-      mapResponsesApiStopReason(response, false) === "end_turn";
-
-    if (Array.isArray(response?.output)) {
-      response.output.forEach((item: Any, index: number) => {
-        if (item.type === "message") {
-          const blocks = Array.isArray(item.content) ? item.content : [];
-          for (const block of blocks) {
-            if (block.type === "output_text" && typeof block.text === "string") {
-              content.push({ type: "text", text: block.text });
-            }
-          }
-        } else if (
-          item.type === "function_call" &&
-          responseAllowsTools &&
-          (item.status === undefined || item.status === "completed")
-        ) {
-          sawToolCall = true;
-          const id = item.call_id || item.id || `call_${index}`;
-          const parsedArguments = parseOpenAICompatibleToolArguments(item.arguments);
-          content.push({
-            type: "tool_use",
-            id,
-            name: item.name,
-            input: parsedArguments.input,
-            ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
-          });
-        }
-      });
-    }
-
-    if (content.length === 0 && typeof response?.output_text === "string") {
-      content.push({ type: "text", text: response.output_text });
-    }
-
-    if (content.length === 0) {
-      content.push({ type: "text", text: "" });
-    }
-
-    const reasoning = reasoningFromResponsesOutput(response.output, model);
+    const result = fromResponsesApiOutput(response);
+    const reasoning = reasoningFromResponsesOutput(response?.output, model);
     return {
-      content,
-      ...(reasoning.length ? { reasoning } : {}),
-      stopReason: mapResponsesApiStopReason(response, sawToolCall),
+      ...result,
+      ...(reasoning.length && result.stopReason !== "refusal" && result.stopReason !== "malformed"
+        ? { reasoning }
+        : {}),
       usage: response?.usage
         ? {
             inputTokens: response.usage.input_tokens ?? 0,
@@ -1107,7 +1116,7 @@ export class AzureOpenAIProvider implements LLMProvider {
     );
   }
 
-  /** Model output validation failures that often succeed on retry (content filter false positives, malformed tool args). */
+  /** Invalid output may recover. Explicit content filtering is terminal. */
   private isModelOutputValidationError(message: string): boolean {
     const normalized = String(message || "").toLowerCase();
     return normalized.includes("model produced invalid content");
@@ -1191,6 +1200,7 @@ export class AzureOpenAIProvider implements LLMProvider {
           maxTokens: withReasoningOutputHeadroom(
             originalRequest.maxTokens,
             requestedReasoningEffort,
+            originalRequest.outputTokenCap,
           ),
         }
       : originalRequest;
@@ -1311,6 +1321,7 @@ export class AzureOpenAIProvider implements LLMProvider {
         let errorData = (firstChatResult as Any).errorData as { error?: { message?: string } };
         const response = (firstChatResult as Any).response as Response;
 
+        throwIfProviderBlocked(errorData);
         if (this.isChatCompletionUnsupported(errorData)) {
           return await runResponses(shouldStream, requestedReasoningEffort);
         }
@@ -1323,6 +1334,7 @@ export class AzureOpenAIProvider implements LLMProvider {
 
           errorData = (retryResult as Any).errorData as { error?: { message?: string } };
           const retryResponse = (retryResult as Any).response as Response;
+          throwIfProviderBlocked(errorData);
           if (this.isChatCompletionUnsupported(errorData)) {
             return await runResponses(shouldStream, requestedReasoningEffort);
           }
@@ -1335,6 +1347,7 @@ export class AzureOpenAIProvider implements LLMProvider {
 
       return firstChatResult;
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       if (error.name === "AbortError" || error.message?.includes("aborted")) {
         logger.debug("[Azure OpenAI] Request aborted");
         throw new Error("Request cancelled");

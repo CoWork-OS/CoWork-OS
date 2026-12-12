@@ -7,6 +7,11 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { IPC_CHANNELS } from "../../shared/types";
 import {
+  projectDeliverySchema,
+  projectFilePathSchema,
+  SHA256_PATTERN,
+} from "../../shared/project-delivery";
+import {
   PROJECT_CONSTRAINTS_MAX,
   PROJECT_GOAL_MAX,
   PROJECT_MAX_DUE_AT,
@@ -38,6 +43,7 @@ const PlanTaskSchema = z
     title: z.string().trim().min(1).max(PROJECT_TASK_TITLE_MAX),
     instructions: z.string().trim().min(1).max(PROJECT_TASK_TEXT_MAX),
     output: z.string().trim().min(1).max(PROJECT_TASK_TEXT_MAX),
+    delivery: projectDeliverySchema,
     check: z.string().trim().min(1).max(PROJECT_TASK_TEXT_MAX),
     dependsOn: z.array(z.string().regex(PROJECT_TASK_KEY_PATTERN)).max(PROJECT_MAX_TASKS),
   })
@@ -61,6 +67,24 @@ const StartSchema = z
   })
   .strict();
 
+const DigestSchema = z.string().regex(SHA256_PATTERN);
+const RevisionSchema = z
+  .object({
+    projectId: ProjectIdSchema,
+    runId: z.string().uuid(),
+    taskKey: z.string().regex(PROJECT_TASK_KEY_PATTERN),
+    taskId: z.string().uuid(),
+    artifactId: z.string().min(1).max(256),
+    path: projectFilePathSchema,
+    sha256: DigestSchema,
+  })
+  .strict();
+const PreviewSchema = RevisionSchema.extend({ reviewSha256: DigestSchema.optional() });
+const AcceptSchema = RevisionSchema.extend({
+  reviewId: z.string().uuid(),
+  reviewedSha256: DigestSchema,
+});
+
 export function setupWorkspaceProjectHandlers(deps: {
   service: WorkspaceProjectService;
   /** Projects start work in a local folder: only the main desktop window and its person. */
@@ -71,6 +95,8 @@ export function setupWorkspaceProjectHandlers(deps: {
   rateLimiter.configure(IPC_CHANNELS.WORKSPACE_PROJECT_GET, RATE_LIMIT_CONFIGS.frequent);
   rateLimiter.configure(IPC_CHANNELS.WORKSPACE_PROJECT_OVERVIEW, RATE_LIMIT_CONFIGS.frequent);
   rateLimiter.configure(IPC_CHANNELS.WORKSPACE_PROJECT_START, RATE_LIMIT_CONFIGS.expensive);
+  rateLimiter.configure(IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW, RATE_LIMIT_CONFIGS.expensive);
+  rateLimiter.configure(IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT, RATE_LIMIT_CONFIGS.expensive);
   const admit = (event: IpcMainInvokeEvent, channel: string) => {
     if (!rateLimiter.check(channel)) {
       const resetSec = Math.ceil(rateLimiter.getResetTime(channel) / 1000);
@@ -97,6 +123,16 @@ export function setupWorkspaceProjectHandlers(deps: {
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_PROJECT_START, async (event, input: unknown) => {
     admit(event, IPC_CHANNELS.WORKSPACE_PROJECT_START);
     return await service.start(validateInput(StartSchema, input, "project start"));
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW, async (event, input: unknown) => {
+    admit(event, IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW);
+    return await service.preview(validateInput(PreviewSchema, input, "project file"));
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT, async (event, input: unknown) => {
+    admit(event, IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT);
+    return await service.accept(validateInput(AcceptSchema, input, "reviewed project file"));
   });
 
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_PROJECT_STOP, async (event, input: unknown) => {

@@ -2,7 +2,7 @@
 
 This document describes the current execution concept for planning, step execution, follow-up turns, delegation, and verification guidance in CoWork OS.
 
-The model is built around four rules:
+The runtime follows these rules.
 
 - tool guidance should live with the tool definition instead of being duplicated across prompts
 - access boundaries should be resolved once at task start and carried through every execution surface
@@ -117,41 +117,47 @@ of where the candidate content came from.
 
 ## Tool Attempts and Unknown Outcomes
 
-A call that can change something outside the conversation is recorded before it is dispatched,
-so a timeout, a lost connection, a stop or a crash leaves a record instead of nothing.
+`resolveToolEffect` classifies a call as `read`, `write` or `unknown`. Unrecognized effects
+take the conservative path. Read-only calls can continue if the change log is unavailable.
+A read can still fail, including by timing out. A write that times out after dispatch may have
+changed the world.
 
-- **Effect.** `resolveToolEffect` (`src/electron/agent/runtime/tool-effect.ts`) classifies each
-  call as `read`, `write` or `unknown`. Built-in tools use the same taxonomy as the permission
-  engine (`isMutatingTool`, which consults `TOOL_GROUPS["group:write"]` and
-  `["group:destructive"]` first). An MCP tool is a read only when its server marks it
-  `readOnlyHint`; otherwise its effect is `unknown`.
-- **Attempts.** For `write` and `unknown` calls, `TaskExecutor` writes a `tool_attempts` row
-  (`started`) before dispatch and finishes it as `completed`, `failed`, `cancelled` or `unknown`.
-  The store is `src/electron/database/tool-attempt-sql.ts`, reached through the async
-  `ToolAttemptRepository` facade.
-- **Idempotency key.** `sha256(taskId, stepId, toolName, canonical arguments)`, truncated to 32 hex
-  characters. It depends only on persisted inputs, so it is the same across retries and restarts.
-- **Unknown outcome.** When a `write` or `unknown` call times out, loses its transport or is
-  aborted while running, `normalizeToolOutcome(…, { effect })` returns `unknown` instead of
-  `error`. The model receives: "Outcome unknown: `<tool>` may have completed. Do not repeat it
-  blindly. First check the current state with `<read tool>`. If you must retry, reuse idempotency
-  key `<key>`." Read-only calls keep the previous timeout handling.
-- **Read-back.** A later successful read of the same target marks the attempt `checked`. A later
-  completed call with the same idempotency key also settles it.
-- **Completion.** When a task finishes with an unknown attempt that was neither read back nor
-  repeated successfully, it ends `needs_user_action` instead of `ok` or `partial_success`, and
-  the summary gets a "Not verified: …" line naming each call.
-- **Restart.** At startup, attempts a previous process left `started` become `unknown`
-  (`process_restarted`).
-- **Stop.** `agent_interrupt_confirmed` carries `inFlight`: the calls that were running when the
-  stop was requested, each with `toolName`, `attemptId`, `idempotencyKey`, `effect` and
-  `outcome` (`unknown`, `completed` or `cancelled`). Calls still open become `unknown`, and the
-  persisted cancellation reason names them.
+### Dispatch
 
-Replay fixtures `unknown-outcome` and `stop-in-flight` in
-`src/electron/sessions/WorkSessionReplayEvaluationService.ts` check that an unresolved unknown
-outcome never replays as `completed` (finding `false_success:unknown_outcome`) and that a stop
-reports the call in flight.
+1. The host creates an operation ID and a fresh attempt ID. The idempotency key includes
+   the task, step, tool, canonical arguments and operation ID. Two intentional sends of the
+   same text have different keys. Tool arguments cannot supply a host attempt.
+2. The tracker persists an intent for a write or unknown effect. A missing or failed insert
+   stops dispatch. The executor and direct registry entry points share this rule. A shell
+   command awaiting local approval crosses a second durable check just before launch.
+3. `normalizeToolOutcome` resolves failures, blocks, cancellations, incomplete results and
+   confirmations before the caller uses the payload. A positive flag cannot erase a contradictory
+   failure. A queued job keeps its handle. If the receipt cannot be saved, the attempt remains
+   open. A confirmed workspace path error can yield a fresh attempt on another authorized
+   target. Its result belongs only to that second path.
+4. The completion transaction checks open attempts across the task before applying any
+   display limit. An unresolved write blocks clean completion. Stop preserves the cancellation
+   and reports outstanding effects. A late receipt can settle an attempt while the task stays
+   cancelled.
+
+### Reconciliation
+
+A read-back can verify the latest replacement write only on the same task run and path, with
+complete text whose SHA-256 matches the expected bytes. A file listing, stat, partial read,
+different content, and matching arguments alone cannot settle it. Background processes close
+through their attempt's exit callback. Accepted generation jobs bind the tool, provider and job
+reference to the originating attempt. A downloaded output has a separate local write intent.
+Application execution uses the durable operation, the bound task run and a verified receipt.
+Planning an operation and executing it are separate commands.
+
+Startup pages through abandoned attempts, leaving active owners alone. A command that never
+crossed the approval check is recorded as undispatched. Where dispatch may have happened,
+CoWork keeps the effect unknown. Use [Inspect changes](work-session-model.md#recovery-actions)
+before taking further action. Replaying a timeline or closing a review never sends the change again.
+
+Regression coverage includes `executor-durable-verdict.test.ts`, `run-state-sql.test.ts`,
+`daemon-run-recovery.integration.test.ts` and the replay cases `unknown-outcome` and
+`stop-in-flight` in `WorkSessionReplayEvaluationService.ts`.
 
 ## Coverage and Data Time in Tool Results
 
@@ -305,78 +311,25 @@ Side Chat is a special fork-backed session source for questions about an active 
 
 ## Output Budget Policy
 
-When `COWORK_LLM_OUTPUT_POLICY=adaptive` is enabled, execution turns use a centralized output-budget resolver instead of depending on scattered per-provider defaults.
+The resolver in `src/electron/agent/llm/output-token-policy.ts` derives a budget for each initial
+turn, tool follow-up, continuation and eligible retry. It resolves model identity independently
+of the endpoint, then applies request overrides, reasoning needs, endpoint limits, available
+context and spend limits. Re-evaluate the constraints when changing routes. The
+`llm_output_budget` diagnostic identifies the binding constraint.
 
-### Shared policy path
-
-The active execution path resolves output limits from:
-
-- provider family
-- model id
-- request kind
-- explicit task-level `maxTokens`, when present
-- global env overrides
-- known adapter hard caps where available
-- context headroom
-
-This logic is shared across step execution and follow-up loops so they do not drift.
-
-Selection precedence is:
-
-1. task-level `agentConfig.maxTokens`
-2. `COWORK_LLM_MAX_OUTPUT_TOKENS`
-3. adaptive family defaults
-4. final clamping by known hard caps and context headroom
-
-### Request kinds
-
-The policy distinguishes:
-
-- `agentic_main`
-- `tool_followup`
-- `continuation`
-
-That lets the runtime start conservatively on the first turn, then reserve more output room after tool results are present.
-
-### Default behavior
-
-Current internal defaults:
-
-- main execution turn: `8000`
-- tool follow-up turn: `16000`
-- escalated retry: `48000`
-- escalated retry for Anthropic-family routes: `64000`
-- generic fallback escalation: `16000`
-
-The runtime still clamps these values against context headroom and known provider limits before the request is sent.
-
-### Provider-aware transport mapping
-
-The output-budget resolver also decides which provider field should carry the limit:
-
-- `max_tokens`
-- `max_completion_tokens`
-- `max_output_tokens`
-
-This keeps transport differences centralized instead of duplicating field-selection logic across execution code paths.
-
-### Truncation recovery
-
-When a turn stops because it hit the output limit:
-
-1. the runtime retries the same request once with the escalated budget
-2. if the retried response still truncates but contains visible partial output, the existing continuation path is used
-3. if the retried response is reasoning-only or otherwise empty, continuation retries are skipped and the runtime surfaces targeted guidance instead
-
-This means continuation prompts are now the fallback path, not the first response to every truncation.
-
-### Explicit chat exception
-
-The explicit chat path keeps its own output behavior for now. The adaptive policy described here applies to the agentic execution and follow-up loops first, while `legacy` mode preserves the pre-existing executor behavior.
+Both direct and routed DeepSeek V4 Pro continuations default to 16,000 tokens under equivalent
+settings. The [provider budget table and reproducible comparison](providers.md#output-budgeting)
+document the overrides, limits, and cost and throughput assumptions. Offline estimates do not
+measure live provider latency. Truncated tool arguments cannot authorize a dispatch.
 
 ## Delegation Contract
 
-Delegation now resolves through a structured briefing contract instead of passing child prompts through unchanged.
+A runtime selection or an approved, scoped delegation authorizes an external handoff. Mentioning
+an agent in instructions, quoted text, an attachment, a project description or an email address
+does not select it. A proposed external child identifies the target and shows the brief for
+approval. The host rechecks permissions on the initial turn and on follow-ups. An explicit
+provider block or refusal stops automatic rerouting. Select local collaborators using the
+composer's role choices.
 
 ### Worker roles
 
@@ -439,7 +392,16 @@ Extraction-mode guardrails, fanout limits, and depth limits still apply on top o
 
 ## Verification Guidance
 
-Verification is now nudged earlier in the turn loop.
+A text answer can be a single word, number or sentence in any language. The output contract
+controls the check. Character counts, an English findings vocabulary and Markdown structure
+are poor measures of correctness. A status-only reply may prompt clarification. A request to
+produce a file or perform an action requires evidence from this run. A statement that a format
+is unavailable can answer a factual question. It cannot supply a requested document.
+
+A mandatory verifier must finish and return a usable verdict. A thrown exception, timeout,
+missing result or blocking verdict withholds success. If the work otherwise passed, the desktop
+can run the read-only verification again on the same run. A clean retry never reproduces the
+original operation. See [recovery actions](work-session-model.md#recovery-actions).
 
 ### Checklist reminders
 

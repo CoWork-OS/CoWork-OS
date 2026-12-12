@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { TaskExecutor } from "../executor";
 import { APPROVAL_GATED_TOOL_TIMEOUT_MS } from "../approval-timeouts";
 import {
@@ -268,6 +269,8 @@ describe("TaskExecutor getToolTimeoutMs", () => {
     const createExecutor = (executeTool: () => Promise<unknown>) => {
       const executor = Object.create(TaskExecutor.prototype) as Any;
       executor.task = { id: "task-1", agentConfig: { deepWorkMode: false } };
+      const store = testToolAttemptStore();
+      executor.daemon = { getToolAttemptRepository: () => store };
       executor.abortController = new AbortController();
       executor.streamingToolExecutor = null;
       executor.currentStepId = null;

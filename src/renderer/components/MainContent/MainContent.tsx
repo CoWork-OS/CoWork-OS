@@ -7077,10 +7077,13 @@ function MainContentComponent({
 
   // A new session (sidebar New, File > New Task, the tray) opens with the cursor in the
   // composer, so typing goes into the first message. A text field or dialog keeps its focus.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (task?.id) return;
+    const focusAtOpen = document.activeElement;
     const frame = window.requestAnimationFrame(() => {
       const active = document.activeElement as HTMLElement | null;
+      // A user may already have moved to a Home action before the first frame.
+      if (active && active !== document.body && active !== focusAtOpen) return;
       const editing =
         active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
       if (editing || active?.closest("[role='dialog'], dialog")) return;

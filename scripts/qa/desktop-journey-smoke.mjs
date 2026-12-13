@@ -372,6 +372,7 @@ async function verifyProjectDraft() {
   await press(project);
   await page.locator(".welcome-view").waitFor();
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".welcome-input"));
   assert.equal(
     await page
       .locator(".welcome-input")
@@ -412,8 +413,30 @@ async function verifyProjectDraft() {
       .first()
       .click();
   await page.locator(".input-field.input-textarea").filter({ hasText: taskDraft }).waitFor();
+  if (visualTheme === "warm") {
+    // Focus the waiting session as soon as Home mounts, before its deferred autofocus.
+    await page.evaluate((title) => {
+      const observer = new MutationObserver(() => {
+        const waiting = [...document.querySelectorAll(".work-home-row")].find((row) =>
+          row.textContent?.includes(title),
+        );
+        if (!waiting) return;
+        observer.disconnect();
+        waiting.focus();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }, pauseTitle);
+  }
   await press(project);
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
+  if (visualTheme === "warm") {
+    const waiting = page.locator(".work-home-row").filter({ hasText: pauseTitle });
+    const retainedFocus = await waiting.evaluate(async (row) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return document.activeElement === row;
+    });
+    assert(retainedFocus, "Home should keep focus on the session chosen by the user");
+  }
 }
 
 async function verifyFileIdentity() {

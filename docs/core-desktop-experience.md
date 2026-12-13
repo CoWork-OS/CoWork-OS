@@ -38,7 +38,7 @@ We considered three starting points.
 
 - The initial composer, folder, permissions and send action fit a 1200 × 800 window. The user can reach examples and global search without knowing a shortcut.
 - A waiting task opens from Home in one action. No task is resumed, approved or submitted by opening it. Closed approvals and paused tasks never appear as successes.
-- Starting from a project opens an unsent draft in that folder and leaves the prior session in its own folder.
+- Starting from a project opens an unsent draft in that folder and leaves the prior session in its own folder. The composer is ready for typing. If the user immediately moves focus to a waiting session, Enter opens that session.
 - All five files in the sample turn are reachable without leaving the conversation. The two notes can be distinguished before opening. The filename with spaces works inside the answer.
 - The file preview and chat remain usable together. A user can still inspect the task panel, close the preview, and continue the conversation. A follow-up cannot silently replace an unsaved edit.
 - Capture the real interface, run focused regression tests and build both desktop and browser renderers. Record which checks used a simulated provider. A static fixture does not establish real provider performance or a measured improvement for users.

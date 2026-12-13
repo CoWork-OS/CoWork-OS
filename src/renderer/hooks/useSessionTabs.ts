@@ -73,6 +73,8 @@ export interface UseSessionTabsOptions<View extends string> {
   /** The view that shows a session; its entries carry the task id. */
   mainView: View;
   isKnownView: (view: string) => view is View;
+  /** Only prompt when committing a new active destination, before mutating tab history. */
+  canLeave?: () => boolean;
   /** Shows an entry in the window (opens the session, or switches the view). */
   applyEntryRef: MutableRefObject<(entry: NavigationEntry<View>) => void>;
   /** The sidebar's loaded sessions: titles, and a hint that one was archived or deleted. */
@@ -103,6 +105,7 @@ export function useSessionTabs<View extends string>({
   mainView,
   isKnownView,
   applyEntryRef,
+  canLeave,
   tasks,
   isTaskGone,
 }: UseSessionTabsOptions<View>): SessionTabsController<View> {
@@ -142,14 +145,16 @@ export function useSessionTabs<View extends string>({
   /** Store the next state; when the active tab's place changed, show it in the window. */
   const commit = useCallback(
     (next: SessionTabsState<View>, forceApply = false) => {
+      const entry = getActiveDestination(next);
+      const changing = !isSameNavigationEntry(entry, locationRef.current);
+      if (changing && canLeave?.() === false) return;
       store.setState(next);
       syncView();
-      const entry = getActiveDestination(next);
-      if (!forceApply && isSameNavigationEntry(entry, locationRef.current)) return;
+      if (!forceApply && !changing) return;
       pendingRef.current = { entry, startedAt: Date.now() };
       applyEntryRef.current(entry);
     },
-    [applyEntryRef, store, syncView],
+    [applyEntryRef, canLeave, store, syncView],
   );
 
   const removeGone = useCallback(

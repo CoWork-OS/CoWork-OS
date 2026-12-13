@@ -13,7 +13,10 @@ describe("App sub-agent panel wiring", () => {
     expect(body).toContain("setSpreadsheetArtifact(null);");
     expect(body).toContain("setBrowserWorkbench(null);");
     expect(body).toContain("setSpawnedAgentSidebar(null);");
-    expect(body).toContain("if (sideChat) onCloseSideChat();");
+    expect(body).toContain("if (sideChatOpenRef.current) onCloseSideChat();");
+    expect(body).toMatch(
+      /if \(!canReplaceArtifact\(\)\) return;\s*setSpreadsheetArtifact\(null\);/,
+    );
     expect(body).toContain("onViewSubAgents();");
     expect(source).toContain("onViewSubAgents={viewSubAgents}");
   });

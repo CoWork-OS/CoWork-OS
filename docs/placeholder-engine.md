@@ -1,10 +1,10 @@
 # Placeholder Engine
 
-The placeholder engine powers the rotating prompt suggestions shown in the main input box. It progressively personalises what users see based on how well the system knows them.
+The placeholder engine personalises suggestions on the Terminal welcome screen. On [Modern and Calm Home](core-desktop-experience.md), the composer shows a static hint for the selected mode and skips the personalised playlist.
 
 ## Overview
 
-When the input box is empty, a placeholder cycles every 4 seconds with a fade transition. Rather than showing random suggestions from a flat list, the engine selects prompts that are relevant to the current user's persona and context.
+When the Terminal composer is empty and unfocused, it cycles through suggestions. The engine starts with general prompts and uses the available profile and workspace context to select more specific ones.
 
 ```
 Cold start (new user)  -->  Persona-detected  -->  Fully personalised
@@ -156,23 +156,7 @@ These are deduplicated against the static pool to avoid repeats.
 
 ## Rotation & Animation
 
-The placeholder cycles every **4 seconds** with a 300ms CSS fade transition:
-
-1. `placeholderFading` set to `true` → opacity transitions to 0
-2. After 300ms, index advances, `placeholderFading` set to `false` → opacity transitions back
-3. Cycling pauses automatically when the user has typed anything (`inputValue` is non-empty)
-
-The placeholder is rendered as a custom overlay `<span>` (not the native `placeholder` attribute) so the fade animation can be controlled via CSS.
-
-```css
-.cli-rotating-placeholder {
-  color: var(--color-text-muted);
-  transition: opacity 0.3s ease;
-}
-.cli-rotating-placeholder.fading {
-  opacity: 0;
-}
-```
+`TypewriterPlaceholder` displays each phrase in a `.cli-rotating-placeholder` overlay. It types, holds and erases the phrase before advancing to the next suggestion. With reduced motion enabled, the first phrase stays visible without animation. Focusing the Terminal composer or entering text removes the overlay and cancels its timer.
 
 ## Adding New Placeholders
 

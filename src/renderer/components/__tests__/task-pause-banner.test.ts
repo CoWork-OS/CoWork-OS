@@ -5,6 +5,19 @@ import { describe, expect, it, vi } from "vitest";
 import { TaskPauseBanner, TaskPauseBannerDetailsContent } from "../TaskPauseBanner";
 
 describe("TaskPauseBanner", () => {
+  it("keeps the instruction and controls without repeating an answer already in the chat", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(TaskPauseBanner, {
+        message: "I have the sizes and proposed quantities.",
+        messageInConversation: true,
+        onStopTask: vi.fn(),
+      }),
+    );
+    expect(markup).not.toContain("proposed quantities");
+    expect(markup).toContain("Reply to continue");
+    expect(markup).toContain("Stop task");
+  });
+
   it("renders profile-first actions for command-tool pauses", () => {
     const markup = renderToStaticMarkup(
       React.createElement(TaskPauseBanner, {

@@ -1,8 +1,8 @@
 import type { RightPanelMode } from "../../shared/types";
 import {
   RESIZABLE_DIVIDER_WIDTH,
-  RESIZABLE_MAIN_MIN_WIDTH,
-  RESIZABLE_SIDEBAR_MIN_WIDTH,
+  CONVERSATION_READING_WIDTH,
+  WORKBENCH_READING_WIDTH,
 } from "./resizable-sidebar-layout";
 
 /** Docked card width; keep in step with `--right-panel-width` in styles/index.css. */
@@ -33,14 +33,14 @@ export function getDockedRightPanelReservedWidth(panelWidth: number): number {
   return Math.max(0, panelWidth) + RIGHT_PANEL_DOCK_GAP;
 }
 
-/** Whether chat, a workbench sidebar and the docked panel all fit at their minimum widths. */
+/** Keep room to read both the conversation and the file before adding a third column. */
 export function canDockBesideWorkbench(containerWidth: number, panelWidth: number): boolean {
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) return false;
   return (
     containerWidth >=
-    RESIZABLE_MAIN_MIN_WIDTH +
+    CONVERSATION_READING_WIDTH +
       RESIZABLE_DIVIDER_WIDTH +
-      RESIZABLE_SIDEBAR_MIN_WIDTH +
+      WORKBENCH_READING_WIDTH +
       getDockedRightPanelReservedWidth(panelWidth)
   );
 }

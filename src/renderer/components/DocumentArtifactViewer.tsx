@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useArtifactRefresh } from "./useArtifactRefresh";
 import { requestArtifactClose } from "./utils/artifact-close";
 import {
   AlignLeft,
@@ -60,7 +61,7 @@ type PendingDocumentAttachment = {
 
 type DocumentArtifactViewerProps = {
   /** Told whenever the file gains or loses unsaved changes. */
-  onUnsavedChange?: (unsaved: boolean) => void;
+  onUnsavedChange?: (unsaved: boolean, saving?: boolean) => void;
   filePath: string;
   workspacePath: string;
   mode: DocumentArtifactViewerMode;
@@ -306,11 +307,8 @@ export function DocumentArtifactViewer({
   const [showMarkdownSource, setShowMarkdownSource] = useState(false);
   const [copyMessage, setCopyMessage] = useState("");
   const [dirty, setDirty] = useState(false);
-  // The side panel asks before switching away from a file with unsaved changes.
-  useEffect(() => {
-    onUnsavedChange?.(dirty);
-  }, [dirty, onUnsavedChange]);
   const [saving, setSaving] = useState(false);
+  const refresh = useArtifactRefresh(filePath, refreshKey, dirty, saving, onUnsavedChange);
   const [editorInitializedKey, setEditorInitializedKey] = useState("");
   const [fullscreenMessage, setFullscreenMessage] = useState("");
   const [fullscreenSending, setFullscreenSending] = useState(false);
@@ -378,7 +376,7 @@ export function DocumentArtifactViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath, refreshKey]);
+  }, [filePath, workspacePath, refresh.loaded]);
 
   useEffect(() => {
     if (!copyMessage) return;
@@ -442,13 +440,14 @@ export function DocumentArtifactViewer({
 
   const handleSaveDocument = async () => {
     if (!editorRef.current || saving || !canEditDirectly) return;
+    if (!refresh.confirmSave()) return;
     const savedRevision = editRevisionRef.current;
     setSaving(true);
     setCopyMessage("");
     try {
       const blocks = extractEditableDocumentBlocks(editorRef.current);
       const result = await window.electronAPI.updateDocumentFile({
-        filePath,
+        filePath: fileData?.path || filePath,
         workspacePath,
         blocks,
       });
@@ -807,6 +806,7 @@ export function DocumentArtifactViewer({
         )}
       </div>
 
+      {refresh.notice}
       <div className="document-viewer-content">{renderDocumentBody()}</div>
 
       {mode === "fullscreen" && onSendMessage && (

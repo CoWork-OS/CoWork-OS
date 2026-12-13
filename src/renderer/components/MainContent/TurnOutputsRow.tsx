@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { artifactTabLabels } from "../../utils/artifact-tabs";
 import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { describeKeepCurrentEvery } from "../../../shared/keep-file-current";
@@ -132,7 +133,7 @@ function TurnUndoConfirm({
 
 /**
  * The single end-of-turn line listing the files a turn wrote. Each file opens in the side
- * panel (right-click for other apps or Finder); "View all" opens the Files list.
+ * panel (right-click for other apps or Finder). The session list spans all turns.
  */
 export function TurnOutputsRow({
   files,
@@ -169,6 +170,8 @@ export function TurnOutputsRow({
   const [reviewing, setReviewing] = useState(false);
   // The turn as it was when Review opened stays the frame if every change gets put back.
   const [reviewTurnKey, setReviewTurnKey] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const labels = useMemo(() => artifactTabLabels(files), [files]);
   if (files.length === 0) return null;
   const lineChanges = changeSet ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
@@ -184,8 +187,8 @@ export function TurnOutputsRow({
       setBusy(false);
     }
   };
-  const visibleFiles = files.slice(0, MAX_VISIBLE_FILES);
-  const hiddenCount = files.length - visibleFiles.length;
+  const visibleFiles = expanded ? files : files.slice(0, MAX_VISIBLE_FILES);
+  const hiddenCount = files.length - MAX_VISIBLE_FILES;
 
   return (
     <div className="turn-outputs" role="group" aria-label="Files from this turn">
@@ -209,7 +212,7 @@ export function TurnOutputsRow({
               <TruncatedText
                 className="turn-outputs-file-name"
                 mode="middle"
-                text={getFileName(file.path)}
+                text={labels.get(file.path) ?? getFileName(file.path)}
                 title={null}
               />
               {keptText && (
@@ -218,7 +221,16 @@ export function TurnOutputsRow({
             </button>
           );
         })}
-        {hiddenCount > 0 && <span className="turn-outputs-more">+{hiddenCount} more</span>}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            className="turn-outputs-more"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded ? "Show fewer" : `+${hiddenCount} more`}
+          </button>
+        )}
       </span>
       {lineChanges && (
         <span className="turn-outputs-lines" aria-label="Lines added and removed">
@@ -232,7 +244,7 @@ export function TurnOutputsRow({
           className="turn-outputs-view-all"
           onClick={() => onViewAll(files[0].path)}
         >
-          View all
+          Session files
         </button>
       )}
       {changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile && (

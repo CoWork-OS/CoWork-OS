@@ -361,6 +361,18 @@ html.visual-calm .app.app-shell > .title-bar.title-bar-shell {
   background: var(--calm-sidebar);
 }
 
+.title-bar {
+  --title-bar-reserved-right: max(
+    calc(var(--title-bar-actions-width, 216px) + 24px + var(--title-bar-controls-width, 0px)),
+    calc(100% - var(--title-bar-main-right, 100%) + 12px)
+  );
+}
+
+.title-bar:has(> .win-controls) {
+  /* Three 46px controls and the 8px gap to their left. */
+  --title-bar-controls-width: 146px;
+}
+
 .title-bar-context {
   position: absolute;
   top: 0;
@@ -371,7 +383,7 @@ html.visual-calm .app.app-shell > .title-bar.title-bar-shell {
   );
   /* Stop before a right-hand panel when one is open, and before the title-bar
      buttons either way. */
-  right: max(240px, calc(100% - var(--title-bar-main-right, 100%) + 12px));
+  right: var(--title-bar-reserved-right, 240px);
   display: flex;
   align-items: center;
   min-width: 0;

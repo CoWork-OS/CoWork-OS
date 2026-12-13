@@ -2,9 +2,23 @@ import { describe, expect, it } from "vitest";
 import {
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
+  getWorkbenchSidebarWidth,
 } from "../resizable-sidebar-layout";
 
 describe("resizable sidebar layout", () => {
+  it("balances the chat and file on laptops and leaves room for a third column on wide screens", () => {
+    expect(getWorkbenchSidebarWidth(1112, 0, null, "balanced")).toBe(618);
+    expect(getWorkbenchSidebarWidth(1112, 0, null, "calm")).toBe(704);
+    expect(getWorkbenchSidebarWidth(1340, 292, null, "balanced")).toBe(582);
+    expect(getWorkbenchSidebarWidth(912, 0, null, "balanced")).toBe(506);
+  });
+
+  it("clamps an explicit preference for a narrow window and restores it when there is room", () => {
+    expect(getWorkbenchSidebarWidth(920, 0, 640, "balanced")).toBe(522);
+    expect(getWorkbenchSidebarWidth(1112, 0, 640, "balanced")).toBe(640);
+    expect(getWorkbenchSidebarWidth(1112, 0, 640, "calm")).toBe(640);
+  });
+
   it("keeps the main column at its minimum when the container is narrow", () => {
     expect(getResizableSidebarWidthConstraints(700)).toEqual({ minWidth: 302, maxWidth: 302 });
     expect(clampResizableSidebarWidth(420, 700)).toBe(302);

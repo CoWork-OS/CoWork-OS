@@ -9,7 +9,9 @@ remain beneath the selected profile and may pause for approval.
 
 ## Use-Case Gallery
 
-**See how people use CoWork OS** (sidebar notice, welcome screen, or Build) shows ready-to-run prompts in Tasks, Build, and Bots tabs. They use built-in capabilities and bundled skills: channels, inbox, /inbox, /brief, /simplify, /batch, /llm-wiki, browser, and file I/O. The source is `src/renderer/components/UseCasesGallery.tsx`. Advanced use cases (for example legal skills) are listed below as copy-paste prompts.
+On [Modern and Calm Home](core-desktop-experience.md), select **Browse examples** while the composer is empty. The gallery is also available on the Terminal welcome screen, in Build and through **See how people use CoWork OS** under **What’s new**. On Home, choosing a prompt fills an editable draft. CoWork asks before replacing existing text and waits for you to send it.
+
+The Tasks, Build and Bots tabs include examples for channels, inbox, /inbox, /brief, /simplify, /batch, /llm-wiki, browser and file operations. The source is `src/renderer/components/UseCasesGallery.tsx`. The sections below include additional prompts for advanced use cases such as legal skills.
 
 ## Use Case Coverage (High Level)
 

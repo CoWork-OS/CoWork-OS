@@ -1,30 +1,25 @@
 import { useEffect, useState } from "react";
 
-const CALM_CLASS = "visual-calm";
-
-function readIsCalm(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.classList.contains(CALM_CLASS);
+function readVisualStyle() {
+  const root = typeof document === "undefined" ? undefined : document.documentElement;
+  if (root?.classList.contains("visual-calm")) return "calm";
+  if (root?.classList.contains("visual-terminal")) return "terminal";
+  return "modern";
 }
 
-/**
- * True while the "calm" visual theme is active.
- *
- * App.tsx applies the theme as a class on <html>, so components deep in the
- * tree can opt into calm-only layout without threading a prop through every
- * intermediate component.
- */
-export function useIsCalmTheme(): boolean {
-  const [isCalm, setIsCalm] = useState(readIsCalm);
-
+/** App applies the visual style as a class on <html>, including live preference changes. */
+export function useVisualStyle() {
+  const [style, setStyle] = useState(readVisualStyle);
   useEffect(() => {
     if (typeof MutationObserver === "undefined") return;
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => setIsCalm(readIsCalm()));
-    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
-    setIsCalm(readIsCalm());
+    const observer = new MutationObserver(() => setStyle(readVisualStyle()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    setStyle(readVisualStyle());
     return () => observer.disconnect();
   }, []);
+  return style;
+}
 
-  return isCalm;
+export function useIsCalmTheme(): boolean {
+  return useVisualStyle() === "calm";
 }

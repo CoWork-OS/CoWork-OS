@@ -1,6 +1,30 @@
 export const RESIZABLE_SIDEBAR_MIN_WIDTH = 420;
 export const RESIZABLE_MAIN_MIN_WIDTH = 390;
 export const RESIZABLE_DIVIDER_WIDTH = 8;
+/** Enough space to read a table beside the conversation before adding a third column. */
+export const WORKBENCH_READING_WIDTH = 580;
+export const CONVERSATION_READING_WIDTH = 460;
+
+/** Automatic layout is temporary. Only a deliberate divider adjustment sets a preference. */
+export function getWorkbenchSidebarWidth(
+  containerWidth: number,
+  reservedRightWidth: number,
+  preferredWidth: number | null,
+  mode: "balanced" | "calm" | "browser",
+): number {
+  const available = containerWidth - reservedRightWidth - RESIZABLE_DIVIDER_WIDTH;
+  const automatic =
+    mode === "calm"
+      ? available - 400
+      : mode === "browser"
+        ? available - CONVERSATION_READING_WIDTH
+        : Math.min(800, Math.round(available * 0.56));
+  return clampResizableSidebarWidth(
+    preferredWidth ?? automatic,
+    containerWidth,
+    reservedRightWidth,
+  );
+}
 
 export interface ResizableSidebarWidthConstraints {
   minWidth: number;

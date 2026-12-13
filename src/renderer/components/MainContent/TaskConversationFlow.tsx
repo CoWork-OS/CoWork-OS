@@ -1,3 +1,4 @@
+import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { createPortal } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
@@ -1368,6 +1369,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const stepFeedbackText = props.stepFeedbackText;
   const suppressedParallelEventIds = props.suppressedParallelEventIds;
   const task = props.task;
+  const followUpHold = getFollowUpHold(task);
+  const canEditChanges =
+    !isReplayMode &&
+    !isTaskWorking &&
+    !followUpHold &&
+    (task.status === "completed" || task.status === "cancelled" || task.status === "failed");
   const {
     changeSets: turnChangeSets,
     undoTurn,
@@ -1565,7 +1572,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
 
     // Each finished turn gets one file line, placed after the last row that shows any of
     // the turn's events, so it sits under the turn's answer and never moves mid-turn.
-    const turnOutputs = collectTurnOutputSummaries(events, { isTaskWorking });
+    const turnOutputs = collectTurnOutputSummaries(events, {
+      isTaskWorking,
+      workspacePath: workspace?.path,
+    });
     const turnIndexByEventId = new Map<string, number>();
     turnOutputs.forEach((summary, turnIndex) => {
       for (let index = summary.startIndex; index <= summary.endIndex; index += 1) {
@@ -1780,6 +1790,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     toolCallPairing.completions,
     isTaskWorking,
     isReplayMode,
+    workspace?.path,
     getActionBlockRenderState,
     events,
     expandedArtifactStacks,
@@ -2010,7 +2021,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "turn-outputs") {
                 const changeSet = getTurnChangeSet(row.changeKey);
-                return `${row.revision}|${
+                return `${row.revision}|${canEditChanges ? 1 : 0}|${
                   changeSet
                     ? `${changeSet.canUndo ? 1 : 0}:${changeSet.undoneAt ?? 0}:${changeSet.files.length}`
                     : "-"
@@ -2077,6 +2088,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 currentStep?.description ?? "none",
                 task.status,
                 task.terminalStatus ?? "none",
+                followUpHold ?? "",
                 lastAssistantMessage?.id === event.id &&
                 isAssistantMessageInLatestTurn(event, events)
                   ? 1
@@ -2144,9 +2156,13 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     workspacePath={workspace.path}
                     onOpenFile={openFileInPanel}
                     changeSet={getTurnChangeSet(row.changeKey)}
-                    onUndo={() => undoTurn(row.changeKey)}
+                    onUndo={canEditChanges ? () => undoTurn(row.changeKey) : undefined}
                     onLoadFileDiff={(filePath) => loadTurnFileDiff(row.changeKey, filePath)}
-                    onRevertFile={(filePath, hunk) => revertTurnFile(row.changeKey, filePath, hunk)}
+                    onRevertFile={
+                      canEditChanges
+                        ? (filePath, hunk) => revertTurnFile(row.changeKey, filePath, hunk)
+                        : undefined
+                    }
                     onViewAll={
                       task && onViewTaskOutputs
                         ? (primaryPath) => onViewTaskOutputs(task.id, primaryPath)
@@ -3325,6 +3341,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 event.taskId &&
                                 isLastAssistant &&
                                 !isTaskWorking &&
+                                !followUpHold &&
                                 !isBotConversation && (
                                   <RetryReplyButton taskId={event.taskId} eventId={event.id} />
                                 )}
@@ -3891,6 +3908,7 @@ function areTaskConversationFlowPropsEqual(
     prev.task?.id === next.task?.id &&
     prev.task?.status === next.task?.status &&
     prev.task?.terminalStatus === next.task?.terminalStatus &&
+    prev.task?.outcomeReason === next.task?.outcomeReason &&
     prev.task?.prompt === next.task?.prompt &&
     prev.task?.userPrompt === next.task?.userPrompt &&
     prev.task?.rawPrompt === next.task?.rawPrompt &&

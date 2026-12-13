@@ -1,3 +1,4 @@
+import { normalizeWorkspacePathKey } from "./artifact-revisions";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -655,16 +656,6 @@ function deriveChecklistState(events: TaskEvent[]): SessionChecklistState | null
   }
 
   return null;
-}
-
-function normalizeWorkspacePathKey(workspacePath: string | undefined, candidate: string): string {
-  const normalized = candidate.replace(/\\/g, "/");
-  if (!workspacePath) return normalized;
-  const base = workspacePath.replace(/\\/g, "/").replace(/\/$/, "");
-  if (normalized.startsWith(`${base}/`)) {
-    return normalized.slice(base.length + 1);
-  }
-  return normalized;
 }
 
 function deriveOutputSummary(

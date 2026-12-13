@@ -7,6 +7,10 @@ something up. Don't add one-off banners anywhere else in the sidebar.
 - Component: `src/renderer/components/sidebar/SidebarNotices.tsx`
 - Styles: `src/renderer/components/sidebar/sidebar-notices.css`
 
+Open **What’s new** to browse the deck. Closing it keeps the notices available.
+An unseen service change can open the deck automatically. Opening the deck marks notices
+as seen. Dismissing a notice with its close button hides that notice permanently.
+
 ## Adding a notice
 
 Append an entry to `SIDEBAR_NOTICES`:
@@ -20,6 +24,7 @@ Append an entry to `SIDEBAR_NOTICES`:
   description: "What it does and where to set it up, in two or three short lines.",
   cta: "Open settings",             // optional; defaults to "Explore"
   isNew: true,                      // optional "New" badge in the header
+  autoExpand: false,                // reserve for changes to a configured service
   onActivate: () => { /* open the feature */ },
   isVisible: () => true,            // optional runtime gate
 }

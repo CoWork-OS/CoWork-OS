@@ -25,6 +25,8 @@ import type {
 import { LivePlan } from "./LivePlan";
 import { TaskStatusPlanStepDescription } from "./TaskStatusPlanStepDescription";
 import { formatTaskImpactMetric } from "../utils/task-impact-metrics";
+import type { FileInfo } from "../utils/task-event-derived";
+import { artifactTabLabels } from "../utils/artifact-tabs";
 import { incrementRendererPerfCounter } from "../utils/renderer-perf";
 import type { LivePlanItem, LivePlanModel } from "../utils/live-plan";
 
@@ -39,6 +41,8 @@ interface TaskStatusStripProps {
   onOpenOutput?: (path?: string) => void;
   /** Skip Outputs when the right panel's Files section already lists them. */
   hideOutputs?: boolean;
+  /** Only host files that are still available after undo and export checks. */
+  availableFiles?: readonly FileInfo[];
   markdownComponents?: unknown;
   /** Optional identity shown before the status label (calm theme agent). */
   leading?: ReactNode;
@@ -102,6 +106,7 @@ export function TaskStatusStrip({
   telemetryEnabled = false,
   onOpenOutput,
   hideOutputs = false,
+  availableFiles,
   markdownComponents,
   leading,
   actions,
@@ -112,6 +117,10 @@ export function TaskStatusStrip({
   failureDiagnosis,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
+  const outputLabels = useMemo(() => {
+    if (!open || hideOutputs || !availableFiles) return null;
+    return artifactTabLabels(availableFiles.filter((file) => file.action !== "deleted"));
+  }, [open, hideOutputs, availableFiles]);
   const [announcement, setAnnouncement] = useState("");
   const stripRef = useRef<HTMLButtonElement>(null);
   const announcementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -282,17 +291,22 @@ export function TaskStatusStrip({
             </section>
           )}
 
-          {!hideOutputs && model.outputs && model.outputs.outputCount > 0 && (
+          {outputLabels && outputLabels.size > 0 && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-outputs">
               <h3 id="task-status-outputs">Outputs</h3>
               <div className="task-status-output-list">
-                {(model.outputs.created.length > 0
-                  ? model.outputs.created
-                  : model.outputs.modifiedFallback || []
-                ).map((path) => (
-                  <button type="button" key={path} onClick={() => onOpenOutput?.(path)}>
+                {Array.from(outputLabels, ([path, label]) => (
+                  <button
+                    type="button"
+                    key={path}
+                    title={path}
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenOutput?.(path);
+                    }}
+                  >
                     <FileText size={14} aria-hidden="true" />
-                    <span>{path.split(/[\\/]/).pop() || path}</span>
+                    <span>{label}</span>
                   </button>
                 ))}
               </div>

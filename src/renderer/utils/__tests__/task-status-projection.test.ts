@@ -146,6 +146,22 @@ describe("deriveRevisionAwarePlanSteps", () => {
 });
 
 describe("activity and status projections", () => {
+  it("keeps an unfinished group waiting when its run is interrupted", () => {
+    const groups = deriveActivityGroups({
+      timelineItems: [
+        {
+          kind: "action_block",
+          blockId: "incomplete",
+          timestamp: 1_001,
+          events: [event("write", 1, "tool_call", { tool: "write_file" })],
+        },
+      ],
+      planSteps: [],
+      task: { id: "task-1", status: "interrupted" } as Any,
+    });
+    expect(groups).toMatchObject([{ status: "blocked", summary: "Waiting" }]);
+  });
+
   it("exposes the task's terminal error and drops it when the task recovers", () => {
     const error = "You have hit your ChatGPT usage limit. Try again later.";
     const input = {

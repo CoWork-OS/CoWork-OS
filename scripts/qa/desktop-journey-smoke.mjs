@@ -562,6 +562,7 @@ try {
     await page.locator(".right-panel").first().waitFor({ state: "hidden" });
     await delay(350);
     const divider = page.getByRole("separator", { name: "Resize workbench sidebar" });
+    const atWidth = (value) => divider.and(page.locator(`[aria-valuenow="${value}"]`));
     const width = Number(await divider.getAttribute("aria-valuenow"));
     assert(width >= 570, "sheet should have reading room at 1400px");
     await capture(page, "workbench");
@@ -578,8 +579,11 @@ try {
       }
       await resize(1400, 880);
       await page.locator(".right-panel").first().waitFor({ state: "hidden" });
+      // The task panel can disappear while the left sidebar is still changing width.
+      // Check that automatic sizing recovered before making a persistent adjustment.
+      await atWidth(width).waitFor();
       await press(divider, "ArrowRight");
-      assert.equal(Number(await divider.getAttribute("aria-valuenow")), width - 32);
+      await atWidth(width - 32).waitFor();
       await verifyEditProtection();
     }
     await page.locator(".spreadsheet-viewer-close").click();
@@ -587,7 +591,7 @@ try {
     if (extended) {
       await press(page.locator("button.cli-file-name").filter({ hasText: /^April sales\.csv$/ }));
       await page.locator(".spreadsheet-viewer-grid").first().waitFor();
-      assert.equal(Number(await divider.getAttribute("aria-valuenow")), width - 32);
+      await atWidth(width - 32).waitFor();
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
     }

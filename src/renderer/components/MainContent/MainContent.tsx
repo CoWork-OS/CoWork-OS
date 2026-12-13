@@ -145,7 +145,8 @@ import {
 import { parseUserMessageAttachmentMetadata } from "../../../shared/user-message-attachments";
 import { useAgentContext } from "../../hooks/useAgentContext";
 import { useComposerPrediction } from "../../hooks/useComposerPredictions";
-import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
+import { HomeHeading, HomeWork } from "./WorkHome";
+import { useVisualStyle } from "../../hooks/useIsCalmTheme";
 import { usePositionUpdates } from "../../hooks/usePositionUpdates";
 import type { ReplayControls } from "../../hooks/useReplayMode";
 import { formatDuration, useTaskDuration } from "../../hooks/useTaskDuration";
@@ -265,7 +266,7 @@ import {
   shouldShowTaskEventInSummaryMode,
 } from "../../utils/task-event-visibility";
 import { hasTaskOutputs, resolveTaskOutputSummaryFromTask } from "../../utils/task-outputs";
-import { isTaskActivelyWorking } from "../../utils/task-working-state";
+import { getFollowUpHold, isTaskActivelyWorking } from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
@@ -302,14 +303,7 @@ import {
 import { resolveDisclosureExpanded } from "../../utils/disclosure-state";
 import { replaceEmojisInChildren } from "../../utils/emoji-replacer";
 import { EMPTY_HOME_SESSIONS, type HomeSessions } from "../../utils/home-sessions";
-import {
-  EMPTY_HOME_TODAY,
-  buildHomeToday,
-  homeCheckedLine,
-  formatHomeDate,
-  homeGreeting,
-  homeStatusLine,
-} from "../../utils/home-today";
+import { EMPTY_HOME_TODAY, buildHomeToday, homeCheckedLine } from "../../utils/home-today";
 import {
   forgetRememberedAccessProfileId,
   getAccessProfileIdForPermissionMode,
@@ -426,7 +420,7 @@ import {
   MAX_ATTACHMENTS,
   PermissionAccessMode,
 } from "./main-content-constants";
-import type { CreateTaskOptions, FocusedCard, SettingsTab } from "./main-content-types";
+import type { CreateTaskOptions, SettingsTab } from "./main-content-types";
 import "./main-content.css";
 import {
   indexLegacyInitialAnswerCitations,
@@ -450,6 +444,7 @@ import {
   getBotTranscriptSpeaker,
   getCompletionSummaryText,
   getUserEventDisplayMessage,
+  isAssistantMessageInLatestTurn,
   isChatExecutionTask,
   isLowSignalPauseMessage,
   isVerificationNoiseEvent,
@@ -945,17 +940,6 @@ const TypewriterPlaceholder = memo(function TypewriterPlaceholder({
     </span>
   );
 });
-
-let calmSuggestionCardsCache: FocusedCard[] | null = null;
-function getCalmSuggestionCards(): FocusedCard[] {
-  calmSuggestionCardsCache ??= pickFocusedCards(
-    // Task starters only: their titles are verbs ("Draft an email"), which reads as one
-    // set; the "I can …" discover cards stay in the quick-start grid.
-    FOCUSED_CARD_POOL.filter((card) => card.action.type === "prompt" && card.category === "task"),
-    8,
-  );
-  return calmSuggestionCardsCache;
-}
 
 const FOCUSED_CARD_ICONS: Record<string, (props: IconProps) => React.ReactElement> = {
   edit: EditIcon,
@@ -1479,18 +1463,23 @@ function MainContentComponent({
     task?.id,
   ]);
 
-  // Focused mode card pool - pick random cards on mount
+  const visualStyle = useVisualStyle();
+  const isCalm = visualStyle === "calm";
+  const isTerminal = visualStyle === "terminal";
+  // Terminal retains the original quick-start cards.
   const focusedCards = useMemo(
     () =>
-      pickFocusedCards(
-        window.coworkBrowserHost
-          ? FOCUSED_CARD_POOL.filter(
-              (card) => card.action.type === "prompt" && card.id !== "discover-images",
-            )
-          : FOCUSED_CARD_POOL,
-        CARDS_TO_SHOW,
-      ),
-    [],
+      isTerminal
+        ? pickFocusedCards(
+            window.coworkBrowserHost
+              ? FOCUSED_CARD_POOL.filter(
+                  (card) => card.action.type === "prompt" && card.id !== "discover-images",
+                )
+              : FOCUSED_CARD_POOL,
+            CARDS_TO_SHOW,
+          )
+        : [],
+    [isTerminal],
   );
   const isBrowserHost = window.coworkBrowserHost === true;
   const newLocalWorkspaceId =
@@ -1551,9 +1540,6 @@ function MainContentComponent({
     [createTask, captureTaskConnectorSelection, onDraftAccepted],
   );
   const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
-  const isCalm = useIsCalmTheme();
-  // Picked once per app session so the chips don't reshuffle on every visit.
-  const calmSuggestionCards = useMemo(getCalmSuggestionCards, []);
   // The Calm home's Today stack: the shared "needs you" queue (approvals, questions, waiting
   // sessions, flow steps, due commitments, suggestions), each as one prepared decision, then
   // what was handled without the user.
@@ -1602,8 +1588,9 @@ function MainContentComponent({
     return () => document.removeEventListener("click", handleClickOutside);
   }, [showTaskHeaderMenu]);
 
-  // Gather all user signals, run persona detection, and build the playlist
+  // Only Terminal uses the animated prompt playlist.
   useEffect(() => {
+    if (!isTerminal || task) return;
     let cancelled = false;
     const workspaceId = workspace?.id;
     const cacheKey = workspaceId ?? "global";
@@ -1723,7 +1710,7 @@ function MainContentComponent({
         placeholderDebounceRef.current = null;
       }
     };
-  }, [workspace?.id]);
+  }, [isTerminal, task, workspace?.id]);
 
   // Track dismissed command outputs by command session ID (persisted in localStorage)
   const [dismissedCommandOutputs, setDismissedCommandOutputs] = useState<Set<string>>(() => {
@@ -2374,10 +2361,17 @@ function MainContentComponent({
 
   // Keyed by the written paths, not the event list, so streaming events do not rebuild
   // (and remount) every rendered markdown component.
-  const writtenFilePathsKey = useMemo(() => collectWrittenFilePaths(events).join("\n"), [events]);
+  const writtenFilePathsKey = useMemo(
+    () => collectWrittenFilePaths(events, workspace?.path).join("\n"),
+    [events, workspace?.path],
+  );
   const resolveInlineCodeFilePath = useMemo(
-    () => buildWrittenFileResolver(writtenFilePathsKey ? writtenFilePathsKey.split("\n") : []),
-    [writtenFilePathsKey],
+    () =>
+      buildWrittenFileResolver(
+        writtenFilePathsKey ? writtenFilePathsKey.split("\n") : [],
+        workspace?.path,
+      ),
+    [writtenFilePathsKey, workspace?.path],
   );
   const markdownOptions = useMemo(
     () => ({
@@ -2643,10 +2637,7 @@ function MainContentComponent({
   const hasActiveChildren = useMemo(
     () =>
       childTasks.some(
-        (childTask) =>
-          childTask.status === "executing" ||
-          childTask.status === "planning" ||
-          childTask.status === "interrupted",
+        (childTask) => childTask.status === "executing" || childTask.status === "planning",
       ),
     [childTasks],
   );
@@ -2657,10 +2648,28 @@ function MainContentComponent({
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
   );
+  const followUpHold = getFollowUpHold(task);
+  // Commands that navigate or create a separate task do not submit a follow-up.
+  const composerHold = useMemo(() => {
+    if (!followUpHold) return null;
+    const value = inputValue.trim();
+    const shortcut = value.startsWith("/") ? parseLeadingMessageAppShortcut(value).shortcut : null;
+    if (shortcut && shortcut.action !== "insert") return null;
+    if (
+      value.startsWith("/") &&
+      (parseLeadingGoalSlashCommand(value).action === "start" ||
+        parseOnboardingSlashCommand(value).matched)
+    )
+      return null;
+    if (onAskInbox && extractInboxAskQuery(inputValue, integrationMentionSpans) !== null)
+      return null;
+    return followUpHold;
+  }, [followUpHold, inputValue, integrationMentionSpans, onAskInbox]);
   const alternateSendRef = useRef(false);
   const backgroundSendRef = useRef(false);
   // Send in background: while this session works, in the desktop app, for your own sessions.
   const canSendInBackground =
+    !followUpHold &&
     isTaskWorking &&
     Boolean(onSendInBackground && task?.id) &&
     !remoteSession &&
@@ -4364,6 +4373,7 @@ function MainContentComponent({
   // An answer surface's approved action (SurfaceActions): sent like a message the user typed.
   const handleSurfaceActionPrompt = useCallback(
     async (text: string, origin: SurfaceActionOrigin) => {
+      if (followUpHold) throw new Error(followUpHold);
       if (!task?.id || !permissionSettingsLoaded) throw new Error("No conversation to send to");
       const messageId =
         globalThis.crypto?.randomUUID?.() ||
@@ -4379,6 +4389,7 @@ function MainContentComponent({
       if (result === false) throw new Error("The message was not sent");
     },
     [
+      followUpHold,
       onSendMessage,
       permissionSettingsLoaded,
       selectedInteractionMode,
@@ -4458,10 +4469,8 @@ function MainContentComponent({
   // that has not reached inputValue yet.
   const hasCliInputContent =
     inputValue.trim().length > 0 || (hasCliInputDomContent && inputValue.length === 0);
-  // Calm keeps the rotating placeholder while the empty composer has focus and uses the
-  // native caret; other themes swap the placeholder for their own cursor.
-  const showCliPlaceholder = !hasCliInputContent && (isCalm || !isCliInputFocused);
-  const showCliEmptyCursor = !hasCliInputContent && isCliInputFocused && !isCalm;
+  const showCliPlaceholder = !hasCliInputContent && (!isTerminal || !isCliInputFocused);
+  const showCliEmptyCursor = !hasCliInputContent && isCliInputFocused && isTerminal;
   const placeholderPlaylist = useMemo(
     () => (rotatingPlaceholders.length > 0 ? rotatingPlaceholders : [personalityPlaceholder]),
     [personalityPlaceholder, rotatingPlaceholders],
@@ -5377,6 +5386,8 @@ function MainContentComponent({
       return;
     }
 
+    // Keep the draft and attachments intact on both Enter and button activation.
+    if (composerHold) return;
     let importedAttachments: ImportedAttachment[] = [];
     setIsPreparingMessage(true);
     setAttachmentError(null);
@@ -5822,6 +5833,10 @@ function MainContentComponent({
           workspace?.path
         ) {
           onOpenBrowserWorkbenchSidebar?.();
+        }
+        if (followUpHold) {
+          setAttachmentError(followUpHold);
+          return;
         }
         const submission = onSendMessage(
           message,
@@ -6705,6 +6720,24 @@ function MainContentComponent({
     setActiveWelcomeSuggestionDraft(null);
   };
 
+  const startExampleDraft = async (prompt: string, fromGallery = false) => {
+    const isCurrentOwner = attachmentOwnerFenceRef.current.capture();
+    try {
+      // A saved Home draft can still be loading when the starter is first painted.
+      const saved = await onReadDraftForSubmission?.();
+      if (!isCurrentOwner()) return;
+      if (inputValueRef.current || saved?.text || draftSnapshotRef.current?.text) {
+        if (!fromGallery || !window.confirm("Replace your current draft with this example?"))
+          return;
+      }
+      handleQuickAction(prompt);
+      promptInputRef.current?.focus();
+    } catch {
+      if (isCurrentOwner())
+        setAttachmentError("Could not check the saved draft. Please try again.");
+    }
+  };
+
   const handleWelcomeTaskSuggestion = (suggestion: WelcomeTaskSuggestion) => {
     if (suggestion.action.type === "url" && !onOpenWebLinkInSidebar && !onOpenBrowserView) {
       return;
@@ -7091,13 +7124,14 @@ function MainContentComponent({
   // The suggested next step is live only under the reply the conversation shows last,
   // once the run has stopped and before the user has said anything else.
   const nextActionMessageKey = useMemo(() => {
-    if (!task?.id || isTaskWorking || isReplayMode || !lastAssistantMessage?.id) return null;
+    if (!task?.id || followUpHold || isTaskWorking || isReplayMode || !lastAssistantMessage?.id)
+      return null;
     const index = filteredEvents.lastIndexOf(lastAssistantMessage);
     const answeredSince = filteredEvents
       .slice(index + 1)
       .some((event) => getEffectiveTaskEventType(event) === "user_message");
     return answeredSince ? null : lastAssistantMessage.id;
-  }, [filteredEvents, isReplayMode, isTaskWorking, lastAssistantMessage, task?.id]);
+  }, [filteredEvents, followUpHold, isReplayMode, isTaskWorking, lastAssistantMessage, task?.id]);
   const nextActionScope = useMemo<NextActionScope>(
     () => ({
       activeMessageKey: nextActionMessageKey,
@@ -7736,19 +7770,22 @@ function MainContentComponent({
   }, [events, initialPromptEventId]);
 
   const latestPauseEvent = useMemo(() => {
+    if (task?.status !== "paused") return undefined;
     for (let i = events.length - 1; i >= 0; i -= 1) {
-      if (getEffectiveTaskEventType(events[i]) === "task_paused") {
-        return events[i];
-      }
+      if (events[i].taskId !== task.id) continue;
+      const type = getEffectiveTaskEventType(events[i]);
+      if (type === "user_message") break;
+      if (type === "task_paused") return events[i];
     }
     return undefined;
-  }, [events]);
+  }, [events, task?.id, task?.status]);
   const effectivePauseReasonCode =
     task?.awaitingUserInputReasonCode ||
     (typeof latestPauseEvent?.payload?.reason === "string"
       ? latestPauseEvent.payload.reason
       : undefined);
   const effectivePauseMessage = useMemo(() => {
+    if (task?.status !== "paused") return "";
     const pauseMessage =
       typeof latestPauseEvent?.payload?.message === "string"
         ? latestPauseEvent.payload.message.trim()
@@ -7759,6 +7796,8 @@ function MainContentComponent({
     const assistantFallback = getAssistantOrCompletionText(lastAssistantMessage);
     if (
       assistantFallback &&
+      lastAssistantMessage &&
+      isAssistantMessageInLatestTurn(lastAssistantMessage, events) &&
       !isLowSignalPauseMessage(assistantFallback, effectivePauseReasonCode)
     ) {
       return assistantFallback;
@@ -7766,7 +7805,7 @@ function MainContentComponent({
     const eventFallback = buildPauseDecisionFallbackFromRecentEvents(events, latestPauseEvent);
     if (eventFallback) return eventFallback;
     return isLowSignalPauseMessage(pauseMessage, effectivePauseReasonCode) ? "" : pauseMessage;
-  }, [effectivePauseReasonCode, events, lastAssistantMessage, latestPauseEvent]);
+  }, [effectivePauseReasonCode, events, lastAssistantMessage, latestPauseEvent, task?.status]);
   const fullAccessConfirmation = useFullAccessConfirmation();
   const applyPermissionProfileSelect = useCallback(
     (profileId: AccessProfileId) => {
@@ -7820,18 +7859,13 @@ function MainContentComponent({
       permissionDropdownRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     });
   }, []);
+  // The status projection pairs requests with their resolutions. The last raw
+  // request may already have been approved, denied or dismissed.
   const latestApprovalEvent = useMemo(() => {
-    for (let i = events.length - 1; i >= 0; i -= 1) {
-      const event = events[i];
-      if (
-        getEffectiveTaskEventType(event) === "approval_requested" &&
-        event.payload?.autoApproved !== true
-      ) {
-        return event;
-      }
-    }
-    return undefined;
-  }, [events]);
+    const id = taskStatusStripModel.blockingEventId;
+    if (!id || taskStatusStripModel.state !== "waiting_for_approval") return undefined;
+    return events.find((event) => event.id === id);
+  }, [events, taskStatusStripModel.blockingEventId, taskStatusStripModel.state]);
   const latestCompletionEvent = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i -= 1) {
       const event = events[i];
@@ -7940,6 +7974,28 @@ function MainContentComponent({
     onSubmitInputRequest &&
     onDismissInputRequest,
   );
+  const pauseMessageInChat = Boolean(
+    lastAssistantMessage &&
+    effectivePauseMessage &&
+    effectivePauseMessage === getAssistantOrCompletionText(lastAssistantMessage),
+  );
+  const showTaskStrip =
+    taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible;
+  // An ordinary pause already has the assistant's explanation and a reply field.
+  // Keep the remaining action beside its status. Specific recovery steps get their own banner.
+  const pauseInStrip =
+    showTaskStrip &&
+    taskStatusStripModel.state === "paused" &&
+    task?.status === "paused" &&
+    !effectivePauseReasonCode &&
+    pauseMessageInChat &&
+    !hasActiveStructuredInputRequest &&
+    !followUpHold &&
+    !isBuildTaskView &&
+    !showSubAgentsStripButton &&
+    !isReplayMode &&
+    !remoteSession;
+  const stopPausedTask = pauseInStrip ? (onWrapUpTask ?? onStopTask) : undefined;
   const [dismissedLegalWorkflowTaskId, setDismissedLegalWorkflowTaskId] = useState<string | null>(
     null,
   );
@@ -7983,10 +8039,6 @@ function MainContentComponent({
     onSelect: (id) => handlePermissionProfileSelect(id as AccessProfileId),
     onConfigure: () => onOpenSettings?.("system"),
   };
-
-  const calmHomeNow = new Date();
-  const calmGreeting = homeGreeting(calmHomeNow, agentContext.userName);
-  const calmStatusLine = homeStatusLine(homeToday);
 
   // The welcome composer's "More options" menu. Calm places it right after the access
   // shield; other themes keep it later in the left action group.
@@ -8185,51 +8237,33 @@ function MainContentComponent({
     </div>
   );
 
-  // Three starters and one way into the full gallery; the gallery replaces the old
-  // inline "…" expansion and the separate "See how people use" link.
-  const renderCalmSuggestionChips = () => (
-    <div className="calm-chips" aria-label="Suggestions">
-      {calmSuggestionCards.slice(0, 3).map((card) => (
-        <button
-          key={card.id}
-          type="button"
-          className="calm-chip"
-          title={card.desc}
-          onClick={() => {
-            if (card.action.type === "prompt") handleQuickAction(card.action.prompt);
-            else onOpenSettings?.(card.action.tab);
-            promptInputRef.current?.focus();
-          }}
-        >
-          <span className="calm-chip-icon">{renderFocusedCardIcon(card.iconName, 15)}</span>
-          {card.title}
-        </button>
-      ))}
-      <button
-        type="button"
-        className="calm-chip calm-chip-more"
-        onClick={() => setUseCasesOpen(true)}
-        title="See how people use CoWork OS"
-      >
-        More ideas
-      </button>
-    </div>
-  );
-
   if (!task) {
+    const hasToday = isCalm && homeToday !== EMPTY_HOME_TODAY;
+    const modelOnLeft = isTerminal && uiDensity !== "focused";
+    const welcomeModel = (
+      <ModelDropdown
+        models={availableModels}
+        selectedModel={selectedModel}
+        selectedProvider={selectedProvider}
+        selectedReasoningEffort={selectedReasoningEffort}
+        providers={availableProviders}
+        onModelChange={onModelChange}
+        onOpenSettings={onOpenSettings}
+        variant={modelOnLeft ? "button" : "label"}
+        align={modelOnLeft ? "left" : "right"}
+      />
+    );
     return (
-      <div className={`main-content${isCalm ? " calm-main calm-welcome" : ""}`}>
+      <div
+        className={`main-content${isCalm ? " calm-main calm-welcome" : ""}${isTerminal ? "" : " work-home"}`}
+      >
         {useCasesOpen && (
           <Suspense fallback={null}>
             <UseCasesGallery
               open={useCasesOpen}
               contained
               onClose={() => setUseCasesOpen(false)}
-              onSelect={(prompt) => {
-                pendingProgrammaticResizeRef.current = true;
-                setInputValue(prompt);
-                recordDraftMutation(onDraftValueChange?.(prompt));
-              }}
+              onSelect={(prompt) => void startExampleDraft(prompt, true)}
             />
           </Suspense>
         )}
@@ -8238,60 +8272,13 @@ function MainContentComponent({
           <div
             className={`welcome-content cli-style${uiDensity === "focused" ? " welcome-content-focused" : ""}`}
           >
-            {isCalm && (
-              <div className="calm-hero">
-                {calmStatusLine ? (
-                  <>
-                    <p className="calm-hero-eyebrow">{formatHomeDate(calmHomeNow)}</p>
-                    <h1 className="calm-greeting">{calmGreeting}</h1>
-                    <p className="calm-hero-status">{calmStatusLine}</p>
-                  </>
-                ) : (
-                  <>
-                    <p className="calm-hero-eyebrow">{calmGreeting}</p>
-                    <h1 className="calm-greeting">How can I help today?</h1>
-                  </>
-                )}
-              </div>
-            )}
-            {/* Logo */}
-            {isCalm ? null : uiDensity === "focused" ? (
-              <div className="welcome-header-focused modern-only">
-                <img
-                  src="./cowork-os-sl-dark-logo.png"
-                  alt="CoWork OS"
-                  className="modern-logo-text logo-for-dark"
-                />
-                <img
-                  src="./cowork-os-sl-color-logo.png"
-                  alt="CoWork OS"
-                  className="modern-logo-text logo-for-light"
-                />
-                <h1 className="focused-greeting">{agentContext.getMessage("welcomeSubtitle")}</h1>
-              </div>
-            ) : (
-              <div className="welcome-header-modern modern-only">
-                <div className="modern-logo-container">
-                  <img
-                    src="./cowork-os-sl-dark-logo.png"
-                    alt="CoWork OS"
-                    className="modern-logo-text logo-for-dark"
-                  />
-                  <img
-                    src="./cowork-os-sl-color-logo.png"
-                    alt="CoWork OS"
-                    className="modern-logo-text logo-for-light"
-                  />
-                  <span className="modern-version">{appVersion ? `v${appVersion}` : ""}</span>
-                </div>
-                <p className="modern-subtitle">{agentContext.getMessage("welcomeSubtitle")}</p>
-              </div>
-            )}
-
-            {!isCalm && (
-              <p className="welcome-positioning modern-only">
-                Rent the model. Own everything else.
-              </p>
+            {!isTerminal && (
+              <HomeHeading
+                name={agentContext.userName}
+                returning={
+                  hasToday || homeSessions.recent.length > 0 || homeSessions.needsYou.length > 0
+                }
+              />
             )}
 
             <div className="terminal-only">
@@ -8345,155 +8332,159 @@ function MainContentComponent({
             </div>
 
             {/* Quick Start */}
-            <div className="cli-commands" hidden={isCalm}>
-              {uiDensity !== "focused" && (
-                <div className="cli-commands-header">
-                  <span className="cli-prompt">&gt;</span>
-                  <span className="terminal-only">QUICK START</span>
-                  <span className="modern-only">Quick start</span>
-                </div>
-              )}
-              {uiDensity === "focused" ? (
-                <div className="quick-start-grid focused-cards">
-                  {focusedCards.map((card) => {
-                    const handleClick = () => {
-                      if (card.action.type === "prompt") {
-                        handleQuickAction(card.action.prompt);
-                      } else {
-                        onOpenSettings?.(card.action.tab);
+            {isTerminal && (
+              <div className="cli-commands">
+                {uiDensity !== "focused" && (
+                  <div className="cli-commands-header">
+                    <span className="cli-prompt">&gt;</span>
+                    <span className="terminal-only">QUICK START</span>
+                    <span className="modern-only">Quick start</span>
+                  </div>
+                )}
+                {uiDensity === "focused" ? (
+                  <div className="quick-start-grid focused-cards">
+                    {focusedCards.map((card) => {
+                      const handleClick = () => {
+                        if (card.action.type === "prompt") {
+                          handleQuickAction(card.action.prompt);
+                        } else {
+                          onOpenSettings?.(card.action.tab);
+                        }
+                      };
+                      return (
+                        <button
+                          key={card.id}
+                          className={`quick-start-card ${card.category !== "task" ? "card-" + card.category : ""}`}
+                          onClick={handleClick}
+                          title={card.desc}
+                        >
+                          <ThemeIcon
+                            className="quick-start-icon"
+                            emoji={card.emoji}
+                            icon={renderFocusedCardIcon(card.iconName, 22)}
+                          />
+                          <span className="quick-start-title">{card.title}</span>
+                          <span className="quick-start-desc">{card.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="quick-start-grid">
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
+                        )
                       }
-                    };
-                    return (
-                      <button
-                        key={card.id}
-                        className={`quick-start-card ${card.category !== "task" ? "card-" + card.category : ""}`}
-                        onClick={handleClick}
-                        title={card.desc}
-                      >
-                        <ThemeIcon
-                          className="quick-start-icon"
-                          emoji={card.emoji}
-                          icon={renderFocusedCardIcon(card.iconName, 22)}
-                        />
-                        <span className="quick-start-title">{card.title}</span>
-                        <span className="quick-start-desc">{card.desc}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="quick-start-grid">
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
-                      )
-                    }
-                    title="Let's sort and tidy up the workspace"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📁"
-                      icon={<FolderIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Organize files</span>
-                    <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's write a document together. I'll describe what I need and we can create it.",
-                      )
-                    }
-                    title="Co-create reports, summaries, or notes"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📝"
-                      icon={<EditIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Write together</span>
-                    <span className="quick-start-desc">Co-create reports, summaries, or notes</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
-                      )
-                    }
-                    title="Work through spreadsheets or data files"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📊"
-                      icon={<ChartIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Analyze data</span>
-                    <span className="quick-start-desc">
-                      Work through spreadsheets or data files
-                    </span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
-                      )
-                    }
-                    title="Build documentation for the project"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📖"
-                      icon={<BookIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Generate docs</span>
-                    <span className="quick-start-desc">Build documentation for the project</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
-                      )
-                    }
-                    title="Analyze a market and find opportunities"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="🏁"
-                      icon={<SearchIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Research competitors</span>
-                    <span className="quick-start-desc">
-                      Analyze a market and find opportunities
-                    </span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
-                      )
-                    }
-                    title="Market size, competitors, and a go/no-go call"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="💡"
-                      icon={<ZapIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Validate an idea</span>
-                    <span className="quick-start-desc">
-                      Market size, competitors, and a go/no-go call
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
+                      title="Let's sort and tidy up the workspace"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📁"
+                        icon={<FolderIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Organize files</span>
+                      <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's write a document together. I'll describe what I need and we can create it.",
+                        )
+                      }
+                      title="Co-create reports, summaries, or notes"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📝"
+                        icon={<EditIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Write together</span>
+                      <span className="quick-start-desc">
+                        Co-create reports, summaries, or notes
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
+                        )
+                      }
+                      title="Work through spreadsheets or data files"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📊"
+                        icon={<ChartIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Analyze data</span>
+                      <span className="quick-start-desc">
+                        Work through spreadsheets or data files
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
+                        )
+                      }
+                      title="Build documentation for the project"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📖"
+                        icon={<BookIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Generate docs</span>
+                      <span className="quick-start-desc">Build documentation for the project</span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
+                        )
+                      }
+                      title="Analyze a market and find opportunities"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="🏁"
+                        icon={<SearchIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Research competitors</span>
+                      <span className="quick-start-desc">
+                        Analyze a market and find opportunities
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
+                        )
+                      }
+                      title="Market size, competitors, and a go/no-go call"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="💡"
+                        icon={<ZapIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Validate an idea</span>
+                      <span className="quick-start-desc">
+                        Market size, competitors, and a go/no-go call
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {renderLlmWikiVaultPanel()}
 
@@ -8567,7 +8558,18 @@ function MainContentComponent({
               >
                 <span className="cli-input-prompt">~$</span>
                 <div className="mention-autocomplete-wrapper" ref={mentionContainerRef}>
-                  {showCliPlaceholder && <TypewriterPlaceholder phrases={placeholderPlaylist} />}
+                  {showCliPlaceholder &&
+                    (isTerminal ? (
+                      <TypewriterPlaceholder phrases={placeholderPlaylist} />
+                    ) : (
+                      <span className="work-home-placeholder" aria-hidden="true">
+                        {displayedInteractionMode.mode === "chat"
+                          ? "Ask a question or share an idea…"
+                          : displayedInteractionMode.executionOverride === "plan"
+                            ? "What would you like to plan?"
+                            : "Describe a task, drop files or type / for skills…"}
+                      </span>
+                    ))}
                   <PromptComposerInput
                     ref={promptInputRef}
                     className={`welcome-input cli-input input-textarea${
@@ -8779,7 +8781,7 @@ function MainContentComponent({
                       </div>
                     )}
                   </div>
-                  {uiDensity === "focused" && !isCalm ? null : (
+                  {uiDensity !== "focused" && (
                     <>
                       {!isCalm && (
                         <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
@@ -8834,15 +8836,7 @@ function MainContentComponent({
                         </div>
                       )}
                       {!isCalm && renderWelcomeOverflowMenu()}
-                      <ModelDropdown
-                        models={availableModels}
-                        selectedModel={selectedModel}
-                        selectedProvider={selectedProvider}
-                        selectedReasoningEffort={selectedReasoningEffort}
-                        providers={availableProviders}
-                        onModelChange={onModelChange}
-                        onOpenSettings={onOpenSettings}
-                      />
+                      {modelOnLeft && welcomeModel}
                     </>
                   )}
                 </div>
@@ -8873,17 +8867,7 @@ function MainContentComponent({
                           </svg>
                         </button>
                       )}
-                      <ModelDropdown
-                        models={availableModels}
-                        selectedModel={selectedModel}
-                        selectedProvider={selectedProvider}
-                        selectedReasoningEffort={selectedReasoningEffort}
-                        providers={availableProviders}
-                        onModelChange={onModelChange}
-                        onOpenSettings={onOpenSettings}
-                        variant="label"
-                        align="right"
-                      />
+                      {welcomeModel}
                       <button
                         className={`voice-input-btn ${voiceInput.state}`}
                         onClick={voiceInput.toggleRecording}
@@ -8944,6 +8928,7 @@ function MainContentComponent({
                     </>
                   ) : (
                     <>
+                      {!modelOnLeft && welcomeModel}
                       {/* Skills Menu Button */}
                       <div className="skills-menu-container" ref={skillsMenuRef}>
                         <button
@@ -9333,69 +9318,74 @@ function MainContentComponent({
                 </div>
               </div>
             )}
-            {isCalm &&
-              (homeToday !== EMPTY_HOME_TODAY ? (
-                <CalmHomeToday
-                  today={homeToday}
-                  signals={homeTodaySignals}
-                  onOpenSession={(taskId) => onSelectTask?.(taskId)}
-                  onReviewApproval={onReviewApproval}
-                  onOpenRoutine={onViewRoutine}
-                  onStartTask={async (title, prompt) =>
-                    onCreateTask
-                      ? (await onCreateTask(
-                          title,
-                          prompt,
-                          newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {},
-                        )) !== false
-                      : false
-                  }
-                  onDraftPrompt={(prompt) => {
-                    handleQuickAction(prompt);
-                    promptInputRef.current?.focus();
-                  }}
-                  onEditSuggestion={(prompt, workspaceId, suggestionId) => {
-                    // Same tracking as a welcome suggestion: sending records it as acted on,
-                    // and as edited when the prompt changed.
-                    handleQuickAction(prompt);
-                    setActiveWelcomeSuggestionDraft({
-                      workspaceId,
-                      suggestionId,
-                      originalPrompt: prompt,
-                    });
-                    promptInputRef.current?.focus();
-                  }}
-                  onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
-                  feedEnabled={todayFeedEnabled}
-                  checkedLine={
-                    todayFeedEnabled
-                      ? homeCheckedLine({
-                          checkedSources: homeTodaySignals.checkedSources,
-                          failedSources: homeTodaySignals.failedSources,
-                          checkedAt: homeTodaySignals.checkedAt,
-                        })
-                      : null
-                  }
-                  onStartInBackground={async (title, prompt) => {
-                    if (!onCreateTask) return null;
-                    let createdId: string | null = null;
-                    const created = await onCreateTask(title, prompt, {
-                      ...(newTaskAccessProfileId
-                        ? { accessProfileId: newTaskAccessProfileId }
-                        : {}),
-                      openAfterCreate: false,
-                      onCreated: (taskId) => {
-                        createdId = taskId;
-                      },
-                    });
-                    return created === false ? null : createdId;
-                  }}
-                />
-              ) : (
-                renderCalmSuggestionChips()
-              ))}
+            {hasToday && (
+              <CalmHomeToday
+                today={homeToday}
+                signals={homeTodaySignals}
+                onOpenSession={(taskId) => onSelectTask?.(taskId)}
+                onReviewApproval={onReviewApproval}
+                onOpenRoutine={onViewRoutine}
+                onStartTask={async (title, prompt) =>
+                  onCreateTask
+                    ? (await onCreateTask(
+                        title,
+                        prompt,
+                        newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {},
+                      )) !== false
+                    : false
+                }
+                onDraftPrompt={(prompt) => {
+                  handleQuickAction(prompt);
+                  promptInputRef.current?.focus();
+                }}
+                onEditSuggestion={(prompt, workspaceId, suggestionId) => {
+                  // Same tracking as a welcome suggestion: sending records it as acted on,
+                  // and as edited when the prompt changed.
+                  handleQuickAction(prompt);
+                  setActiveWelcomeSuggestionDraft({
+                    workspaceId,
+                    suggestionId,
+                    originalPrompt: prompt,
+                  });
+                  promptInputRef.current?.focus();
+                }}
+                onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
+                feedEnabled={todayFeedEnabled}
+                checkedLine={
+                  todayFeedEnabled
+                    ? homeCheckedLine({
+                        checkedSources: homeTodaySignals.checkedSources,
+                        failedSources: homeTodaySignals.failedSources,
+                        checkedAt: homeTodaySignals.checkedAt,
+                      })
+                    : null
+                }
+                onStartInBackground={async (title, prompt) => {
+                  if (!onCreateTask) return null;
+                  let createdId: string | null = null;
+                  const created = await onCreateTask(title, prompt, {
+                    ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
+                    openAfterCreate: false,
+                    onCreated: (taskId) => {
+                      createdId = taskId;
+                    },
+                  });
+                  return created === false ? null : createdId;
+                }}
+              />
+            )}
+            {!isTerminal && onSelectTask && (
+              <HomeWork
+                sessions={homeSessions}
+                hasToday={hasToday}
+                hasDraft={hasCliInputContent}
+                onOpen={onSelectTask}
+                onExamples={() => setUseCasesOpen(true)}
+                onDraft={startExampleDraft}
+              />
+            )}
             {renderWelcomeTaskSuggestions()}
-            {!isCalm && (
+            {isTerminal && (
               <button
                 type="button"
                 className="use-cases-link use-cases-welcome-link"
@@ -9408,7 +9398,7 @@ function MainContentComponent({
         </div>
 
         {/* Suggestion hint in focused mode */}
-        {uiDensity === "focused" && !task && !isCalm && (
+        {uiDensity === "focused" && isTerminal && (
           <p className="welcome-hint">
             Try: &quot;Help me organize my project files&quot; or &quot;Write a summary report
             about...&quot;
@@ -10239,7 +10229,7 @@ function MainContentComponent({
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
-          {!isBotConversation && (
+          {!isBotConversation && !followUpHold && (
             <SelectionReplyPopover
               containerRef={mainBodyRef}
               agentName={agentContext.agentName || "CoWork"}
@@ -10506,11 +10496,10 @@ function MainContentComponent({
               onOpenFile={(path) => {
                 setBuildChangesOpen(false);
                 const absolute =
-                  buildWorkspacePath && !path.startsWith("/")
+                  buildWorkspacePath && !/^(?:[a-z]:)?[\\/]/i.test(path)
                     ? `${buildWorkspacePath.replace(/\/+$/, "")}/${path}`
                     : path;
-                if (onViewTaskOutputs) onViewTaskOutputs(task.id, absolute);
-                else setViewerFilePath(absolute);
+                openFileInPanel(absolute);
               }}
             />
           </Suspense>
@@ -10518,7 +10507,7 @@ function MainContentComponent({
         {/* The run's status sits above the composer as its own bar. The wrapper tucks
             under the composer with a negative margin, so render it only when the strip
             shows; an empty wrapper lifts the composer under the footer fade. */}
-        {taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible && (
+        {showTaskStrip && (
           <div className="composer-status-strip">
             <TaskStatusStrip
               failureDiagnosis={
@@ -10540,19 +10529,23 @@ function MainContentComponent({
               markdownComponents={markdownComponents}
               leading={isBuildTaskView ? <BuildStripBadge /> : undefined}
               actions={
-                (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
-                showSubAgentsStripButton ? (
+                stopPausedTask ? (
+                  <button type="button" className="task-status-strip-stop" onClick={stopPausedTask}>
+                    Stop task
+                  </button>
+                ) : (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
+                  showSubAgentsStripButton ? (
                   <>
                     {showSubAgentsStripButton && onViewSubAgents && (
                       <SubAgentsStripButton count={childTasks.length} onOpen={onViewSubAgents} />
                     )}
-                    {isBuildTaskView && buildChangedPaths.size > 0 && (
+                    {!remoteSession && isBuildTaskView && buildChangedPaths.size > 0 && (
                       <BuildChangesButton
                         count={buildChangedPaths.size}
                         onOpen={() => setBuildChangesOpen(true)}
                       />
                     )}
-                    {isBuildTaskView && buildPreviewPath && (
+                    {!remoteSession && isBuildTaskView && buildPreviewPath && (
                       <BuildPreviewButton path={buildPreviewPath} onOpen={openWebArtifact} />
                     )}
                   </>
@@ -10566,13 +10559,10 @@ function MainContentComponent({
               telemetryEnabled={rendererPerfLoggingEnabled}
               // RightPanel only renders its Files section when it has file rows, and it
               // never shows Impact, so only defer Outputs when those rows exist.
-              hideOutputs={rightPanelOpen && statusTaskEventUi.files.length > 0}
+              hideOutputs={Boolean(remoteSession) || rightPanelOpen}
+              availableFiles={statusTaskEventUi.files}
               onOpenOutput={(outputPath) => {
-                if (onViewTaskOutputs) {
-                  onViewTaskOutputs(task.id, outputPath);
-                } else if (outputPath) {
-                  setViewerFilePath(outputPath);
-                }
+                if (outputPath) openFileInPanel(outputPath);
               }}
             />
           </div>
@@ -10708,10 +10698,12 @@ function MainContentComponent({
             </div>
           )}
           {task.status === "paused" &&
-            classifyRunOutcome(task).nextAction !== "reconcile" &&
+            !pauseInStrip &&
+            !followUpHold &&
             !hasActiveStructuredInputRequest && (
               <TaskPauseBanner
                 message={effectivePauseMessage}
+                messageInConversation={pauseMessageInChat}
                 reasonCode={effectivePauseReasonCode}
                 markdownComponents={markdownComponents}
                 onStopTask={onWrapUpTask ?? onStopTask}
@@ -10726,33 +10718,38 @@ function MainContentComponent({
                 }
               />
             )}
-          {task.status === "blocked" && (
-            <div className="task-status-banner task-status-banner-blocked">
-              <div className="task-status-banner-content">
-                <strong>
-                  {isBotHandoffWaiting
-                    ? "Waiting on a teammate"
-                    : task.terminalStatus === "awaiting_approval"
-                      ? "Blocked - needs approval"
-                      : task.terminalStatus === "awaiting_verification"
-                        ? "Verifying before completion"
-                        : "Blocked - waiting on you"}
-                </strong>
-                {isBotHandoffWaiting ? (
-                  <span className="task-status-banner-detail">
-                    The conversation will continue when the teammate replies.
-                  </span>
-                ) : (
-                  latestApprovalEvent?.payload?.approval?.description &&
-                  task.terminalStatus === "awaiting_approval" && (
+          {task.status === "blocked" &&
+            (isBotHandoffWaiting ||
+              remoteSession ||
+              isReplayMode ||
+              (!hasActiveStructuredInputRequest &&
+                classifyRunOutcome(task).nextAction !== "reconcile")) && (
+              <div className="task-status-banner task-status-banner-blocked">
+                <div className="task-status-banner-content">
+                  <strong>
+                    {isBotHandoffWaiting
+                      ? "Waiting on a teammate"
+                      : task.terminalStatus === "awaiting_approval"
+                        ? "Blocked - needs approval"
+                        : task.terminalStatus === "awaiting_verification"
+                          ? "Verifying before completion"
+                          : "Blocked - waiting on you"}
+                  </strong>
+                  {isBotHandoffWaiting ? (
                     <span className="task-status-banner-detail">
-                      {latestApprovalEvent.payload.approval.description}
+                      The conversation will continue when the teammate replies.
                     </span>
-                  )
-                )}
+                  ) : (
+                    latestApprovalEvent?.payload?.approval?.description &&
+                    task.terminalStatus === "awaiting_approval" && (
+                      <span className="task-status-banner-detail">
+                        {latestApprovalEvent.payload.approval.description}
+                      </span>
+                    )
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
           {shouldShowCancelledTaskBanner({
             taskStatus: task.status,
             isBotConversation,
@@ -10892,9 +10889,15 @@ function MainContentComponent({
                 ref={promptInputRef}
                 className="input-field input-textarea"
                 placeholder={
-                  isBotConversation
-                    ? `Message ${botName}`
-                    : agentContext.getMessage("placeholderActive")
+                  composerHold
+                    ? "Draft a follow-up…"
+                    : isBotConversation
+                      ? `Message ${botName}`
+                      : task.status === "paused"
+                        ? "Reply to continue…"
+                        : !isTaskWorking && !remoteSession
+                          ? "Ask a follow-up…"
+                          : agentContext.getMessage("placeholderActive")
                 }
                 value={inputValue}
                 mentions={integrationMentionSpans}
@@ -10968,7 +10971,8 @@ function MainContentComponent({
                   />
                 )}
               </button>
-              {(isTaskWorking || hasActiveStructuredInputRequest) && onStopTask ? (
+              {((isTaskWorking && !followUpHold) || hasActiveStructuredInputRequest) &&
+              onStopTask ? (
                 <div className="task-control-buttons">
                   <button
                     className="stop-btn-simple"
@@ -10984,19 +10988,25 @@ function MainContentComponent({
                   className="lets-go-btn lets-go-btn-sm"
                   onClick={handleSend}
                   disabled={
+                    Boolean(composerHold) ||
                     (!inputValue.trim() && pendingAttachments.length === 0) ||
                     isUploadingAttachments ||
                     isPreparingMessage
                   }
                   aria-label="Send message"
-                  title="Send message"
+                  title={composerHold ?? "Send message"}
                 >
                   <ArrowUp size={16} aria-hidden="true" />
                 </button>
               )}
             </div>
           </div>
-          {isTaskWorking && !isBrowserHost && (
+          {composerHold && (
+            <div className="composer-follow-up-hold" role="status">
+              {composerHold}
+            </div>
+          )}
+          {isTaskWorking && !followUpHold && !isBrowserHost && (
             <div className="composer-running-send-hint">
               {runningSendHint(runningSendMode, isMacPlatform, canSendInBackground)}
             </div>
@@ -11063,15 +11073,17 @@ function MainContentComponent({
                 </div>
               </>
             )}
-            <span className="keyboard-hint">
-              {isPreparingMessage ? (
-                <span>Preparing your message...</span>
-              ) : (
-                <span>
-                  <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
-                </span>
-              )}
-            </span>
+            {!composerHold && (
+              <span className="keyboard-hint">
+                {isPreparingMessage ? (
+                  <span>Preparing your message...</span>
+                ) : (
+                  <span>
+                    <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         </div>
         <div className="input-status-text">
@@ -11307,6 +11319,7 @@ function getRemoteSessionSignature(
 
 function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps): boolean {
   return (
+    prev.homeSessions === next.homeSessions &&
     prev.headerPlacement === next.headerPlacement &&
     prev.rightPanelOpen === next.rightPanelOpen &&
     getMainContentTaskSignature(prev.task) === getMainContentTaskSignature(next.task) &&

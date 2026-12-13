@@ -1,3 +1,4 @@
+import { normalizeWorkspacePathKey } from "../../utils/artifact-revisions";
 import type { TaskEvent, TaskStatus } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { dedupeOutputPaths, getUndoneFilePaths, isSameOutputPath } from "../../utils/task-outputs";
@@ -58,6 +59,7 @@ function summarizeTurn(
   startIndex: number,
   endIndex: number,
   removedFilesByTurn: Map<string, string[]>,
+  workspacePath?: string,
 ): TurnOutputSummary | null {
   const created: string[] = [];
   const updated: string[] = [];
@@ -72,7 +74,13 @@ function summarizeTurn(
   }
   // New files first, then edited ones: the line's counts, Review and Undo cover both. A file
   // the turn created and then edited stays new.
-  const createdPaths = dedupeOutputPaths(created);
+  // If the workspace is known, compare full workspace-relative identities. A matching
+  // basename outside the folder does not make two paths refer to the same file.
+  const unique = (paths: string[]) =>
+    workspacePath
+      ? [...new Set(paths.map((path) => normalizeWorkspacePathKey(workspacePath, path)))]
+      : dedupeOutputPaths(paths);
+  const createdPaths = unique(created);
   const createdSet = new Set(createdPaths);
   const opener = events[startIndex];
   const openedByUserMessage = !!opener && getEffectiveTaskEventType(opener) === "user_message";
@@ -81,10 +89,17 @@ function summarizeTurn(
   const removed = removedFilesByTurn.get(changeKey) || [];
   const files: TurnOutputFile[] = [
     ...createdPaths.map((path): TurnOutputFile => ({ path, action: "created" })),
-    ...dedupeOutputPaths(updated)
+    ...unique(updated)
       .filter((path) => !createdSet.has(path))
       .map((path): TurnOutputFile => ({ path, action: "updated" })),
-  ].filter((file) => !removed.some((path) => isSameOutputPath(file.path, path)));
+  ].filter(
+    (file) =>
+      !removed.some((path) =>
+        workspacePath
+          ? file.path === normalizeWorkspacePathKey(workspacePath, path)
+          : isSameOutputPath(file.path, path),
+      ),
+  );
   if (files.length === 0) return null;
   return {
     key: opener?.id || `index:${startIndex}`,
@@ -101,7 +116,7 @@ function summarizeTurn(
  */
 export function collectTurnOutputSummaries(
   events: TaskEvent[],
-  options: { isTaskWorking: boolean },
+  options: { isTaskWorking: boolean; workspacePath?: string },
 ): TurnOutputSummary[] {
   if (!Array.isArray(events) || events.length === 0) return [];
   const turnStarts: number[] = [0];
@@ -123,19 +138,26 @@ export function collectTurnOutputSummaries(
     const isLastTurn = turnIndex === turnStarts.length - 1;
     if (isLastTurn && options.isTaskWorking) return;
     const endIndex = isLastTurn ? events.length - 1 : turnStarts[turnIndex + 1] - 1;
-    const summary = summarizeTurn(events, startIndex, endIndex, removedFilesByTurn);
+    const summary = summarizeTurn(
+      events,
+      startIndex,
+      endIndex,
+      removedFilesByTurn,
+      options.workspacePath,
+    );
     if (summary) summaries.push(summary);
   });
   return summaries;
 }
 
 /** Every non-scratch file the task created or changed, in first-write order. */
-export function collectWrittenFilePaths(events: TaskEvent[]): string[] {
+export function collectWrittenFilePaths(events: TaskEvent[], workspacePath?: string): string[] {
   const paths = new Set<string>();
   for (const event of events) {
     const written = getWrittenPaths(event);
     for (const path of [...written.created, ...written.updated]) {
-      if (path && !isScratchOutputPath(path)) paths.add(path);
+      if (path && !isScratchOutputPath(path))
+        paths.add(normalizeWorkspacePathKey(workspacePath, path));
     }
   }
   return [...paths];
@@ -205,28 +227,35 @@ export function getFinishedTurnAutoOpen(
  * Resolves inline `code` text in an answer (`report.docx`, `out/report.docx`) to a file the
  * task wrote, so it renders as an openable chip. Bare names only match when unambiguous.
  */
-export function buildWrittenFileResolver(writtenPaths: string[]): (text: string) => string | null {
-  const byPath = new Map<string, string>();
+export function buildWrittenFileResolver(
+  writtenPaths: string[],
+  workspacePath?: string,
+): (text: string) => string | null {
+  const normalize = (value: string) => value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  const byPath = new Map<string, string | null>();
   const byName = new Map<string, string | null>();
+  const index = (map: Map<string, string | null>, key: string, path: string) => {
+    const previous = map.get(key);
+    map.set(key, previous === undefined || previous === path ? path : null);
+  };
   for (const path of writtenPaths) {
-    byPath.set(path.toLowerCase(), path);
-    const name = (path.split("/").pop() || path).toLowerCase();
-    const existing = byName.get(name);
-    byName.set(name, existing === undefined || existing === path ? path : null);
+    const key = normalize(path);
+    index(byPath, key, path);
+    index(byName, key.split("/").pop() || key, path);
   }
   return (text: string) => {
-    if (byPath.size === 0) return null;
-    const candidate = text.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
-    if (!candidate || /\s/.test(candidate) || !/\.[a-z0-9]{1,8}$/.test(candidate)) return null;
-    const exact = byPath.get(candidate);
-    if (exact) return exact;
-    if (candidate.includes("/")) {
-      for (const [key, path] of byPath) {
-        if (key.endsWith(`/${candidate}`)) return path;
-      }
-      return null;
+    if (byPath.size === 0 || /[\r\n\t]/.test(text)) return null;
+    const candidate = normalize(normalizeWorkspacePathKey(workspacePath, text.trim()));
+    if (!/\.[a-z0-9]{1,8}$/.test(candidate)) return null;
+    if (!candidate.includes("/")) return byName.get(candidate) ?? null;
+    if (byPath.has(candidate)) return byPath.get(candidate) ?? null;
+    let match: string | null = null;
+    for (const [key, path] of byPath) {
+      if (!key.endsWith(`/${candidate}`)) continue;
+      if (!path || match) return null;
+      match = path;
     }
-    return byName.get(candidate) ?? null;
+    return match;
   };
 }
 

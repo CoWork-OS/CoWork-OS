@@ -105,10 +105,8 @@ export const getAssistantBubbleStatusLabel = (
     return outcome.successful ? "" : outcome.label;
   }
   if (task.terminalStatus === "awaiting_verification") return outcome.label;
-  if (task.status === "paused") {
-    return task.awaitingUserInputReasonCode === "skill_parameters"
-      ? "Waiting for your skill answer"
-      : "Waiting for your direction";
+  if (task.status === "paused" && task.awaitingUserInputReasonCode === "skill_parameters") {
+    return "Waiting for your skill answer";
   }
   if (task.status === "blocked") {
     if (task.terminalStatus === "awaiting_approval") {
@@ -227,6 +225,8 @@ export const buildPauseDecisionFallbackFromRecentEvents = (
 
   for (let i = Math.min(endIndex - 1, events.length - 1); i >= Math.max(0, endIndex - 30); i -= 1) {
     const event = events[i];
+    if (latestPauseEvent && event.taskId !== latestPauseEvent.taskId) continue;
+    if (getEffectiveTaskEventType(event) === "user_message") break;
     if (!eventLooksFailed(event)) continue;
     const failureText = cleanFailureTextForPause(getFailureEventText(event));
     if (!failureText) continue;

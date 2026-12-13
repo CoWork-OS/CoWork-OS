@@ -1,8 +1,57 @@
+import { getTaskEventStatus } from "../../shared/task-event-status-map";
 import { isIdleFork } from "../../shared/task-status";
 import type { EventType, Task, TaskEvent } from "../../shared/types";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
 const ACTIVE_WORK_SIGNAL_WINDOW_MS = 30_000;
+
+/**
+ * Explain the holds enforced by assertFollowUpAdmission before the composer attempts
+ * delivery. A normal pause accepts a reply, and Stop permits a fresh user message.
+ * The host still checks the current run identity and revision at delivery time.
+ */
+export function getFollowUpHold(
+  task: Pick<Task, "status" | "outcomeReason" | "terminalStatus"> | null | undefined,
+): string | null {
+  if (!task) return null;
+  if (task.outcomeReason === "cancelling") return "Wait for the task to stop before sending.";
+  if (
+    task.outcomeReason === "tool_outcome_unknown" ||
+    task.outcomeReason === "ledger_unavailable"
+  ) {
+    return "Review the outstanding changes before sending.";
+  }
+  if (task.status === "interrupted")
+    return "Resume or discard the interrupted turn before sending.";
+  if (task.terminalStatus === "awaiting_verification")
+    return "Wait for verification to finish before sending.";
+  return null;
+}
+
+/** Once a live turn takes over or stops, the optimistic fullscreen indicator is finished. */
+export function hasArtifactFollowUpSettled(
+  events: readonly TaskEvent[],
+  taskId: string | undefined,
+  startedAt: number,
+): boolean {
+  return events.some((event) => {
+    if (event.taskId !== taskId || event.timestamp < startedAt) return false;
+    const type = getEffectiveTaskEventType(event);
+    const status = getTaskEventStatus(type, event.payload);
+    return (
+      TERMINAL_WORK_EVENT_TYPES.has(type) ||
+      type === "task_interrupted" ||
+      type === "input_request_created" ||
+      type === "error" ||
+      status === "paused" ||
+      status === "blocked" ||
+      status === "failed" ||
+      status === "interrupted" ||
+      status === "cancelled" ||
+      status === "completed"
+    );
+  });
+}
 
 const ACTIVE_WORK_EVENT_TYPES: EventType[] = [
   "executing",
@@ -16,7 +65,7 @@ const ACTIVE_WORK_EVENT_TYPES: EventType[] = [
   "llm_streaming",
 ];
 
-const TERMINAL_WORK_EVENT_TYPES = new Set<EventType | "task_paused" | "task_cancelled">([
+const TERMINAL_WORK_EVENT_TYPES: ReadonlySet<string> = new Set([
   "task_paused",
   "approval_requested",
   "task_completed",
@@ -81,7 +130,7 @@ function isBotChatActiveWorkSignal(event: TaskEvent, effectiveType: string): boo
     effectiveType === "task_status" ||
     effectiveType === "llm_usage" ||
     effectiveType === "log" ||
-    TERMINAL_WORK_EVENT_TYPES.has(effectiveType as EventType | "task_paused" | "task_cancelled")
+    TERMINAL_WORK_EVENT_TYPES.has(effectiveType)
   ) {
     return false;
   }
@@ -129,9 +178,7 @@ export function isTaskActivelyWorking(
       const event = events[i];
       if (event.taskId !== task.id) continue;
       const effectiveType = getEffectiveTaskEventType(event);
-      if (
-        TERMINAL_WORK_EVENT_TYPES.has(effectiveType as EventType | "task_paused" | "task_cancelled")
-      ) {
+      if (TERMINAL_WORK_EVENT_TYPES.has(effectiveType)) {
         return false;
       }
       if (isActiveWorkSignal(event, effectiveType)) {
@@ -144,8 +191,8 @@ export function isTaskActivelyWorking(
   if (task.status === "completed" && hasActiveChildren) {
     return true;
   }
-  if (task.status === "interrupted") return true;
   if (
+    task.status === "interrupted" ||
     task.status === "completed" ||
     task.status === "paused" ||
     task.status === "blocked" ||
@@ -160,9 +207,7 @@ export function isTaskActivelyWorking(
     if (event.taskId !== task.id) continue;
     const effectiveType = getEffectiveTaskEventType(event);
 
-    if (
-      TERMINAL_WORK_EVENT_TYPES.has(effectiveType as EventType | "task_paused" | "task_cancelled")
-    ) {
+    if (TERMINAL_WORK_EVENT_TYPES.has(effectiveType)) {
       return false;
     }
     if (isActiveWorkSignal(event, effectiveType)) {

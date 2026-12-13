@@ -1,3 +1,4 @@
+import { CaretDownIcon, MegaphoneSimpleIcon } from "@phosphor-icons/react";
 import {
   useEffect,
   useRef,
@@ -43,6 +44,8 @@ export interface SidebarNotice {
   cta?: string;
   /** Marks a new feature with a small "New" badge in the card header. */
   isNew?: boolean;
+  /** Show a change to an existing service once, even when tips are collapsed by default. */
+  autoExpand?: boolean;
   /** Runs when the action button is clicked. */
   onActivate: (ctx: SidebarNoticeContext) => void;
   isVisible?: (ctx: SidebarNoticeVisibilityContext) => boolean;
@@ -65,6 +68,7 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     // Google shut down Custom Search on 1 January 2027 and the provider was removed;
     // search is moved off it automatically (#914). Say so once.
     id: "google-search-ended-v1",
+    autoExpand: true,
     icon: CalendarClock,
     label: "Google search has ended",
     title: "Web search moved off Google",
@@ -243,11 +247,15 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
     .filter((notice): notice is SidebarNotice => Boolean(notice));
   const top = deck[0];
   const topIndex = top ? visible.indexOf(top) : -1;
+  const [disclosure, setDisclosure] = useState<boolean | null>(null);
+  // A change to a configured service needs to be visible without opening the tips.
+  const expanded =
+    disclosure ?? visible.some((notice) => notice.autoExpand && !seenAtMount.has(notice.id));
   const isNewDeck = visible.some((notice) => !seenAtMount.has(notice.id));
 
   useEffect(() => {
-    if (visible.length > 0) recordSeenSidebarNotices(visible, seen.current);
-  }, [visibleIds.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (expanded && visible.length > 0) recordSeenSidebarNotices(visible, seen.current);
+  }, [expanded, visibleIds.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(
     () => () => {
@@ -453,7 +461,19 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
           className={`sidebar-notices${isNewDeck ? " sidebar-notices-new" : ""}`}
           aria-label="Notifications"
         >
+          <button
+            type="button"
+            className="sidebar-panel-row sidebar-notice-toggle"
+            aria-expanded={expanded}
+            onClick={() => setDisclosure(!expanded)}
+          >
+            <MegaphoneSimpleIcon size={16} aria-hidden="true" />
+            <span>What’s new</span>
+            <span className="sidebar-notice-count">{visible.length}</span>
+            <CaretDownIcon size={13} aria-hidden="true" />
+          </button>
           <div
+            hidden={!expanded}
             ref={deckRef}
             className={`sidebar-notice-deck${deck.length > 1 ? " has-stack" : ""}${
               deck.length > 2 ? " has-deep-stack" : ""
@@ -551,7 +571,7 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
             })}
           </div>
           {visible.length > 1 && (
-            <p className="sidebar-notice-status" aria-live="polite">
+            <p className="sidebar-notice-status" hidden={!expanded} aria-live="polite">
               Notice {topIndex + 1} of {visible.length}: {top.label}
             </p>
           )}

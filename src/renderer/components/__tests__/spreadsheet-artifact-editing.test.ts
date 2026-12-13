@@ -74,6 +74,7 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: hooks.useMemo,
   useCallback: hooks.useCallback,
   useEffect: hooks.useEffect,
+  useLayoutEffect: hooks.useEffect,
 }));
 vi.mock("../../hooks/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle" }) }));
 vi.mock("../MainContent", () => ({ ModelDropdown: () => null }));
@@ -123,12 +124,13 @@ const onClose = vi.fn();
 const confirmDiscard = vi.fn();
 let gridFocus: ReturnType<typeof vi.fn>;
 
-function render() {
+function render(refreshKey?: string) {
   hooks.begin();
   const nodes = elements(
     SpreadsheetArtifactViewer({
       filePath: fileData.path,
       workspacePath: "/workspace",
+      refreshKey,
       mode: "sidebar",
       onClose,
       onFullscreen: () => {},
@@ -181,6 +183,34 @@ afterEach(() => {
 });
 
 describe("spreadsheet cell editing", () => {
+  it("preserves an in-progress edit on a file change until reload is confirmed", async () => {
+    cell(await loadViewer()).props.onDoubleClick();
+    editor(render()).props.onChange({ target: { value: "Keep my local value" } });
+    const changed = render("version-2");
+    const reload = changed.find((node) => node.props.children === "Reload file")!;
+    expect(editor(changed).props.value).toBe("Keep my local value");
+    expect(window.electronAPI.readFileForViewer).toHaveBeenCalledTimes(1);
+    reload.props.onClick();
+    expect(editor(render("version-2")).props.value).toBe("Keep my local value");
+    expect(window.electronAPI.readFileForViewer).toHaveBeenCalledTimes(1);
+    confirmDiscard.mockReturnValueOnce(true);
+    reload.props.onClick();
+    render("version-2");
+    expect(window.electronAPI.readFileForViewer).toHaveBeenCalledTimes(2);
+    expect(updateSpreadsheetFile).not.toHaveBeenCalled();
+  });
+
+  it("asks before saving over a newer revision and keeps the edit on cancel", async () => {
+    cell(await loadViewer()).props.onDoubleClick();
+    const input = editor(render());
+    input.props.onChange({ target: { value: "My local value" } });
+    input.props.onBlur();
+    await save(render("version-2")).props.onClick();
+    expect(confirmDiscard).toHaveBeenCalledWith(expect.stringContaining("Save anyway?"));
+    expect(save(render("version-2")).props.disabled).toBe(false);
+    expect(updateSpreadsheetFile).not.toHaveBeenCalled();
+  });
+
   it("focuses the grid after a cell click so keyboard navigation reaches the selection", async () => {
     const nodes = await loadViewer();
     cell(nodes).props.onMouseDown(mouseDown());

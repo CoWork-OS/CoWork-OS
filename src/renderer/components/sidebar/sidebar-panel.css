@@ -446,6 +446,10 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   color: var(--color-text-primary);
 }
 
+.sidebar-session-state-filters[hidden] {
+  display: none;
+}
+
 .sidebar-session-state-filters {
   display: flex;
   align-items: center;
@@ -621,14 +625,33 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   padding: 0 var(--sb-inset) 8px;
 }
 
-.sidebar-panel .sidebar-navigation-section-empty {
-  gap: 2px;
-  padding: 3px var(--sb-pad) 8px;
-  line-height: 16px;
+.sidebar-panel .sidebar-add-folder {
+  color: var(--color-text-secondary);
 }
 
-.sidebar-panel .sidebar-navigation-section-empty small {
-  line-height: 14px;
+.sidebar-panel .sidebar-add-folder:disabled,
+.sidebar-panel .sidebar-workspace-toggle:disabled,
+.sidebar-panel .sidebar-user-section-toggle:disabled {
+  cursor: default;
+}
+
+.sidebar-project-new {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.sidebar-project-new:hover,
+.sidebar-project-new:focus-visible {
+  color: var(--color-text-primary);
+  background: var(--sidebar-panel-row-hover);
 }
 
 /* Section and day labels share one quiet sentence-case style, smaller and
@@ -1478,4 +1501,38 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Global search stays available with the sidebar folded. The sidebar field
+   only narrows the sessions already loaded into the list. */
+.title-bar .title-bar-search {
+  width: auto;
+  gap: 7px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font: 450 13px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.title-bar-search kbd {
+  padding: 3px 5px;
+  font: 500 11px/1 var(--font-ui);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+}
+@media (max-width: 1150px) {
+  .title-bar-search span,
+  .title-bar-search kbd {
+    display: none;
+  }
+}
+
+/* Small labels need sufficient contrast on the light tinted surfaces. */
+html.visual-oblivion.theme-light :is(.sidebar.sidebar-panel, .main-content, .right-panel) {
+  --color-text-muted: #666b73;
+}
+html.visual-oblivion.theme-light
+  .sidebar.sidebar-panel
+  :is(.cli-task-activity.needs-you, .cli-task-status.awaiting, .sidebar-navigation-section-count) {
+  color: #93500c;
 }

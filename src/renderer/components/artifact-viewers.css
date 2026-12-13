@@ -1929,3 +1929,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.artifact-refresh-notice {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #70430b;
+  background: #fff7e6;
+  border-bottom: 1px solid #f1dfbb;
+}
+
+.artifact-refresh-notice button {
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 4px 8px;
+  border: 1px solid #bd9561;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.artifact-refresh-notice button:is(:hover, :focus-visible) {
+  background: #ffecd0;
+}

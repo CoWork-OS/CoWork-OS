@@ -328,8 +328,8 @@ export function deriveActivityGroups(args: {
     (item): item is ActivityBlockSource => item.kind === "action_block",
   );
   const statusIndicatesWorking =
-    args.task?.status === "planning" ||
-    args.task?.status === "executing" ||
+    args.task?.status === "planning" || args.task?.status === "executing";
+  const waitingForUser =
     args.task?.status === "paused" ||
     args.task?.status === "blocked" ||
     args.task?.status === "interrupted";
@@ -347,11 +347,17 @@ export function deriveActivityGroups(args: {
 
   const groups = blocks.map((block, index) => {
     const isLatest = index === blocks.length - 1;
-    const blocked = block.events.some(eventIsBlocked) && isLatest;
     const failed = block.events.some(eventIsFailure);
     const hasExplicitFinish = block.events.some(
       (event) => event.type === "timeline_group_finished",
     );
+    const blocked =
+      isLatest &&
+      (block.events.some(eventIsBlocked) ||
+        (waitingForUser &&
+          !hasExplicitFinish &&
+          !failed &&
+          isActivityBlockInLatestTurn(block.events, activityEvents)));
     const running =
       isLatest &&
       !hasExplicitFinish &&

@@ -8,7 +8,7 @@
     var(--sidebar-rail-width, 48px) +
       clamp(var(--sidebar-width-min), var(--sidebar-width), var(--sidebar-width-max))
   );
-  --session-tabs-right: max(240px, calc(100% - var(--title-bar-main-right, 100%) + 12px));
+  --session-tabs-right: var(--title-bar-reserved-right, 240px);
   --session-tabs-header-share: 0.42;
 }
 

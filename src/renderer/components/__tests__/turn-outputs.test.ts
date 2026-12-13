@@ -27,6 +27,34 @@ function makeEvent(
 }
 
 describe("collectTurnOutputSummaries", () => {
+  it("merges workspace aliases without merging another folder's output or undo", () => {
+    const events = [
+      makeEvent("prompt", "user_message"),
+      makeEvent("new", "file_created", { path: "out/report.docx" }),
+      makeEvent("alias", "file_modified", { path: "/work/out/report.docx" }),
+      makeEvent("other", "file_created", { path: "/other/out/report.docx" }),
+    ];
+    const options = { isTaskWorking: false, workspacePath: "/work" };
+    expect(collectWrittenFilePaths(events, "/work")).toEqual([
+      "out/report.docx",
+      "/other/out/report.docx",
+    ]);
+    expect(collectTurnOutputSummaries(events, options)[0].files).toEqual([
+      { path: "out/report.docx", action: "created" },
+      { path: "/other/out/report.docx", action: "created" },
+    ]);
+    events.push(
+      makeEvent("undo", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["/work/out/report.docx"],
+        part: "file",
+      }),
+    );
+    expect(collectTurnOutputSummaries(events, options)[0].files).toEqual([
+      { path: "/other/out/report.docx", action: "created" },
+    ]);
+  });
+
   it("gives each finished turn one summary of the files it created", () => {
     const events = [
       makeEvent("prompt", "user_message", { message: "Make a report" }),
@@ -294,6 +322,29 @@ describe("buildWrittenFileResolver", () => {
     expect(resolve("missing.docx")).toBeNull();
     expect(resolve("npm run build")).toBeNull();
   });
+
+  it("allows spaces in a known filename and normalizes Windows separators", () => {
+    const path = "C:\\work\\Q2 report\\April sales.csv";
+    const lookup = buildWrittenFileResolver([path]);
+    expect(lookup("April sales.csv")).toBe(path);
+    expect(lookup("Q2 report/April sales.csv")).toBe(path);
+    expect(lookup("April\nsales.csv")).toBeNull();
+    expect(lookup("See April sales.csv")).toBeNull();
+  });
+
+  it("does not guess between duplicate basenames, case variants or matching folder suffixes", () => {
+    const lookup = buildWrittenFileResolver([
+      "notes.md",
+      "/one/Q2/notes.md",
+      "/two/Q2/notes.md",
+      "/draft.md",
+      "/DRAFT.md",
+    ]);
+    expect(lookup("notes.md")).toBeNull();
+    expect(lookup("Q2/notes.md")).toBeNull();
+    expect(lookup("/one/Q2/notes.md")).toBe("/one/Q2/notes.md");
+    expect(lookup("/draft.md")).toBeNull();
+  });
 });
 
 describe("isArtifactEventCoveredByFileWrite", () => {
@@ -342,7 +393,24 @@ describe("TurnOutputsRow", () => {
     expect(markup).toContain("c.pptx");
     expect(markup).not.toContain("d.md");
     expect(markup).toContain("+1 more");
-    expect(markup).toContain("View all");
+    expect(markup).toContain('class="turn-outputs-more" aria-expanded="false"');
+    expect(markup).toContain("Session files");
+  });
+
+  it("distinguishes a visible file from a same-name output behind the disclosure", () => {
+    const files = ["March/Notes.md", "data.csv", "report.docx", "April/Notes.md"].map((path) => ({
+      path,
+      action: "created" as const,
+    }));
+    const markup = renderToStaticMarkup(
+      React.createElement(TurnOutputsRow, {
+        files,
+        workspacePath: "/work",
+        onOpenFile: () => undefined,
+      }),
+    );
+    expect(markup).toContain(">March/Notes.md<");
+    expect(markup).not.toContain("April/Notes.md");
   });
 
   it("describes edit-only turns as updates", () => {

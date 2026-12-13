@@ -9,8 +9,8 @@ import {
   shouldUndock,
 } from "../right-panel-dock";
 
-// 390 main + 8 divider + 420 workbench + 280 panel + 12 gap
-const THREE_COLUMN_MIN = 1110;
+// 460 conversation + 8 divider + 580 file + 280 panel + 12 gap
+const THREE_COLUMN_MIN = 1340;
 
 describe("right panel dock", () => {
   it("turns the dock preview on once the card's right edge is within 48px of the edge", () => {
@@ -31,7 +31,8 @@ describe("right panel dock", () => {
     expect(getDockedRightPanelReservedWidth(-5)).toBe(12);
   });
 
-  it("fits three columns only when every column keeps its minimum", () => {
+  it("leaves two usable columns when a panel would squeeze the file to its minimum", () => {
+    expect(canDockBesideWorkbench(1112, RIGHT_PANEL_WIDTH)).toBe(false);
     expect(canDockBesideWorkbench(THREE_COLUMN_MIN - 1, RIGHT_PANEL_WIDTH)).toBe(false);
     expect(canDockBesideWorkbench(THREE_COLUMN_MIN, RIGHT_PANEL_WIDTH)).toBe(true);
     expect(canDockBesideWorkbench(Number.NaN, RIGHT_PANEL_WIDTH)).toBe(false);

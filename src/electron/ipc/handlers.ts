@@ -131,7 +131,7 @@ import { z } from "zod";
 import { getUserDataDir } from "../utils/user-data-dir";
 import { resolveImageOcrChars, runOcrFromImagePath, shouldRunImageOcr } from "./image-viewer-ocr";
 import { parseUsageInsightsDateRange } from "../../shared/usageInsightsDates";
-import { resolveRealPathWithinWorkspace } from "./viewer-path-security";
+import { isResolvedPathInsideRoot, resolveRealPathWithinWorkspace } from "./viewer-path-security";
 import { readArtifactForDraft } from "../file-hub/read-artifact-for-draft";
 import {
   resolveArtifactPreview,
@@ -2289,6 +2289,9 @@ export async function setupIpcHandlers(
     if (path.isAbsolute(normalizedInput)) {
       addCandidate(normalizedInput);
       if (hasWorkspace) {
+        // A known absolute path identifies one file. If it disappeared while open,
+        // never refresh its editor with a different file that shares its name.
+        if (isResolvedPathInsideRoot(normalizedInput, normalizedWorkspace)) return candidates;
         if (basename && basename !== "." && basename !== "..") {
           addCandidate(path.join(normalizedWorkspace, basename));
           addCandidate(path.join(normalizedWorkspace, ".cowork", basename));
@@ -2314,15 +2317,10 @@ export async function setupIpcHandlers(
     if (hasWorkspace) {
       addCandidate(path.join(normalizedWorkspace, normalizedInput));
 
-      if (!hasParentTraversal) {
+      // Only a bare filename needs legacy discovery. Keep a supplied folder intact.
+      if (!hasParentTraversal && basename === normalizedRelativeInput) {
         addCandidate(path.join(normalizedWorkspace, ".cowork", normalizedRelativeInput));
         addCandidate(path.join(normalizedWorkspace, "artifacts", normalizedRelativeInput));
-
-        if (basename && basename !== normalizedRelativeInput) {
-          addCandidate(path.join(normalizedWorkspace, basename));
-          addCandidate(path.join(normalizedWorkspace, ".cowork", basename));
-          addCandidate(path.join(normalizedWorkspace, "artifacts", basename));
-        }
       }
     } else {
       addCandidate(normalizedInput);
@@ -2334,7 +2332,7 @@ export async function setupIpcHandlers(
   const resolveExistingPathForViewer = async (
     filePath: string,
     workspacePath?: string,
-    options?: { requireWorkspaceContainment?: boolean },
+    options?: { requireWorkspaceContainment?: boolean; exactPath?: boolean },
   ): Promise<{
     resolvedPath: string | null;
     realPath: string | null;
@@ -2349,7 +2347,8 @@ export async function setupIpcHandlers(
         : "";
     let sawOutOfWorkspaceCandidate = false;
 
-    for (const candidate of candidates) {
+    // Saving must always target the actual opened file, even for a bare filename.
+    for (const candidate of options?.exactPath ? candidates.slice(0, 1) : candidates) {
       if (requireWorkspaceContainment && workspaceRoot) {
         if (!(await isPathWithinWorkspace(candidate, workspaceRoot))) {
           sawOutOfWorkspaceCandidate = true;
@@ -3609,6 +3608,7 @@ export async function setupIpcHandlers(
         workspacePath,
         {
           requireWorkspaceContainment: true,
+          exactPath: true,
         },
       );
       if (!resolvedPath) {
@@ -3679,7 +3679,7 @@ export async function setupIpcHandlers(
       const { resolvedPath, realPath, attemptedPaths } = await resolveExistingPathForViewer(
         filePath,
         workspacePath,
-        { requireWorkspaceContainment: true },
+        { requireWorkspaceContainment: true, exactPath: true },
       );
       if (!resolvedPath) {
         const attempted =

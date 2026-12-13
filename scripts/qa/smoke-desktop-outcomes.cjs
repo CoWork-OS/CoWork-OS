@@ -334,6 +334,15 @@ async function run() {
   await select(ids.review);
   await cancelled(true);
   await visible(".run-recovery", "Check outstanding changes");
+  const draft = page.locator(".main-footer .input-field.input-textarea");
+  const send = page.locator('.main-footer button[aria-label="Send message"]');
+  const nextInstruction = "Check my changes before continuing.";
+  await draft.fill(nextInstruction);
+  assert.equal(await send.isDisabled(), true);
+  await draft.press("Enter");
+  await draft.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+  assert.equal((await draft.innerText()).trim(), nextInstruction);
+  assert.deepEqual(calls, []);
   await click("Inspect changes");
   await page.getByText("write_file · report.md", { exact: true }).waitFor({ timeout: 5000 });
   await click("No change");
@@ -342,9 +351,11 @@ async function run() {
   assert(resolved.runRevision > pending.runRevision);
   await cancelled(false);
   await page.locator(".run-recovery").waitFor({ state: "hidden", timeout: 5000 });
+  await waitFor(() => send.isEnabled(), "composer re-enabled after review");
+  assert.equal((await draft.innerText()).trim(), nextInstruction);
   assert.deepEqual(calls, []);
   assert.equal(fs.existsSync(path.join(workspace, "report.md")), false);
-  console.log("PASS review through the real desktop, no repeated call");
+  console.log("PASS review keeps the draft, re-enables Send and makes no repeated call");
   const stopId = await submit(
     "Stop the fixture",
     "Answer only with the number six times seven. Reference hold-8134.",

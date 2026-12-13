@@ -336,3 +336,23 @@
     transition: opacity 160ms var(--ease-out);
   }
 }
+
+.sidebar-notices .sidebar-notice-deck[hidden],
+.sidebar-notices .sidebar-notice-status[hidden] {
+  display: none;
+}
+
+.sidebar-notice-toggle[aria-expanded="true"] {
+  margin-bottom: 6px;
+}
+
+.sidebar-notice-toggle[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.sidebar-notice-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}

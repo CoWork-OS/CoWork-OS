@@ -316,7 +316,7 @@ export function getBootstrapProgressTitle(task: Task | null | undefined): string
     case "executing":
       return "Thinking";
     case "interrupted":
-      return "Resuming work";
+      return "Turn interrupted";
     default:
       return "Thinking";
   }

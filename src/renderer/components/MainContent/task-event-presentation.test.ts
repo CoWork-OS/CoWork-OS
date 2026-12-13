@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent } from "../../../shared/types";
-import { getAssistantBubbleStatusLabel, getCompletionSummaryText } from "./task-event-presentation";
+import {
+  buildPauseDecisionFallbackFromRecentEvents,
+  getAssistantBubbleStatusLabel,
+  getCompletionSummaryText,
+} from "./task-event-presentation";
 
 function completionEvent(payload: Record<string, unknown>): TaskEvent {
   return {
@@ -39,6 +43,21 @@ describe("getCompletionSummaryText", () => {
 });
 
 describe("getAssistantBubbleStatusLabel", () => {
+  it("leaves an ordinary pause to the reply controls and ignores previous-turn blockers", () => {
+    expect(getAssistantBubbleStatusLabel({ status: "paused" })).toBe("");
+    const failure = completionEvent({
+      legacyType: "tool_error",
+      success: false,
+      error: "Missing input",
+    });
+    const reply = { ...completionEvent({ legacyType: "user_message" }), id: "reply" };
+    const pause = { ...completionEvent({ legacyType: "task_paused" }), id: "pause" };
+    expect(buildPauseDecisionFallbackFromRecentEvents([failure, pause], pause)).toContain(
+      "Missing input",
+    );
+    expect(buildPauseDecisionFallbackFromRecentEvents([failure, reply, pause], pause)).toBe("");
+  });
+
   it("does not label an earlier answer as cancelled when a later follow-up is stopped", () => {
     const answer = { ...completionEvent({}), timestamp: 1_000 };
     const followUp = {

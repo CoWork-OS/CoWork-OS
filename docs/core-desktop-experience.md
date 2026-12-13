@@ -4,6 +4,16 @@
 
 A person opening CoWork should be able to start a task in the right folder, pick up work that needs them, and inspect the result without losing their place. This plan covers the desktop experience from Home through a follow-up. It preserves model choice, permissions, theme and density preferences, and the distinction between a session and a project. No new model calls, content collection or background jobs are needed.
 
+## From Home to a result
+
+In this sample workspace, the supplier update is waiting for a decision. Select it to read the question, or open **Spring collection sales** to check the figures.
+
+![Home with one paused supplier update above four recent sessions](../.github/screenshots/work-home.png)
+
+Open **April sales.csv** beside the answer to compare the totals. The file row keeps **March/Notes.md** and **April/Notes.md** distinct. Select **+2 more** to see the rest of the turn.
+
+![Spring collection sales with the answer, two month-specific notes and the open CSV side by side](../.github/screenshots/turn-workbench.png)
+
 ## What we observed
 
 The baseline is the built macOS desktop at `def8b8a41` in a disposable profile with synthetic work. At 1400 × 880, Modern put a large wordmark, a slogan and three rotating cards ahead of the input. The paused task appeared in the sidebar under two “Needs you” counters. A new project required discovering a menu inside an empty section. A completed turn showed two indistinguishable Notes.md buttons, followed by an inert “+2 more”. Opening the CSV left only about 420 pixels for it alongside the chat and task panel.

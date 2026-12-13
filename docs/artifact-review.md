@@ -26,6 +26,12 @@ Expand **File checks** beside the files in a finished turn. The label changes wi
 
 A file shows the first eight characters of its SHA-256 at delivery. Hover for the full digest. Checks belong to that turn and that version. A later turn gets its own evidence. A delayed result cannot replace a newer write with a different digest or run ID. Undoing a file or hunk removes the affected evidence. Files without a report may be unsupported, outside the inspection budget or unavailable under current permissions.
 
+### A correction in two exports
+
+A purchase note lists four rolls of linen at €36 each. The first Word document and PDF both print €128. After the agent changes the total to €144, CoWork checks each export separately. Expand **Rechecked** to see where the calculation cleared in each file.
+
+![The Word and PDF checks show the corrected calculation in paragraph 3 and on page 1](../.github/screenshots/rechecked-documents.png)
+
 ## Coverage
 
 | Saved file | What CoWork inspects |

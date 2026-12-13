@@ -8,6 +8,8 @@
  */
 
 import { execFile } from "child_process";
+import { createHash } from "node:crypto";
+import { readSlidePreviewCheck, type SlidePreviewCheck } from "../slide-preview-check";
 import { promisify } from "util";
 import * as fs from "fs";
 import * as fsp from "fs/promises";
@@ -73,6 +75,8 @@ interface SlideDefinition {
 }
 
 interface PptxOptions {
+  /** Opt-in by the native generator, never a path for rendering arbitrary input files. */
+  inspectPreviews?: boolean;
   title?: string;
   author?: string;
   subject?: string;
@@ -106,6 +110,8 @@ export interface PptxGenerationResult {
   success: boolean;
   path: string;
   size: number;
+  sha256?: string;
+  previewCheck?: SlidePreviewCheck;
   /** Slides written to the file, including continuation slides. */
   slideCount: number;
   /** Slides in the request. */
@@ -126,8 +132,11 @@ export async function generatePPTX(
   });
   const warnings = [...plan.warnings];
   let renderer: PptxGenerationResult["renderer"] = "artifact-tool";
+  let previewCheck: SlidePreviewCheck | undefined;
   try {
-    warnings.push(...(await generatePPTXWithArtifactTool(outputPath, options, plan.slides)));
+    const report = await generatePPTXWithArtifactTool(outputPath, options, plan.slides);
+    warnings.push(...report.warnings);
+    previewCheck = report.previewCheck;
   } catch (error) {
     logger.warn(
       "Codex artifact-tool generation failed; using pptxgenjs fallback:",
@@ -148,6 +157,8 @@ export async function generatePPTX(
     requestedSlideCount: plan.requestedSlideCount,
     renderer,
     warnings,
+    ...(verification.sha256 ? { sha256: verification.sha256 } : {}),
+    ...(previewCheck && previewCheck.sha256 === verification.sha256 ? { previewCheck } : {}),
   };
 }
 
@@ -173,9 +184,10 @@ function normalizeVerifiedText(value: string): string {
 async function verifyWrittenSlides(
   outputPath: string,
   slides: PlannedSlide[],
-): Promise<{ slideCount?: number; warnings: string[] }> {
+): Promise<{ slideCount?: number; warnings: string[]; sha256?: string }> {
   try {
-    const zip = await JSZip.loadAsync(await fsp.readFile(outputPath));
+    const data = await fsp.readFile(outputPath);
+    const zip = await JSZip.loadAsync(data);
     const entries = Object.keys(zip.files)
       .map((name) => ({ name, number: Number(name.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
       .filter((entry) => Number.isInteger(entry.number))
@@ -211,7 +223,11 @@ async function verifyWrittenSlides(
         );
       }
     });
-    return { slideCount: texts.length, warnings };
+    return {
+      slideCount: texts.length,
+      warnings,
+      sha256: createHash("sha256").update(data).digest("hex"),
+    };
   } catch (error) {
     return {
       warnings: [
@@ -223,14 +239,23 @@ async function verifyWrittenSlides(
   }
 }
 
-async function readRuntimeWarnings(warningsPath: string): Promise<string[]> {
+interface PptxRuntimeReport {
+  warnings: string[];
+  previewCheck?: SlidePreviewCheck;
+}
+
+async function readRuntimeReport(warningsPath: string): Promise<PptxRuntimeReport> {
   try {
-    const parsed: unknown = JSON.parse(await fsp.readFile(warningsPath, "utf-8"));
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
+    const report = JSON.parse(await fsp.readFile(warningsPath, "utf-8"));
+    const warnings = Array.isArray(report) ? report : report?.warnings;
+    return {
+      warnings: Array.isArray(warnings)
+        ? warnings.filter((item: unknown): item is string => typeof item === "string")
+        : [],
+      previewCheck: readSlidePreviewCheck(report?.previewCheck),
+    };
   } catch {
-    return [];
+    return { warnings: [] };
   }
 }
 
@@ -238,7 +263,7 @@ async function generatePPTXWithArtifactTool(
   outputPath: string,
   options: PptxOptions,
   slides: PlannedSlide[],
-): Promise<string[]> {
+): Promise<PptxRuntimeReport> {
   const runtime = await resolveCodexArtifactToolRuntime();
   if (!runtime) {
     throw new Error("bundled @oai/artifact-tool runtime is not available");
@@ -280,7 +305,7 @@ async function generatePPTXWithArtifactTool(
       timeout: ARTIFACT_TOOL_GENERATION_TIMEOUT_MS,
       maxBuffer: 16 * 1024 * 1024,
     });
-    return await readRuntimeWarnings(warningsPath);
+    return await readRuntimeReport(warningsPath);
   } finally {
     if (tempDir) {
       await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {
@@ -890,7 +915,64 @@ for (let index = 0; index < slides.length; index += 1) {
 const pptx = await PresentationFile.exportPptx(presentation);
 await fs.mkdir(path.dirname(outputPath), { recursive: true });
 await pptx.save(outputPath);
-if (warningsPath) await fs.writeFile(warningsPath, JSON.stringify(runtimeWarnings), "utf-8");
+// Re-import only the in-memory file we just generated. Do not follow a path supplied
+// by the task, retain pixels, send a slide to a model or launch another process.
+async function inspectPreviews() {
+  if (!options.inspectPreviews || !pptx.data?.length || pptx.data.length > 16 * 1024 * 1024) return;
+  const started = Date.now();
+  const { createRequire } = await import("node:module");
+  const { createHash } = await import("node:crypto");
+  const { createCanvas, loadImage } = createRequire(artifactToolUrl)("@napi-rs/canvas");
+  const saved = await PresentationFile.importPptx(pptx);
+  const check = {sha256:createHash("sha256").update(pptx.data).digest("hex"), rendered:0, textRegions:0};
+  for (let i=0; i<Math.min(12,saved.slides.count) && Date.now()-started<3500; i++) {
+    const slide = saved.slides.getItem(i);
+    const png = await saved.export({slide,format:"png",scale:0.4});
+    const image = await loadImage(Buffer.from(await png.arrayBuffer()));
+    const w = image.width, h = image.height;
+    if (!w || !h || w*h > 1024*1024) break;
+    const context = createCanvas(w,h).getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0,0,w,h);
+    context.drawImage(image,0,0);
+    const pixels = context.getImageData(0,0,w,h).data;
+    function uniform(x,y,right,bottom) {
+      if (!(x>=0 && y>=0 && right<=w && bottom<=h && right-x>=8 && bottom-y>=5)) return false;
+      const origin = (y*w+x)*4;
+      for (let row=y;row<bottom;row++) {
+        for (let col=x;col<right;col++) {
+          const offset=(row*w+col)*4;
+          for (let c=0;c<3;c++) if (Math.abs(pixels[offset+c]-pixels[origin+c])>10) return false;
+        }
+      }
+      return true;
+    }
+    check.rendered++;
+    if (uniform(0,0,w,h)) {
+      check.blankSlide ??= i+1;
+      continue;
+    }
+    try {
+      // Only test long, prominent text in a known coordinate system. A solid
+      // rectangle where the title should be merits inspection, never a verdict.
+      const layout = JSON.parse(await (await saved.export({slide,format:"layout"})).text());
+      const size = layout.slide.position;
+      if (layout.unit!=="px" || !size?.width || !size?.height || !Array.isArray(layout.elements)) continue;
+      for (const element of layout.elements.slice(0,128)) {
+        const box = element.position;
+        if (!box || typeof element.text!=="string" || element.text.trim().length<16 || !(element.style?.fontSize>=18)) continue;
+        const x=Math.floor(box.left*w/size.width), y=Math.floor(box.top*h/size.height);
+        const right=Math.ceil((box.left+box.width)*w/size.width), bottom=Math.ceil((box.top+box.height)*h/size.height);
+        if (!(x>=0 && y>=0 && right<=w && bottom<=h && right-x>=8 && bottom-y>=5)) continue;
+        check.textRegions++;
+        if (uniform(x,y,right,bottom)) check.invisibleText ??= i+1;
+      }
+    } catch { /* Older renderers may supply PNG only. */ }
+  }
+  return check.rendered ? check : undefined;
+}
+const previewCheck = await inspectPreviews().catch(()=>undefined);
+if (warningsPath) await fs.writeFile(warningsPath, JSON.stringify({warnings:runtimeWarnings,previewCheck}), "utf-8");
 `;
 
 async function generatePPTXWithPptxGenJs(

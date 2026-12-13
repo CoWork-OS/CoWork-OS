@@ -1,3 +1,4 @@
+import { refinementGuard } from "../runtime/run-evidence";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import {
   getResponsibilityActionReviewContext,
@@ -6,7 +7,8 @@ import {
   type ResponsibilityActionReviewRun,
 } from "../../automation/responsibility-task-policy";
 import { getAutomationRuntime } from "../../automation/AutomationRuntime";
-import { readDocumentArchiveBuffer } from "../../security/document-archive";
+import { openDocumentArchive, readDocumentArchiveBuffer } from "../../security/document-archive";
+import { ARTIFACT_FINDING_LIMIT, describeArtifactFinding } from "../../../shared/artifact-review";
 import { inspectOfficeArtifact } from "./office-artifact-inspection";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "fs/promises";
@@ -1018,6 +1020,11 @@ export class FileTools {
         throw new Error("File target changed before writing");
       }
       await guard();
+      const recheck = refinementGuard(this.taskId, binding.path);
+      if (recheck) {
+        await recheck();
+        if (signal?.aborted) throw new Error("File write cancelled before effect");
+      }
       await handle.truncate(0);
       await guard();
       await handle.writeFile(content, { encoding: "utf-8", signal });
@@ -2027,6 +2034,10 @@ export class FileTools {
       () => this.bindMutationPath(resolvedPath, "write"),
     );
 
+    // Do this before creating a missing target, and again before truncation.
+    const recheck = refinementGuard(this.taskId, mutationPath.path);
+    if (recheck) await recheck();
+
     // Check file size against guardrail limits
     const contentSizeBytes = Buffer.byteLength(content, "utf-8");
     const sizeCheck = GuardrailManager.isFileSizeExceeded(contentSizeBytes);
@@ -2176,6 +2187,7 @@ export class FileTools {
         : countLineChanges("", content);
       this.daemon.logEvent(this.taskId, "file_created", {
         path: reportedPath,
+        sha256: createHash("sha256").update(content, "utf8").digest("hex"),
         size: content.length,
         lineCount: lines.length,
         contentPreview: preview,
@@ -2553,6 +2565,19 @@ export class FileTools {
         const extension = path.extname(fullPath).toLowerCase();
         if (extension === ".xlsx" || extension === ".docx") {
           artifact = await inspectOfficeArtifact(fullPath, extension.slice(1) as "xlsx" | "docx");
+        } else if (extension === ".pptx") {
+          const { inspectOffice } = await import("../artifact-review/office");
+          const { scope, units, findings, limit } = await inspectOffice(
+            "pptx",
+            await openDocumentArchive(fullPath),
+          );
+          artifact = {
+            kind: "pptx",
+            slideCount: units,
+            scope,
+            findings: findings.slice(0, ARTIFACT_FINDING_LIMIT).map(describeArtifactFinding),
+            ...(limit ? { limit } : {}),
+          };
         } else if (extension === ".pdf") {
           const result = await this.readPdfFile(fullPath, stats.size, {
             startChar: 0,

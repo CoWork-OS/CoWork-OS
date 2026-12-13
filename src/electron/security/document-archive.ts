@@ -104,7 +104,7 @@ export async function loadDocumentArchive(buffer: Buffer): Promise<JSZip> {
   return zip;
 }
 
-export async function readDocumentArchiveBuffer(filePath: string): Promise<Buffer> {
+async function readArchiveBytes(filePath: string): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of createReadStream(filePath)) {
@@ -113,7 +113,16 @@ export async function readDocumentArchiveBuffer(filePath: string): Promise<Buffe
       throw new Error("Document archive input exceeds limit");
     chunks.push(chunk as Buffer);
   }
-  const buffer = Buffer.concat(chunks);
+  return Buffer.concat(chunks);
+}
+
+/** Callers that need the ZIP object can validate and open it in a single pass. */
+export async function openDocumentArchive(filePath: string): Promise<JSZip> {
+  return loadDocumentArchive(await readArchiveBytes(filePath));
+}
+
+export async function readDocumentArchiveBuffer(filePath: string): Promise<Buffer> {
+  const buffer = await readArchiveBytes(filePath);
   await loadDocumentArchive(buffer);
   return buffer;
 }

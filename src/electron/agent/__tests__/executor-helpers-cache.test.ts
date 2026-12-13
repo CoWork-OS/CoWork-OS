@@ -221,6 +221,21 @@ describe("FileOperationTracker cache invalidation", () => {
     expect(second.reason || "").toContain("tool batch");
   });
 
+  it.each([
+    ["create_spreadsheet", "xlsx"],
+    ["create_presentation", "pptx"],
+    ["create_document", "docx"],
+  ])("reserves the generated filename even when %s receives only a stem", (tool, extension) => {
+    const executor: Any = Object.create(TaskExecutor.prototype);
+    const reservations = executor.getBatchCreatedPathReservations(tool, {
+      filename: "April",
+      ...(tool === "create_document" ? { format: extension } : {}),
+    });
+    expect(reservations).toEqual(["april." + extension]);
+    expect(reservations).toEqual(
+      executor.getBatchCreatedPathReservations(tool, { filename: "April." + extension }),
+    );
+  });
   it("treats a DOCX/PDF pair sharing one base name as two files in a batch", () => {
     const fakeThis: Any = Object.create(TaskExecutor.prototype);
     fakeThis.fileOperationTracker = new FileOperationTracker();

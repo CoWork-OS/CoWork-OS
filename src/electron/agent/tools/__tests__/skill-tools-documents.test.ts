@@ -7,6 +7,9 @@ import type { Workspace } from "../../../../shared/types";
 import { parsePdfBuffer } from "../../../utils/pdf-parser";
 import { inspectOfficeArtifact } from "../office-artifact-inspection";
 import { SkillTools } from "../skill-tools";
+import { FileTools } from "../file-tools";
+import { ArtifactReviewSession } from "../../artifact-review/session";
+import { withRunEvidence } from "../../runtime/run-evidence";
 
 // Render decks with pptxgenjs; the artifact-tool runtime is machine-specific.
 vi.mock("../../../utils/codex-artifact-tool-runtime", () => ({
@@ -34,6 +37,75 @@ afterEach(() => {
 });
 
 describe("SkillTools document results", () => {
+  it.each(["changed", "revoked", "unchanged"])(
+    "protects the pair if a target is %s while rendering",
+    async (mode) => {
+      const workspace = makeWorkspace();
+      workspace.path = fs.realpathSync(workspace.path);
+      const logEvent = vi.fn();
+      const tools = new SkillTools(workspace, { logEvent } as Any, "task-1");
+      const doc = path.join(workspace.path, "order.docx");
+      const pdf = path.join(workspace.path, "order.pdf");
+      const exportNote = (amount: number) =>
+        tools.createDocument({
+          filename: "order",
+          formats: ["docx", "pdf"],
+          content: [{ type: "paragraph", text: "4 × €36 = €" + amount }],
+        });
+      await exportNote(128);
+      fs.chmodSync(doc, 0o600);
+      const initialDoc = fs.readFileSync(doc);
+      const initialPdf = fs.readFileSync(pdf);
+      const authority = vi.fn(async (_file: string) => true);
+      const session = new ArtifactReviewSession(workspace, {
+        active: () => true,
+        authorize: authority,
+        canRefine: true,
+        critique: false,
+      });
+      session.recordWrite(doc, 0);
+      session.recordWrite(pdf, 0);
+      expect(await session.reviewPending(true)).toContain("Check now");
+      logEvent.mockClear();
+      const builder = (tools as Any).documentBuilder;
+      const generate = builder.create.bind(builder);
+      const temporary: string[] = [];
+      vi.spyOn(builder, "create").mockImplementation(async (file: unknown, ...args: unknown[]) => {
+        temporary.push(String(file));
+        const result = await generate(file, ...args);
+        if (temporary.length === 2) {
+          expect(fs.readFileSync(doc)).toEqual(initialDoc);
+          expect(fs.readFileSync(pdf)).toEqual(initialPdf);
+          if (mode === "changed") fs.writeFileSync(pdf, "Newer version");
+          if (mode === "revoked") authority.mockResolvedValue(false);
+        }
+        return result;
+      });
+      const run = { id: "task-1", runId: "first" };
+      const write = withRunEvidence(
+        run,
+        () => withRunEvidence(run, () => exportNote(144)),
+        session,
+      );
+      if (mode === "unchanged") {
+        await write;
+        expect((await mammoth.extractRawText({ path: doc })).value).toContain("€144");
+        expect((await parsePdfBuffer(fs.readFileSync(pdf))).text).toContain("€144");
+        if (process.platform !== "win32") expect(fs.statSync(doc).mode & 0o777).toBe(0o600);
+        expect(logEvent).toHaveBeenCalledTimes(2);
+      } else {
+        await expect(write).rejects.toThrow("Correction stopped");
+        expect(fs.readFileSync(doc)).toEqual(initialDoc);
+        expect(fs.readFileSync(pdf)).toEqual(
+          mode === "changed" ? Buffer.from("Newer version") : initialPdf,
+        );
+        expect(logEvent).not.toHaveBeenCalled();
+        expect(session.current().find((r) => r.kind === "pdf")?.limit).toBe("changed");
+      }
+      expect(temporary).toHaveLength(2);
+      expect(temporary.every((file) => !fs.existsSync(path.dirname(file)))).toBe(true);
+    },
+  );
   it("creates missing confined folders and carries the requested accent into Word and PDF", async () => {
     const workspace = makeWorkspace();
     const tools = new SkillTools(workspace, { logEvent: vi.fn() } as Any, "task-1");
@@ -287,6 +359,15 @@ describe("SkillTools document results", () => {
 
     expect(fs.existsSync(path.join(workspace.path, "review.pptx"))).toBe(true);
     expect(result.slideCount).toBe(3);
+    const files = new FileTools(workspace, { logEvent: vi.fn() } as Any, "task-1");
+    expect((await files.getFileInfo("review.pptx")).artifact).toBeUndefined();
+    const inspected = (await files.getFileInfo("review.pptx", true)).artifact;
+    expect(inspected).toMatchObject({
+      kind: "pptx",
+      slideCount: 3,
+      scope: expect.stringContaining("3 of 3 slides"),
+    });
+    expect(JSON.stringify(inspected)).not.toContain("Topic");
     expect(result.warnings?.join("\n")).toMatch(/Slide 2 "Agenda" needed 2 slides/);
   });
 

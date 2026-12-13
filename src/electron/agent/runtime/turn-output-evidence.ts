@@ -4,6 +4,7 @@ import type { Workspace } from "../../../shared/types";
 import { assertProjectFileContents, readProjectFile } from "../../projects/project-delivery";
 import { WorkspaceArtifactEvidenceInspector } from "../../sessions/WorkspaceArtifactEvidenceInspector";
 import { hasMp4Header, MAX_VIDEO_BYTES } from "../skills/video-file";
+import type { ArtifactReviewSession } from "../artifact-review/session";
 import {
   detectReadOnlyConstraint,
   extractExplicitOutputRequirements,
@@ -57,6 +58,7 @@ export class TurnOutputEvidence {
   constructor(
     private readonly workspace: Workspace,
     request: string,
+    readonly reviews?: ArtifactReviewSession,
   ) {
     const prompt = normalizePromptForContracts(request);
     const outputs = detectReadOnlyConstraint(prompt)

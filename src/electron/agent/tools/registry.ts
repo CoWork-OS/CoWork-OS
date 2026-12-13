@@ -2255,6 +2255,77 @@ export class ToolRegistry {
     return this.environmentController().isSelected();
   }
 
+  /** Local read-back cannot ask for extra access or fall through from a guest to the host. */
+  async canReviewLocalArtifact(
+    relativePath: string,
+    policyContext?: import("../tool-policy-engine").ToolPolicyContext,
+  ): Promise<boolean> {
+    try {
+      if (this.isTaskComputerSelected() || !this.workspace.permissions.read) return false;
+      const workspace = this.workspace;
+      const file = path.resolve(workspace.path, relativePath);
+      if (
+        !relativePath ||
+        path.relative(workspace.path, file).split(path.sep).join("/") !== relativePath ||
+        relativePath.split("/").includes("..")
+      )
+        return false;
+      for (const toolName of ["read_file", "get_file_info"]) {
+        const toolInput = {
+          path: relativePath,
+          ...(toolName === "get_file_info" ? { inspectArtifact: true } : {}),
+        };
+        if (
+          !this.isToolAllowed(toolName) ||
+          this.isDeniedByTaskRestrictions(toolName) ||
+          this.getApprovalTypeForTool(toolName, toolInput)
+        )
+          return false;
+        await this.assertApplicationRecoveryBoundary(toolName, toolInput);
+        await this.assertResponsibilityPolicy(toolName, toolInput);
+        const security = getNumbatService();
+        const policy = await evaluateToolPolicyPipeline({
+          workspace: this.workspace,
+          gatewayContext: this.gatewayContext,
+          toolName,
+          toolInput,
+          policyContext,
+          permissionEvaluation: (rule) =>
+            this.daemon.evaluateToolPermission(this.taskId, {
+              toolName,
+              details: { tool: toolName, params: toolInput, path: file },
+              allowPersistence: false,
+              ...(rule?.approvalType ? { approvalType: rule.approvalType } : {}),
+            }),
+          agentSecurityEvaluation: security
+            ? () =>
+                security.evaluatePreTool({
+                  taskId: this.taskId,
+                  sessionId: this.taskId,
+                  workspacePath: this.workspace.path,
+                  toolCallId: "artifact-check-" + toolName + "-" + Date.now(),
+                  toolName,
+                  toolInput,
+                  highRisk: false,
+                })
+            : undefined,
+        });
+        if (policy.decision !== "allow") return false;
+      }
+      // Only after both policies allow the read may path resolution examine
+      // the project and symlinks. No approval or prompt is ever initiated here.
+      if (
+        workspace !== this.workspace ||
+        this.isTaskComputerSelected() ||
+        !workspace.permissions.read
+      )
+        return false;
+      return file === (await this.fileTools.authorizeApplicationPath(relativePath, "read"));
+    } catch {
+      return false;
+    }
+  }
+
   getMcpServerName(toolName: string): string | null {
     const settings = MCPSettingsManager.loadSettings();
     const prefix = settings.toolNamePrefix || "mcp_";
@@ -9480,7 +9551,7 @@ ${skillDescriptions}`;
       {
         name: "get_file_info",
         description:
-          "Get local file/directory metadata. With inspectArtifact:true, inspect saved XLSX sheet/formula/chart counts, DOCX page-break structure/text colors/tables, or PDF page count without shell dependencies. DOCX rendered pagination is not measured.",
+          "Get local file/directory metadata. With inspectArtifact:true, inspect saved XLSX sheet/formula/chart counts and simple arithmetic, PPTX slide count and text layout, DOCX page-break structure/text colors/tables, or PDF page count without shell dependencies. DOCX rendered pagination is not measured.",
         input_schema: {
           type: "object",
           properties: {
@@ -9491,7 +9562,7 @@ ${skillDescriptions}`;
             inspectArtifact: {
               type: "boolean",
               description:
-                "Inspect a local Word, Excel or PDF artifact using built-in parsers. Use before shell dependency probes.",
+                "Inspect a local Word, Excel, PowerPoint or PDF artifact using built-in parsers. Use before shell dependency probes.",
             },
           },
           required: ["path"],

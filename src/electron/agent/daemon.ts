@@ -16315,6 +16315,17 @@ export class AgentDaemon extends EventEmitter {
     this.completionTelemetryBackfilledTaskIds.delete(taskId);
   }
 
+  /** File receipts are consumed immediately after the tool returns. The task
+   * timeline includes enqueued rows, while the session projection can still
+   * be one or more files behind a multi-format export. */
+  getWorkspaceMutationEvents(taskId: string, limit?: number): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(
+      taskId,
+      ["file_created", "artifact_created", "file_modified"],
+      limit,
+    );
+  }
+
   getTaskEvents(taskId: string, options?: { limit?: number; types?: string[] }): TaskEvent[] {
     const normalizedTypes = (options?.types || [])
       .map((t) => (typeof t === "string" ? t.trim() : ""))
@@ -18537,6 +18548,10 @@ export class AgentDaemon extends EventEmitter {
       failureClass?: Task["failureClass"];
       budgetUsage?: Task["budgetUsage"];
       outputSummary?: TaskOutputSummary;
+      /** In-process only. Check the original bytes again after any asynchronous gates. */
+      resolveArtifactReviews?: () => Promise<
+        import("../../shared/artifact-review").ArtifactReview[]
+      >;
       answerCitations?: import("../../shared/answer-citations").AnswerCitationSource[];
       waiveFailedStepIds?: string[];
       failedMutationRequiredStepIds?: string[];
@@ -19384,6 +19399,16 @@ export class AgentDaemon extends EventEmitter {
     }
 
     if (!stillCurrent()) return;
+    // The independent verifier can run for minutes. Never attach a provisional
+    // report to its waiting event, or reattach an old digest after an edit.
+    const artifactReviews = metadata?.resolveArtifactReviews
+      ? await metadata.resolveArtifactReviews().catch(() => [])
+      : undefined;
+    if (artifactReviews && !stillCurrent()) return;
+    if (terminalStatus === "ok" && artifactReviews?.some((review) => review.limit === "changed")) {
+      terminalStatus = "partial_success";
+      failureClass = "contract_error";
+    }
     const verification = postVerificationResult?.gated
       ? verificationState(postVerificationResult)
       : metadata?.verificationOutcome === "fail_blocking" ||
@@ -19528,6 +19553,7 @@ export class AgentDaemon extends EventEmitter {
           ...(bestKnownOutcome ? { bestKnownOutcome } : {}),
           ...(metadata?.budgetUsage ? { budgetUsage: metadata.budgetUsage } : {}),
           ...(metadata?.outputSummary ? { outputSummary: metadata.outputSummary } : {}),
+          ...(artifactReviews?.length ? { artifactReviews } : {}),
           ...(typeof metadata?.semanticSummary === "string" &&
           metadata.semanticSummary.trim().length > 0
             ? { semanticSummary: metadata.semanticSummary.trim() }

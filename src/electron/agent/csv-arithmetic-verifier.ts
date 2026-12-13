@@ -1,10 +1,7 @@
 import path from "node:path";
 
-// Deliberately narrow: an item/quantity/unit_cost/total table with an optional
-// final TOTAL row. Tax, discounts, formulas, subtotals and rounding policies
-// need an explicit schema and are not inferred here.
-export function checkCsvArithmetic(content: string): string[] | null {
-  if (content.length > 100_000) return null;
+/** Parse whole records, including quoted separators and newlines, within the caller's size limit. */
+export function parseTableRecords(content: string, separator: "," | "\t"): string[][] | null {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -22,11 +19,11 @@ export function checkCsvArithmetic(content: string): string[] | null {
           closedQuote = true;
         }
       } else field += ch;
-    } else if (ch === "," || ch === "\n" || ch === "\r") {
+    } else if (ch === separator || ch === "\n" || ch === "\r") {
       row.push(field);
       field = "";
       closedQuote = false;
-      if (ch !== ",") {
+      if (ch !== separator) {
         if (ch === "\r" && content[i + 1] === "\n") i++;
         rows.push(row);
         row = [];
@@ -41,6 +38,16 @@ export function checkCsvArithmetic(content: string): string[] | null {
   if (field || row.length || closedQuote) rows.push([...row, field]);
   // Trailing blank lines are not data rows.
   while (rows.length && rows[rows.length - 1].every((cell) => !cell.trim())) rows.pop();
+  return rows;
+}
+
+// Deliberately narrow: an item/quantity/unit_cost/total table with an optional
+// final TOTAL row. Tax, discounts, formulas, subtotals and rounding policies
+// need an explicit schema and are not inferred here.
+export function checkCsvArithmetic(content: string): string[] | null {
+  if (content.length > 100_000) return null;
+  const rows = parseTableRecords(content, ",");
+  if (!rows) return null;
   if (rows.length < 2 || rows.length > 1_000) return null;
   const header = rows[0].map((cell) =>
     cell
@@ -114,6 +121,11 @@ export class CsvArithmeticVerifier {
     // blocking completion on a finding it can no longer confirm.
     if (errors === null || errors.length === 0) this.findings.delete(key);
     else this.findings.set(key, errors);
+  }
+
+  /** A full, policy-authorized readback independently checked these same saved totals. */
+  recordVerifiedTotals(filePath: string): void {
+    this.findings.delete(path.resolve(this.workspacePath, filePath));
   }
 
   recordRename(oldPath: string, newPath: string): void {

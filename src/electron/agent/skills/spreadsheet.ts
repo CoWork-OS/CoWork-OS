@@ -1,5 +1,9 @@
 import { readDocumentArchiveBuffer } from "../../security/document-archive";
 import * as fs from "fs/promises";
+import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { PassThrough } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import * as path from "path";
 import type ExcelJS from "exceljs";
 import { loadExcelJS } from "../../utils/exceljs-loader";
@@ -26,6 +30,8 @@ export interface SheetData {
 }
 
 export interface SpreadsheetCreateReport {
+  /** Digest of the emitted file, for verifying later reads against this write. */
+  sha256?: string;
   /** Formula cells with a cached result, and those left for Excel to calculate on open */
   formulas: FormulaComputationReport;
   /** Requests that could not be applied, such as an unknown number-format column */
@@ -61,11 +67,11 @@ export class SpreadsheetBuilder {
 
     // If CSV is explicitly requested, use CSV format
     if (ext === ".csv") {
-      await this.createCSV(outputPath, sheets[0]);
+      const sha256 = await this.createCSV(outputPath, sheets[0]);
       if (sheets.some((sheet) => sheet.numberFormats?.length)) {
         warnings.push("CSV files cannot store number formats; they were not applied.");
       }
-      return { formulas: { computed: 0, uncached: [] }, warnings };
+      return { formulas: { computed: 0, uncached: [] }, warnings, sha256 };
     }
 
     // Create Excel workbook
@@ -156,15 +162,29 @@ export class SpreadsheetBuilder {
     workbook.calcProperties.fullCalcOnLoad = true;
     const formulas = computeWorkbookFormulaResults(workbook);
 
-    // Write the file
-    await workbook.xlsx.writeFile(outputPath);
-    return { formulas, warnings };
+    // Hash the same stream ExcelJS writes. A second read could observe a different
+    // file and buffering the workbook in memory would double its peak footprint.
+    const hash = createHash("sha256");
+    const bytes = new PassThrough();
+    const writing = pipeline(bytes, createWriteStream(outputPath));
+    bytes.on("data", (chunk: Buffer) => hash.update(chunk));
+    try {
+      await Promise.all([
+        writing,
+        workbook.xlsx.write(bytes).then(() => {
+          if (!bytes.writableEnded) bytes.end();
+        }),
+      ]);
+    } finally {
+      bytes.destroy();
+    }
+    return { formulas, warnings, sha256: hash.digest("hex") };
   }
 
   /**
    * Creates a simple CSV file (fallback for .csv extension)
    */
-  private async createCSV(outputPath: string, sheet: SheetData): Promise<void> {
+  private async createCSV(outputPath: string, sheet: SheetData): Promise<string> {
     const csv = sheet.data
       .map((row) =>
         row
@@ -181,6 +201,7 @@ export class SpreadsheetBuilder {
       .join("\n");
 
     await fs.writeFile(outputPath, csv, "utf-8");
+    return createHash("sha256").update(csv).digest("hex");
   }
 
   /**

@@ -31,7 +31,7 @@ The artifact workbench strengthens this positioning because generated files beco
 The workbench model is shared across supported artifact types:
 
 1. A task creates or updates a local file.
-2. The task feed shows a compact artifact card instead of a plain file link.
+2. A finished turn groups the files it wrote. Expand [File checks](artifact-review.md) to see which revisions were inspected, what changed and any remaining issues.
 3. The main **Open** action opens the artifact in a resizable right sidebar when an in-app surface is available.
 4. Opening another file keeps the first one as a tab: with two or more files open, tabs above the viewer switch between them (up to 8; the oldest one not showing closes first), and each tab's × closes it, showing the one beside it. Switching away from a file with unsaved changes asks first.
 5. The fullscreen button promotes the same artifact into a focused workspace.
@@ -78,6 +78,8 @@ Use external apps only when the work needs advanced native behavior:
 The product promise is "one app for the everyday work most people currently split across coding tools, mail clients, browsers, Word, Excel, PowerPoint, and chat." CoWork keeps specialized external-open paths for advanced native workflows, but the default loop is create, review, edit, test, and revise in one place with the agent beside the work.
 
 ## Related Docs
+
+- [Artifact inspection and refinement](artifact-review.md) covers saved revisions, correction opportunities and the checks beside the files in a finished turn.
 
 - [Application Execution Backend](application-execution-backend.md) — implemented shared operation lifecycle, feedback, recovery, and verification baseline for application pilots.
 - [Application Execution Strategy](headless-apps-strategy.md) — proposed direction for completing work across applications with results and selective feedback in CoWork.

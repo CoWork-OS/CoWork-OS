@@ -41,6 +41,8 @@ export type BoundedPdfPageText = {
   width: number;
   height: number;
   items: BoundedPdfTextItem[];
+  /** A local thumbnail was successfully rendered. No pixels leave the worker. */
+  flatPreview?: boolean;
 };
 
 export type BoundedPdfPageTextResult = {
@@ -51,6 +53,8 @@ export type BoundedPdfPageTextResult = {
 };
 
 export type PdfPageTextOptions = {
+  /** For artifact checks only, test up to 12 rasterized thumbnails for visible content. */
+  inspectPreviews?: boolean;
   /** Read pages 0..maxPages-1 (ignored when `pageIndexes` is given). */
   maxPages?: number;
   /** Read exactly these zero-based pages; indexes past the end are skipped. */
@@ -60,7 +64,7 @@ export type PdfPageTextOptions = {
 /** What a worker is asked to do with the bytes it is given. */
 export type PdfWorkerTask =
   | { kind: "text" }
-  | { kind: "pages"; maxPages: number; pageIndexes?: number[] };
+  | { kind: "pages"; maxPages: number; pageIndexes?: number[]; inspectPreviews?: boolean };
 
 export const DEFAULT_PDF_PARSE_LIMITS: Readonly<PdfParseLimits> = {
   deadlineMs: 30_000,
@@ -174,10 +178,35 @@ const { modulePath, data, maxTextChars } = workerData;
 // [str, x, y, width, height] in the page's scale-1 viewport, stopping at the text/item limits.
 const PDF_PAGES_WORKER_SOURCE = `
 const { parentPort, workerData } = require("node:worker_threads");
-const { moduleUrl, data, maxPages, pageIndexes, maxTextChars, maxItems } = workerData;
+const { moduleUrl, data, maxPages, pageIndexes, maxTextChars, maxItems, inspectPreviews } = workerData;
+async function flatPreview(doc, page, viewport) {
+  // Bound both the final raster and embedded image decoding. Canvas is optional.
+  const extent = Math.max(viewport.width,viewport.height);
+  if (!Number.isFinite(extent) || extent <= 0) return;
+  const thumbnail = page.getViewport({ scale: Math.min(1,480/extent) });
+  const w = Math.ceil(thumbnail.width), h = Math.ceil(thumbnail.height);
+  if (!(w>=8 && h>=8 && w<=481 && h<=481)) return;
+  let surface;
+  try {
+    surface=doc.canvasFactory.create(w,h);
+    await page.render({canvas:surface.canvas, canvasContext:surface.context,viewport:thumbnail,
+      annotationMode:0, background:"rgb(255,255,255)"}).promise;
+    const rgba=surface.context.getImageData(0,0,w,h).data;
+    for(let i=4; i<rgba.length; i+=4) {
+      if(Math.abs(rgba[i]-rgba[0])>4 || Math.abs(rgba[i+1]-rgba[1])>4 || Math.abs(rgba[i+2]-rgba[2])>4) return false;
+    }
+    return true;
+  } catch {
+    // A missing renderer does not invalidate independently extracted text positions.
+    return undefined;
+  } finally {
+    if(surface) doc.canvasFactory.destroy(surface);
+  }
+}
 (async () => {
   const pdfjs = await import(moduleUrl);
-  const loadingTask = pdfjs.getDocument({ data, isEvalSupported: false, verbosity: 0 });
+  const loadingTask = pdfjs.getDocument({ data, isEvalSupported: false, verbosity: 0,
+    ...(inspectPreviews ? { maxImageSize: 4000000, canvasMaxAreaInBytes: 16777216, useSystemFonts:true } : {}) });
   try {
     const document = await loadingTask.promise;
     const numPages = document.numPages;
@@ -205,7 +234,8 @@ const { moduleUrl, data, maxPages, pageIndexes, maxTextChars, maxItems } = worke
         chars += item.str.length;
         itemCount += 1;
       }
-      pages.push({ pageIndex, width: viewport.width, height: viewport.height, items });
+      const flat = inspectPreviews && pages.length < 12 ? await flatPreview(document,page,viewport) : undefined;
+      pages.push({ pageIndex, width: viewport.width, height: viewport.height, items, flatPreview:flat });
       if (typeof page.cleanup === "function") page.cleanup();
     }
     parentPort.postMessage({ ok: true, numPages, pages, textTruncated });
@@ -223,7 +253,13 @@ function finiteNumber(value: unknown): number {
 
 function readPageText(value: unknown, maxTextChars: number): BoundedPdfPageText | null {
   if (!value || typeof value !== "object") return null;
-  const page = value as { pageIndex?: unknown; width?: unknown; height?: unknown; items?: unknown };
+  const page = value as {
+    pageIndex?: unknown;
+    width?: unknown;
+    height?: unknown;
+    items?: unknown;
+    flatPreview?: unknown;
+  };
   if (typeof page.pageIndex !== "number" || !Number.isInteger(page.pageIndex)) return null;
   const items: BoundedPdfTextItem[] = [];
   for (const raw of Array.isArray(page.items) ? page.items : []) {
@@ -241,6 +277,7 @@ function readPageText(value: unknown, maxTextChars: number): BoundedPdfPageText 
     width: finiteNumber(page.width),
     height: finiteNumber(page.height),
     items,
+    ...(typeof page.flatPreview === "boolean" ? { flatPreview: page.flatPreview } : {}),
   };
 }
 
@@ -282,6 +319,7 @@ export class BoundedPdfParser {
       kind: "pages",
       maxPages: Math.max(1, Math.floor(options.maxPages ?? DEFAULT_PAGE_TEXT_MAX_PAGES)),
       ...(options.pageIndexes ? { pageIndexes: [...options.pageIndexes] } : {}),
+      ...(options.inspectPreviews ? { inspectPreviews: true } : {}),
     };
     return this.run(data, task, (reply) => {
       const pages: BoundedPdfPageText[] = [];
@@ -391,6 +429,7 @@ export class BoundedPdfParser {
           data,
           maxPages: task.maxPages,
           pageIndexes: task.pageIndexes,
+          inspectPreviews: task.inspectPreviews,
           maxTextChars,
           maxItems: MAX_PAGE_TEXT_ITEMS,
         },

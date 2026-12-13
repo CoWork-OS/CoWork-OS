@@ -2414,6 +2414,43 @@ describe("run decisions across asynchronous boundaries", () => {
       expect(daemon.worktreeManager.commitTaskChanges).not.toHaveBeenCalled();
     },
   );
+  it("publishes checks only after independent verification and withholds stale success", async () => {
+    const { daemon, task } = strictDaemon();
+    const result = Promise.withResolvers<unknown>();
+    daemon.runPostCompletionVerification.mockReturnValue(result.promise);
+    const changed = {
+      version: 1,
+      path: "report.pdf",
+      kind: "pdf",
+      scope: "Saved revision",
+      limit: "changed",
+      findings: [],
+    };
+    const resolveArtifactReviews = vi.fn(async () => [changed]);
+    const completion = daemon.completeTask(task.id, "Report saved", { resolveArtifactReviews });
+    expect(daemon.runPostCompletionVerification).toHaveBeenCalledOnce();
+    expect(resolveArtifactReviews).not.toHaveBeenCalled();
+    result.resolve({
+      gated: true,
+      status: "completed",
+      ran: true,
+      verdict: "PASS",
+      report: "VERDICT: PASS",
+      shouldBlock: false,
+    });
+    await completion;
+    expect(resolveArtifactReviews).toHaveBeenCalledOnce();
+    const recorded = daemon.logEvent.mock.calls.filter(
+      ([, , payload]: Any[]) => payload?.artifactReviews,
+    );
+    expect(recorded).toEqual([
+      [
+        task.id,
+        "task_completed",
+        expect.objectContaining({ terminalStatus: "partial_success", artifactReviews: [changed] }),
+      ],
+    ]);
+  });
   it("allows only one concurrent completion to claim the verifier", async () => {
     const { daemon, task } = strictDaemon();
     daemon.applicationExecutionService = { repository: { list: vi.fn().mockResolvedValue([]) } };

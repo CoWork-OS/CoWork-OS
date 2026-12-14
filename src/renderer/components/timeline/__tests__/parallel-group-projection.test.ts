@@ -182,6 +182,24 @@ describe("parallel-group-projection", () => {
     expect(projection.suppressedEventIds.has("evt-4")).toBe(true);
   });
 
+  it("applies an ungrouped error to every group sharing the call ID", () => {
+    const calls = ["shared", "other", "shared"].map((toolUseId, i) =>
+      makeEvent("tool_call", `evt-${i}`, {
+        groupId: `tools:step:build:${i}`,
+        tool: "read_file",
+        toolUseId,
+      }),
+    );
+    const projection = buildParallelGroupProjection([
+      ...calls,
+      makeEvent("tool_error", "evt-4", { toolUseId: "shared", error: "Missing file" }),
+    ]);
+    expect(projection.suppressedEventIds.has("evt-4")).toBe(true);
+    expect(
+      calls.map(({ id }) => projection.groupsByAnchorEventId.get(id)?.lanes[0]?.status),
+    ).toEqual(["failed", "in_progress", "failed"]);
+  });
+
   it("suppresses orphaned tool calls that match a lane by toolUseId", () => {
     const groupId = "tools:step:build:1";
     const events: TaskEvent[] = [

@@ -6,6 +6,18 @@ import {
   responseLooksLikeUnexecutedToolCall,
 } from "../../../shared/tool-call-text-sanitizer";
 
+it("keeps ordinary Markdown intact after removing private tool results", () => {
+  const markdown = "## Summary\n\n- One\n- Two";
+  expect(parseAssistantMessageSegments(markdown + "\n<tool_result>private</tool_result>")).toEqual([
+    { type: "markdown", content: markdown },
+  ]);
+});
+
+it("recognizes an indented uppercase answer fence even without other directives", () => {
+  const segments = parseAssistantMessageSegments("About\n  ```COWORK-UI\n{}\n  ```");
+  expect(segments[1]).toMatchObject({ type: "answer_surface", source: "{}", closed: true });
+});
+
 it.each([
   ["quoted XML", "> Example\n> ```xml\n> <parameters>x</parameters>\n> ```"],
   ["list XML", "- ```xml\n  <parameters>x</parameters>\n  ```"],

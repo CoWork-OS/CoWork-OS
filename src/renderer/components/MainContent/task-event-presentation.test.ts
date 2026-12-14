@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../../shared/types";
 import {
   buildPauseDecisionFallbackFromRecentEvents,
+  formatTranscriptTime,
   getAssistantBubbleStatusLabel,
   getCompletionSummaryText,
 } from "./task-event-presentation";
+import { findLastAssistantResponse, findLastPublicAssistantMessage } from "./task-feed-logic";
 
 function completionEvent(payload: Record<string, unknown>): TaskEvent {
   return {
@@ -20,6 +22,34 @@ function completionEvent(payload: Record<string, unknown>): TaskEvent {
     schemaVersion: 2,
   } as TaskEvent;
 }
+
+describe("transcript presentation", () => {
+  it("keeps local time labels across render batches, including invalid dates", async () => {
+    for (const timestamp of [0, Date.UTC(2026, 6, 8, 23, 45), NaN, 1e17]) {
+      const expected = new Date(timestamp).toLocaleTimeString(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      expect(formatTranscriptTime(timestamp)).toBe(expected);
+      await Promise.resolve();
+      expect(formatTranscriptTime(timestamp)).toBe(expected);
+    }
+  });
+
+  it("reuses the full public reply for a clipped completion and ignores empty summaries", () => {
+    const message = "A".repeat(380);
+    const reply = completionEvent({ legacyType: "assistant_message", message });
+    const internal = completionEvent({ legacyType: "assistant_message", internal: true });
+    const clipped = completionEvent({ resultSummary: message.slice(0, 300) + "..." });
+    const ownAnswer = completionEvent({ resultSummary: "Separate conclusion" });
+    const empty = completionEvent({});
+    expect(findLastAssistantResponse([empty])).toBeNull();
+    expect(findLastAssistantResponse([reply, internal, empty])).toBe(internal);
+    expect(findLastPublicAssistantMessage([reply, internal, empty])).toBe(reply);
+    expect(findLastAssistantResponse([reply, internal, clipped, empty])).toBe(reply);
+    expect(findLastAssistantResponse([reply, ownAnswer, empty])).toBe(ownAnswer);
+  });
+});
 
 describe("getCompletionSummaryText", () => {
   it("does not append internal semantic summaries to the answer", () => {

@@ -4,11 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import type { TaskEvent } from "../../../shared/types";
 import {
+  buildArtifactEventCoverage,
   buildWrittenFileResolver,
   collectTurnOutputSummaries,
   collectWrittenFilePaths,
   getFinishedTurnAutoOpen,
-  isArtifactEventCoveredByFileWrite,
   isScratchOutputPath,
   pickTurnOutputToAutoOpen,
   stepTurnAutoOpenWatch,
@@ -473,15 +473,28 @@ describe("buildWrittenFileResolver", () => {
   });
 });
 
-describe("isArtifactEventCoveredByFileWrite", () => {
+describe("buildArtifactEventCoverage", () => {
   it("hides an emitted artifact whose file write is already in the stream", () => {
     const write = makeEvent("write", "file_created", { path: "/work/report.md" });
     const artifact = makeEvent("artifact", "timeline_artifact_emitted", { path: "report.md" });
     const lone = makeEvent("lone", "artifact_created", { path: "deck.pptx" });
 
-    expect(isArtifactEventCoveredByFileWrite(artifact, [write, artifact])).toBe(true);
-    expect(isArtifactEventCoveredByFileWrite(lone, [write, lone])).toBe(false);
-    expect(isArtifactEventCoveredByFileWrite(write, [write, artifact])).toBe(false);
+    const covered = buildArtifactEventCoverage([write, artifact, lone]);
+    expect(covered(artifact)).toBe(true);
+    expect(covered(lone)).toBe(false);
+    expect(covered(write)).toBe(false);
+  });
+
+  it("distinguishes different directories while matching relative paths and rename targets", () => {
+    const covered = buildArtifactEventCoverage([
+      makeEvent("write", "file_created", { path: "/work/docs/report.md" }),
+      makeEvent("rename", "file_modified", { to: "other\\report.md" }),
+    ]);
+    const artifact = (path: string) => makeEvent("a", "artifact_created", { path });
+    expect(covered(artifact("./docs/report.md"))).toBe(true);
+    expect(covered(artifact("/work/other/report.md"))).toBe(true);
+    expect(covered(artifact("archive/report.md"))).toBe(false);
+    expect(covered(artifact("/another/docs/report.md"))).toBe(false);
   });
 
   it("does not treat a canonical modification as a redundant artifact", () => {
@@ -490,7 +503,7 @@ describe("isArtifactEventCoveredByFileWrite", () => {
       path: "report.md",
     });
     const earlierWrite = makeEvent("write", "file_created", { path: "report.md" });
-    expect(isArtifactEventCoveredByFileWrite(edit, [earlierWrite, edit])).toBe(false);
+    expect(buildArtifactEventCoverage([earlierWrite, edit])(edit)).toBe(false);
     const title = renderToStaticMarkup(
       React.createElement(React.Fragment, null, renderEventTitle(edit)),
     );

@@ -328,18 +328,34 @@ export function buildWrittenFileResolver(
  * An emitted artifact for a file the stream also shows being written: the write row already
  * names the file, so the artifact row would only repeat it.
  */
-export function isArtifactEventCoveredByFileWrite(event: TaskEvent, events: TaskEvent[]): boolean {
-  const effectiveType = getEffectiveTaskEventType(event);
-  if (effectiveType !== "artifact_created") {
+export function buildArtifactEventCoverage(
+  events: readonly TaskEvent[],
+): (event: TaskEvent) => boolean {
+  const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  let writes: Map<string, Set<string>> | undefined;
+  return (event) => {
+    if (getEffectiveTaskEventType(event) !== "artifact_created") return false;
+    const path = normalizeOutputPath(event.payload?.path);
+    if (!path) return false;
+    // Narrow the candidates by file name, preserving the absolute/relative path rules.
+    if (!writes) {
+      writes = new Map();
+      for (const candidate of events) {
+        const type = getEffectiveTaskEventType(candidate);
+        if (type !== "file_created" && type !== "file_modified") continue;
+        const written = normalizeOutputPath(candidate.payload?.path || candidate.payload?.to);
+        const key = basename(written);
+        const paths = writes.get(key) ?? new Set<string>();
+        paths.add(written);
+        writes.set(key, paths);
+      }
+    }
+    const candidates = writes.get(basename(path));
+    if (!candidates) return false;
+    if (candidates.has(path)) return true;
+    for (const written of candidates) {
+      if (dedupeOutputPaths([written, path]).length === 1) return true;
+    }
     return false;
-  }
-  const path = normalizeOutputPath(event.payload?.path);
-  if (!path) return false;
-  return events.some((candidate) => {
-    if (candidate === event) return false;
-    const type = getEffectiveTaskEventType(candidate);
-    if (type !== "file_created" && type !== "file_modified") return false;
-    const written = normalizeOutputPath(candidate.payload?.path || candidate.payload?.to);
-    return dedupeOutputPaths([written, path]).length === 1;
-  });
+  };
 }

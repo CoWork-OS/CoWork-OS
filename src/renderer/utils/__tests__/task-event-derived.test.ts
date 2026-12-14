@@ -526,6 +526,31 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
     ).toEqual(["task-complete-initial", "task-complete-follow-up"]);
   });
 
+  it("keeps repeated answers after the last matching completion and across tasks", () => {
+    const shared = deriveSharedTaskEventUiState({
+      rawEvents: [
+        makeEvent("first", 10, "task_completed", { resultSummary: "Same answer" }),
+        makeEvent("covered", 20, "assistant_message", { message: "Same   answer" }),
+        makeEvent(
+          "other",
+          25,
+          "assistant_message",
+          { message: "Same answer" },
+          { taskId: "task-2" },
+        ),
+        makeEvent("second", 30, "task_completed", { resultSummary: "Same answer" }),
+        makeEvent("later", 40, "assistant_message", { message: "Same answer" }),
+      ],
+      task: { id: "task-1", status: "completed" } as Any,
+      workspace: null,
+      verboseSteps: true,
+    });
+    const ids = shared.baseTimelineItems.flatMap((item) =>
+      item.kind === "event" ? [item.event.id] : [],
+    );
+    expect(ids).toEqual(["other", "second", "later"]);
+  });
+
   it("coalesces duplicate follow-up and terminal completion records", () => {
     const shared = deriveSharedTaskEventUiState({
       rawEvents: [

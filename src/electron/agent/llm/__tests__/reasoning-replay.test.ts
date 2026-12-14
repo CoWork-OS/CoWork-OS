@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   currentTurnStartIndex,
+  prepareReasoningReplay,
   piAiReplay,
   reasoningFromPiAiResponse,
   reasoningFromResponsesOutput,
@@ -62,5 +63,42 @@ describe("reasoning replay", () => {
       { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: "ok" }] },
     ];
     expect(currentTurnStartIndex(messages)).toBe(3);
+  });
+
+  it("defers hashing foreign and unsigned history but still binds later items to it", () => {
+    let reads = 0;
+    const messages: LLMMessage[] = [
+      {
+        role: "user",
+        get content() {
+          reads++;
+          return "original";
+        },
+      },
+      {
+        role: "assistant",
+        content: "answer",
+        reasoning: [
+          { format: "anthropic", model: "other", data: {}, replayHash: "foreign" },
+          { format: "pi-ai", model: "test", data: {} },
+        ],
+      },
+    ];
+    const request = { model: "test", maxTokens: 8, system: "", messages };
+    const replay = prepareReasoningReplay(request, "route", "pi-ai");
+    expect(replay.messages[1].reasoning).toEqual([]);
+    expect(reads).toBe(0);
+    const signed = replay.bind({
+      content: [{ type: "text", text: "done" }],
+      stopReason: "end_turn",
+      reasoning: [{ format: "pi-ai", model: "test", data: { id: 1 } }],
+    });
+    expect(reads).toBe(1);
+    messages.push({ role: "assistant", content: signed.content, reasoning: signed.reasoning });
+    const latest = () =>
+      prepareReasoningReplay(request, "route", "pi-ai").messages.at(-1)?.reasoning;
+    expect(latest()).toEqual(signed.reasoning);
+    messages[0] = { role: "user", content: "changed" };
+    expect(latest()).toEqual([]);
   });
 });

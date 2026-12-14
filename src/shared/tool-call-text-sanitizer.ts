@@ -419,6 +419,10 @@ function hasFencedCallBody(block: string): boolean {
 }
 
 function sanitizeToolTranscriptProse(input: string): { text: string; removed: number } {
+  // XML tags, bracketed tool frames, JSON calls, and plain to= transcripts
+  // all require at least one of these characters. Fences are handled separately.
+  if (!/[<[{=]/.test(input)) return { text: input, removed: 0 };
+
   let text = input;
   let removedSegments = 0;
   // Hide literal inline spans from every pass, including the final plain-text

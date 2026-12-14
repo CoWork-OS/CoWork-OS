@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { LLMMessage } from "../../llm/types";
 import { piAiReplay, responsesReplayItems } from "../../llm/reasoning-replay";
@@ -13,6 +13,31 @@ import {
 } from "../turn-transcript-normalizer";
 
 describe("normalizeTurnTranscript", () => {
+  it("normalizes runtime messages without serializing tool payloads", () => {
+    const toJSON = vi.fn(() => ({ path: "example.txt" }));
+    const messages: LLMMessage[] = [
+      {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "read", name: "read_file", input: { toJSON } }],
+      },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "read", content: "contents" }],
+        phase: "commentary",
+      },
+    ];
+
+    const result = assertNormalizedTurnTranscript(messages);
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(result[1]).not.toHaveProperty("phase");
+    // The full API still detects changes even when there are no tool pairing issues.
+    expect(normalizeTurnTranscript(messages)).toEqual({
+      messages: result,
+      issues: [],
+      modified: true,
+    });
+  });
+
   it("preserves provider reasoning across a complete tool round", () => {
     const reasoning: NonNullable<LLMMessage["reasoning"]> = [
       {

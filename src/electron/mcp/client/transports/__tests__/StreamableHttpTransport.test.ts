@@ -81,6 +81,35 @@ describe("StreamableHttpTransport", () => {
     expect((transport as Any).activeAbortControllers.size).toBe(0);
   });
 
+  it.each(["", "\r\n\r\ndata: invalid\n\n"])(
+    "handles fragmented UTF-8, multiline SSE and terminal responses (%j)",
+    async (suffix) => {
+      const transport = new StreamableHttpTransport({
+        id: "chunks",
+        name: "Chunks",
+        enabled: true,
+        transport: "streamable-http",
+        url: "http://127.0.0.1:3333/mcp",
+      });
+      const bytes = new TextEncoder().encode(
+        ': comment\r\ndata: [DONE]\r\n\r\nevent: message\r\ndata: {"jsonrpc":"2.0",\r\ndata: "id":1,"result":"€🎈"}' +
+          suffix,
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+          controller.close();
+        },
+      });
+      fetchMock.mockResolvedValueOnce(
+        new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+      );
+      await transport.connect();
+      await expect(transport.sendRequest("tools/list")).resolves.toBe("€🎈");
+      expect(stream.locked).toBe(false);
+    },
+  );
+
   it("keeps the body deadline owned after response headers arrive", async () => {
     const transport = new StreamableHttpTransport({
       id: "stall",

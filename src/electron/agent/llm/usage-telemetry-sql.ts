@@ -69,44 +69,56 @@ export class UsageTelemetryStore {
       );
   }
 
-  /** Total cost of each of the last 30 successful tasks on a model. */
-  taskCostTotals(model: string): number[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT task_id, SUM(cost) AS total
-             FROM llm_call_events
-            WHERE (model_id = ? OR model_key = ?) AND task_id IS NOT NULL AND success = 1
-            GROUP BY task_id
-           HAVING SUM(cost) > 0
-            ORDER BY MAX(timestamp) DESC
-            LIMIT 30`,
-        )
-        .all(model, model) as Array<{ task_id: string; total: number }>
-    ).map((row) => Number(row.total));
+  // Look up candidate tasks using the timestamp index, including every tie at the
+  // boundary. Once 30 qualify, no older task can displace them. Use the complete
+  // history for sparse models or short histories. Sum ALL calls of each candidate.
+  private recentSamples(model: string, query: (where: string) => string): number[] {
+    const matches =
+      "(model_id = @model OR model_key = @model) AND task_id IS NOT NULL AND success = 1";
+    const read = (where: string) =>
+      this.db.prepare(query(where)).pluck().all({ model }) as Array<number | null>;
+    const candidates = read(`${matches} AND task_id IN (
+      SELECT task_id FROM llm_call_events
+       WHERE timestamp >= (
+         SELECT timestamp FROM llm_call_events ORDER BY timestamp DESC LIMIT 1 OFFSET 1023
+       ) AND ${matches}
+    )`);
+    const rows = candidates.length === 30 ? candidates : read(matches);
+    return rows.filter((value) => value !== null).map(Number);
   }
 
-  /**
-   * Wall-clock duration (created to completed, approval waits included) of the last 30
-   * completed tasks that ran on a model.
-   */
+  /** Total cost of each of the last 30 successful tasks on a model. */
+  taskCostTotals(model: string): number[] {
+    return this.recentSamples(
+      model,
+      (where) =>
+        `SELECT SUM(cost)
+         FROM llm_call_events
+        WHERE ${where}
+        GROUP BY task_id
+       HAVING SUM(cost) > 0
+        ORDER BY MAX(timestamp) DESC
+        LIMIT 30`,
+    );
+  }
+
+  /** Keep the last 30 tasks on a model, then exclude incomplete durations. */
   taskDurations(model: string): number[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT t.completed_at - t.created_at AS duration
-             FROM tasks t
-             JOIN (SELECT task_id, MAX(timestamp) AS last_call
-                     FROM llm_call_events
-                    WHERE (model_id = ? OR model_key = ?) AND task_id IS NOT NULL AND success = 1
-                    GROUP BY task_id
-                    ORDER BY last_call DESC
-                    LIMIT 30) recent ON recent.task_id = t.id
-            WHERE t.status = 'completed'
-              AND t.completed_at IS NOT NULL
-              AND t.completed_at > t.created_at`,
-        )
-        .all(model, model) as Array<{ duration: number }>
-    ).map((row) => Number(row.duration));
+    // The left join preserves one row per candidate until we know whether 30 qualified.
+    return this.recentSamples(
+      model,
+      (where) =>
+        `SELECT t.completed_at - t.created_at
+         FROM (SELECT task_id, MAX(timestamp) AS last_call
+                 FROM llm_call_events
+                WHERE ${where}
+                GROUP BY task_id
+                ORDER BY last_call DESC
+                LIMIT 30) recent
+         LEFT JOIN tasks t ON recent.task_id = t.id
+          AND t.status = 'completed'
+          AND t.completed_at IS NOT NULL
+          AND t.completed_at > t.created_at`,
+    );
   }
 }

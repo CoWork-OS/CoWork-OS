@@ -246,10 +246,11 @@ function estimateContextLimit(
   contextManager: ContextManager | null | undefined,
   messages: LLMMessage[],
   system: string,
+  messageAndSystemTokens: number,
 ): number | null {
   const manager = contextManager as Any;
   if (manager && typeof manager.estimateMaxOutputTokens === "function") {
-    const estimated = manager.estimateMaxOutputTokens(messages, system);
+    const estimated = manager.estimateMaxOutputTokens(messages, system, messageAndSystemTokens);
     if (Number.isFinite(estimated)) return Math.max(0, Math.floor(estimated));
   }
 
@@ -260,7 +261,7 @@ function estimateContextLimit(
   );
   if (modelLimit === null) return null;
 
-  const remaining = modelLimit - estimateTotalTokens(messages, system);
+  const remaining = modelLimit - messageAndSystemTokens;
   return Math.max(0, remaining);
 }
 
@@ -526,8 +527,14 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
     (normalizePositiveInteger(input.evidenceTokens) ?? 0) +
     (normalizePositiveInteger(input.attachmentTokens) ?? 0) +
     (normalizePositiveInteger(input.memoryTokens) ?? 0);
-  const inputEstimateTokens = estimateTotalTokens(input.messages, input.system) + otherInput;
-  const runtimeContext = estimateContextLimit(input.contextManager, input.messages, input.system);
+  const messageAndSystemTokens = estimateTotalTokens(input.messages, input.system);
+  const inputEstimateTokens = messageAndSystemTokens + otherInput;
+  const runtimeContext = estimateContextLimit(
+    input.contextManager,
+    input.messages,
+    input.system,
+    messageAndSystemTokens,
+  );
   const knownContext = normalizePositiveInteger(catalog?.context ?? model?.context);
   const contextLimit = minimumLimit(
     runtimeContext === null ? null : Math.max(0, runtimeContext - otherInput),

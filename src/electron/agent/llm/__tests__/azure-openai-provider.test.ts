@@ -576,6 +576,35 @@ describe("AzureOpenAIProvider", () => {
     expect(body.stream).toBe(true);
   });
 
+  it("handles split UTF-8, split CRLF, multiple data lines and an unterminated SSE tail", async () => {
+    const text = "é🐙" + "a".repeat(8192);
+    const bytes = new TextEncoder().encode(
+      'data: {"choices":[\r\ndata: {"delta":{"content":"' +
+        text +
+        '"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}',
+    );
+    const body = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length;) {
+          const end = i + (i < 100 ? 1 : 63);
+          controller.enqueue(bytes.subarray(i, end));
+          i = end;
+        }
+        controller.close();
+      },
+    });
+    mockFetch.mockResolvedValue(new Response(body));
+    const response = await new AzureOpenAIProvider(baseConfig).createMessage({
+      model: "gpt-4o",
+      maxTokens: 4096,
+      system: "test",
+      messages: [{ role: "user", content: "hi" }],
+      onStreamProgress: vi.fn(),
+    });
+    expect(response.content).toEqual([{ type: "text", text: text + "!" }]);
+    expect(body.locked).toBe(false);
+  });
+
   it("parses streamed chat-completions tool calls into tool_use blocks", async () => {
     mockFetch.mockResolvedValue(
       createStreamingResponse([

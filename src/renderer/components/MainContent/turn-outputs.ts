@@ -4,6 +4,11 @@ import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { dedupeOutputPaths, getUndoneFilePaths, isSameOutputPath } from "../../utils/task-outputs";
 import { getSidePanelViewerKind } from "../../utils/open-file-in-panel";
 import { isScratchOutputPath } from "../../../shared/scratch-paths";
+import {
+  ARTIFACT_REVIEW_LIMIT,
+  isArtifactReview,
+  type ArtifactReview,
+} from "../../../shared/artifact-review";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 
 export { isScratchOutputPath };
@@ -13,6 +18,7 @@ export type TurnOutputAction = "created" | "updated";
 export interface TurnOutputFile {
   path: string;
   action: TurnOutputAction;
+  review?: ArtifactReview;
 }
 
 /** Files one finished conversation turn wrote, shown as a single line at the end of the turn. */
@@ -59,12 +65,50 @@ function summarizeTurn(
   startIndex: number,
   endIndex: number,
   removedFilesByTurn: Map<string, string[]>,
+  restoredPaths: Map<string, Set<string>>,
   workspacePath?: string,
 ): TurnOutputSummary | null {
   const created: string[] = [];
   const updated: string[] = [];
+  const reviews = new Map<string, ArtifactReview>();
+  const latestWrites = new Map<string, TaskEvent>();
   for (let index = startIndex; index <= endIndex; index += 1) {
-    const written = getWrittenPaths(events[index]);
+    const event = events[index];
+    const written = getWrittenPaths(event);
+    const type = getEffectiveTaskEventType(event);
+    // A report may be delivered after a newer write, move or deletion. A
+    // matching basename or turn alone cannot identify the reviewed revision.
+    const removed =
+      type === "file_deleted"
+        ? event.payload?.path
+        : type === "file_modified" && event.payload?.to
+          ? event.payload?.from
+          : undefined;
+    if (removed) {
+      const key = normalizeWorkspacePathKey(workspacePath, normalizeOutputPath(removed));
+      latestWrites.delete(key);
+      reviews.delete(key);
+    }
+    for (const name of [...written.created, ...written.updated]) {
+      const key = normalizeWorkspacePathKey(workspacePath, name);
+      // A display artifact can mirror an earlier host write without its digest.
+      if (type === "artifact_created" && latestWrites.has(key) && !event.payload?.sha256) continue;
+      latestWrites.set(key, event);
+      reviews.delete(key);
+    }
+    const reports = event.payload?.artifactReviews;
+    if ((type === "task_completed" || type === "task_status") && Array.isArray(reports)) {
+      for (const review of reports.slice(0, ARTIFACT_REVIEW_LIMIT)) {
+        if (!isArtifactReview(review)) continue;
+        const write = latestWrites.get(review.path)?.payload;
+        if (!write) continue;
+        const digest = write.projectWrite?.sha256 ?? write.sha256;
+        const runId = write.projectWrite?.taskRunId ?? write.taskRunId;
+        if (review.sha256 && digest && digest !== review.sha256) continue;
+        if (runId && event.payload?.taskRunId && runId !== event.payload.taskRunId) continue;
+        reviews.set(review.path, review);
+      }
+    }
     for (const path of written.created) {
       if (path && !isScratchOutputPath(path)) created.push(path);
     }
@@ -101,6 +145,13 @@ function summarizeTurn(
       ),
   );
   if (files.length === 0) return null;
+  if (reviews.size) {
+    for (const file of files) {
+      const key = normalizeWorkspacePathKey(workspacePath, file.path);
+      const review = reviews.get(key);
+      if (review && !restoredPaths.get(changeKey)?.has(key)) file.review = review;
+    }
+  }
   return {
     key: opener?.id || `index:${startIndex}`,
     changeKey,
@@ -125,7 +176,20 @@ export function collectTurnOutputSummaries(
   });
   // Per-file reverts only: a whole-turn undo keeps its files and shows "Undone" instead.
   const removedFilesByTurn = new Map<string, string[]>();
+  const restoredPaths = new Map<string, Set<string>>();
   for (const event of events) {
+    // Even a single hunk changes the revision, including when a whole undo
+    // succeeded for only some files or arrived in a later conversation turn.
+    if (getEffectiveTaskEventType(event) !== "turn_changes_undone") continue;
+    const { turnKey, files } = event.payload ?? {};
+    if (typeof turnKey === "string" && Array.isArray(files)) {
+      const paths = restoredPaths.get(turnKey) ?? new Set<string>();
+      for (const file of files) {
+        if (typeof file === "string")
+          paths.add(normalizeWorkspacePathKey(options.workspacePath, file));
+      }
+      restoredPaths.set(turnKey, paths);
+    }
     const undone = getUndoneFilePaths(event);
     if (!undone || event.payload?.part !== "file") continue;
     removedFilesByTurn.set(undone.turnKey, [
@@ -143,6 +207,7 @@ export function collectTurnOutputSummaries(
       startIndex,
       endIndex,
       removedFilesByTurn,
+      restoredPaths,
       options.workspacePath,
     );
     if (summary) summaries.push(summary);

@@ -97,6 +97,7 @@ export class PresentationBuilder {
     }
 
     return generatePPTX(outputPath, {
+      inspectPreviews: this.workspace.permissions?.read === true,
       title: options.title,
       author: options.author || "CoWork OS",
       subject: options.subject,

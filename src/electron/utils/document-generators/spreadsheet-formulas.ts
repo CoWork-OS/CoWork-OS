@@ -190,6 +190,54 @@ function parseFormula(source: string): Node {
   return root;
 }
 
+/**
+ * Cross-check a saved numeric result against literal numbers in the same sheet.
+ * The inspection path has no workbook and never trusts another formula's cache.
+ * Unknown, blank, shared and external references are deliberately inconclusive.
+ */
+export function evaluateSavedArithmetic(
+  source: string,
+  numericCell: (row: number, column: number) => number | undefined,
+): number | undefined {
+  if (!source || source.length > 200) return;
+  let remaining = 512;
+  const evaluate = (node: Node, summing = false): number => {
+    if (--remaining < 0) return NaN;
+    if (node.kind === "num") return node.value;
+    if (node.kind === "unary") return (node.op === "-" ? -1 : 1) * evaluate(node.arg);
+    if (node.kind === "percent") return evaluate(node.arg) / 100;
+    if (node.kind === "binary") {
+      const a = evaluate(node.left),
+        b = evaluate(node.right);
+      if (node.op === "+") return a + b;
+      if (node.op === "-") return a - b;
+      if (node.op === "*") return a * b;
+      if (node.op === "/" && b !== 0) return a / b;
+    }
+    if (node.kind === "call" && node.name === "SUM" && node.args.length)
+      return node.args.reduce((sum, arg) => sum + evaluate(arg, true), 0);
+    if (node.kind === "ref" && !node.sheet && !node.wholeColumn && (!node.isRange || summing)) {
+      let sum = 0;
+      for (let r = node.r1; r <= node.r2; r++) {
+        for (let c = node.c1; c <= node.c2; c++) {
+          if (--remaining < 0) return NaN;
+          const value = numericCell(r, c);
+          if (value === undefined) return NaN;
+          sum += value;
+        }
+      }
+      return sum;
+    }
+    return NaN;
+  };
+  try {
+    const result = evaluate(parseFormula(source));
+    return Number.isFinite(result) ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function toNumber(value: Scalar): number {
   if (value === null) return 0;
   if (typeof value === "number") return value;

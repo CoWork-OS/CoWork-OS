@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { refinementGuard } from "../runtime/run-evidence";
 import * as os from "os";
 import * as path from "path";
 import { isUtf8 } from "buffer";
@@ -830,6 +831,8 @@ export class EditTools {
               targetFd,
               externalApprovalGranted,
             });
+            const recheck = refinementGuard(this.taskId, requestedFullPath, realPath);
+            if (recheck) await recheck();
             this.writeFileThroughDescriptor({
               realPath,
               requestedFullPath,
@@ -842,7 +845,7 @@ export class EditTools {
             });
             // Kept so the turn's change can be undone; never fails the edit.
             await recordFileBytesChange(this.taskId, realPath, currentBuffer, nextBuffer);
-            return next;
+            return { replacements: next.replacements, sha256: hashEditContent(nextBuffer) };
           },
         );
 
@@ -866,6 +869,7 @@ export class EditTools {
         this.daemon.logEvent(this.taskId, "file_modified", {
           path: file_path,
           type: "edit",
+          sha256: replacement.sha256,
           replacements: replacement.replacements,
           oldPreview,
           newPreview,

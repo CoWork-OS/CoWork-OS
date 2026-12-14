@@ -1633,7 +1633,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           estimatedHeight: 44,
           files: summary.files,
           changeKey: summary.changeKey,
-          revision: summary.files.map((file) => `${file.action}:${file.path}`).join("|"),
+          revision: summary.files
+            .map(
+              (file) =>
+                `${file.action}:${file.path}${file.review ? JSON.stringify(file.review) : ""}`,
+            )
+            .join("|"),
           visiblePerfEventId: null,
         });
       }

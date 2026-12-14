@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { createHash } from "node:crypto";
 import * as os from "os";
 import * as path from "path";
 import * as mammoth from "mammoth";
@@ -47,6 +48,7 @@ describe("DocumentBuilder.create", () => {
     expect(html).toMatch(/<table>[\s\S]*EMEA[\s\S]*1200[\s\S]*APAC[\s\S]*800[\s\S]*<\/table>/);
     expect(html).toMatch(/<li>Hire 2 engineers<\/li>\s*<li>Ship v2<\/li>/);
     expect(report).toEqual({
+      sha256: createHash("sha256").update(fs.readFileSync(outputPath)).digest("hex"),
       requestedBlocks: 4,
       renderedBlocks: 4,
       droppedBlocks: [],

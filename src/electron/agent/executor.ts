@@ -295,6 +295,10 @@ import {
 import { ToolResultSpillStore } from "./tool-result-spill-store";
 import { buildTaskIdentityLine } from "../../shared/task-origin-refs";
 import { TurnOutputEvidence } from "./runtime/turn-output-evidence";
+import { readArtifactBrief } from "./artifact-review/brief";
+import { artifactReviewKind } from "./artifact-review/inspect";
+import { readExportFigures } from "./artifact-review/figures";
+import { ArtifactReviewSession } from "./artifact-review/session";
 import type { LLMResponse } from "./llm/types";
 import { normalizeExternalRuntimeAgent } from "../../shared/types";
 import {
@@ -2125,15 +2129,16 @@ export class TaskExecutor {
     },
   ): Promise<void> {
     if (this.cancelled) return;
-    const arithmeticWarning = this.csvArithmeticVerifier?.getWarning();
-    if (arithmeticWarning) {
+    const { reviewMetadata, reviewWarning } = this.currentArtifactReviews();
+    const deliveryWarning = this.csvArithmeticVerifier?.getWarning() || reviewWarning;
+    if (deliveryWarning && (!opts?.terminalStatus || opts.terminalStatus === "ok")) {
       opts = {
         ...opts,
         clearTerminalFailure: false,
         terminalStatus: "partial_success",
         failureClass: "contract_error",
       };
-      this.emitEvent("assistant_message", { message: arithmeticWarning });
+      this.emitEvent("assistant_message", { message: deliveryWarning });
     }
     const runtimeProjection = this.applyRuntimeTaskProjectionToTask();
     const expectedRunId = this.task.runId;
@@ -2147,7 +2152,7 @@ export class TaskExecutor {
     const answer = opts?.chatAnswer
       ? this.prepareAnswerCitations(opts.chatAnswer)
       : this.prepareFollowUpAnswer();
-    const summary = [answer.text, arithmeticWarning].filter(Boolean).join("\n\n");
+    const summary = [answer.text, deliveryWarning].filter(Boolean).join("\n\n");
     let trimmedSummary = typeof summary === "string" ? summary.trim() : "";
 
     // Follow-up completion used to write `completed` directly, bypassing the
@@ -2229,6 +2234,7 @@ export class TaskExecutor {
     const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
       expectedRunId,
       followUp: { message, userMessage: this.lastUserMessage },
+      ...reviewMetadata,
       terminalStatus: clearFailureAfterGoal
         ? "ok"
         : (opts?.terminalStatus ?? this.task.terminalStatus),
@@ -12594,9 +12600,19 @@ ${transcript}
         : null;
     // File tools read an applied directory-backed skill's own plugin pack, read-only.
     const skillPackReadGrants = this.getAppliedSkillPackReadGrants();
+    // Only the native file writers need this short-lived capability. Avoid
+    // retaining a review session in long-lived integration callbacks.
+    const revisions =
+      /^(?:write_file|edit_file|create_document|create_presentation|create_spreadsheet)$/.test(
+        canonicalizeToolNameUtil(toolName),
+      )
+        ? this.currentArtifactReviewSession()
+        : undefined;
     const runInToolFileScopes = <T>(fn: () => T): T =>
       runWithMemoryRepoAccess({ readAllowed: memoryRepoReadAllowed, swarmPrefix, botFile }, () =>
-        runWithSkillPackReadAccess(skillPackReadGrants, () => withRunEvidence(this.task, fn)),
+        runWithSkillPackReadAccess(skillPackReadGrants, () =>
+          withRunEvidence(this.task, fn, revisions),
+        ),
       );
 
     // Written before dispatch, so a timeout, lost transport, stop or crash leaves a record of a
@@ -12711,6 +12727,35 @@ ${transcript}
       throw failure;
     } finally {
       parentSignal.removeEventListener("abort", onParentAbort);
+    }
+  }
+
+  /** Avoid dispatching a stale correction as a required tool attempt. A second
+   * check in the tool protects waits for approval and slow Office rendering. */
+  private async checkScheduledFileOperation(tool: string, input: Any, paths: Set<string>) {
+    const decision = this.checkFileOperation(tool, input, paths);
+    const reviews = this.currentArtifactReviewSession();
+    if (decision.blocked || !reviews) return decision;
+    const names =
+      tool === "edit_file"
+        ? [input?.file_path ?? input?.path].filter(
+            (file): file is string => typeof file === "string",
+          )
+        : this.getBatchCreatedPathReservations(tool, input, true);
+    if (!names.length) return decision;
+    const guard = reviews.guardForWrite(names);
+    if (!guard) return decision;
+    try {
+      await guard();
+      return decision;
+    } catch {
+      this.releaseBatchCreatedPathReservation(paths, tool, input);
+      return {
+        blocked: true,
+        changedRevision: true,
+        reason: "Correction skipped. The file changed or became unavailable after inspection.",
+        suggestion: "Leave the newer version in place and tell the user. Do not retry the write.",
+      };
     }
   }
 
@@ -12963,16 +13008,21 @@ ${transcript}
   }
 
   /** The files a creation call will write, normalized for the per-batch duplicate guard. */
-  private getBatchCreatedPathReservations(toolName: string, input: Any): string[] {
+  private getBatchCreatedPathReservations(
+    toolName: string,
+    input: Any,
+    preserveCase = false,
+  ): string[] {
     const fileCreationTools = new Set(["write_file", "copy_file", "generate_video"]);
     if (!(fileCreationTools.has(toolName) || isArtifactGenerationToolNameUtil(toolName))) {
       return [];
     }
     const filename = input?.filename || input?.path || input?.destPath || input?.destination;
     if (!filename) return [];
-    const normalize = (value: string) => value.toLowerCase().replace(/\\/g, "/");
-    // One create_document call with formats writes one file per format.
-    if (toolName === "create_document" && Array.isArray(input?.formats)) {
+    const normalize = (value: string) =>
+      (preserveCase ? value : value.toLowerCase()).replace(/\\/g, "/");
+    // Use the effective output names, including default and multi-format extensions.
+    if (toolName === "create_document") {
       try {
         return resolveDocumentOutputs(input).map((output) => normalize(output.filename));
       } catch {
@@ -12980,14 +13030,14 @@ ${transcript}
         return [normalize(String(filename))];
       }
     }
-    let reservation = normalize(String(filename));
-    // create_document appends the format extension when the filename has none, so a
-    // DOCX/PDF pair sharing one base name are two distinct files.
-    const format = typeof input?.format === "string" ? input.format.trim().toLowerCase() : "";
-    if (toolName === "create_document" && format && !reservation.endsWith(`.${format}`)) {
-      reservation = `${reservation}.${format}`;
-    }
-    return [reservation];
+    const extension =
+      toolName === "create_presentation"
+        ? ".pptx"
+        : toolName === "create_spreadsheet"
+          ? ".xlsx"
+          : "";
+    const name = String(filename);
+    return [normalize(extension && !name.endsWith(extension) ? name + extension : name)];
   }
 
   private releaseBatchCreatedPathReservation(
@@ -18303,13 +18353,102 @@ ${transcript}
       : [];
   }
 
-  private turnOutputEvidence(request: string): TurnOutputEvidence {
+  private async authorizeArtifactReview(file: string) {
+    const tools = [{ name: "read_file" }, { name: "get_file_info" }];
+    if (
+      tools.some(({ name }) => this.isToolRestrictedByPolicy(name)) ||
+      filterToolsByAgentPolicy({ tools, policy: this.agentPolicyConfig }).blocked.length
+    )
+      return false;
+    for (const { name } of tools) {
+      const decision = evaluateAgentPolicyHook({
+        policy: this.agentPolicyConfig,
+        hook: "on_pre_tool_use",
+        toolName: name,
+        domain: this.getEffectiveTaskDomain(),
+        reasonText: JSON.stringify({
+          path: file,
+          ...(name === "get_file_info" ? { inspectArtifact: true } : {}),
+        }),
+      });
+      if (decision && decision.action !== "allow") return false;
+    }
+    return this.toolRegistry.canReviewLocalArtifact(file, this.getToolPolicyContext());
+  }
+
+  private turnOutputEvidence(
+    request: string,
+    review = false,
+    restoring = false,
+  ): TurnOutputEvidence {
     // Read-only workers receive the parent's assignment as quoted evidence.
     // They cannot and must not be required to reproduce the parent's files.
+    const typed = this.task.agentConfig?.readOnlyExecution === true ? "" : userTypedWords(request);
+    if (
+      !review ||
+      !typed ||
+      !this.workspace?.permissions?.read ||
+      detectReadOnlyConstraintUtil(typed) ||
+      typeof this.toolRegistry?.canReviewLocalArtifact !== "function"
+    ) {
+      return new TurnOutputEvidence(this.workspace, typed);
+    }
+    const run = this.task.runId ?? this.task.id;
+    const workspaceId = this.workspace.id;
+    const workspacePath = this.workspace.path;
+    const preserve =
+      /\b(?:(?:do not|don’t|don\x27t|never) (?:correct|revise|rewrite|fix|change|alter|repair|edit)|without (?:fixing|correcting|any changes)|as[- ]is|verbatim|byte[- ]for[- ]byte|exact (?:copy|contents?)|exactly (?:as (?:given|provided|written)|this)|(?:write|save|copy) [^\n.]{0,80}\b(?:as[- ]is|without (?:changes|edits))|(?:test|invalid|broken) fixture|intentionally (?:invalid|broken|incorrect)|(?:keep|leave) (?:all |the )?(?:file|content|values|errors|data) unchanged)\b/i.test(
+        typed,
+      );
     return new TurnOutputEvidence(
       this.workspace,
-      this.task.agentConfig?.readOnlyExecution === true ? "" : userTypedWords(request),
+      typed,
+      new ArtifactReviewSession(this.workspace, {
+        active: () =>
+          !this.paused &&
+          !this.waitingForUserInput &&
+          this.workspace.id === workspaceId &&
+          this.workspace.path === workspacePath &&
+          this.workspace.permissions.read &&
+          this.isCurrentProviderRun(run),
+        authorize: (file) => this.authorizeArtifactReview(file),
+        onVerifiedCsv: (file) => this.csvArithmeticVerifier?.recordVerifiedTotals(file),
+        preserve,
+        brief: readArtifactBrief(typed),
+        canRefine: !restoring,
+        critique: this.getQualityPassCount() > 1,
+      }),
     );
+  }
+
+  private async appendArtifactReview(
+    messages: LLMMessage[],
+    outputs: TurnOutputEvidence | undefined,
+    mayRepair: boolean,
+    reservations?: Set<string>,
+  ) {
+    if (!outputs?.reviews || this.cancelled || this.paused || this.waitingForUserInput) return;
+    const run = this.task.runId ?? this.task.id;
+    const singleUse = this.getExplicitSingleUseWorkspaceMutationTool();
+    const invited = new Set<string>();
+    const guidance = await outputs.reviews.reviewPending(
+      mayRepair && !singleUse && !this.wrapUpRequested && !this.softDeadlineTriggered,
+      (file) => invited.add(path.resolve(this.workspace.path, file).toLowerCase()),
+    );
+    if (guidance && this.isCurrentProviderRun(run) && !this.paused && !this.waitingForUserInput) {
+      // Only a reviewed file with a correction opportunity may be re-exported
+      // in a later batch. Same-batch and identical mutation guards stay intact.
+      if (reservations && invited.size) {
+        for (const reserved of reservations) {
+          if (invited.has(path.resolve(this.workspace.path, reserved).toLowerCase()))
+            reservations.delete(reserved);
+        }
+      }
+      messages.push({
+        role: "user",
+        content: [{ type: "text", text: this.sanitizeFallbackInstruction(guidance) }],
+      });
+    }
   }
 
   private chatTurnResult(request: string, answer: string): ChatTurnResult {
@@ -18339,14 +18478,34 @@ ${transcript}
       this.task.workerRole && !this.buildCompletionContract().requiresArtifactEvidence
         ? ""
         : request,
+      true,
+      restoring,
     );
-    this.nativeOutputCheck = outputs.required
-      ? { runId: this.task.runId ?? this.task.id, outputs }
-      : undefined;
-    if (restoring && outputs.required) {
+    this.nativeOutputCheck =
+      outputs.required || outputs.reviews
+        ? { runId: this.task.runId ?? this.task.id, outputs }
+        : undefined;
+    if (restoring && (outputs.required || outputs.reviews)) {
       // Only durable digest events pinned to this run can survive a restart.
-      this.observeTurnOutputs(outputs, this.task.createdAt, null, undefined, true);
+      this.observeTurnOutputs(outputs, this.task.createdAt, null, { restoring: true });
     }
+  }
+
+  private currentArtifactReviewSession() {
+    const check = this.nativeOutputCheck;
+    return check?.runId === (this.task.runId ?? this.task.id) ? check.outputs.reviews : undefined;
+  }
+
+  private currentArtifactReviews() {
+    const reviews = this.currentArtifactReviewSession();
+    const artifactReviews = reviews?.current() ?? [];
+    return {
+      reviewWarning: reviews?.warning(artifactReviews),
+      reviewMetadata:
+        reviews && artifactReviews.length
+          ? { resolveArtifactReviews: () => reviews.validateForDelivery(artifactReviews) }
+          : {},
+    };
   }
 
   private checkNativeOutput(
@@ -18355,13 +18514,18 @@ ${transcript}
     failureClass?: Task["failureClass"],
   ) {
     const check = this.nativeOutputCheck;
+    const { reviewMetadata, reviewWarning } = this.currentArtifactReviews();
     if (!check || check.runId !== (this.task.runId ?? this.task.id)) {
-      return { summary, terminalStatus, failureClass };
+      return { summary, terminalStatus, failureClass, reviewMetadata };
     }
     const missing = check.outputs.missing();
-    if (!missing.length) return { summary, terminalStatus, failureClass };
-    const warning = `I could not verify a saved output from this turn for ${missing.join(", ")}.`;
+    if (!missing.length && !reviewWarning)
+      return { summary, terminalStatus, failureClass, reviewMetadata };
+    const warning = missing.length
+      ? `I could not verify a saved output from this turn for ${missing.join(", ")}.`
+      : reviewWarning!;
     return {
+      reviewMetadata,
       summary: [summary, warning].filter(Boolean).join("\n\n"),
       terminalStatus: terminalStatus === "ok" ? ("partial_success" as const) : terminalStatus,
       failureClass: terminalStatus === "ok" ? ("contract_error" as const) : failureClass,
@@ -18471,6 +18635,7 @@ ${transcript}
         ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
         ...runtimeProjection,
         outputSummary,
+        ...checked.reviewMetadata,
         bestKnownOutcome: this.bestKnownOutcome,
         waiveFailedStepIds: waivableFailedStepIds,
         failedMutationRequiredStepIds,
@@ -18699,6 +18864,7 @@ ${transcript}
         ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
         ...runtimeProjection,
         outputSummary,
+        ...checked.reviewMetadata,
         bestKnownOutcome: this.bestKnownOutcome,
         waiveFailedStepIds: waivableFailedStepIds,
         failedMutationRequiredStepIds,
@@ -28965,15 +29131,15 @@ You are continuing a previous conversation. The context from the previous conver
     return Array.from(candidates.values());
   }
 
-  private getWorkspaceMutationEventsSince(sinceTs: number): TaskEvent[] {
-    const getTaskEvents = (this.daemon as Any)?.getTaskEvents;
-    if (typeof getTaskEvents !== "function") return [];
-
+  private getWorkspaceMutationEventsSince(sinceTs: number, limit?: number): TaskEvent[] {
     try {
       const threshold = Math.max(0, sinceTs - 1000);
-      const events = getTaskEvents.call(this.daemon, this.task.id, {
-        types: ["file_created", "artifact_created", "file_modified"],
-      });
+      const events =
+        this.daemon?.getWorkspaceMutationEvents?.(this.task.id, limit) ??
+        this.daemon?.getTaskEvents?.(this.task.id, {
+          ...(limit ? { limit } : {}),
+          types: ["file_created", "artifact_created", "file_modified"],
+        });
       if (!Array.isArray(events)) return [];
 
       return events
@@ -29000,7 +29166,7 @@ You are continuing a previous conversation. The context from the previous conver
             typeof a.timestamp === "number" && Number.isFinite(a.timestamp) ? a.timestamp : 0;
           const bTs =
             typeof b.timestamp === "number" && Number.isFinite(b.timestamp) ? b.timestamp : 0;
-          return bTs - aTs;
+          return bTs - aTs || (b.seq ?? 0) - (a.seq ?? 0);
         });
     } catch {
       return [];
@@ -29138,11 +29304,28 @@ You are continuing a previous conversation. The context from the previous conver
     outputs: TurnOutputEvidence | undefined,
     since: number,
     evidence: MutationEvidence | null,
-    sha256?: string,
-    restoring = false,
+    receipt: {
+      sha256?: string;
+      restoring?: boolean;
+      documentFiles?: unknown;
+      input?: unknown;
+    } = {},
   ): void {
-    if (!outputs?.required) return;
+    if (!outputs || (!outputs.required && !outputs.reviews)) return;
+    const { sha256, restoring = false, documentFiles } = receipt;
+    // Do not turn routine source edits into a scan of the task timeline. Indirect
+    // writes and multi-output tools can still produce several relevant receipts.
+    const singleFile =
+      evidence?.canonical_tool === "write_file" || evidence?.canonical_tool === "edit_file";
+    if (
+      !outputs.required &&
+      !restoring &&
+      (evidence?.canonical_tool === "copy_file" ||
+        (singleFile && evidence.reported_path && !artifactReviewKind(evidence.reported_path)))
+    )
+      return;
     const writes = new Map<string, string | undefined>();
+    const previews = new Map<string, unknown>();
     if (
       evidence?.reported_path &&
       evidence.mtime_after_step_start &&
@@ -29150,10 +29333,23 @@ You are continuing a previous conversation. The context from the previous conver
     ) {
       writes.set(path.resolve(this.workspace.path, evidence.reported_path), sha256);
     }
+    // create_document can save several formats in a single call. Require a matching
+    // host file event for every extra output instead of trusting arbitrary tool text.
+    const formats = new Set<string>();
+    if (
+      evidence?.canonical_tool === "create_document" &&
+      evidence.tool_success &&
+      Array.isArray(documentFiles)
+    ) {
+      for (const file of documentFiles) {
+        if (typeof file?.path === "string" && /\.(pdf|docx)$/i.test(file.path))
+          formats.add(path.resolve(this.workspace.path, file.path));
+      }
+    }
     // Mutation events are newest first. A prior write cannot invalidate the
     // digest of a later rewrite or stand in for one from a different run.
     const seen = new Set<string>();
-    for (const event of this.getWorkspaceMutationEventsSince(since)) {
+    for (const event of this.getWorkspaceMutationEventsSince(since, restoring ? undefined : 200)) {
       const mutation = this.getWorkspaceMutationEventPath(event);
       if (!mutation.reportedPath || mutation.eventTimestamp < since) continue;
       const registered = event.payload?.projectWrite;
@@ -29161,14 +29357,58 @@ You are continuing a previous conversation. The context from the previous conver
       if ((restoring || runId !== undefined) && runId !== (this.task.runId ?? this.task.id))
         continue;
       const filename = path.resolve(this.workspace.path, mutation.reportedPath);
+      if (
+        singleFile &&
+        evidence.reported_path &&
+        filename !== path.resolve(this.workspace.path, evidence.reported_path)
+      )
+        continue;
       if (seen.has(filename)) continue;
       seen.add(filename);
+      if (
+        (restoring || evidence?.canonical_tool === "create_presentation") &&
+        mutation.eventType === "file_created" &&
+        event.payload?.type === "presentation" &&
+        event.payload?.previewCheck
+      ) {
+        previews.set(filename, event.payload.previewCheck);
+      }
       const hash = registered?.sha256 ?? event.payload?.sha256;
+      if (
+        !restoring &&
+        formats.has(filename) &&
+        mutation.eventType === "file_created" &&
+        event.payload?.type === "document" &&
+        !writes.has(filename)
+      )
+        writes.set(filename, undefined);
       if (typeof hash !== "string") continue;
       const reported = writes.get(filename);
       writes.set(filename, reported !== undefined && reported !== hash ? "" : hash);
     }
-    for (const [filename, hash] of writes) outputs.observeWrite(filename, hash, since);
+    const source =
+      outputs.reviews && evidence?.tool_success && evidence.canonical_tool
+        ? readExportFigures(evidence.canonical_tool, receipt.input)
+        : undefined;
+    for (const [filename, hash] of writes) {
+      outputs.observeWrite(filename, hash, since);
+      if (evidence?.canonical_tool !== "copy_file" && (!restoring || hash)) {
+        // Other writes in the same time range may belong to a parallel tool call.
+        const ownExport =
+          source &&
+          hash &&
+          (formats.has(filename) ||
+            (evidence?.reported_path &&
+              filename === path.resolve(this.workspace.path, evidence.reported_path)));
+        outputs.reviews?.recordWrite(
+          filename,
+          since,
+          hash,
+          previews.get(filename),
+          ownExport ? source : undefined,
+        );
+      }
+    }
   }
 
   private collectMutationEvidence(opts: {
@@ -38274,18 +38514,19 @@ Return ONLY a JSON object:
                     };
                   }
 
-                  const fileOpCheck = this.checkFileOperation(
+                  const fileOpCheck = await this.checkScheduledFileOperation(
                     content.name,
                     content.input,
                     batchCreatedPaths,
                   );
                   if (fileOpCheck.blocked) {
-                    logger.info(
-                      `${this.logTag} Blocking redundant file operation: ${content.name}`,
-                    );
+                    logger.info(`${this.logTag} Blocking file operation: ${content.name}`);
                     this.emitEvent("tool_blocked", {
                       tool: content.name,
-                      reason: "redundant_file_operation",
+                      reason:
+                        "changedRevision" in fileOpCheck
+                          ? "artifact_revision_changed"
+                          : "redundant_file_operation",
                       message: fileOpCheck.reason,
                     });
                     return {
@@ -39052,7 +39293,11 @@ Return ONLY a JSON object:
                               this.nativeOutputCheck?.outputs,
                               toolStartedAt ?? stepStartedAt,
                               evidence,
-                              result?.sha256,
+                              {
+                                sha256: result?.sha256,
+                                documentFiles: result?.files,
+                                input: content.input,
+                              },
                             );
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
@@ -39587,6 +39832,20 @@ Return ONLY a JSON object:
                 : new Error(String(fatalToolError || "Tool dispatch failed"));
             }
 
+            await this.appendArtifactReview(
+              messages,
+              this.nativeOutputCheck?.outputs,
+              !simpleImageGenerationStopAfterTool &&
+                !forceFinalizeWithoutTools &&
+                !isVerifyStep &&
+                !stepFailed &&
+                !skippedToolCallsByPolicy &&
+                !hasHardToolFailureAttempt &&
+                remainingTurnsAfterResponse >= 2 &&
+                maxIterations - iterationCount >= 2 &&
+                !toolResults.some((result) => result.is_error),
+              batchCreatedPaths,
+            );
             if (simpleImageGenerationStopAfterTool) {
               if (this.simpleImageGenerationCompleted) {
                 step.status = "completed";
@@ -41485,6 +41744,8 @@ Return ONLY a JSON object:
       }
 
       this.beginNativeOutputCheck(this.getContractPrompt(), true);
+      await this.nativeOutputCheck?.outputs.reviews?.reviewPending(false);
+      if (this.cancelled || this.paused || this.shutdownRequested) return;
       const pendingSteps = this.plan.steps.filter((s) => s.status === "pending");
       if (pendingSteps.length === 0) {
         if (this.finalCandidateNeedsUserInput()) {
@@ -43991,7 +44252,14 @@ Return ONLY a JSON object:
 
     // Build message with knowledge context from previous steps
     const outputEvidence =
-      opts?.outputEvidence ?? this.turnOutputEvidence(opts?.messageContext?.typedText ?? message);
+      opts?.outputEvidence ??
+      (shouldResumeAfterFollowup ? this.nativeOutputCheck?.outputs : undefined) ??
+      this.turnOutputEvidence(
+        opts?.messageContext?.typedText ?? message,
+        true,
+        opts?.transcriptAlreadyContainsMessage === true,
+      );
+    this.nativeOutputCheck = { runId: this.task.runId ?? this.task.id, outputs: outputEvidence };
     let workbookSort = opts?.workbookSort;
     if (!workbookSort) {
       const filename = this.getFollowUpWorkbookSortTarget(message);
@@ -45133,18 +45401,19 @@ Return ONLY a JSON object:
                     };
                   }
 
-                  const fileOpCheck = this.checkFileOperation(
+                  const fileOpCheck = await this.checkScheduledFileOperation(
                     content.name,
                     content.input,
                     batchCreatedPaths,
                   );
                   if (fileOpCheck.blocked) {
-                    logger.info(
-                      `${this.logTag} Blocking redundant file operation: ${content.name}`,
-                    );
+                    logger.info(`${this.logTag} Blocking file operation: ${content.name}`);
                     this.emitEvent("tool_blocked", {
                       tool: content.name,
-                      reason: "redundant_file_operation",
+                      reason:
+                        "changedRevision" in fileOpCheck
+                          ? "artifact_revision_changed"
+                          : "redundant_file_operation",
                       message: fileOpCheck.reason,
                     });
                     return {
@@ -45266,6 +45535,7 @@ Return ONLY a JSON object:
                             durationMs: Date.now() - toolExecStart,
                             resultJson: resultStr,
                             metadata: {
+                              startedAt: toolExecStart,
                               envelope: runtimeEnvelope,
                               policyTrace: runtimePolicyTrace,
                               correlation: toolCorrelation,
@@ -45285,6 +45555,7 @@ Return ONLY a JSON object:
                             error,
                             durationMs: Date.now() - toolExecStart,
                             metadata: {
+                              startedAt: toolExecStart,
                               correlation: toolCorrelation,
                               canonicalToolName: canonicalContentName,
                               isExecutionToolCall,
@@ -45498,7 +45769,7 @@ Return ONLY a JSON object:
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           hadSuccessfulToolCall = true;
                           if (
-                            outputEvidence.required &&
+                            (outputEvidence.required || outputEvidence.reviews) &&
                             this.shouldCollectMutationEvidence(content.name)
                           ) {
                             const evidence = this.collectMutationEvidence({
@@ -45517,7 +45788,11 @@ Return ONLY a JSON object:
                                 ? rawOutcome.metadata.startedAt
                                 : followUpStartTime,
                               evidence,
-                              result?.sha256,
+                              {
+                                sha256: result?.sha256,
+                                documentFiles: result?.files,
+                                input: content.input,
+                              },
                             );
                           }
                           if (workbookSort && this.shouldCollectMutationEvidence(content.name)) {
@@ -45786,6 +46061,16 @@ Return ONLY a JSON object:
               return { continueLoop, emptyResponseCount };
             }
 
+            await this.appendArtifactReview(
+              messages,
+              outputEvidence,
+              !forceFinalizeWithoutTools &&
+                !skippedToolCallsByPolicy &&
+                !hasHardToolFailureAttempt &&
+                remainingTurnsAfterResponse >= 2 &&
+                maxIterations - iterationCount >= 2 &&
+                !toolResults.some((result) => result.is_error),
+            );
             if (
               !followUpToolCallsLocked &&
               repeatedPackagingFailureCount >= 2 &&

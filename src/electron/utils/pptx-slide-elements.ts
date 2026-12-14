@@ -4,9 +4,9 @@
  * placeholder that doesn't set its own, from its layout and then its master.
  */
 import * as path from "path";
-import { DOMParser } from "@xmldom/xmldom";
+import { DOMParser, type Element as XmlElement } from "@xmldom/xmldom";
 import type JSZip from "jszip";
-import { loadDocumentArchive, readDocumentArchiveBuffer } from "../security/document-archive";
+import { openDocumentArchive } from "../security/document-archive";
 import {
   MAX_SLIDE_ELEMENT_TEXT,
   MAX_SLIDE_ELEMENTS,
@@ -17,8 +17,6 @@ import {
 const MAX_SLIDES = 250;
 /** PowerPoint's default 16:9 slide, in EMU, when the file doesn't say. */
 const DEFAULT_SLIDE_SIZE = { width: 12_192_000, height: 6_858_000 };
-
-type XmlElement = Element;
 
 interface Placement {
   x: number;
@@ -77,10 +75,11 @@ function descendants(node: XmlElement, localName: string): XmlElement[] {
 function parseXml(text: string): XmlElement | undefined {
   try {
     const doc = new DOMParser({ onError: () => undefined }).parseFromString(
-      text,
+      // Some producers write UTF-8 BOMs only on the relationship parts.
+      text.replace(/^\uFEFF/, ""),
       "application/xml",
     );
-    return (doc.documentElement as XmlElement | null) ?? undefined;
+    return doc.documentElement ?? undefined;
   } catch {
     return undefined;
   }
@@ -151,10 +150,33 @@ function shapeText(shape: XmlElement): string {
         .trim(),
     )
     .filter(Boolean);
-  const text = paragraphs.join(" / ");
-  return text.length > MAX_SLIDE_ELEMENT_TEXT
-    ? `${text.slice(0, MAX_SLIDE_ELEMENT_TEXT - 1)}…`
-    : text;
+  return paragraphs.join(" / ");
+}
+
+/** Direct colors and sizes only. A gradient, theme reference, transparency
+ * or modifier cannot be treated as an opaque sRGB fill. */
+function solidColor(parent: XmlElement | undefined): string | undefined {
+  const color = child(child(parent, "solidFill"), "srgbClr");
+  if (!color || color.firstChild) return;
+  const value = color.getAttribute("val");
+  return value && /^[a-f\d]{6}$/i.test(value) ? value : undefined;
+}
+
+function textStyle(shape: XmlElement, slideHeight: number) {
+  const background = solidColor(child(shape, "spPr"));
+  const runs = descendants(shape, "r")
+    .slice(0, 512)
+    .map((run) => {
+      const props = child(run, "rPr");
+      const size = Number(props?.getAttribute("sz"));
+      return {
+        length: child(run, "t")?.textContent?.trim().length ?? 0,
+        color: solidColor(props),
+        // One point equals 12,700 EMU. Run sizes are in hundredths of a point.
+        relativeSize: size > 0 ? (size * 127) / slideHeight : undefined,
+      };
+    });
+  return { background, runs };
 }
 
 function kindOf(
@@ -259,15 +281,67 @@ function slideSize(presentation: XmlElement | undefined): { width: number; heigh
   return width && height && width > 0 && height > 0 ? { width, height } : DEFAULT_SLIDE_SIZE;
 }
 
+/** Map physical parts to presentation order. Section extensions also contain
+ * sldId nodes, so only direct children of the primary slide list count. */
+export async function presentationSlideOrder(zip: JSZip) {
+  const read = zipTextReader(zip);
+  const presentation = parseXml((await read("ppt/presentation.xml")) || "");
+  const rels = parseXml((await read("ppt/_rels/presentation.xml.rels")) || "");
+  if (!presentation || presentation.localName !== "presentation" || !rels) return;
+  const targets = new Map<string, string>();
+  for (const rel of children(rels, "Relationship")) {
+    const target = rel.getAttribute("Target");
+    const id = rel.getAttribute("Id");
+    if (id && target && rel.getAttribute("TargetMode") !== "External")
+      targets.set(id, path.posix.resolve("/ppt", target).slice(1));
+  }
+  const list = child(presentation, "sldIdLst");
+  const slides = list
+    ? children(list, "sldId").filter((slide) => slide.namespaceURI === list.namespaceURI)
+    : [];
+  const index = new Map<number, number>();
+  let missing = false;
+  for (const [position, slide] of slides.entries()) {
+    const id =
+      slide.getAttribute("r:id") ||
+      slide.getAttributeNS(
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "id",
+      );
+    if (!id) continue;
+    const target = targets.get(id);
+    if (!target || !zip.file(target)) {
+      missing = true;
+      continue;
+    }
+    const number = /^ppt\/slides\/slide(\d+)\.xml$/.exec(target)?.[1];
+    if (number) index.set(Number(number), position + 1);
+  }
+  return { index, total: slides.length, missing };
+}
+
 /** Reads every slide's elements from an opened .pptx archive. */
-export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlideElements> {
+export async function extractSlideElementsFromZip(
+  zip: JSZip,
+  options?: {
+    /** A layout check needs original text boxes, before the preview clips them. */
+    onTextBox?: (
+      slide: number,
+      box: Placement,
+      text: string,
+      style: ReturnType<typeof textStyle>,
+    ) => void;
+    onIncomplete?: (slide: number) => void;
+    maxSlides?: number;
+  },
+): Promise<PptxSlideElements> {
   const readZipText = zipTextReader(zip);
   const size = slideSize(parseXml((await readZipText("ppt/presentation.xml")) || ""));
   const slideNames = Object.keys(zip.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
     .map((name) => ({ name, index: Number(name.match(/slide(\d+)\.xml$/i)?.[1] || 0) }))
     .sort((a, b) => a.index - b.index)
-    .slice(0, MAX_SLIDES);
+    .slice(0, Math.min(MAX_SLIDES, options?.maxSlides ?? MAX_SLIDES));
   const placementCache = new Map<string, ReturnType<typeof placeholderPlacements>>();
   const placementsOf = async (partName: string | undefined) => {
     if (!partName) return undefined;
@@ -293,22 +367,51 @@ export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlide
     );
 
     const elements: SlideElement[] = [];
-    for (
-      let next = tree.firstChild;
-      next && elements.length < MAX_SLIDE_ELEMENTS;
-      next = next.nextSibling
-    ) {
+    let inspected = 0;
+    for (let next = tree.firstChild; next; next = next.nextSibling) {
       if (next.nodeType !== 1) continue;
       const shape = next as XmlElement;
-      if (!["sp", "pic", "graphicFrame", "grpSp"].includes(shape.localName || "")) continue;
+      if (!["sp", "pic", "graphicFrame", "grpSp"].includes(shape.localName || "")) {
+        if (shape.localName === "AlternateContent") options?.onIncomplete?.(index);
+        continue;
+      }
+      if (
+        elements.length >= MAX_SLIDE_ELEMENTS ||
+        (options?.onTextBox && ++inspected > MAX_SLIDE_ELEMENTS)
+      ) {
+        options?.onIncomplete?.(index);
+        break;
+      }
+      if (shape.localName === "grpSp") options?.onIncomplete?.(index);
       const placeholder = placeholderOf(shape);
       const placement =
         ownPlacement(shape) || (placeholder ? inherited(placeholder, sources) : undefined);
-      if (!placement) continue;
+      if (!placement) {
+        options?.onIncomplete?.(index);
+        continue;
+      }
       const properties = child(nonVisual(shape), "cNvPr");
       const description = (properties?.getAttribute("descr") || "").trim();
-      const text =
+      const fullText =
         shape.localName === "pic" ? description.slice(0, MAX_SLIDE_ELEMENT_TEXT) : shapeText(shape);
+      if (fullText && shape.localName === "sp" && options?.onTextBox) {
+        if (fullText.length > 4096) options.onIncomplete?.(index);
+        options.onTextBox(
+          index,
+          {
+            x: placement.x / size.width,
+            y: placement.y / size.height,
+            width: placement.width / size.width,
+            height: placement.height / size.height,
+          },
+          fullText.slice(0, 4096),
+          textStyle(shape, size.height),
+        );
+      }
+      const text =
+        fullText.length > MAX_SLIDE_ELEMENT_TEXT
+          ? `${fullText.slice(0, MAX_SLIDE_ELEMENT_TEXT - 1)}…`
+          : fullText;
       const x = Math.max(0, placement.x / size.width);
       const y = Math.max(0, placement.y / size.height);
       const width = Math.min(1 - x, placement.width / size.width);
@@ -336,7 +439,7 @@ export async function extractSlideElementsFromZip(zip: JSZip): Promise<PptxSlide
 /** Reads every slide's elements from a .pptx file; an unreadable file has none. */
 export async function extractPptxSlideElements(filePath: string): Promise<PptxSlideElements> {
   try {
-    const zip = await loadDocumentArchive(await readDocumentArchiveBuffer(filePath));
+    const zip = await openDocumentArchive(filePath);
     return await extractSlideElementsFromZip(zip);
   } catch {
     return { slides: new Map() };

@@ -1,5 +1,8 @@
 import * as path from "path";
 import * as fs from "fs/promises";
+import { copyFileSync, chmodSync, statSync, constants as fsConstants } from "node:fs";
+import { tmpdir } from "node:os";
+import { refinementGuard } from "../runtime/run-evidence";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { SpreadsheetBuilder } from "../skills/spreadsheet";
@@ -8,7 +11,6 @@ import {
   parseMaxPages,
   resolveDocumentOutputs,
   type ContentBlockInput,
-  type DocumentCreateReport,
   type DocumentFormat,
 } from "../skills/document";
 import { PresentationBuilder } from "../skills/presentation";
@@ -100,6 +102,47 @@ export class SkillTools {
     await this.assertPathAllowed(outputPath, "write", "artifact output");
   }
 
+  /** An invited re-export can take several seconds. Keep the existing files
+   * intact during rendering and recheck all destinations before replacing any. */
+  private async writeExports<T>(
+    paths: string[],
+    build: (target: string, index: number) => Promise<T>,
+    saved?: (report: T, index: number) => void,
+  ): Promise<T[]> {
+    const guard = refinementGuard(this.taskId, ...paths);
+    const results: T[] = [];
+    if (!guard) {
+      for (const [i, file] of paths.entries()) {
+        const report = await build(file, i);
+        results.push(report);
+        saved?.(report, i);
+      }
+      return results;
+    }
+    await guard();
+    const directory = await fs.mkdtemp(path.join(tmpdir(), "cowork-refinement-"));
+    const staged = paths.map((file, i) => path.join(directory, String(i) + path.extname(file)));
+    try {
+      for (const [i, file] of staged.entries()) results.push(await build(file, i));
+      for (const file of paths) {
+        if (file !== (await this.assertPathAllowed(file, "write", "artifact output")))
+          throw new Error("The artifact destination changed during export.");
+      }
+      await guard();
+      // No await between the final check and the copies. Preserve private
+      // file modes, including when a second format is newly requested.
+      for (const [i, file] of paths.entries()) {
+        const original = statSync(file, { throwIfNoEntry: false });
+        chmodSync(staged[i], original ? original.mode & 0o777 : 0o600);
+        copyFileSync(staged[i], file, original ? 0 : fsConstants.COPYFILE_EXCL);
+        saved?.(results[i], i);
+      }
+      return results;
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   /**
    * Create spreadsheet
    */
@@ -159,7 +202,9 @@ export class SkillTools {
     );
 
     await this.prepareOutputDirectory(outputPath);
-    const report = await this.spreadsheetBuilder.create(outputPath, sheets);
+    const [report] = await this.writeExports([outputPath], (file) =>
+      this.spreadsheetBuilder.create(file, sheets),
+    );
     const { formulas, warning } = summarizeFormulaReport(report.formulas);
     const warnings = [...report.warnings, ...(warning ? [warning] : [])];
 
@@ -167,6 +212,7 @@ export class SkillTools {
       path: filename,
       type: "spreadsheet",
       sheets: sheets.length,
+      ...(report.sha256 ? { sha256: report.sha256 } : {}),
     });
 
     return {
@@ -264,42 +310,45 @@ export class SkillTools {
     }> = [];
     for (const outputPath of outputPaths) await this.prepareOutputDirectory(outputPath);
     const reportWarnings: string[] = [];
-    let report: DocumentCreateReport | undefined;
-    for (const [index, { filename, format }] of outputs.entries()) {
-      const fileReport = await this.documentBuilder.create(
-        outputPaths[index],
-        format,
-        input.content,
-        { pageNumbers: input.pageNumbers === true, maxPages, accentColor: input.accentColor },
-      );
-      report ??= fileReport;
-      for (const warning of fileReport.warnings) {
-        const text = outputs.length > 1 ? `${filename}: ${warning}` : warning;
-        if (!reportWarnings.includes(text)) reportWarnings.push(text);
-      }
+    const [report] = await this.writeExports(
+      outputPaths,
+      (file, index) =>
+        this.documentBuilder.create(file, outputs[index].format, input.content, {
+          pageNumbers: input.pageNumbers === true,
+          maxPages,
+          accentColor: input.accentColor,
+        }),
+      (fileReport, index) => {
+        const { filename, format } = outputs[index];
+        for (const warning of fileReport.warnings) {
+          const text = outputs.length > 1 ? `${filename}: ${warning}` : warning;
+          if (!reportWarnings.includes(text)) reportWarnings.push(text);
+        }
 
-      // Count what was written, not what was sent: a block with nothing to
-      // write is reported back instead.
-      const blockCount = fileReport.renderedBlocks;
-      console.log(
-        `[SkillTools] Document created successfully: ${filename} with ${blockCount} content blocks`,
-      );
+        // Count what was written, not what was sent: a block with nothing to
+        // write is reported back instead.
+        const blockCount = fileReport.renderedBlocks;
+        console.log(
+          `[SkillTools] Document created successfully: ${filename} with ${blockCount} content blocks`,
+        );
 
-      this.daemon.logEvent(this.taskId, "file_created", {
-        path: filename,
-        type: "document",
-        format,
-        contentBlocks: blockCount,
-      });
-      files.push({
-        path: filename,
-        format,
-        ...(fileReport.pageCount !== undefined ? { pageCount: fileReport.pageCount } : {}),
-        ...(fileReport.fittedToMaxPages !== undefined
-          ? { fittedToMaxPages: fileReport.fittedToMaxPages }
-          : {}),
-      });
-    }
+        this.daemon.logEvent(this.taskId, "file_created", {
+          path: filename,
+          type: "document",
+          format,
+          contentBlocks: blockCount,
+          ...(fileReport.sha256 ? { sha256: fileReport.sha256 } : {}),
+        });
+        files.push({
+          path: filename,
+          format,
+          ...(fileReport.pageCount !== undefined ? { pageCount: fileReport.pageCount } : {}),
+          ...(fileReport.fittedToMaxPages !== undefined
+            ? { fittedToMaxPages: fileReport.fittedToMaxPages }
+            : {}),
+        });
+      },
+    );
     if (!report) throw new Error("No document format was requested.");
 
     // Every format renders the same blocks, so dropped blocks are the same for each.
@@ -706,22 +755,26 @@ export class SkillTools {
     );
 
     await this.prepareOutputDirectory(outputPath);
-    const result = await this.presentationBuilder.create(outputPath, slides, {
-      title: input.title,
-      author: input.author,
-      audience: input.audience,
-      tone: input.tone,
-      visualMode: input.visualMode,
-      styleBrief: input.styleBrief,
-      themeColor: input.themeColor,
-      accentColor: input.accentColor,
-    });
+    const [result] = await this.writeExports([outputPath], (file) =>
+      this.presentationBuilder.create(file, slides, {
+        title: input.title,
+        author: input.author,
+        audience: input.audience,
+        tone: input.tone,
+        visualMode: input.visualMode,
+        styleBrief: input.styleBrief,
+        themeColor: input.themeColor,
+        accentColor: input.accentColor,
+      }),
+    );
     const warnings = result?.warnings ?? [];
 
     this.daemon.logEvent(this.taskId, "file_created", {
       path: filename,
       type: "presentation",
       slides: result?.slideCount ?? slides.length,
+      ...(result?.sha256 ? { sha256: result.sha256 } : {}),
+      ...(result?.previewCheck ? { previewCheck: result.previewCheck } : {}),
     });
 
     return {

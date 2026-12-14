@@ -7390,6 +7390,119 @@ describe("TaskExecutor step loop control", () => {
     return executor;
   }
 
+  it("does not fetch timeline receipts to review an ordinary source edit", () => {
+    const executor: Any = createCodeStepExecutor([]);
+    executor.toolRegistry.canReviewLocalArtifact = vi.fn(async () => true);
+    executor.daemon.getWorkspaceMutationEvents = vi.fn(() => []);
+    executor.beginNativeOutputCheck("Improve the login screen");
+    const outputs = executor.nativeOutputCheck.outputs;
+    expect(outputs.reviews).toBeDefined();
+    for (const tool of ["write_file", "edit_file"])
+      executor.observeTurnOutputs(outputs, Date.now(), {
+        tool_success: true,
+        canonical_tool: tool,
+        reported_path: "src/auth/login.ts",
+      });
+    expect(executor.daemon.getWorkspaceMutationEvents).not.toHaveBeenCalled();
+    expect(executor.toolRegistry.canReviewLocalArtifact).not.toHaveBeenCalled();
+  });
+
+  it("accepts a targeted rewrite in the next batch and reconciles the previous CSV verification", async () => {
+    const file = "order.csv";
+    const bad = "item,quantity,unit_cost,total\nCotton,2,12,23\n";
+    const good = bad.replace(",23", ",24");
+    const request = "Create order.csv and calculate the totals. Leave formatting unchanged.";
+    const executor: Any = createCodeStepExecutor(
+      [
+        toolUseResponse("write_file", { path: file, content: bad }),
+        toolUseResponse("read_file", { path: file }),
+        toolUseResponse("write_file", { path: file, content: good }),
+        textResponse("Saved order.csv."),
+      ],
+      {
+        write_file: ({ content }) => {
+          fs.writeFileSync(path.join(executor.workspace.path, file), content);
+          return { success: true, path: file };
+        },
+        read_file: () => ({ success: true, path: file, content: bad }),
+      },
+    );
+    executor.task.prompt = request;
+    executor.fileOperationTracker = new FileOperationTracker();
+    executor.toolCallDeduplicator = new ToolCallDeduplicator();
+    executor.recordFileOperation = (TaskExecutor.prototype as Any).recordFileOperation;
+    executor.toolRegistry.canReviewLocalArtifact = vi.fn(async () => true);
+    executor.beginNativeOutputCheck(request);
+    await executor.executeStep({ id: "order", description: request, status: "pending" });
+    expect(fs.readFileSync(path.join(executor.workspace.path, file), "utf8")).toBe(good);
+    expect(executor.csvArithmeticVerifier.getWarning()).toBeNull();
+    const result = executor.checkNativeOutput("Saved order.csv.", "ok");
+    expect(result.terminalStatus).toBe("ok");
+    expect((await result.reviewMetadata.resolveArtifactReviews())[0].resolved.findings).toEqual([
+      { code: "csvMath", at: "Row 2" },
+    ]);
+  });
+
+  it.each([
+    "single use",
+    "verbatim",
+    "leave untouched",
+    "copywriting",
+    "restoring",
+    "different run",
+  ])("limits correction and rechecks durable receipts for %s", async (mode) => {
+    const executor: Any = createCodeStepExecutor([]);
+    const request =
+      mode === "verbatim"
+        ? "Create order.csv verbatim."
+        : mode === "leave untouched"
+          ? "Create order.csv. Do not fix the mistakes."
+          : mode === "copywriting"
+            ? "Write the product copy and create order.csv."
+            : "Create order.csv.";
+    const filename = "order.csv";
+    const data = "item,quantity,unit_cost,total\nPaper,2,3,7\n";
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    fs.writeFileSync(path.join(executor.workspace.path, filename), data);
+    executor.task.prompt = request;
+    executor.task.runId = "current";
+    executor.daemon.getWorkspaceMutationEvents = vi.fn(() => [
+      {
+        timestamp: Date.now(),
+        type: "file_created",
+        payload: {
+          path: filename,
+          taskRunId: mode === "different run" ? "previous" : "current",
+          sha256,
+        },
+      },
+    ]);
+    executor.toolRegistry.canReviewLocalArtifact = vi.fn(async () => true);
+    const restoring = mode === "restoring" || mode === "different run";
+    executor.beginNativeOutputCheck(request, restoring);
+    const outputs = executor.nativeOutputCheck.outputs;
+    if (!restoring) executor.observeTurnOutputs(outputs, executor.task.createdAt, null);
+    executor.getExplicitSingleUseWorkspaceMutationTool = () =>
+      mode === "single use" ? "write_file" : null;
+    const messages: Any[] = [];
+    const reservations = new Set(["order.csv", "other.csv", "demo.mp4"]);
+    await executor.appendArtifactReview(messages, outputs, true, reservations);
+    expect(reservations.has("order.csv")).toBe(mode !== "copywriting");
+    expect(reservations.has("demo.mp4") && reservations.has("other.csv")).toBe(true);
+    if (mode === "different run") {
+      expect(messages).toEqual([]);
+      expect(executor.toolRegistry.canReviewLocalArtifact).not.toHaveBeenCalled();
+      return;
+    }
+    expect(messages[0].content[0].text).toContain(
+      mode === "copywriting" ? "Check now" : "Report only",
+    );
+    expect(executor.checkNativeOutput("Saved order.csv.", "ok").terminalStatus).toBe(
+      mode === "verbatim" || mode === "leave untouched" ? "ok" : "partial_success",
+    );
+    expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+  });
+
   it.each(["valid", "stale", "replaced", "digest mismatch", "other case", "other path"])(
     "checks the initial native write and the exact bytes at finalization (%s)",
     async (kind) => {

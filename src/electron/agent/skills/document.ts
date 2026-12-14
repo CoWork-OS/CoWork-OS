@@ -1,5 +1,6 @@
 import { loadDocumentArchive, readDocumentArchiveBuffer } from "../../security/document-archive";
 import * as fs from "fs";
+import { createHash } from "node:crypto";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
 // docx, pdfkit and mammoth are large module trees; each loads on first use, not at app start.
@@ -28,6 +29,8 @@ export type ContentBlockInput = Omit<Partial<ContentBlock>, "items" | "rows"> & 
 };
 
 export interface DocumentCreateReport {
+  /** Digest of the bytes the generator sent to disk, without a second file read. */
+  sha256?: string;
   /** Blocks in the request. */
   requestedBlocks: number;
   /** Blocks written to the document. */
@@ -796,12 +799,13 @@ export class DocumentBuilder {
 
     // Allow format override via extension
     if (ext === ".md" || format === "md") {
-      await this.createMarkdown(outputPath, blocks);
+      report.sha256 = await this.createMarkdown(outputPath, blocks);
       return report;
     }
 
     if (ext === ".pdf" || format === "pdf") {
       const pdf = await this.createPDF(outputPath, blocks, options);
+      report.sha256 = pdf.sha256;
       report.warnings.push(...pdf.warnings);
       report.pageCount = pdf.pageCount;
       report.layoutLevel = pdf.layoutLevel;
@@ -810,7 +814,7 @@ export class DocumentBuilder {
     }
 
     // Default to Word document
-    await this.createDocx(outputPath, blocks, options);
+    report.sha256 = await this.createDocx(outputPath, blocks, options);
     return report;
   }
 
@@ -879,7 +883,7 @@ export class DocumentBuilder {
     outputPath: string,
     content: RenderBlock[],
     options: DocumentOptions,
-  ): Promise<void> {
+  ): Promise<string> {
     const {
       Document,
       Packer,
@@ -1088,6 +1092,7 @@ export class DocumentBuilder {
 
     const buffer = await Packer.toBuffer(doc);
     await fsPromises.writeFile(outputPath, buffer);
+    return createHash("sha256").update(buffer).digest("hex");
   }
 
   /**
@@ -1168,6 +1173,7 @@ export class DocumentBuilder {
     content: RenderBlock[],
     options: DocumentOptions,
   ): Promise<{
+    sha256: string;
     warnings: string[];
     pageCount: number;
     layoutLevel: number;
@@ -1201,15 +1207,18 @@ export class DocumentBuilder {
       warnings.push(pageBudgetWarning(content, pageCount, maxPages as number));
     }
 
+    const hash = createHash("sha256");
     await new Promise<void>((resolve, reject) => {
       const stream = fs.createWriteStream(outputPath);
       stream.on("error", reject);
       stream.on("finish", () => resolve());
+      doc.on("data", (chunk: Buffer) => hash.update(chunk));
       doc.pipe(stream);
       doc.end();
     });
 
     return {
+      sha256: hash.digest("hex"),
       warnings,
       pageCount,
       layoutLevel: level,
@@ -1220,7 +1229,7 @@ export class DocumentBuilder {
   /**
    * Creates a Markdown document (fallback)
    */
-  private async createMarkdown(outputPath: string, content: RenderBlock[]): Promise<void> {
+  private async createMarkdown(outputPath: string, content: RenderBlock[]): Promise<string> {
     const markdown = content
       .map((block) => {
         switch (block.type) {
@@ -1255,6 +1264,7 @@ export class DocumentBuilder {
       .join("\n");
 
     await fsPromises.writeFile(outputPath, markdown, "utf-8");
+    return createHash("sha256").update(markdown).digest("hex");
   }
 
   private getHeadingLevel(

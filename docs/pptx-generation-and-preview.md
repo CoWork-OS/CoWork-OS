@@ -33,6 +33,10 @@ Generated presentations can appear from `file_created`, `file_modified`, `artifa
 
 In the transcript, a generated presentation is a file reference, not a card. Each finished turn ends with one `Created N files` line (`TurnOutputsRow`) listing the files that turn wrote, and inline code in the answer that names a written file (for example `deck.pptx`) renders as a file chip. Clicking either opens `.pptx` files in the in-app right-sidebar preview; legacy or non-previewable PowerPoint formats fall back to the external app. Right-clicking any file reference, or the `…` button on a right-panel Files row, offers `Open with default app`, `Show in Finder` and `Copy path`. The compact `PresentationArtifactCard` card still appears in the fullscreen viewer's latest-turn context. With **Settings → Appearance → Task panel → Open a new document, sheet, deck or page when a turn finishes** turned on, a turn you watched that created exactly one such file opens it in the sidebar automatically.
 
+## Checks before delivery
+
+Expand the [file checks](artifact-review.md) beside the saved deck to see layout findings and any corrections. When the bundled generator can render the exported bytes locally, CoWork also checks previews for blank slides and apparently invisible text. The result lists how many slides and text areas it examined. Use the viewer to judge composition, narrative and chart legibility.
+
 ## Viewer Experience
 
 The reusable viewer is split between:

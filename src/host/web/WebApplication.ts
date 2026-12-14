@@ -1592,7 +1592,8 @@ export class WebApplication {
     try {
       const canonicalRoot = await fs.promises.realpath(this.webDirectory);
       let canonicalFile = await fs.promises.realpath(filePath).catch(() => null);
-      if (!canonicalFile) {
+      // Stale asset links must not download the application shell as a document.
+      if (!canonicalFile && !relative.startsWith("assets/")) {
         filePath = path.join(this.webDirectory, "index.html");
         canonicalFile = await fs.promises.realpath(filePath).catch(() => null);
       }
@@ -2026,6 +2027,10 @@ function contentTypeFor(filePath: string): string {
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".png": "image/png",
+    ".webp": "image/webp",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".svg": "image/svg+xml",

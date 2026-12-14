@@ -8,6 +8,8 @@ A person opening CoWork should be able to start a task in the right folder, pick
 
 In this sample workspace, the supplier update is waiting for a decision. Select it to read the question, or open **Spring collection sales** to check the figures.
 
+From Home, choose **Browse examples** and open the [finished spreadsheet](finished-work-examples.md). It uses the same figures. Clear **Include linen** to see how one product line changes the conclusion.
+
 ![Home with one paused supplier update above four recent sessions](../.github/screenshots/work-home.png)
 
 Open **April sales.csv** beside the answer to compare the totals. The file row keeps **March/Notes.md** and **April/Notes.md** distinct. Select **+2 more** to see the rest of the turn.

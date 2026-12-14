@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ondas · Listening nights, 16–17 April 2027</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f9f1dc;
+        color: #141d36;
+        font:
+          1rem/1.45 "Helvetica Neue",
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 66rem;
+        margin: auto;
+        padding: 0 clamp(16px, 5vw, 48px) 28px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        padding: 14px 0;
+        border-bottom: 2px solid;
+        font-size: 0.8rem;
+        font-weight: bold;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(3.2rem, 16vw, 10.5rem);
+        line-height: 1;
+        letter-spacing: -0.055em;
+      }
+      .cover {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        padding-block: min(5vw, 3rem);
+      }
+      .cover b {
+        display: block;
+        padding-left: 0.2em;
+        font:
+          italic clamp(1.05rem, 4vw, 2.45rem)/1.15 Georgia,
+          serif;
+        letter-spacing: -0.03em;
+      }
+      /* Two overlapping grooves stand for the two sets. The print moves on a date change. */
+      .cover::before,
+      .cover::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: 50% 0 auto auto;
+        width: 35%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: repeating-radial-gradient(circle, #1635ae 0 1.15vw, transparent 1.2vw 2.05vw);
+        transform: translate(-18%, -39%);
+        transition: transform 280ms ease-out;
+        mix-blend-mode: multiply;
+      }
+      .cover::after {
+        background: repeating-radial-gradient(circle, #fd632a 0 1.15vw, transparent 1.2vw 2.05vw);
+        transform: translate(16%, -61%);
+      }
+      main:has(#friday:checked) .cover::before {
+        transform: translate(-18%, -61%);
+      }
+      main:has(#friday:checked) .cover::after {
+        transform: translate(16%, -39%);
+      }
+      fieldset {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        min-width: 0;
+        margin: 0;
+        border: 0;
+        padding: 0;
+      }
+      legend,
+      input {
+        position: absolute;
+        clip-path: inset(50%);
+      }
+      label {
+        padding: 12px 4px;
+        border: 2px solid;
+        text-align: center;
+        font-size: clamp(0.875rem, 2.5vw, 1.1rem);
+        font-weight: 600;
+        cursor: pointer;
+      }
+      label:hover {
+        text-decoration: underline;
+      }
+      input:checked + label {
+        background: #141d36;
+        border-color: #141d36;
+        color: #f9f1dc;
+      }
+      input:focus-visible + label {
+        outline: 3px solid #1635ae;
+        outline-offset: 3px;
+        z-index: 1;
+      }
+      input:checked + label::before {
+        content: "✓ ";
+      }
+      main:has(#saturday:checked) .friday,
+      main:has(#friday:checked) .saturday {
+        display: none;
+      }
+      h2 {
+        font-size: 1rem;
+        margin: 20px 0 8px;
+      }
+      p {
+        margin: 0;
+      }
+      .set {
+        display: flex;
+        align-items: baseline;
+        gap: clamp(12px, 4vw, 40px);
+        padding: 9px 0;
+        border-bottom: 1px solid;
+        font:
+          clamp(1.25rem, 4vw, 2.5rem)/1.1 Georgia,
+          serif;
+        letter-spacing: -0.025em;
+      }
+      time {
+        font:
+          600 0.95rem/1.4 "Helvetica Neue",
+          Arial,
+          sans-serif;
+        letter-spacing: normal;
+      }
+      .access {
+        margin-bottom: 12px;
+        max-width: 62ch;
+      }
+      footer {
+        margin-top: 16px;
+        font-size: 0.86rem;
+      }
+      @media (max-height: 550px) {
+        header {
+          padding-block: 9px;
+        }
+        .cover {
+          padding-block: 12px;
+        }
+        h1 {
+          font-size: clamp(2.8rem, 11vw, 5rem);
+        }
+        .cover b {
+          font-size: 1.15rem;
+        }
+        label {
+          padding-block: 9px;
+        }
+        h2 {
+          margin: 12px 0 4px;
+        }
+        .access {
+          font-size: 0.93rem;
+          margin-bottom: 4px;
+        }
+        .set {
+          padding-block: 7px;
+          font-size: clamp(1.05rem, 3.5vw, 1.4rem);
+        }
+        footer {
+          margin-top: 10px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .cover::before,
+        .cover::after {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><span>Sala do Cais · Pier 6, Hall B</span><span>16 &amp; 17 April 2027</span></header>
+      <div class="cover">
+        <h1>Ondas</h1>
+        <b>Listening nights</b>
+      </div>
+      <fieldset>
+        <legend>Choose an evening</legend>
+        <input id="friday" type="radio" name="night" /><label for="friday">Fri 16 April</label>
+        <input id="saturday" type="radio" name="night" checked /><label for="saturday"
+          >Sat 17 April</label
+        >
+      </fieldset>
+      <div aria-live="polite">
+        <section class="friday">
+          <h2>Friday · Doors at 18:30</h2>
+          <p class="access">
+            <strong>Enter from the street.</strong> For step-free access, follow the signs to the
+            blue courtyard gate.
+          </p>
+          <p class="set"><time>19:00</time> Field recordings from the docks</p>
+          <p class="set"><time>20:30</time> A quartet after dark</p>
+        </section>
+        <section class="saturday">
+          <h2>Saturday · Doors at 18:30</h2>
+          <p class="access">
+            <strong>Use the blue courtyard gate.</strong> This route is step-free. The street
+            entrance is closed on Saturday.
+          </p>
+          <p class="set"><time>19:00</time> Piano and the rising tide</p>
+          <p class="set"><time>20:30</time> Two voices, one tape loop</p>
+        </section>
+      </div>
+      <footer>
+        Free entry · 36 seats in order of arrival. For the second set, we count returning guests
+        first and offer spare seats at 20:15.
+      </footer>
+    </main>
+  </body>
+</html>

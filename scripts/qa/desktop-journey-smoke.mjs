@@ -1,6 +1,8 @@
 // Exercise the built desktop with local, synthetic data and a disposable profile.
 // Run npm run build:electron and npm run build:react first.
 // COWORK_QA_EXTENDED=1 node scripts/qa/desktop-journey-smoke.mjs warm light returning
+// COWORK_QA_FINISHED_WORK=1 node scripts/qa/desktop-journey-smoke.mjs warm light empty
+// Set COWORK_QA_DESKTOP_ARCHIVE to a local test build of app.asar to check packaged file access.
 // Set COWORK_QA_SCREENSHOTS to keep captures. "edges" adds long names and another folder.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -48,11 +50,24 @@ const prefix = [visualTheme, themeMode, scenario, ...(density === "full" ? ["ful
   "-",
 );
 const extended = process.env.COWORK_QA_EXTENDED === "1";
+const examples = process.env.COWORK_QA_FINISHED_WORK === "1";
+if (examples) assert.equal(scenario, "empty", "Check examples against an empty profile");
 const revisedHome = visualTheme !== "terminal";
 async function capture(page, name) {
   if (!screenshotDir) return;
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   fs.mkdirSync(screenshotDir, { recursive: true });
+  // Playwright clips screenshots of zoomed Electron windows to CSS viewport dimensions.
+  if (name.endsWith("-narrow")) {
+    const bytes = await app.evaluate(async ({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((win) =>
+        win.webContents.getURL().includes("/renderer/index.html"),
+      );
+      return (await main.webContents.capturePage()).toPNG();
+    });
+    fs.writeFileSync(path.join(screenshotDir, prefix + "-" + name + ".png"), bytes);
+    return;
+  }
   await page.screenshot({
     path: path.join(screenshotDir, prefix + "-" + name + ".png"),
     animations: "disabled",
@@ -306,6 +321,7 @@ async function verifyEntryPoints() {
         };
         window.dispatchEvent(new Event("cowork:open-use-cases", { cancelable: true }));
       });
+      await press(page.getByRole("tab", { name: "Tasks", exact: true }));
       await press(page.locator(".use-cases-card").first());
       await page.waitForFunction(() => window.__replaceDraft.length === 1);
       await page.locator(".welcome-input").filter({ hasText: "Compare the periods" }).waitFor();
@@ -472,7 +488,8 @@ try {
   const start = Date.now();
   console.log("Launching", prefix);
   app = await launchCoworkDesktop(_electron, {
-    root,
+    root: process.env.COWORK_QA_DESKTOP_ARCHIVE ? path.resolve(process.env.COWORK_QA_DESKTOP_ARCHIVE) : root,
+    cwd: root,
     env,
     timeout: 90000,
     args: [
@@ -499,7 +516,10 @@ try {
   if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
-  if (extended) {
+  if (examples) {
+    const { verifyFinishedWork } = await import("./finished-work-smoke.mjs");
+    await verifyFinishedWork({ app, page, base, capture, resize, press, revisedHome });
+  } else if (extended) {
     await resize(1200, 800);
     await capture(page, "home-compact");
     if (revisedHome) {

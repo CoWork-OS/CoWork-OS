@@ -4,6 +4,8 @@
 
 A person asking for a board deck, workbook or report should get a usable file. CoWork checks saved work before handoff, gives the working agent a chance to address concrete issues, and shows what it checked. The agent still has to decide whether the argument is persuasive and the sources support it.
 
+The [finished examples](finished-work-examples.md) provide known files for these checks. For instance, the April order slides separate the €228 cost of goods from the €240 limit including delivery. A reviewer can inspect the calculations, then judge whether the director has enough information to act.
+
 ## Implementation plan
 
 1. **Inspect the saved revision.** Start from successful local writes in a native task or follow-up. Read only the exact workspace file under existing permissions. Tie the inspection to the current turn and the SHA-256 digest of the bytes read.

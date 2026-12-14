@@ -572,6 +572,23 @@ describe("WebApplication host core", () => {
     expect(onSessionRevoked).toHaveBeenCalledWith(expect.any(String));
   });
 
+  it("serves the gallery assets by type without substituting app HTML for a missing download", async () => {
+    const host = await createHost();
+    for (const [extension, type] of Object.entries({
+      webp: "image/webp",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    })) {
+      await fs.writeFile(path.join(host.directory, "assets", "work." + extension), "example");
+      const result = await request(host, { path: "/app/assets/work." + extension });
+      expect(result.headers["content-type"]).toBe(type);
+      expect(result.body).toBe("example");
+    }
+    expect((await request(host, { path: "/app/assets/missing.xlsx" })).status).toBe(404);
+    expect((await request(host, { path: "/app/tasks/recent" })).body).toContain("browser shell");
+  });
+
   it("serves the injected app with same-origin CSP and exposes only public bootstrap", async () => {
     const host = await createHost();
     const shell = await request(host, { path: "/app/" });

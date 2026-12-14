@@ -9,7 +9,9 @@ remain beneath the selected profile and may pause for approval.
 
 ## Use-Case Gallery
 
-On [Modern and Calm Home](core-desktop-experience.md), select **Browse examples** while the composer is empty. The gallery is also available on the Terminal welcome screen, in Build and through **See how people use CoWork OS** under **What’s new**. On Home, choosing a prompt fills an editable draft. CoWork asks before replacing existing text and waits for you to send it.
+On [Modern and Calm Home](core-desktop-experience.md), select **Browse examples**. On the Terminal welcome screen, select **See how people use CoWork OS**. Open [Finished work](finished-work-examples.md) to explore eight results, download the files or see how each request was written. Choose **Start a draft** to adapt one to your work. CoWork asks before replacing existing text and waits for you to send it.
+
+The gallery is also available through **What’s new**. The Build and Bots creation forms open their own prompt tabs.
 
 The Tasks, Build and Bots tabs include examples for channels, inbox, /inbox, /brief, /simplify, /batch, /llm-wiki, browser and file operations. The source is `src/renderer/components/UseCasesGallery.tsx`. The sections below include additional prompts for advanced use cases such as legal skills.
 

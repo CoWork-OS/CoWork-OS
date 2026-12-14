@@ -556,7 +556,7 @@ export interface SessionRuntimeDeps {
   ) => Promise<Any>;
   createMessageWithTimeout: (request: Any, timeoutMs: number, operation: string) => Promise<Any>;
   log: (message: string) => void;
-  getTaskEvents: () => TaskEvent[];
+  getTaskEventCount: () => number;
   getReplayEventType: (event: TaskEvent) => string;
   loadCheckpointPayload: () => Any;
   pruneOldSnapshots: () => void;
@@ -3550,7 +3550,7 @@ export class SessionRuntime {
     this.state.loop.wrapUpRequested = false;
     this.state.loop.blockedLoopFingerprintForWindow = null;
     this.state.loop.turnWindowSoftExhaustedNotified = false;
-    this.state.loop.windowStartEventCount = this.deps.getTaskEvents().length;
+    this.state.loop.windowStartEventCount = this.deps.getTaskEventCount();
     this.deps.updateTask({
       ...this.projectTaskState(),
       autoContinueBlockReason: undefined,

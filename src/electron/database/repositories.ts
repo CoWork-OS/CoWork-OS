@@ -39,6 +39,7 @@ import {
 import { assertSchedulerFence } from "../automation/scheduler-lease-store";
 import { commitDispatchReservation } from "../automation/dispatch-budget-store";
 import Database from "better-sqlite3";
+import { readSqliteRowsUntil } from "./sqlite-instrumentation";
 import { isBotWorkspaceId } from "../../shared/bot-containment";
 import {
   clearAnnotationUndo,
@@ -555,8 +556,24 @@ export class TaskSessionMetadataStore {
     const unique = Array.from(new Set(sessionIds.map((id) => String(id || "").trim()))).filter(
       Boolean,
     );
+    if (!unique.length) return 0;
+    const timestamp = normalizeOptionalSessionMetadataNumber(archivedAt);
+    // Only the archive fields change. Preserve names and creation times in SQLite
+    // without fetching each metadata row before and after the write.
+    const archive = this.db.prepare(`
+      INSERT INTO task_session_metadata (session_id, name, archived_at, created_at, updated_at)
+      VALUES (?, NULL, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        archived_at = excluded.archived_at,
+        updated_at = excluded.updated_at
+    `);
     this.db.transaction(() => {
-      for (const sessionId of unique) this.upsert(sessionId, { archivedAt });
+      for (const sessionId of unique) {
+        const now = Date.now();
+        if (archive.run(sessionId, timestamp, now, now).changes !== 1) {
+          throw new Error(`Failed to save session metadata: ${sessionId}`);
+        }
+      }
     })();
     return unique.length;
   }
@@ -693,6 +710,29 @@ function readTaskRow(
 type TaskAdmission =
   | GraphTaskAdmission
   | { teamRunId: string; teamItemId: string; graph?: GraphTaskAdmission };
+
+type SessionActivityTask = Pick<Task, "status" | "branchFromTaskId" | "agentConfig">;
+
+export type SessionSummaryTask = Pick<
+  Task,
+  | "id"
+  | "sessionId"
+  | "title"
+  | "status"
+  | "createdAt"
+  | "updatedAt"
+  | "workspaceId"
+  | "pinned"
+  | "source"
+  | "worktreePath"
+  | "agentConfig"
+  | "terminalStatus"
+  | "failureClass"
+  | "verificationVerdict"
+  | "outcomeReason"
+  | "providerStop"
+  | "parentTaskId"
+>;
 
 export class TaskStore {
   private static readonly UPDATE_FIELD_TO_COLUMN: Partial<Record<keyof Task, string>> = {
@@ -1514,6 +1554,20 @@ export class TaskStore {
     return row ? this.mapRowToTask(row) : undefined;
   }
 
+  /** Same ordering and lifecycle normalization as findAll, without prompts or result bodies. */
+  findSessionSummaryTasks(): SessionSummaryTask[] {
+    const rows = this.db
+      .prepare(`
+      SELECT id, session_id, title, status, created_at, updated_at, completed_at, workspace_id,
+             is_pinned, source, worktree_path, agent_config, terminal_status, failure_class,
+             verification_verdict, outcome_reason, provider_stop, parent_task_id
+      FROM tasks
+      ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, id DESC
+    `)
+      .all();
+    return rows.map((row) => this.mapRowToTask(row));
+  }
+
   findAll(
     limit = 100,
     offset = 0,
@@ -1985,6 +2039,38 @@ export class TaskStore {
     `)
       .all(normalizedSessionId, normalizedSessionId) as Any[];
     return rows.map((row) => this.mapRowToTask(row));
+  }
+
+  /** Recheck the whole lineage, including children absent from the sidebar, before bulk archive. */
+  findSessionActivityTasks(sessionIds: string[]): Map<string, SessionActivityTask[]> {
+    const ids = [...new Set(sessionIds.map((id) => id.trim()).filter(Boolean))];
+    const grouped = new Map<string, SessionActivityTask[]>();
+    // As in findBySessionId, an unassigned task belongs to its own session.
+    // Each id is bound twice, so use fewer than half of SQLite's 999 parameters.
+    for (let offset = 0; offset < ids.length; offset += 400) {
+      const batch = ids.slice(offset, offset + 400);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`
+        SELECT id, session_id, status, completed_at, terminal_status, branch_from_task_id, agent_config
+        FROM tasks
+        WHERE session_id IN (${placeholders})
+          OR (id IN (${placeholders}) AND (session_id IS NULL OR session_id = ''))
+      `)
+        .all(...batch, ...batch);
+      for (const row of rows) {
+        const task = this.mapRowToTask(row);
+        const id = task.sessionId || task.id;
+        const tasks = grouped.get(id) ?? [];
+        tasks.push({
+          status: task.status,
+          branchFromTaskId: task.branchFromTaskId,
+          agentConfig: task.agentConfig,
+        });
+        grouped.set(id, tasks);
+      }
+    }
+    return grouped;
   }
 
   countByWorkspace(workspaceId: string): number {
@@ -2975,6 +3061,8 @@ const TASK_EVENT_INSERT_IF_ABSENT_SQL = `
   WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ?)
 `;
 
+export type SessionUsageEvent = Pick<TaskEvent, "taskId" | "type" | "legacyType" | "payload">;
+
 export class TaskEventRepository {
   /** Per connection: legacy events converted on read, written back after the read (DB4). */
   private static readonly deferredMigrations = new WeakMap<
@@ -3155,8 +3243,8 @@ export class TaskEventRepository {
       /** Give pending rows the extra columns the query computes. */
       shape?: (row: Any) => Any;
     },
+    pending = pendingTimelineTaskRows(this.db, taskId),
   ): Any[] {
-    const pending = pendingTimelineTaskRows(this.db, taskId);
     if (pending.length === 0) return committed;
     const committedIds = new Set(committed.map((row) => row.id));
     const extra = pending
@@ -3171,6 +3259,30 @@ export class TaskEventRepository {
     return options.limit ? merged.slice(0, options.limit) : merged;
   }
 
+  countByTaskId(taskId: string): number {
+    if (!taskId) return 0;
+    const pending = pendingTimelineTaskRows(this.db, taskId);
+    if (!pending.length) {
+      return (
+        this.db.prepare("SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?").get(taskId) as {
+          n: number;
+        }
+      ).n;
+    }
+    // Count both sources in one SQLite snapshot. A worker can commit a pending
+    // row while we're reading, in which case its committed copy wins.
+    const row = this.db
+      .prepare(`
+      SELECT (SELECT COUNT(*) FROM task_events WHERE task_id = ?)
+           + (SELECT COUNT(*) FROM json_each(?) AS pending
+              WHERE NOT EXISTS (
+                SELECT 1 FROM task_events WHERE id = pending.value AND task_id = ?
+              )) AS n
+    `)
+      .get(taskId, JSON.stringify(pending.map((event) => event.id)), taskId) as { n: number };
+    return row.n;
+  }
+
   findByTaskId(taskId: string): TaskEvent[] {
     const stmt = this.db.prepare(`
       SELECT * FROM task_events
@@ -3179,6 +3291,32 @@ export class TaskEventRepository {
     `);
     const rows = this.withPendingRows(taskId, stmt.all(taskId) as Any[], { direction: "asc" });
     return this.mapRowsToEvents(rows).events;
+  }
+
+  /** A progress snapshot can be derived from a recent plan and its successors.
+   * Keep the full overlay and sequence reconstruction for pending or legacy rows. */
+  findRecentProgressEvents(taskId: string): TaskEvent[] {
+    if (pendingTimelineTaskRows(this.db, taskId).length) return [];
+    // Keep the existence probe separate. Combining it with the ordered query
+    // can make SQLite sort the entire history before applying the limit.
+    const hasPlan = this.prepareTimelineRead(`
+        SELECT 1 FROM task_events
+        WHERE task_id = ? AND COALESCE(legacy_type, type) IN ('plan_created', 'plan_revised')
+        LIMIT 1
+      `).get(taskId);
+    if (!hasPlan) return [];
+    const rows = this.prepareTimelineRead(`
+        SELECT * FROM task_events WHERE task_id = ?
+        ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
+        LIMIT 128
+      `).all(taskId) as Any[];
+    if (
+      rows.some(
+        (row) => row.schema_version !== 2 || !isTimelineEventType(row.type) || !(row.seq > 0),
+      )
+    )
+      return [];
+    return this.mapRowsToEvents(rows.reverse(), { persistMigrations: false }).events;
   }
 
   findRecentByTaskId(taskId: string, maxEvents: number): TaskEvent[] {
@@ -3241,7 +3379,61 @@ export class TaskEventRepository {
       return (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0);
     });
 
-    return this.mapRowsToEvents(rows).events;
+    return this.mapRowsToEvents(rows, { persistMigrations: false }).events;
+  }
+
+  // Worker calls can construct a fresh repository for every page. Reuse
+  // compiled reads on the same connection, never rows or parameter values.
+  // Limit the variants from different byte caps and child/task counts.
+  private static readonly timelineReads = new WeakMap<
+    Database.Database,
+    Map<string, Database.Statement<unknown[], Any>>
+  >();
+
+  private prepareTimelineRead(sql: string): Database.Statement<unknown[], Any> {
+    let cache = TaskEventRepository.timelineReads.get(this.db);
+    if (!cache) {
+      cache = new Map();
+      TaskEventRepository.timelineReads.set(this.db, cache);
+    }
+    const cached = cache.get(sql);
+    if (cached && !cached.busy) return cached;
+    const statement = this.db.prepare<unknown[], Any>(sql);
+    if (cache.size >= 24) cache.delete(cache.keys().next().value!);
+    cache.set(sql, statement);
+    return statement;
+  }
+
+  // Each branch can seek directly to the newest event of its type. With IN and
+  // LIMIT, SQLite may walk the entire task timeline looking for a rare type.
+  // Merge the ordered streams in a single snapshot, applying the limit globally.
+  private typedRows(taskId: string, types: string[], limit: number | null): Any[] {
+    // Broad resume tails are cheaper to scan than to open a stream per type.
+    // Only cache the five small query shapes used by plan, file and chat reads.
+    if (types.length > 5) {
+      const direction = limit ? "DESC" : "ASC";
+      return this.db
+        .prepare(`
+          SELECT * FROM task_events
+          WHERE task_id = ? AND COALESCE(legacy_type, type) IN (${types.map(() => "?").join(", ")})
+          ORDER BY COALESCE(seq, timestamp) ${direction}, timestamp ${direction}, id ${direction}
+          ${limit ? "LIMIT ?" : ""}
+        `)
+        .all(taskId, ...types, ...(limit ? [limit] : [])) as Any[];
+    }
+    const branch = `
+      SELECT *, COALESCE(seq, timestamp) AS timeline_order FROM task_events
+      WHERE task_id = ? AND COALESCE(legacy_type, type) = ?
+    `;
+    const statement = this.prepareTimelineRead(`
+      ${types.map(() => branch).join(" UNION ALL ")}
+      ORDER BY timeline_order DESC, timestamp DESC, id DESC
+      LIMIT ?
+    `);
+    // SQLite treats a negative LIMIT as unbounded. Restore ascending order
+    // before overlaying pending rows for full reads.
+    const rows = statement.all(...types.flatMap((type) => [taskId, type]), limit || -1);
+    return limit ? rows : rows.reverse();
   }
 
   findByTaskIdAndTypes(taskId: string, types: string[], maxEvents?: number): TaskEvent[] {
@@ -3254,20 +3446,11 @@ export class TaskEventRepository {
       ),
     );
     if (!normalizedTaskId || normalizedTypes.length === 0) return [];
-    const placeholders = normalizedTypes.map(() => "?").join(", ");
     const safeLimit =
       typeof maxEvents === "number" && Number.isFinite(maxEvents) && maxEvents > 0
         ? Math.floor(maxEvents)
         : null;
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM task_events
-        WHERE task_id = ?
-          AND COALESCE(legacy_type, type) IN (${placeholders})
-        ORDER BY COALESCE(seq, timestamp) ${safeLimit ? "DESC" : "ASC"}, timestamp ${safeLimit ? "DESC" : "ASC"}, id ${safeLimit ? "DESC" : "ASC"}
-        ${safeLimit ? "LIMIT ?" : ""}
-      `)
-      .all(normalizedTaskId, ...normalizedTypes, ...(safeLimit ? [safeLimit] : [])) as Any[];
+    const rows = this.typedRows(normalizedTaskId, normalizedTypes, safeLimit);
     const wanted = new Set(normalizedTypes);
     const merged = this.withPendingRows(normalizedTaskId, rows, {
       filter: (row) => wanted.has(TaskEventRepository.effectiveType(row)),
@@ -3275,7 +3458,9 @@ export class TaskEventRepository {
       ...(safeLimit ? { limit: safeLimit } : {}),
     });
     if (safeLimit) merged.reverse();
-    return this.mapRowsToEvents(merged).events;
+    // A type-filtered read cannot assign global sequence numbers to legacy
+    // events. Leave write-back to full histories and explicit migrations.
+    return this.mapRowsToEvents(merged, { persistMigrations: false }).events;
   }
 
   findLatestConversationSnapshot(taskId: string): TaskEvent | null {
@@ -3301,19 +3486,26 @@ export class TaskEventRepository {
       : null;
   }
 
+  // Resolve the physical ID and any alternate IDs before checking task scope.
+  // NOT INDEXED applies only to the outer rowid lookup. Otherwise SQLite can
+  // scan the entire task in timeline order to satisfy ORDER BY ... LIMIT 1.
+  private static readonly EVENT_ID_MATCH = `rowid IN (
+    SELECT rowid FROM task_events WHERE id = ?
+    UNION ALL
+    SELECT rowid FROM task_events WHERE event_id = ? AND event_id IS NOT id
+  )`;
+
   findEventCursorById(taskId: string, eventId: string): TaskTimelinePageCursor | null {
     const normalizedTaskId = typeof taskId === "string" ? taskId.trim() : "";
     const normalizedEventId = typeof eventId === "string" ? eventId.trim() : "";
     if (!normalizedTaskId || !normalizedEventId) return null;
-    const row = this.db
-      .prepare(`
+    const row = this.prepareTimelineRead(`
         SELECT id, COALESCE(seq, timestamp) AS timeline_order, timestamp
-        FROM task_events
-        WHERE task_id = ? AND (id = ? OR event_id = ?)
+        FROM task_events NOT INDEXED
+        WHERE task_id = ? AND ${TaskEventRepository.EVENT_ID_MATCH}
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
         LIMIT 1
-      `)
-      .get(normalizedTaskId, normalizedEventId, normalizedEventId) as
+      `).get(normalizedTaskId, normalizedEventId, normalizedEventId) as
       | { id?: string; timeline_order?: number; timestamp?: number }
       | undefined;
     if (!row?.id) {
@@ -3369,12 +3561,11 @@ export class TaskEventRepository {
       .prepare(`
         SELECT * FROM task_events
         WHERE task_id = ?
+          AND COALESCE(seq, timestamp) >= ?
           AND (
             COALESCE(seq, timestamp) > ?
-            OR (
-              COALESCE(seq, timestamp) = ?
-              AND (timestamp > ? OR (timestamp = ? AND id > ?))
-            )
+            OR timestamp > ?
+            OR (timestamp = ? AND id > ?)
           )
           AND COALESCE(legacy_type, type) IN (${placeholders})
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
@@ -3704,7 +3895,8 @@ export class TaskEventRepository {
           `AND (COALESCE(seq, timestamp) < ${anchorOrder} OR (COALESCE(seq, timestamp) = ${anchorOrder} AND (timestamp < ${anchorTimestamp} OR (timestamp = ${anchorTimestamp} AND id < ?))))
            AND COALESCE(seq, timestamp) <= ${anchorOrder}`
         : cursorOrder !== null && cursorTimestamp !== null
-          ? "AND (COALESCE(seq, timestamp) < ? OR (COALESCE(seq, timestamp) = ? AND timestamp < ?))"
+          ? `AND (COALESCE(seq, timestamp) < ? OR (COALESCE(seq, timestamp) = ? AND timestamp < ?))
+             AND COALESCE(seq, timestamp) <= ?`
           : "";
     const anchoredOrderArgs = [cursorId, taskId, cursorOrder];
     const anchoredTimestampArgs = [cursorId, taskId, cursorTimestamp];
@@ -3719,18 +3911,20 @@ export class TaskEventRepository {
             ...anchoredOrderArgs,
           ]
         : cursorOrder !== null && cursorTimestamp !== null
-          ? [cursorOrder, cursorOrder, cursorTimestamp]
+          ? [cursorOrder, cursorOrder, cursorTimestamp, cursorOrder]
           : [];
-    const selectRows = (scopeWhere: string, scopeArgs: Any[]): Any[] =>
-      this.db
-        .prepare(`
+    const mergeChildren = additionalTaskIds.length > 0 && additionalTaskEventTypes.length > 0;
+    const pending =
+      !cursor && request.includePending !== false ? pendingTimelineTaskRows(this.db, taskId) : [];
+    const selectRows = (scopeWhere: string, scopeArgs: Any[], streams = 1): Any[] => {
+      const branch = `
         SELECT
           id,
           task_id,
           timestamp,
           type,
           CASE
-            WHEN LENGTH(CAST(COALESCE(payload, '') AS BLOB)) > ${singleEventByteLimit}
+            WHEN octet_length(payload) > ${singleEventByteLimit}
               THEN SUBSTR(COALESCE(payload, ''), 1, ${TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS})
             ELSE payload
           END AS payload,
@@ -3744,17 +3938,32 @@ export class TaskEventRepository {
           actor,
           legacy_type,
           COALESCE(seq, timestamp) AS timeline_order,
-          LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
+          COALESCE(octet_length(payload), 0) AS payload_bytes
         FROM task_events
         WHERE ${scopeWhere}
           ${cursorWhere}
-        ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
+      `;
+      const statement = this.prepareTimelineRead(`
+        ${Array(streams).fill(branch).join(" UNION ALL ")}
+        ORDER BY timeline_order DESC, timestamp DESC, id DESC
         LIMIT ?
-      `)
-        .all(...scopeArgs, ...cursorArgs, safeLimit + 1) as Any[];
+      `);
+      const args = [...scopeArgs, ...cursorArgs, safeLimit + 1];
+      // Merges must establish ordering and resolve duplicate IDs before applying the budget.
+      if (mergeChildren || pending.length || safeLimit * singleEventByteLimit <= byteLimit) {
+        return statement.all(...args);
+      }
+      // Keep the first row even if it exceeds the budget, plus one lookahead row for
+      // hasMoreHistory. Avoid reading large payloads for the rest of the SQL page.
+      let bytes = 0;
+      return readSqliteRowsUntil(statement, args, (row, count) => {
+        bytes += Math.min(row.payload_bytes, singleEventByteLimit);
+        return count > 1 && bytes > byteLimit;
+      });
+    };
 
     let rows: Any[];
-    if (additionalTaskIds.length > 0 && additionalTaskEventTypes.length > 0) {
+    if (mergeChildren) {
       rows = selectRows("task_id = ?", [taskId]);
       const typePlaceholders = additionalTaskEventTypes.map(() => "?").join(", ");
       for (
@@ -3767,12 +3976,29 @@ export class TaskEventRepository {
           index + TaskEventRepository.TIMELINE_ADDITIONAL_TASK_ID_CHUNK_SIZE,
         );
         const taskPlaceholders = chunk.map(() => "?").join(", ");
-        rows.push(
-          ...selectRows(
-            `task_id IN (${taskPlaceholders}) AND COALESCE(legacy_type, type) IN (${typePlaceholders})`,
-            [...chunk, ...additionalTaskEventTypes],
-          ),
-        );
+        // A single child's first page can otherwise scan the full timeline
+        // looking for rare outputs. Merge the five indexed file/artifact streams.
+        if (
+          chunk.length === 1 &&
+          !cursorWhere &&
+          additionalTaskEventTypes.length <= 5 &&
+          additionalTaskEventTypes.length > 1
+        ) {
+          rows.push(
+            ...selectRows(
+              "task_id = ? AND COALESCE(legacy_type, type) = ?",
+              additionalTaskEventTypes.flatMap((type) => [chunk[0], type]),
+              additionalTaskEventTypes.length,
+            ),
+          );
+        } else {
+          rows.push(
+            ...selectRows(
+              `task_id IN (${taskPlaceholders}) AND COALESCE(legacy_type, type) IN (${typePlaceholders})`,
+              [...chunk, ...additionalTaskEventTypes],
+            ),
+          );
+        }
       }
       const seen = new Set<string>();
       rows = rows
@@ -3796,26 +4022,31 @@ export class TaskEventRepository {
     } else {
       rows = selectRows("task_id = ?", [taskId]);
     }
-    if (!cursor && request.includePending !== false) {
+    if (pending.length > 0) {
       // The latest page includes accepted rows not committed yet (DB6): merged here rather
       // than committed on the host. Older pages sit behind their anchor, below any of them.
-      rows = this.withPendingRows(taskId, rows, {
-        direction: "desc",
-        limit: safeLimit + 1,
-        shape: (row) => {
-          const payload = String(row.payload ?? "");
-          const payloadBytes = Buffer.byteLength(payload, "utf8");
-          return {
-            ...row,
-            payload:
-              payloadBytes > singleEventByteLimit
-                ? payload.slice(0, TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS)
-                : payload,
-            timeline_order: TaskEventRepository.rowOrder(row),
-            payload_bytes: payloadBytes,
-          };
+      rows = this.withPendingRows(
+        taskId,
+        rows,
+        {
+          direction: "desc",
+          limit: safeLimit + 1,
+          shape: (row) => {
+            const payload = String(row.payload ?? "");
+            const payloadBytes = Buffer.byteLength(payload, "utf8");
+            return {
+              ...row,
+              payload:
+                payloadBytes > singleEventByteLimit
+                  ? payload.slice(0, TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS)
+                  : payload,
+              timeline_order: TaskEventRepository.rowOrder(row),
+              payload_bytes: payloadBytes,
+            };
+          },
         },
-      });
+        pending,
+      );
     }
 
     const metadataRowCount = rows.length;
@@ -3996,15 +4227,14 @@ export class TaskEventRepository {
         .map((row) => (typeof row.id === "string" ? row.id : ""))
         .filter((id) => id.length > 0),
     );
-    const row = this.db
-      .prepare(`
+    const row = this.prepareTimelineRead(`
         SELECT
           id,
           task_id,
           timestamp,
           type,
           CASE
-            WHEN LENGTH(CAST(COALESCE(payload, '') AS BLOB)) > ${singleEventByteLimit}
+            WHEN octet_length(payload) > ${singleEventByteLimit}
               THEN SUBSTR(COALESCE(payload, ''), 1, ${TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS})
             ELSE payload
           END AS payload,
@@ -4018,14 +4248,13 @@ export class TaskEventRepository {
           actor,
           legacy_type,
           COALESCE(seq, timestamp) AS timeline_order,
-          LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
+          COALESCE(octet_length(payload), 0) AS payload_bytes
         FROM task_events
         WHERE task_id = ?
           AND COALESCE(legacy_type, type) IN (?)
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
         LIMIT 1
-      `)
-      .get(taskId, effectiveType) as Any;
+      `).get(taskId, effectiveType) as Any;
     if (!row || selectedIds.has(String(row.id ?? ""))) return null;
     const payloadBytes = Number(row.payload_bytes) || 0;
     return payloadBytes > singleEventByteLimit
@@ -4063,15 +4292,13 @@ export class TaskEventRepository {
       ),
     );
     const selectScopedRow = (scopeWhere: string, scopeArgs: Any[]): Any =>
-      this.db
-        .prepare(`
-          SELECT *, LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
-          FROM task_events
-          WHERE (id = ? OR event_id = ?)
-            AND ${scopeWhere}
+      this.prepareTimelineRead(`
+          SELECT *, COALESCE(octet_length(payload), 0) AS payload_bytes
+          FROM task_events NOT INDEXED
+          WHERE ${TaskEventRepository.EVENT_ID_MATCH}
+            ${scopeWhere ? `AND ${scopeWhere}` : ""}
           LIMIT 1
-        `)
-        .get(normalizedEventId, normalizedEventId, ...scopeArgs) as Any;
+        `).get(normalizedEventId, normalizedEventId, ...scopeArgs) as Any;
 
     let row: Any;
     if (normalizedTaskId) {
@@ -4095,15 +4322,11 @@ export class TaskEventRepository {
         }
       }
     } else {
-      row = this.db
-        .prepare(
-          "SELECT *, LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes FROM task_events WHERE id = ? OR event_id = ? LIMIT 1",
-        )
-        .get(normalizedEventId, normalizedEventId) as Any;
+      row = selectScopedRow("", []);
     }
     if (!row) return { event: null, payloadBytes: 0 };
     return {
-      event: this.mapRowsToEvents([row]).events[0] || null,
+      event: this.mapRowsToEvents([row], { persistMigrations: false }).events[0] || null,
       payloadBytes:
         typeof row.payload_bytes === "number" && Number.isFinite(row.payload_bytes)
           ? row.payload_bytes
@@ -4116,6 +4339,41 @@ export class TaskEventRepository {
     flushPendingTimelineEvent(this.db, id);
     const row = this.db.prepare("SELECT * FROM task_events WHERE id = ?").get(id) as Any;
     return row ? this.mapRowsToEvents([row], { persistMigrations: false }).events[0] : undefined;
+  }
+
+  /** Session totals count tool calls without transferring or parsing their input JSON.
+   * Legacy conversion and pending row deduplication still use the full event reader. */
+  findSessionUsageEvents(taskIds: string[]): SessionUsageEvent[] {
+    const ids = taskIds.map((id) => id.trim()).filter(Boolean);
+    const events: SessionUsageEvent[] = [];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const batch = ids.slice(offset, offset + 500);
+      const pending = batch.some((id) => pendingTimelineTaskRows(this.db, id).length > 0);
+      const rows = pending
+        ? null
+        : this.db
+            .prepare<unknown[], SessionUsageEvent & { version: number }>(`
+          SELECT task_id AS taskId, type, legacy_type AS legacyType, schema_version AS version,
+                 CASE WHEN legacy_type = 'llm_usage' THEN payload END AS payload
+          FROM task_events
+          WHERE task_id IN (${batch.map(() => "?").join(", ")})
+            AND (type IN ('llm_usage', 'tool_call') OR legacy_type IN ('llm_usage', 'tool_call'))
+          ORDER BY task_id ASC, COALESCE(seq, timestamp) ASC, timestamp ASC
+        `)
+            .all(...batch);
+      if (!rows || rows.some((row) => row.version !== 2 || !isTimelineEventType(row.type))) {
+        for (const event of this.findByTaskIds(batch, ["llm_usage", "tool_call"]))
+          events.push(event);
+        continue;
+      }
+      for (const row of rows) {
+        if (row.legacyType === "llm_usage") {
+          row.payload = safeJsonParse(row.payload, {}, "taskEvent.payload");
+        }
+        events.push(row);
+      }
+    }
+    return events;
   }
 
   findByTaskIds(taskIds: string[], types?: string[]): TaskEvent[] {
@@ -4172,7 +4430,7 @@ export class TaskEventRepository {
         direction: "asc",
       }),
     );
-    return this.mapRowsToEvents(merged).events;
+    return this.mapRowsToEvents(merged, { persistMigrations: normalizedTypes.length === 0 }).events;
   }
 
   updatePayloadById(eventId: string, payload: Record<string, unknown>): void {

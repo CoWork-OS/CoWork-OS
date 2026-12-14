@@ -559,7 +559,7 @@ function SidebarWordBoundaryTitle({
 }
 
 export function normalizeSidebarSessionSearch(value: string): string {
-  return stripAllEmojis(value).toLocaleLowerCase().replace(/\s+/g, " ").trim();
+  return stripAllEmojis(value).toLocaleLowerCase();
 }
 
 function getTaskTreeNodeSearchText(node: TaskTreeNode): string {
@@ -585,14 +585,23 @@ function getTaskTreeNodeSearchText(node: TaskTreeNode): string {
 function filterTaskTreeBySearchInternal(
   nodes: TaskTreeNode[],
   normalizedQuery: string,
+  searchText: WeakMap<TaskTreeNode, string>,
 ): TaskTreeNode[] {
   return nodes.flatMap((node) => {
-    const matchesSelf = getTaskTreeNodeSearchText(node).includes(normalizedQuery);
-    if (matchesSelf) {
+    let text = searchText.get(node);
+    if (text === undefined) {
+      text = getTaskTreeNodeSearchText(node);
+      searchText.set(node, text);
+    }
+    if (text.includes(normalizedQuery)) {
       return [node];
     }
 
-    const filteredChildren = filterTaskTreeBySearchInternal(node.children, normalizedQuery);
+    const filteredChildren = filterTaskTreeBySearchInternal(
+      node.children,
+      normalizedQuery,
+      searchText,
+    );
 
     if (filteredChildren.length === 0) {
       return [];
@@ -602,10 +611,19 @@ function filterTaskTreeBySearchInternal(
   });
 }
 
+/** One lazy search index per immutable tree. Rebuilding the tree drops old
+ * previews, titles, and summaries, including those for an unchanged task ID. */
+export function createTaskTreeSearch(nodes: TaskTreeNode[]) {
+  const searchText = new WeakMap<TaskTreeNode, string>();
+  return (query: string): TaskTreeNode[] => {
+    const normalizedQuery = normalizeSidebarSessionSearch(query);
+    if (!normalizedQuery) return nodes;
+    return filterTaskTreeBySearchInternal(nodes, normalizedQuery, searchText);
+  };
+}
+
 export function filterTaskTreeBySearch(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
-  const normalizedQuery = normalizeSidebarSessionSearch(query);
-  if (!normalizedQuery) return nodes;
-  return filterTaskTreeBySearchInternal(nodes, normalizedQuery);
+  return createTaskTreeSearch(nodes)(query);
 }
 
 export interface SidebarVisibleRow {
@@ -1651,7 +1669,7 @@ function SidebarComponent({
   // Split root tasks into user-created vs automated sessions.
   // Automated sessions (improvement, cron, hook, api, heartbeat) are rendered
   // in a separate collapsible folder so they don't crowd out user sessions.
-  const { userTaskTree, automatedTaskTree } = useMemo(() => {
+  const { searchUserTasks, searchAutomatedTasks } = useMemo(() => {
     const user: TaskTreeNode[] = [];
     const automated: TaskTreeNode[] = [];
     for (const node of taskTree) {
@@ -1661,7 +1679,10 @@ function SidebarComponent({
         user.push(node);
       }
     }
-    return { userTaskTree: user, automatedTaskTree: automated };
+    return {
+      searchUserTasks: createTaskTreeSearch(user),
+      searchAutomatedTasks: createTaskTreeSearch(automated),
+    };
   }, [taskTree]);
 
   // Count hidden failed sessions for the toggle label
@@ -1670,13 +1691,13 @@ function SidebarComponent({
   }, [tasks, uiDensity]);
 
   const searchedTaskTree = useMemo(
-    () => filterTaskTreeBySearch(userTaskTree, normalizedSessionSearch),
-    [userTaskTree, normalizedSessionSearch],
+    () => searchUserTasks(normalizedSessionSearch),
+    [searchUserTasks, normalizedSessionSearch],
   );
 
   const searchedAutomatedTaskTree = useMemo(
-    () => filterTaskTreeBySearch(automatedTaskTree, normalizedSessionSearch),
-    [automatedTaskTree, normalizedSessionSearch],
+    () => searchAutomatedTasks(normalizedSessionSearch),
+    [searchAutomatedTasks, normalizedSessionSearch],
   );
   const sessionStateCounts = useMemo(
     () =>

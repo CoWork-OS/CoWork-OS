@@ -12,16 +12,23 @@ export interface ComposerPrediction {
   text: string;
 }
 
-export function predictionConversation(events: TaskEvent[]) {
-  return events.filter((event) => {
-    const type = event.legacyType || event.type;
-    return (
-      ["user_message", "assistant_message", "task_completed"].includes(type) &&
-      event.payload?.internal !== true &&
-      event.payload?.messageSource !== "agent"
-    );
-  });
+function isPredictionEvent(event: TaskEvent): boolean {
+  const type = event.legacyType || event.type;
+  return (
+    (type === "user_message" || type === "assistant_message" || type === "task_completed") &&
+    event.payload?.internal !== true &&
+    event.payload?.messageSource !== "agent"
+  );
 }
+
+export function predictionConversation(events: TaskEvent[]) {
+  return events.filter(isPredictionEvent);
+}
+
 export function predictionRevision(events: TaskEvent[]): string {
-  return predictionConversation(events).at(-1)?.id || "";
+  // The composer checks this on every event update, including streaming chunks.
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (isPredictionEvent(events[i])) return events[i].id || "";
+  }
+  return "";
 }

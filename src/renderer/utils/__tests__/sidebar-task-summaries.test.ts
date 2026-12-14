@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Task } from "../../../shared/types";
 import {
   getTaskHydrationAttemptKey,
   hasTaskHydrationAttempted,
+  loadTaskForHydration,
   mergeSidebarInitialPageWithSelectedTask,
   mergeSidebarTaskSummariesWithExisting,
   pruneTaskHydrationAttemptKeys,
@@ -85,6 +86,32 @@ describe("sidebar task summaries", () => {
     ).toBe(true);
 
     expect(shouldHydrateTaskSummary(createTask({ rawPrompt: "Raw prompt" }))).toBe(false);
+  });
+
+  it("loads missing tasks and mention metadata, including a full prompt without a title", () => {
+    expect(shouldHydrateTaskSummary(undefined)).toBe(true);
+    expect(shouldHydrateTaskSummary(createTask({ title: "", prompt: "" }))).toBe(true);
+    const task = createTask({ rawPrompt: " ", userPrompt: "Read @Docs" });
+    expect(shouldHydrateTaskSummary(task)).toBe(true);
+    expect(shouldHydrateTaskSummary(task, true)).toBe(false);
+    expect(shouldHydrateTaskSummary({ ...task, agentConfig: { integrationMentions: [] } })).toBe(
+      false,
+    );
+  });
+
+  it("shares only pending reads for the same task revision and retries failures", async () => {
+    const pending = new Map<string, Promise<Task | null>>();
+    const read = vi.fn(async () => createTask());
+    const a = loadTaskForHydration(pending, "a:1", read);
+    expect(loadTaskForHydration(pending, "a:1", read)).toBe(a);
+    const b = loadTaskForHydration(pending, "a:2", read);
+    expect(read).toHaveBeenCalledTimes(2);
+    await Promise.all([a, b]);
+    expect(pending.size).toBe(0);
+    read.mockRejectedValueOnce(new Error("offline"));
+    await expect(loadTaskForHydration(pending, "a:1", read)).rejects.toThrow("offline");
+    await expect(loadTaskForHydration(pending, "a:1", read)).resolves.toEqual(createTask());
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it("records hydration attempts only through the success helper and prunes stale keys", () => {

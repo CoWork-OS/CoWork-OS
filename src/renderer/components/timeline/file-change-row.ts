@@ -62,23 +62,35 @@ export function isFileChangeEvent(event: TaskEvent): boolean {
 }
 
 /**
- * True when a standalone file event repeats a write/edit/delete tool call that already
- * appears in the activity list, so the feed can show that change once.
+ * Match standalone file events to earlier calls. Events can arrive out of order, so
+ * retain the earliest timestamp per task and path. Chat-only feeds need no index.
  */
-export function isFileEventCoveredByToolCall(
-  event: TaskEvent,
-  events: TaskEvent[],
+export function buildFileEventCoverage(
+  events: readonly TaskEvent[],
   workspacePath?: string,
-): boolean {
-  if (!isFileChangeEvent(event)) return false;
-  const eventPath = getFileEventPath(event);
-  if (!eventPath) return false;
-  const target = normalizeFileChangePath(eventPath, workspacePath);
-  return events.some((candidate) => {
-    if (candidate.taskId !== event.taskId || candidate.timestamp > event.timestamp) return false;
-    const callPath = getFileChangeToolPath(candidate);
-    return callPath !== null && normalizeFileChangePath(callPath, workspacePath) === target;
-  });
+): (event: TaskEvent) => boolean {
+  let calls: Map<string, Map<string, number>> | undefined;
+  return (event) => {
+    if (!isFileChangeEvent(event)) return false;
+    const eventPath = getFileEventPath(event);
+    if (!eventPath) return false;
+    if (!calls) {
+      calls = new Map();
+      for (const candidate of events) {
+        const path = getFileChangeToolPath(candidate);
+        if (!path) continue;
+        const key = normalizeFileChangePath(path, workspacePath);
+        let taskCalls = calls.get(candidate.taskId);
+        if (!taskCalls) {
+          taskCalls = new Map<string, number>();
+          calls.set(candidate.taskId, taskCalls);
+        }
+        taskCalls.set(key, Math.min(candidate.timestamp, taskCalls.get(key) ?? Infinity));
+      }
+    }
+    const first = calls.get(event.taskId)?.get(normalizeFileChangePath(eventPath, workspacePath));
+    return first !== undefined && first <= event.timestamp;
+  };
 }
 
 function findFileEventForCall(

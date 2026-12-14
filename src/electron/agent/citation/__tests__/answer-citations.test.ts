@@ -91,6 +91,28 @@ function lineContaining(text: string, needle: string): string {
 }
 
 describe("reconcileAnswerCitations", () => {
+  it("distinguishes shared words, literal punctuation, and repeated names across cells", () => {
+    const text = [
+      "| Product | Documentation |",
+      "| --- | --- |",
+      "| Falcon C++ | [Guide](https://one.test) [1] |",
+      "| Falcon Studio | [Guide](https://two.test) [2] |",
+      "Falcon supports this. [1, 2]",
+      "AStudio works. [1]",
+      "AStudio and Studio work. [1, 2]",
+      "C++ support. [2]",
+      "C++11 support. [2]",
+    ].join("\n");
+    const result = reconcileAnswerCitations(text, [
+      { index: 1, url: "https://one.test" },
+      { index: 2, url: "https://two.test" },
+    ]);
+    expect(result.text).toBe(
+      text.replace("work. [1, 2]", "work. [2]").replace("C++ support. [2]", "C++ support."),
+    );
+    expect(result.dropped.map((item) => item.number)).toEqual([1, 2]);
+  });
+
   it("puts inline markers and the source list on one numbering", () => {
     const result = reconcileAnswerCitations(LIVE_ANSWER, REGISTRY);
     const list = sourceList(result.text);

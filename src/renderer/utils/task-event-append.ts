@@ -33,6 +33,9 @@ const MAX_COMMAND_OUTPUT_CHARS = 16 * 1024;
 // instead of being dropped: dropping them unpaired their tool calls and emptied the step rows.
 const BULKY_EVENT_EFFECTIVE_TYPES = new Set(["tool_result", "command_output"]);
 const COMPACT_EVENT_STRING_CHARS = 1024;
+// A multi-row result may still exceed the per-string limit after every field
+// has been trimmed. Only a new event object needs another walk of its payload.
+const trimmedEvents = new WeakSet<TaskEvent>();
 const compactedEvents = new WeakSet<TaskEvent>();
 // Events are replaced, never mutated, so a payload's size can be cached by event identity. The
 // cap runs on every live append over up to DEFAULT_MAX_EVENTS events.
@@ -111,16 +114,15 @@ function shouldTrimPayload(event: TaskEvent): boolean {
 }
 
 function trimRendererEventPayload(event: TaskEvent): TaskEvent {
-  if (!shouldTrimPayload(event)) return event;
-  const payloadBytes = estimateEventPayloadBytes(event);
-  if (payloadBytes <= MAX_LARGE_EVENT_STRING_CHARS) return event;
-  return {
+  const result = {
     ...event,
     payload: truncatePayloadStrings(
       event.payload,
       MAX_LARGE_EVENT_STRING_CHARS,
     ) as TaskEvent["payload"],
   };
+  trimmedEvents.add(result);
+  return result;
 }
 
 function isBulkyEvent(event: TaskEvent): boolean {
@@ -140,6 +142,7 @@ function compactBulkyEventPayload(event: TaskEvent): TaskEvent {
     }) as TaskEvent["payload"],
   };
   compactedEvents.add(compacted);
+  trimmedEvents.add(compacted);
   return compacted;
 }
 
@@ -169,31 +172,35 @@ export function capTaskEvents(
   maxEvents: number = DEFAULT_MAX_EVENTS,
   maxPayloadBytes: number = DEFAULT_MAX_EVENT_PAYLOAD_BYTES,
 ): TaskEvent[] {
-  if (events.length <= maxEvents) {
-    let payloadBytes = 0;
-    let needsTrim = false;
-    for (const event of events) {
-      const bytes = estimateEventPayloadBytes(event);
-      payloadBytes += bytes;
-      if (shouldTrimPayload(event) && bytes > MAX_LARGE_EVENT_STRING_CHARS) {
-        needsTrim = true;
-      }
+  let eventsForByteCap = events;
+  let totalBytes = 0;
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    const bytes = estimateEventPayloadBytes(event);
+    if (
+      bytes > MAX_LARGE_EVENT_STRING_CHARS &&
+      !trimmedEvents.has(event) &&
+      shouldTrimPayload(event)
+    ) {
+      if (eventsForByteCap === events) eventsForByteCap = events.slice();
+      const trimmed = trimRendererEventPayload(event);
+      eventsForByteCap[index] = trimmed;
+      totalBytes += estimateEventPayloadBytes(trimmed);
+    } else {
+      totalBytes += bytes;
     }
-    if (!needsTrim && payloadBytes <= maxPayloadBytes) return events;
   }
+  if (events.length <= maxEvents && totalBytes <= maxPayloadBytes) return eventsForByteCap;
 
-  let trimmedEvents: TaskEvent[] | null = null;
-  const getTrimmedEvents = () => {
-    if (trimmedEvents) return trimmedEvents;
-    trimmedEvents = events.map(trimRendererEventPayload);
-    return trimmedEvents;
-  };
-  const eventsForByteCap = getTrimmedEvents();
   const pinnedUsageEvents = getLatestUsageEventsByTask(eventsForByteCap);
   const isDroppableNoise = (event: TaskEvent) =>
     isRendererNoiseEvent(event) && !pinnedUsageEvents.has(event);
   let payloadBytes = 0;
-  for (let index = eventsForByteCap.length - 1; index >= 0; index -= 1) {
+  for (
+    let index = eventsForByteCap.length - 1;
+    totalBytes > maxPayloadBytes && index >= 0;
+    index -= 1
+  ) {
     payloadBytes += estimateEventPayloadBytes(eventsForByteCap[index]);
     if (payloadBytes > maxPayloadBytes) {
       // Events before `index` fall outside the byte budget. Noise goes, every other event
@@ -224,25 +231,14 @@ export function capTaskEvents(
   const trimmed = eventsForByteCap;
   if (trimmed.length <= maxEvents) return trimmed;
 
-  const indexed = trimmed.map((event, index) => ({ event, index }));
-  const structural = indexed.filter(({ event }) => !isDroppableNoise(event));
-
-  if (structural.length >= maxEvents) {
-    return keepNewestWithPinned(
-      structural.map(({ event }) => event),
-      maxEvents,
-      pinnedUsageEvents,
-    );
-  }
-
-  const noiseBudget = maxEvents - structural.length;
-  const recentNoise = indexed.filter(({ event }) => isDroppableNoise(event)).slice(-noiseBudget);
-  const keepIndexes = new Set<number>([
-    ...structural.map(({ index }) => index),
-    ...recentNoise.map(({ index }) => index),
-  ]);
-
-  return indexed.filter(({ index }) => keepIndexes.has(index)).map(({ event }) => event);
+  // Drop oldest unpinned noise first, then take the newest structural rows.
+  let toRemove = trimmed.length - maxEvents;
+  const kept = trimmed.filter((event) => {
+    if (toRemove <= 0 || !isDroppableNoise(event)) return true;
+    toRemove--;
+    return false;
+  });
+  return keepNewestWithPinned(kept, maxEvents, pinnedUsageEvents);
 }
 
 /**

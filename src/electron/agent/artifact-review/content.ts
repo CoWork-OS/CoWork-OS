@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { Parser } from "htmlparser2";
 import { WrittenCalculations } from "./equations";
 import type { ExportFigureCheck } from "./figures";
-import { checkCsvArithmetic, parseTableRecords } from "../csv-arithmetic-verifier";
+import {
+  checkCsvRecordArithmetic,
+  MAX_CSV_ARITHMETIC_CHARS,
+  parseTableRecords,
+} from "../csv-arithmetic-verifier";
 import { extractPdfPageTextBounded } from "../../utils/bounded-pdf-parser";
 
 export function countLabel(count: number, label: string, plural = label + "s"): string {
@@ -49,7 +53,10 @@ function table(kind: "csv" | "tsv", text: string): LocalInspection {
   if (!rows) return { kind, scope: "Record boundaries", findings: [{ code: "csvQuotes" }] };
   const columns = rows[0]?.length ?? 0;
   const ragged = rows.findIndex((row) => row.length !== columns);
-  const errors = kind === "csv" ? checkCsvArithmetic(text) : null;
+  const errors =
+    kind === "csv" && text.length <= MAX_CSV_ARITHMETIC_CHARS
+      ? checkCsvRecordArithmetic(rows)
+      : null;
   const findings: ArtifactFinding[] = [];
   if (errors?.length) {
     for (const error of errors.slice(0, 4)) {

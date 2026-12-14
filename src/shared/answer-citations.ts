@@ -86,6 +86,8 @@ interface MarkerGroup {
   numbers: number[];
   anchor?: { url: string; title: string };
   mentioned: Set<number>;
+  listed?: Interpretation;
+  registered?: Interpretation;
 }
 
 interface Interpretation {
@@ -133,10 +135,6 @@ function hostKey(url: string): string | undefined {
   const secondLast = labels[labels.length - 2];
   const keep = last.length === 2 && SECOND_LEVEL_PUBLIC_SUFFIX_LABELS.has(secondLast) ? 3 : 2;
   return labels.slice(-keep).join(".");
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function plainText(markdown: string): string {
@@ -242,6 +240,7 @@ function findBibliography(lines: string[], fenceMask: boolean[]): Bibliography |
     const heading = lines[headingIndex];
     if (heading.length > 80 || !BIBLIOGRAPHY_HEADING_REGEX.test(heading)) continue;
     const entries: BibliographyEntry[] = [];
+    const seenNumbers = new Set<number>();
     let unusable = false;
     let lastEntryLineIndex = -1;
     for (let lineIndex = headingIndex + 1; lineIndex < lines.length; lineIndex += 1) {
@@ -253,10 +252,11 @@ function findBibliography(lines: string[], fenceMask: boolean[]): Bibliography |
       const content = match[3];
       const source = firstUrl(content);
       const number = Number.parseInt(match[2], 10);
-      if (!source || entries.some((entry) => entry.number === number)) {
+      if (!source || seenNumbers.has(number)) {
         unusable = true;
         break;
       }
+      seenNumbers.add(number);
       entries.push({
         lineIndex,
         number,
@@ -324,18 +324,33 @@ function buildEntityIndex(lines: string[], fenceMask: boolean[]): EntityIndex | 
   const words = rows.map((row) =>
     (row.label.match(/[A-Za-z][A-Za-z0-9+&]{2,}/g) || []).filter((word) => /^[A-Z]/.test(word)),
   );
+  // Only a word unique to a single row can identify an entity on its own.
+  const wordOwners = new Map<string, number>();
+  for (const [rowIndex, tokens] of words.entries()) {
+    for (const word of tokens) {
+      const key = word.toLowerCase();
+      const owner = wordOwners.get(key);
+      wordOwners.set(key, owner === undefined || owner === rowIndex ? rowIndex : -1);
+    }
+  }
   const entities = rows.map((row, rowIndex) => ({
     labelLower: row.label.toLowerCase(),
-    tokens: words[rowIndex].filter(
-      (word) =>
-        !words.some(
-          (other, otherIndex) =>
-            otherIndex !== rowIndex &&
-            other.some((candidate) => candidate.toLowerCase() === word.toLowerCase()),
-        ),
-    ),
+    tokens: words[rowIndex].filter((word) => wordOwners.get(word.toLowerCase()) === rowIndex),
   }));
   return { entities, hostToEntity };
+}
+
+function containsEntityToken(text: string, token: string): boolean {
+  // Tokens are literal and case-sensitive. Check both ASCII boundaries even
+  // when the first occurrence is embedded in a longer name.
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+    if (
+      !/[A-Za-z0-9]/.test(text[at - 1] || "") &&
+      !/[A-Za-z0-9]/.test(text[at + token.length] || "")
+    )
+      return true;
+  }
+  return false;
 }
 
 function mentionedEntities(text: string, index: EntityIndex | null): Set<number> {
@@ -348,7 +363,7 @@ function mentionedEntities(text: string, index: EntityIndex | null): Set<number>
       continue;
     }
     for (const token of entity.tokens) {
-      if (new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(token)}(?![A-Za-z0-9])`).test(text)) {
+      if (containsEntityToken(text, token)) {
         mentioned.add(entityIndex);
         break;
       }
@@ -463,27 +478,42 @@ export function reconcileAnswerCitations(
     const line = lines[lineIndex];
     if (!/\[\d/.test(line)) continue;
     const codeRanges = inlineCodeRanges(line);
-    const tableRow = isTableRow(line) && !isTableSeparatorRow(line);
+    const tableRow = entityIndex && isTableRow(line) && !isTableSeparatorRow(line);
     const pipes = tableRow ? unescapedPipePositions(line) : [];
-    const rowLabelMentions = tableRow
-      ? mentionedEntities(plainText(tableCells(line)[0] || ""), entityIndex)
-      : new Set<number>();
+    let rowLabelMentions: Set<number> | undefined;
+    let pipeIndex = 0;
+    let cellStart = 0;
+    let codeIndex = 0;
     let previousMarkerEnd = 0;
     for (const match of line.matchAll(MARKER_REGEX)) {
       const start = match.index ?? 0;
       const end = start + match[0].length;
-      if (codeRanges.some(([from, to]) => start >= from && start < to)) continue;
+      while (codeIndex < codeRanges.length && codeRanges[codeIndex][1] <= start) codeIndex++;
+      if (codeIndex < codeRanges.length && codeRanges[codeIndex][0] <= start) continue;
       if (/[A-Za-z0-9_\]\\]/.test(line[start - 1] || "")) continue;
       const numbers = match[1].split(",").map((value) => Number.parseInt(value.trim(), 10));
-      const cellStart = tableRow
-        ? pipes.filter((position) => position < start).reduce((_, position) => position + 1, 0)
-        : 0;
-      const segment = line.slice(Math.max(cellStart, previousMarkerEnd), start);
-      previousMarkerEnd = end;
-      let mentioned = mentionedEntities(plainText(segment), entityIndex);
-      if (mentioned.size === 0 && tableRow) mentioned = rowLabelMentions;
+      // Only scan the preceding text for a link if it ends in a closing parenthesis.
+      let before = start - 1;
+      while (before >= 0 && /\s/.test(line[before])) before--;
       const anchorMatch =
-        numbers.length === 1 ? ANCHORED_LINK_BEFORE_MARKER_REGEX.exec(line.slice(0, start)) : null;
+        numbers.length === 1 && line[before] === ")"
+          ? ANCHORED_LINK_BEFORE_MARKER_REGEX.exec(line.slice(0, start))
+          : null;
+      let mentioned = new Set<number>();
+      if (entityIndex && !anchorMatch) {
+        while (pipeIndex < pipes.length && pipes[pipeIndex] < start)
+          cellStart = pipes[pipeIndex++] + 1;
+        const segment = line.slice(Math.max(cellStart, previousMarkerEnd), start);
+        mentioned = mentionedEntities(plainText(segment), entityIndex);
+        if (mentioned.size === 0 && tableRow) {
+          rowLabelMentions ??= mentionedEntities(
+            plainText(line.slice(pipes[0] + 1, pipes[1])),
+            entityIndex,
+          );
+          mentioned = rowLabelMentions;
+        }
+      }
+      previousMarkerEnd = end;
       groups.push({
         lineIndex,
         start,
@@ -523,8 +553,14 @@ export function reconcileAnswerCitations(
   let registryTotal = 0;
   for (const group of groups) {
     if (group.anchor) continue;
-    if (bibliography) bibliographyTotal += interpret(group, "bibliography").score;
-    if (useRegistry) registryTotal += interpret(group, "registry").score;
+    if (bibliography) {
+      group.listed = interpret(group, "bibliography");
+      bibliographyTotal += group.listed.score;
+    }
+    if (useRegistry) {
+      group.registered = interpret(group, "registry");
+      registryTotal += group.registered.score;
+    }
   }
   const preferred: Interpretation["kind"] =
     bibliography && (!useRegistry || bibliographyTotal >= registryTotal)
@@ -540,20 +576,16 @@ export function reconcileAnswerCitations(
     if (group.anchor) {
       kept = [canonicalIndexFor(group.anchor.url, group.anchor.title)];
     } else {
-      const candidates: Interpretation[] = [];
-      if (bibliography) candidates.push(interpret(group, "bibliography"));
-      if (useRegistry) candidates.push(interpret(group, "registry"));
-      const full = candidates.filter((candidate) => candidate.score === group.numbers.length);
+      // A full match already has the maximum score. Break ties with the overall preference.
+      const { listed, registered } = group;
       const chosen =
-        full.length === 1
-          ? full[0]
-          : (full.length > 1 ? full : candidates)
-              .slice()
-              .sort(
-                (left, right) =>
-                  right.score - left.score ||
-                  Number(right.kind === preferred) - Number(left.kind === preferred),
-              )[0];
+        listed && registered
+          ? listed.score > registered.score ||
+            (listed.score === registered.score && preferred === "bibliography")
+            ? listed
+            : registered
+          : (listed ?? registered);
+      if (!chosen) continue;
       kept = [];
       for (const [memberIndex, member] of chosen.members.entries()) {
         if (member.url && isAcceptable(member.status)) {
@@ -567,7 +599,7 @@ export function reconcileAnswerCitations(
         }
       }
     }
-    kept = kept.filter((value, index) => kept.indexOf(value) === index);
+    if (kept.length > 1) kept = [...new Set(kept)];
     for (const index of kept) citedIndices.add(index);
     const sameNumbers =
       kept.length === group.numbers.length &&
@@ -586,11 +618,15 @@ export function reconcileAnswerCitations(
   }
 
   for (const [lineIndex, lineReplacements] of replacements) {
-    let line = lines[lineIndex];
-    for (const replacement of lineReplacements.sort((left, right) => right.start - left.start)) {
-      line = line.slice(0, replacement.start) + replacement.value + line.slice(replacement.end);
+    // Markers arrive in source order and never overlap. Copy each span once.
+    const line = lines[lineIndex];
+    let result = "";
+    let cursor = 0;
+    for (const replacement of lineReplacements) {
+      result += line.slice(cursor, replacement.start) + replacement.value;
+      cursor = replacement.end;
     }
-    lines[lineIndex] = line;
+    lines[lineIndex] = result + line.slice(cursor);
   }
 
   let bibliographyRewritten = false;

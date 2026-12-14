@@ -21,7 +21,7 @@ export class BoundedRegex {
     pattern: string,
     flags: string,
     texts: string[],
-    mode: "test" | "count",
+    mode: "test" | "count" | "lines",
     limit = Number.MAX_SAFE_INTEGER,
   ): Promise<number[]> {
     this.worker ||= new Worker(
@@ -30,7 +30,27 @@ export class BoundedRegex {
          try {
            const regex = new RegExp(pattern, flags);
            const result = [];
-           for (let i = 0; i < texts.length; i++) {
+           if (mode === "lines") {
+             // Receive a single file as one string. Visit lines lazily, including
+             // the empty final line after a trailing LF, just like split("\\n").
+             const content = texts[0];
+             // A simple literal absent from the whole file cannot match any line.
+             if (!regex.sticky && /^[A-Za-z0-9 _-]+$/.test(pattern) && !regex.test(content)) {
+               parentPort.postMessage({result});
+               return;
+             }
+             let start = 0;
+             for (let line = 0; ; line++) {
+               const end = content.indexOf("\\n", start);
+               regex.lastIndex = 0;
+               if (regex.test(content.slice(start, end < 0 ? content.length : end))) {
+                 result.push(line);
+                 if (result.length >= limit) break;
+               }
+               if (end < 0) break;
+               start = end + 1;
+             }
+           } else for (let i = 0; i < texts.length; i++) {
              regex.lastIndex = 0;
              if (mode === 'count') {
                let count = 0, match;

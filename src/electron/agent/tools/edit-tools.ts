@@ -343,6 +343,7 @@ function withLineEndings(value: string, lineEnding: "\n" | "\r\n"): string {
 
 /** The file's line ending when every line uses the same one; null for mixed or single-line files. */
 function detectConsistentLineEnding(text: string): "\n" | "\r\n" | null {
+  if (!text.includes("\r")) return text.includes("\n") ? "\n" : null;
   let newlines = 0;
   let crlf = 0;
   for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
@@ -397,7 +398,7 @@ function buildEditMatchCandidates(
   newString: string,
   replaceAll: boolean,
 ): EditMatchCandidate[] {
-  const fileLineEnding = detectConsistentLineEnding(text);
+  const fileLineEnding = newString.includes("\n") ? detectConsistentLineEnding(text) : null;
   const candidates: EditMatchCandidate[] = [];
   const addWithLineEndings = (oldValue: string, newValue: string, expectedLine?: number) => {
     const variants: Array<[string, string]> = [

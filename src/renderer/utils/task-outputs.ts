@@ -62,21 +62,29 @@ function outputPathIdentity(value: string): {
 }
 
 export function dedupeOutputPaths(paths: string[]): string[] {
-  const kept: Array<ReturnType<typeof outputPathIdentity>> = [];
+  const seen = new Set<string>();
+  const absolutes = new Map<string, string[]>();
+  const relatives = new Map<string, string[]>();
   const result: string[] = [];
   for (const path of paths) {
-    const identity = outputPathIdentity(path);
-    const duplicate = kept.some((candidate) => {
-      if (candidate.normalized === identity.normalized) return true;
-      if (candidate.absolute === identity.absolute || candidate.basename !== identity.basename) {
-        return false;
-      }
-      const absolute = candidate.absolute ? candidate.normalized : identity.normalized;
-      const relative = candidate.absolute ? identity.normalized : candidate.normalized;
-      return !relative.includes("/") || absolute.endsWith(`/${relative}`);
-    });
-    if (duplicate) continue;
-    kept.push(identity);
+    const { normalized, basename, absolute } = outputPathIdentity(path);
+    if (seen.has(normalized)) continue;
+    // Only opposite forms with the same basename can alias a different spelling.
+    // Index accepted paths only: a discarded relative path must not hide a later absolute.
+    const candidates = (absolute ? relatives : absolutes).get(basename);
+    if (
+      candidates?.some((candidate) => {
+        const full = absolute ? normalized : candidate;
+        const relative = absolute ? candidate : normalized;
+        return !relative.includes("/") || full.endsWith(`/${relative}`);
+      })
+    )
+      continue;
+    seen.add(normalized);
+    const index = absolute ? absolutes : relatives;
+    const bucket = index.get(basename);
+    if (bucket) bucket.push(normalized);
+    else index.set(basename, [normalized]);
     result.push(path);
   }
   return result;

@@ -1097,6 +1097,18 @@ describe("TaskExecutor chat mode", () => {
     },
   );
 
+  it("skips hashing prior images when a short chat needs no summary", async () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    const toJSON = vi.fn();
+    const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png", toJSON };
+    executor.conversationHistory = [{ role: "user", content: [image] }];
+
+    const messages = await executor.buildExplicitChatMessages("What color?", "system");
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(messages[0].content[0]).toBe(image);
+    expect(messages).toHaveLength(2);
+  });
+
   it("includes follow-up images in the explicit Chat model messages", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.provider = { type: "openai" };

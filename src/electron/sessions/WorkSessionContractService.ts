@@ -247,8 +247,7 @@ export class WorkSessionContractService {
         this.ensureChildSession(parent, task as Task);
       }
     }
-    const protocolAggregate = this.protocol.ensureForTask(task);
-    const session = protocolAggregate.session;
+    const session = this.protocol.ensureSessionForTask(task);
     let contract = this.repository.findOutcomeContract(session.id);
     if (!contract) {
       const requirements = this.buildRequirements(task);
@@ -839,7 +838,7 @@ export class WorkSessionContractService {
     const parentResult = this.ensureForTask(parentTask);
     // Child tasks retain their legacy session_id for grouping, but their
     // canonical protocol stream is isolated and addressed by childTask.id.
-    const childProtocol = this.protocol.ensureForTask({
+    const childSession = this.protocol.ensureSessionForTask({
       id: childTask.id,
       workspaceId: childTask.workspaceId,
       sessionId: childTask.id,
@@ -848,17 +847,17 @@ export class WorkSessionContractService {
     const inheritedPolicySnapshot = this.buildInheritedPolicySnapshot(parentTask, childTask);
     this.protocol.getRepository().updateTaskSessionBinding(childTask.id, {
       parentSessionId: parentResult.session.id,
-      isolationKey: `child:${childProtocol.session.id}`,
+      isolationKey: `child:${childSession.id}`,
       owner: childTask.assignedAgentRoleId || childTask.workerRole || "subagent",
       inheritedPolicySnapshot,
     });
     const linkInput: ChildSessionLinkInput = {
       parentSessionId: parentResult.session.id,
-      childSessionId: childProtocol.session.id,
+      childSessionId: childSession.id,
       parentTaskId: parentTask.id,
       childTaskId: childTask.id,
       owner: childTask.assignedAgentRoleId || childTask.workerRole || "subagent",
-      isolationKey: `child:${childProtocol.session.id}`,
+      isolationKey: `child:${childSession.id}`,
       inheritedPolicySnapshot,
       status: "pending",
     };

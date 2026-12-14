@@ -9,6 +9,7 @@ import { hasNextActionBlock } from "../../shared/answer-surfaces/next-action";
  * fenced code is left untouched so "x = 1 # note" stays on its line.
  */
 export function normalizeInlineHeadings(text: string): string {
+  if (!text.includes("#")) return text;
   return transformOutsideFencedCode(text, (segment) =>
     segment.replace(/(?<=\S)[ \t]+(#{1,6})([ \t]+)/g, "\n$1$2"),
   );
@@ -42,6 +43,7 @@ function breakLineAt(line: string, splitAt: number[], indent: string): string {
  * Next, migrate." stays one item.
  */
 function splitInlineNumberedItems(line: string): string {
+  if (!/\d[.)][ \t]/.test(line)) return line;
   const markers = [...line.matchAll(NUMBERED_MARKER_REGEX)].map((match) => ({
     index: match.index ?? 0,
     value: Number(match[1]),
@@ -81,6 +83,7 @@ function splitInlineNumberedItems(line: string): string {
  * the stronger signal, and a "-" or "*" followed by a digit never starts an item.
  */
 function splitInlineBulletItems(line: string): string {
+  if (!/[-*•][ \t]/.test(line)) return line;
   if (THEMATIC_BREAK_REGEX.test(line)) return line;
   const markers = [...line.matchAll(BULLET_MARKER_REGEX)].map((match) => ({
     index: match.index ?? 0,
@@ -117,6 +120,7 @@ function splitInlineBulletItems(line: string): string {
  * Fenced code blocks are left untouched.
  */
 export function normalizeInlineLists(text: string): string {
+  if (!/(?:\d[.)]|[-*•])[ \t]/.test(text)) return text;
   return transformOutsideFencedCode(text, (segment) =>
     segment
       .split("\n")

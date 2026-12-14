@@ -85,6 +85,24 @@ describeWithSqlite("DatabaseManager activity_feed migration", () => {
     expect(taskColumns.map((column) => column.name)).toContain("is_pinned");
     expect(activityColumns.map((column) => column.name)).toContain("is_pinned");
     expect(taskIndexes.map((index) => index.name)).toContain("idx_tasks_sidebar_order");
+    expect(taskIndexes.map((index) => index.name)).toContain("idx_tasks_workspace_sidebar_order");
+    expect(taskIndexes.map((index) => index.name)).toContain("idx_tasks_bot_conversations_recent");
+
+    // Legacy configurations can be malformed. They must still be writable and
+    // enter or leave the partial index when their configuration changes.
+    db.exec(`
+      INSERT INTO tasks(id, title, prompt, status, workspace_id, created_at, updated_at, agent_config)
+      VALUES ('legacy', 'Old', '', 'completed', 'ws', 1, 1, 'malformed');
+    `);
+    const bots = db.prepare(`
+      SELECT id FROM tasks INDEXED BY idx_tasks_bot_conversations_recent
+      WHERE json_valid(agent_config) = 1 AND json_extract(agent_config, '$.botConversation') = 1
+    `);
+    expect(bots.all()).toEqual([]);
+    db.exec(`UPDATE tasks SET agent_config = '{"botConversation":true}' WHERE id = 'legacy'`);
+    expect(bots.all()).toEqual([{ id: "legacy" }]);
+    db.exec("UPDATE tasks SET agent_config = NULL WHERE id = 'legacy'");
+    expect(bots.all()).toEqual([]);
 
     manager.close();
   });

@@ -2913,6 +2913,7 @@ export class FileTools {
     await this.enforceProjectAccess(fullPath);
     await this.enforceSymlinkSafeAccess(fullPath, "read");
     const matches: Array<{ path: string; type: "filename" | "content" }> = [];
+    const lowerQuery = query.toLowerCase();
     let filesSearched = 0;
     const maxFilesToSearch = 500; // Limit files to search for performance
     // Set when the file cap stops the walk with entries left, so an empty or short result is
@@ -2962,7 +2963,8 @@ export class FileTools {
         }
 
         // Check filename match
-        if (entry.name.toLowerCase().includes(query.toLowerCase())) {
+        const nameMatches = entry.name.toLowerCase().includes(lowerQuery);
+        if (nameMatches) {
           matches.push({
             path: relPath,
             type: "filename",
@@ -2972,12 +2974,14 @@ export class FileTools {
         // Search content for small files only
         if (entry.isFile()) {
           filesSearched++;
+          // A filename hit already represents this file. It still counts toward the scan cap.
+          if (nameMatches) continue;
           try {
             const stats = await fs.stat(entryPath);
             // Only search small text files
             if (stats.size < 50 * 1024) {
               const content = await fs.readFile(entryPath, "utf-8");
-              if (content.toLowerCase().includes(query.toLowerCase())) {
+              if (content.toLowerCase().includes(lowerQuery)) {
                 if (!matches.some((m) => m.path === relPath)) {
                   matches.push({
                     path: relPath,

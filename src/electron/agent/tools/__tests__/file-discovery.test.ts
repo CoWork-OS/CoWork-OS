@@ -1,5 +1,6 @@
 import { workerPath } from "./file-discovery-test-worker";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -152,6 +153,29 @@ describe("file discovery", () => {
     } finally {
       clearInterval(timer);
     }
+  });
+
+  it("filters grep by basename or relative path and still checks matching files", async () => {
+    execFileSync("git", ["init", "-q", root]);
+    write(".gitignore", "denied.ts\noversize.ts\nimage.png\nskip.*\n");
+    write("src/skip.ts");
+    write("src/skip.js");
+    write("src/denied.ts");
+    write("src/oversize.ts", "x".repeat(1024 * 1024 + 1));
+    write("src/image.png");
+    workspace.permissions.accessFilesystemRules = [
+      { path: path.join(root, "src/denied.ts"), access: "deny" },
+    ];
+    const result = await new FileDiscoveryService({ workerPath }).discoverGrep(workspace, {
+      basePath: root,
+      globPattern: "{a.ts,src/deep/*.ts,skip.ts,denied.ts,oversize.ts,*.png}",
+      agentRoleId: null,
+    });
+    expect(result.files.map((file) => path.relative(root, file)).sort()).toEqual([
+      path.join("src", "a.ts"),
+      path.join("src", "deep", "c.ts"),
+    ]);
+    expect(result.gitIgnoredSkipped).toBe(1);
   });
 
   it("performs grep candidate discovery without synchronous host directory walking", async () => {

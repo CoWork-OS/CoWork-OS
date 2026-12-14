@@ -2,11 +2,32 @@ import { describe, it, expect } from "vitest";
 
 import {
   createLocalEmbedding,
+  createCosineScorer,
   cosineSimilarity,
+  prepareEmbedding,
   tokenizeForLocalEmbedding,
 } from "../local-embedding";
 
 describe("local-embedding", () => {
+  it.each(["release notes update", Array.from({ length: 300 }, (_, i) => "topic" + i).join(" ")])(
+    "matches dense cosine scores exactly for cached, zero, and older short vectors (%#)",
+    (text) => {
+      const query = createLocalEmbedding(text);
+      const score = createCosineScorer(query);
+      const candidate = createLocalEmbedding("release notes draft");
+      for (const vector of [
+        candidate,
+        Float32Array.from(candidate),
+        candidate.slice(0, 149),
+        new Float32Array(256),
+        [],
+      ]) {
+        expect(score(prepareEmbedding(vector))).toBe(cosineSimilarity(query, vector));
+        expect(score({ embedding: vector })).toBe(cosineSimilarity(query, vector));
+      }
+    },
+  );
+
   it("produces deterministic fixed-size vectors", () => {
     const a = createLocalEmbedding("PMNL Portuguese support for Enes");
     const b = createLocalEmbedding("PMNL Portuguese support for Enes");

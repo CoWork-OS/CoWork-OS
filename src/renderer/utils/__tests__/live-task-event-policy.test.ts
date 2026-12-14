@@ -28,6 +28,28 @@ describe("live task event policy", () => {
     expect(classifyLiveTaskEvent(event("tool_result", { tool: "read_file" }))).toBe("batchable");
   });
 
+  it("only fingerprints eligible errors and network notices, including wrapped legacy events", () => {
+    expect(
+      getLiveTaskEventCoalesceFingerprint(event("assistant_message", { message: "timeout" })),
+    ).toBeNull();
+    expect(
+      getLiveTaskEventCoalesceFingerprint(event("timeline_error", { message: "a   failure" })),
+    ).toBe("task-1:timeline_error:a failure");
+    expect(
+      getLiveTaskEventCoalesceFingerprint(
+        event("timeline_step_updated", {
+          legacyType: "progress_update",
+          message: "network failure",
+        }),
+      ),
+    ).toBe("task-1:progress_update:network failure");
+    expect(
+      getLiveTaskEventCoalesceFingerprint(
+        event("tool_result", { success: false, error: "bad input" }),
+      ),
+    ).toBe("task-1:tool_result:bad input");
+  });
+
   it("coalesces repeated provider and network failures", () => {
     const failed = event("tool_result", {
       tool: "web_search",

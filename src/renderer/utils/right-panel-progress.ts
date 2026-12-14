@@ -62,13 +62,20 @@ const MAX_VISIBLE_PROGRESS_STEPS = 5;
 function makeProgressOverflowStep(
   startIndex: number,
   endIndex: number,
-  hiddenSteps: PlanStep[],
+  planSteps: PlanStep[],
 ): ProgressDisplayStep {
   const hiddenCount = Math.max(0, endIndex - startIndex + 1);
-  const completedCount = hiddenSteps.filter((step) => step.status === "completed").length;
-  const failedCount = hiddenSteps.filter((step) => step.status === "failed").length;
-  const skippedCount = hiddenSteps.filter((step) => step.status === "skipped").length;
-  const pendingCount = hiddenSteps.filter((step) => step.status === "pending").length;
+  let completedCount = 0;
+  let failedCount = 0;
+  let skippedCount = 0;
+  let pendingCount = 0;
+  for (let i = startIndex; i <= endIndex; i++) {
+    const status = planSteps[i].status;
+    if (status === "completed") completedCount++;
+    else if (status === "failed") failedCount++;
+    else if (status === "skipped") skippedCount++;
+    else if (status === "pending") pendingCount++;
+  }
   const status: PlanStep["status"] =
     failedCount > 0
       ? "failed"
@@ -116,22 +123,21 @@ export function getVisibleProgressSteps(planSteps: PlanStep[]): ProgressDisplayS
     if (step.status === "failed") selected.add(index);
   });
 
-  const completedBeforeAnchor = planSteps
-    .map((step, index) => ({ step, index }))
-    .filter(
-      ({ step, index }) =>
-        index < anchorIndex && (step.status === "completed" || step.status === "skipped"),
-    )
-    .slice(-2);
-  completedBeforeAnchor.forEach(({ index }) => selected.add(index));
-
   selected.add(anchorIndex);
-
-  const pendingAfterAnchor = planSteps
-    .map((step, index) => ({ step, index }))
-    .filter(({ step, index }) => index > anchorIndex && step.status === "pending")
-    .slice(0, 2);
-  pendingAfterAnchor.forEach(({ index }) => selected.add(index));
+  // Only the two nearest finished and two nearest upcoming steps are needed.
+  for (let index = anchorIndex - 1, count = 0; index >= 0 && count < 2; index--) {
+    const status = planSteps[index].status;
+    if (status === "completed" || status === "skipped") {
+      selected.add(index);
+      count++;
+    }
+  }
+  for (let index = anchorIndex + 1, count = 0; index < planSteps.length && count < 2; index++) {
+    if (planSteps[index].status === "pending") {
+      selected.add(index);
+      count++;
+    }
+  }
 
   if (selected.size < MAX_VISIBLE_PROGRESS_STEPS) {
     for (
@@ -159,26 +165,14 @@ export function getVisibleProgressSteps(planSteps: PlanStep[]): ProgressDisplayS
 
   for (const index of selectedIndexes) {
     if (index > previousIndex + 1) {
-      displaySteps.push(
-        makeProgressOverflowStep(
-          previousIndex + 1,
-          index - 1,
-          planSteps.slice(previousIndex + 1, index),
-        ),
-      );
+      displaySteps.push(makeProgressOverflowStep(previousIndex + 1, index - 1, planSteps));
     }
     displaySteps.push({ ...planSteps[index] });
     previousIndex = index;
   }
 
   if (previousIndex < planSteps.length - 1) {
-    displaySteps.push(
-      makeProgressOverflowStep(
-        previousIndex + 1,
-        planSteps.length - 1,
-        planSteps.slice(previousIndex + 1),
-      ),
-    );
+    displaySteps.push(makeProgressOverflowStep(previousIndex + 1, planSteps.length - 1, planSteps));
   }
 
   return displaySteps;

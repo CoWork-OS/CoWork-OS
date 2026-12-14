@@ -81,6 +81,17 @@ describe("formatArchivedAt", () => {
 });
 
 describe("SidebarArchivedSessionsView", () => {
+  it("keeps relative, short and full dates distinct within one archive page", () => {
+    const now = Date.now();
+    const dates = [now, now - 2 * 86_400_000, now - 400 * 86_400_000, now - 3 * 86_400_000];
+    const html = render({
+      sessions: dates.map((sessionArchivedAt, i) => task({ id: String(i), sessionArchivedAt })),
+    });
+    for (const date of dates) {
+      expect(html).toContain(`title="Archived ${formatArchivedAt(date, now)}"`);
+    }
+  });
+
   it("lists archived sessions with their project and an Unarchive action", () => {
     const html = render({
       sessions: [task({ id: "t1", title: "Fix the login page", sessionArchivedAt: Date.now() })],

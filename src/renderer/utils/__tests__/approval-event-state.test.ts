@@ -23,6 +23,18 @@ function event(
 }
 
 describe("approval event state", () => {
+  it("pairs ID-less requests across unrelated events with timestamp ties", () => {
+    const first = event("first", 1, "approval_requested");
+    const state = deriveApprovalEventState([
+      first,
+      event("middle", 1, "assistant_message"),
+      event("second", 1, "timeline_step_updated", { legacyType: "approval_requested" }),
+      event("done", 1, "approval_denied"),
+    ]);
+    expect(state.pendingRequests).toEqual([first]);
+    expect(state.resolvedRequestEventIds).toEqual(new Set(["second"]));
+  });
+
   it("keeps concurrent requests pending until their matching IDs resolve", () => {
     const state = deriveApprovalEventState([
       event("request-a", 1_000, "approval_requested", {

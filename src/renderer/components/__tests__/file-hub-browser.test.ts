@@ -166,6 +166,88 @@ describe("browser FileHub adapter", () => {
     expect(result.entries.map((entry) => entry.path)).toEqual(["docs/nested/match.txt"]);
   });
 
+  it("limits concurrent listings and preserves breadth-first order even when the first folder finishes last", async () => {
+    let active = 0;
+    let peak = 0;
+    const calls: string[] = [];
+    const { adapter, api } = adapterFor({
+      listBrowserWorkspaceFiles: async ({ workspaceId, relativePath }) => {
+        calls.push(relativePath);
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        if (relativePath === "folder0") await Promise.resolve();
+        active--;
+        const entries = relativePath
+          ? [
+              {
+                name: "hit.txt",
+                relativePath: relativePath + "/hit.txt",
+                size: 1,
+                type: "file" as const,
+              },
+            ]
+          : Array.from({ length: 90 }, (_, i) => ({
+              name: "folder" + i,
+              relativePath: "folder" + i,
+              type: "directory" as const,
+              size: 0,
+            }));
+        return { workspaceId, relativePath, entries, truncated: false };
+      },
+    });
+    const result = await adapter.searchWorkspaceFiles("workspace-1", "hit");
+    expect(api.listWorkspaces).toHaveBeenCalledTimes(1);
+    expect(peak).toBe(5);
+    expect(calls).toHaveLength(80);
+    expect(result.truncated).toBe(true);
+    expect(result.entries.map((entry) => entry.path)).toEqual(
+      Array.from({ length: 79 }, (_, i) => `folder${i}/hit.txt`),
+    );
+  });
+
+  it("stops scheduling folders when a new query cancels the search", async () => {
+    const controller = new AbortController();
+    const { adapter, api } = adapterFor({
+      listBrowserWorkspaceFiles: async ({ workspaceId, relativePath }) => {
+        controller.abort();
+        return {
+          workspaceId,
+          relativePath,
+          truncated: false,
+          entries: [{ name: "dir", relativePath: "dir", type: "directory", size: 0 }],
+        };
+      },
+    });
+    const list = vi.spyOn(api, "listBrowserWorkspaceFiles");
+    await expect(
+      adapter.searchWorkspaceFiles("workspace-1", "hit", "", controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates a host denial during a search and rechecks access for the next search", async () => {
+    let allowed = true;
+    const { adapter } = adapterFor({
+      listWorkspaces: async () => [workspace("workspace-1", allowed)],
+      listBrowserWorkspaceFiles: async ({ workspaceId, relativePath }) => {
+        if (relativePath) throw new Error("Host denied access");
+        allowed = false;
+        return {
+          workspaceId,
+          relativePath,
+          truncated: false,
+          entries: [{ name: "dir", relativePath: "dir", type: "directory", size: 0 }],
+        };
+      },
+    });
+    await expect(adapter.searchWorkspaceFiles("workspace-1", "hit")).rejects.toThrow(
+      "Host denied access",
+    );
+    await expect(adapter.searchWorkspaceFiles("workspace-1", "hit")).rejects.toThrow(
+      "not available",
+    );
+  });
+
   it("lists artifacts only for tasks in the requested workspace", async () => {
     const listTasks = vi.fn(async () => [
       { id: "task-a", workspaceId: "workspace-1" },

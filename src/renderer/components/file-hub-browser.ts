@@ -4,6 +4,7 @@ import { webEndpoint } from "../../renderer-web/transport";
 
 const MAX_LIST_ENTRIES = 100;
 const MAX_SEARCH_DIRECTORIES = 80;
+const SEARCH_CONCURRENCY = 5;
 const MAX_SEARCH_DEPTH = 8;
 const MAX_SEARCH_RESULTS = 1_000;
 const MAX_ARTIFACT_TASKS = 100;
@@ -98,8 +99,12 @@ export type BrowserFileHubAdapter = {
     workspaceId: string,
     query: string,
     relativePath?: string,
+    signal?: AbortSignal,
   ) => Promise<{ entries: FileHubEntry[]; truncated: boolean }>;
-  listWorkspaceArtifacts: (workspaceId: string) => Promise<{
+  listWorkspaceArtifacts: (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) => Promise<{
     entries: FileHubEntry[];
     truncated: boolean;
   }>;
@@ -157,11 +162,10 @@ export function createBrowserFileHubAdapter(
     return workspace;
   };
 
-  const listDirectory = async (
-    workspaceId: string,
+  const listResolvedDirectory = async (
+    workspace: Workspace,
     relativePath = "",
   ): Promise<{ entries: FileHubEntry[]; truncated: boolean }> => {
-    const workspace = await resolveWorkspace(workspaceId);
     assertRelativePath(relativePath, true);
     const listing = await api.listBrowserWorkspaceFiles({
       workspaceId: workspace.id,
@@ -194,41 +198,65 @@ export function createBrowserFileHubAdapter(
     };
   };
 
+  const listDirectory = async (workspaceId: string, relativePath = "") =>
+    listResolvedDirectory(await resolveWorkspace(workspaceId), relativePath);
+
   const searchWorkspaceFiles = async (
     workspaceId: string,
     query: string,
     relativePath = "",
+    signal?: AbortSignal,
   ): Promise<{ entries: FileHubEntry[]; truncated: boolean }> => {
+    signal?.throwIfAborted();
     const normalizedQuery = query.trim().toLocaleLowerCase();
     if (!normalizedQuery) return listDirectory(workspaceId, relativePath);
     assertRelativePath(relativePath, true);
-    await resolveWorkspace(workspaceId);
+    // The host checks read permission and the requested path on every listing.
+    const workspace = await resolveWorkspace(workspaceId);
 
     const pending = [{ path: relativePath, depth: 0 }];
     const visited = new Set<string>();
     const matches: FileHubEntry[] = [];
     let truncated = false;
     while (pending.length > 0 && visited.size < MAX_SEARCH_DIRECTORIES) {
-      const current = pending.shift();
-      if (!current || visited.has(current.path)) continue;
-      visited.add(current.path);
-      const page = await listDirectory(workspaceId, current.path);
-      truncated ||= page.truncated;
-      for (const entry of page.entries) {
-        if (entry.isDirectory) {
-          if (current.depth < MAX_SEARCH_DEPTH) {
-            pending.push({ path: entry.path, depth: current.depth + 1 });
-          } else {
-            truncated = true;
-          }
-        } else if (
-          entry.name.toLocaleLowerCase().includes(normalizedQuery) ||
-          entry.path.toLocaleLowerCase().includes(normalizedQuery)
-        ) {
-          matches.push(entry);
-          if (matches.length >= MAX_SEARCH_RESULTS) {
-            truncated = true;
-            return { entries: matches, truncated };
+      signal?.throwIfAborted();
+      // Fetch in parallel but consume pages in queue order. Near the result limit
+      // narrow the batch so we don't request pages past the last full page.
+      const batchSize = Math.min(
+        SEARCH_CONCURRENCY,
+        MAX_SEARCH_DIRECTORIES - visited.size,
+        Math.ceil((MAX_SEARCH_RESULTS - matches.length) / MAX_LIST_ENTRIES),
+      );
+      const batch: typeof pending = [];
+      while (pending.length && batch.length < batchSize) {
+        const current = pending.shift()!;
+        if (visited.has(current.path)) continue;
+        visited.add(current.path);
+        batch.push(current);
+      }
+      const pages = await Promise.all(
+        batch.map(({ path }) => listResolvedDirectory(workspace, path)),
+      );
+      signal?.throwIfAborted();
+      for (const [index, page] of pages.entries()) {
+        const current = batch[index];
+        truncated ||= page.truncated;
+        for (const entry of page.entries) {
+          if (entry.isDirectory) {
+            if (current.depth < MAX_SEARCH_DEPTH) {
+              pending.push({ path: entry.path, depth: current.depth + 1 });
+            } else {
+              truncated = true;
+            }
+          } else if (
+            entry.name.toLocaleLowerCase().includes(normalizedQuery) ||
+            entry.path.toLocaleLowerCase().includes(normalizedQuery)
+          ) {
+            matches.push(entry);
+            if (matches.length >= MAX_SEARCH_RESULTS) {
+              truncated = true;
+              return { entries: matches, truncated };
+            }
           }
         }
       }
@@ -239,8 +267,10 @@ export function createBrowserFileHubAdapter(
 
   const listWorkspaceArtifacts = async (
     workspaceId: string,
+    signal?: AbortSignal,
   ): Promise<{ entries: FileHubEntry[]; truncated: boolean }> => {
     const workspace = await resolveWorkspace(workspaceId);
+    signal?.throwIfAborted();
     const tasks = await api.listTasks({ limit: MAX_ARTIFACT_TASKS, offset: 0 });
     const workspaceTasks = tasks
       .filter((task) => task && task.workspaceId === workspace.id && typeof task.id === "string")
@@ -249,6 +279,7 @@ export function createBrowserFileHubAdapter(
     const entries: FileHubEntry[] = [];
 
     for (let offset = 0; offset < workspaceTasks.length; offset += 5) {
+      signal?.throwIfAborted();
       const taskBatch = workspaceTasks.slice(offset, offset + 5);
       const pages = await Promise.all(
         taskBatch.map(async (task) => {

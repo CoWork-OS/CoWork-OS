@@ -428,18 +428,20 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
     }
   });
 
-  // Second pass: collect all lane toolUseIds so we can suppress orphaned
-  // tool_result / tool_error events that were emitted without a "tools:" groupId
-  // but whose callId matches a lane already captured inside a group.
-  const allLaneToolUseIds = new Set<string>();
+  // A tool use ID identifies one lane per group, but can recur in other groups.
+  // Route ungrouped completions directly to all matching lanes.
+  const lanesByToolUseId = new Map<string, LaneAccumulator[]>();
   for (const group of groupsById.values()) {
     for (const lane of group.lanesByKey.values()) {
-      if (lane.toolUseId) allLaneToolUseIds.add(lane.toolUseId);
+      if (!lane.toolUseId) continue;
+      const lanes = lanesByToolUseId.get(lane.toolUseId);
+      if (lanes) lanes.push(lane);
+      else lanesByToolUseId.set(lane.toolUseId, [lane]);
     }
   }
 
   const orphanSuppressedIds = new Set<string>();
-  if (allLaneToolUseIds.size > 0) {
+  if (lanesByToolUseId.size > 0) {
     events.forEach((event) => {
       const groupId = getEventGroupId(event);
       if (isToolsParallelGroupId(groupId)) return; // already handled in first pass
@@ -455,62 +457,57 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
 
       const payload = asObject(event.payload);
       const correlationId = getToolCorrelationId(payload);
-      if (!correlationId || !allLaneToolUseIds.has(correlationId)) return;
+      const matches = correlationId && lanesByToolUseId.get(correlationId);
+      if (!matches) return;
 
       orphanSuppressedIds.add(event.id);
-
-      // Also update the matching lane with completion info
-      for (const group of groupsById.values()) {
-        for (const lane of group.lanesByKey.values()) {
-          if (lane.toolUseId !== correlationId) continue;
-          const toolName = typeof payload.tool === "string" ? payload.tool.trim() : "";
-          const finalName = toolName || lane.toolName || "";
-          if (effectiveType === "tool_call") {
-            lane.startedAt = Math.min(lane.startedAt, event.timestamp);
-            if (toolName) {
-              lane.toolName = toolName;
+      for (const lane of matches) {
+        const toolName = typeof payload.tool === "string" ? payload.tool.trim() : "";
+        const finalName = toolName || lane.toolName || "";
+        if (effectiveType === "tool_call") {
+          lane.startedAt = Math.min(lane.startedAt, event.timestamp);
+          if (toolName) {
+            lane.toolName = toolName;
+          }
+          if (finalName) {
+            const nextTitle = friendlyToolCallTitle(
+              finalName,
+              payload.input as Record<string, unknown> | undefined,
+            );
+            if (isGenericLaneTitle(lane.title, finalName, false)) {
+              lane.title = nextTitle;
             }
+          }
+        } else if (effectiveType === "tool_result") {
+          lane.finishedAt = event.timestamp;
+          const laneFailed = lane.status === "failed";
+          if (!laneFailed) {
+            lane.status = "completed";
             if (finalName) {
-              const nextTitle = friendlyToolCallTitle(
+              const nextTitle = friendlyToolResultTitle(
                 finalName,
-                payload.input as Record<string, unknown> | undefined,
+                payload.result as Record<string, unknown> | undefined,
+                true,
               );
-              if (isGenericLaneTitle(lane.title, finalName, false)) {
+              if (
+                !lane.title ||
+                !isGenericLaneTitle(nextTitle, finalName, false) ||
+                isGenericLaneTitle(lane.title, finalName, laneFailed)
+              ) {
                 lane.title = nextTitle;
               }
             }
-          } else if (effectiveType === "tool_result") {
-            lane.finishedAt = event.timestamp;
-            const laneFailed = lane.status === "failed";
-            if (!laneFailed) {
-              lane.status = "completed";
-              if (finalName) {
-                const nextTitle = friendlyToolResultTitle(
-                  finalName,
-                  payload.result as Record<string, unknown> | undefined,
-                  true,
-                );
-                if (
-                  !lane.title ||
-                  !isGenericLaneTitle(nextTitle, finalName, false) ||
-                  isGenericLaneTitle(lane.title, finalName, laneFailed)
-                ) {
-                  lane.title = nextTitle;
-                }
-              }
-            }
-          } else {
-            lane.finishedAt = event.timestamp;
-            lane.status = "failed";
-            if (finalName) {
-              lane.title = friendlyToolResultTitle(
-                finalName,
-                { error: typeof payload.error === "string" ? payload.error : "Tool failed" },
-                false,
-              );
-            }
           }
-          break;
+        } else {
+          lane.finishedAt = event.timestamp;
+          lane.status = "failed";
+          if (finalName) {
+            lane.title = friendlyToolResultTitle(
+              finalName,
+              { error: typeof payload.error === "string" ? payload.error : "Tool failed" },
+              false,
+            );
+          }
         }
       }
     });

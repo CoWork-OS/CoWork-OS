@@ -108,6 +108,7 @@ function escapeMarkdownHref(href: string): string {
 }
 
 export function autolinkJsonPathPayloadLines(text: string): string {
+  if (!text.includes('"path"')) return text;
   return transformOutsideFencedCode(text, linkJsonPathLines);
 }
 

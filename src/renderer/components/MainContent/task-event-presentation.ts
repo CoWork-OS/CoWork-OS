@@ -16,6 +16,21 @@ import { TASK_TITLE_MAX_LENGTH, TITLE_ELLIPSIS_REGEX } from "./main-content-cons
 
 type Payload = Record<string, unknown>;
 
+// Rows rendered together share one formatter. Release it before the next batch
+// so the next update picks up changes to the system locale or time zone.
+let transcriptClock: Intl.DateTimeFormat | undefined;
+export function formatTranscriptTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return date.toLocaleTimeString();
+  if (!transcriptClock) {
+    transcriptClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+    queueMicrotask(() => {
+      transcriptClock = undefined;
+    });
+  }
+  return transcriptClock.format(date);
+}
+
 // In non-verbose mode, hide verification noise (verification steps are still executed by the agent).
 export const isVerificationNoiseEvent = (event: TaskEvent): boolean => {
   const effectiveType = getEffectiveTaskEventType(event);

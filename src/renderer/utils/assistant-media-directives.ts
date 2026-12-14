@@ -87,26 +87,28 @@ function parseRichFrameTagLine(line: string): AssistantMediaDirective | null {
 }
 
 export function extractAssistantMediaDirectives(message: string): AssistantMediaDirective[] {
+  const text = String(message || "");
+  if (!text.includes("::") && !text.includes("<")) return [];
   const directives: AssistantMediaDirective[] = [];
-  const lines = String(message || "").split("\n");
 
-  for (const line of lines) {
-    if (line.trimStart().startsWith("::video{")) {
+  for (const line of text.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("::video{")) {
       const parsed = parseDirectiveLine(line, "video");
       if (parsed) directives.push(parsed);
       continue;
     }
-    if (line.trimStart().startsWith("::html{")) {
+    if (trimmed.startsWith("::html{")) {
       const parsed = parseDirectiveLine(line, "html");
       if (parsed) directives.push(parsed);
       continue;
     }
-    if (line.trimStart().startsWith("::frame{")) {
+    if (trimmed.startsWith("::frame{")) {
       const parsed = parseDirectiveLine(line, "frame");
       if (parsed) directives.push(parsed);
       continue;
     }
-    if (line.trimStart().toLowerCase().startsWith("<rich-frame")) {
+    if (trimmed.startsWith("<")) {
       const parsed = parseRichFrameTagLine(line);
       if (parsed) directives.push(parsed);
     }

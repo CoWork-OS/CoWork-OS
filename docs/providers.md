@@ -144,6 +144,7 @@ keys and messaging channel tokens, still need the key itself.
 | Morse                         | API key in Settings                            | Provider billing                                                        |
 | Atlas Cloud                   | API key in Settings                            | Provider billing                                                        |
 | Atlara                        | API key in Settings                            | Provider billing                                                        |
+| Hopscotch                     | API key in Settings                            | Provider billing                                                        |
 | Kimi Code                     | API key in Settings                            | Provider billing                                                        |
 | Kimi Coding                   | API key in Settings                            | Provider billing                                                        |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings                 | Provider billing                                                        |
@@ -818,6 +819,7 @@ Configure these in **Settings** > **AI & Models** > **Model Access** by entering
 | Morse                         | API key in Settings                 |
 | Atlas Cloud                   | API key in Settings                 |
 | Atlara                        | API key in Settings                 |
+| Hopscotch                     | API key in Settings                 |
 | Kimi Code                     | API key in Settings                 |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings      |
 | Anthropic-Compatible (Custom) | API key + base URL in Settings      |

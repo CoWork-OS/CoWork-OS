@@ -476,6 +476,22 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "OpenAI-compatible Atlara endpoint for open models plus Claude and Gemini under one key.",
   },
   {
+    id: "hopscotch",
+    name: "Hopscotch",
+    compatibility: "openai",
+    baseUrl: "https://api.hopscotchlabs.ai/v1",
+    defaultModel: "google-aistudio/gemini-4-neon",
+    knownModels: [
+      "google-aistudio/gemini-4-neon",
+      "anthropic/claude-sonnet-5-5",
+      "moonshot-kimi/kimi-k3.1-pro",
+    ],
+    apiKeyLabel: "Hopscotch API Key",
+    apiKeyPlaceholder: "Paste your Hopscotch API key",
+    apiKeyUrl: "https://docs.hopscotchlabs.ai/integrations/overview",
+    description: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

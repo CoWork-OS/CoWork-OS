@@ -11,6 +11,13 @@ const autolinkChain = (text: string) =>
   autolinkUrlsInBrackets(autolinkBareDomains(autolinkBareUrls(text)));
 
 describe("markdown autolinking", () => {
+  it("keeps literal runs around protected spans and an unfinished trailing escape", () => {
+    const lead = "Escaped \\[ then `keep.com/path` and [keep](https://keep.com) ";
+    expect(autolinkChain(lead + "example.org \\")).toBe(
+      lead + "[example.org](https://example.org) \\",
+    );
+  });
+
   it("leaves local artifact links with multiword labels intact", () => {
     const links = [
       "[Transferir Northstar-brief.docx](Northstar-brief.docx)",

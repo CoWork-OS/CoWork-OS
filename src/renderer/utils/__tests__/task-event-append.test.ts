@@ -251,6 +251,27 @@ describe("capTaskEvents", () => {
     expect(result[result.length - 1].type).toBe("assistant_message");
   });
 
+  it("keeps a previously trimmed multi-row result stable but trims a replacement with the same id", () => {
+    const event = makeEvent({
+      taskId: "t1",
+      type: "tool_result",
+      timestamp: 1,
+      payload: { matches: Array.from({ length: 150 }, () => "x".repeat(300)) },
+    });
+    const first = capTaskEvents([event]);
+    expect(capTaskEvents(first)).toBe(first);
+    const next = appendRendererTaskEvents(first, [
+      makeEvent({ taskId: "t1", type: "llm_streaming", timestamp: 2 }),
+    ]);
+    expect(next[0]).toBe(first[0]);
+    const replaced = appendRendererTaskEvents(next, [
+      { ...event, payload: { stdout: "y".repeat(60_000) } },
+    ]);
+    expect(replaced[0]).not.toBe(next[0]);
+    expect(replaced[0].payload.stdout).toContain("renderer payload truncated");
+    expect(event.payload.matches).toHaveLength(150);
+  });
+
   it("truncates large command output payloads in renderer state", () => {
     const hugeOutput = "x".repeat(80 * 1024);
     const event = makeEvent({

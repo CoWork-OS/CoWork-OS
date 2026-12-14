@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskEvent } from "../../../shared/types";
 import {
+  dedupeOutputPaths,
   deriveTaskOutputSummaryFromEvents,
   formatOutputLocationLabel,
   getFileName,
@@ -27,6 +28,21 @@ function makeEvent(
 }
 
 describe("task output summary utilities", () => {
+  it("preserves the first spelling and only compares aliases against retained paths", () => {
+    expect(
+      dedupeOutputPaths([
+        "/one/src/index.ts",
+        "./src/index.ts",
+        "/two/src/index.ts",
+        "index.ts",
+        "lib/index.ts",
+        "C:\\repo\\lib\\index.ts",
+        "lib//index.ts",
+        "src/other.ts",
+      ]),
+    ).toEqual(["/one/src/index.ts", "/two/src/index.ts", "lib/index.ts", "src/other.ts"]);
+  });
+
   it("derives summary from created files only", () => {
     const events: TaskEvent[] = [
       makeEvent("file_created", { path: "docs/old.md" }, 10),

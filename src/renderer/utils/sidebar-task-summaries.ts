@@ -7,12 +7,27 @@ export function hasFullTaskPrompt(task: Task | undefined): boolean {
   return Boolean(task && (task.rawPrompt || task.userPrompt || task.prompt));
 }
 
-export function shouldHydrateTaskSummary(task: Task | undefined): boolean {
-  if (!task) return false;
-  if (hasFullTaskPrompt(task)) return false;
-  return Boolean(
-    task.sidebarPromptPreview || task.title || task.resultSummary || task.semanticSummary,
+export function shouldHydrateTaskSummary(task: Task | undefined, mentionsLoaded = false): boolean {
+  if (!task || !hasFullTaskPrompt(task)) return true;
+  if (mentionsLoaded || task.agentConfig?.integrationMentions) return false;
+  const prompt = [task.rawPrompt, task.userPrompt, task.prompt].find(
+    (value) => typeof value === "string" && value.trim().length > 0,
   );
+  return prompt?.includes("@") ?? false;
+}
+
+// An effect may be replaced while IPC is in flight. Let the new subscriber
+// receive the same result, without caching a stale response or a failed read.
+export function loadTaskForHydration(
+  pending: Map<string, Promise<Task | null>>,
+  key: string,
+  read: () => Promise<Task | null>,
+): Promise<Task | null> {
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const request = read().finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
 }
 
 export function getTaskHydrationAttemptKey(taskId: string, task: Task | undefined): string {

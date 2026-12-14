@@ -606,7 +606,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
   const [preview, setPreview] = useState<BrowserPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [workspaceName, setWorkspaceName] = useState("");
-  const loadRequestSeqRef = useRef(0);
+  const loadRequestRef = useRef<AbortController | null>(null);
   const previewRequestSeqRef = useRef(0);
   const workspaceIdRef = useRef(browserWorkspaceId);
   workspaceIdRef.current = browserWorkspaceId;
@@ -617,52 +617,60 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
     setPreviewError(null);
   }, []);
 
-  const loadFiles = useCallback(async () => {
-    const requestId = ++loadRequestSeqRef.current;
-    if (!browserWorkspaceId) {
-      setFiles([]);
-      setError("Choose a workspace to browse its files and task artifacts.");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    setTruncated(false);
-    try {
-      const workspace = await adapter.resolveWorkspace(browserWorkspaceId);
-      let result: { entries: FileHubEntry[]; truncated: boolean };
-      if (activeSource === "artifacts") {
-        result = await adapter.listWorkspaceArtifacts(browserWorkspaceId);
-        if (searchQuery.trim()) {
-          const normalized = searchQuery.trim().toLocaleLowerCase();
-          result = {
-            ...result,
-            entries: result.entries.filter((entry) =>
-              entry.name.toLocaleLowerCase().includes(normalized),
-            ),
-          };
-        }
-      } else if (searchQuery.trim()) {
-        result = await adapter.searchWorkspaceFiles(browserWorkspaceId, searchQuery, currentPath);
-      } else {
-        result = await adapter.listWorkspaceDirectory(browserWorkspaceId, currentPath);
+  const loadFiles = useCallback(
+    async (signal: AbortSignal) => {
+      if (!browserWorkspaceId) {
+        setFiles([]);
+        setError("Choose a workspace to browse its files and task artifacts.");
+        setLoading(false);
+        return;
       }
-      if (requestId !== loadRequestSeqRef.current) return;
-      setWorkspaceName(workspace.name);
-      setFiles(result.entries);
-      setTruncated(result.truncated);
-    } catch (loadError) {
-      if (requestId !== loadRequestSeqRef.current) return;
-      setFiles([]);
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "The browser Library could not load files.",
-      );
-    } finally {
-      if (requestId === loadRequestSeqRef.current) setLoading(false);
-    }
-  }, [adapter, activeSource, browserWorkspaceId, currentPath, searchQuery]);
+      setLoading(true);
+      setError(null);
+      setTruncated(false);
+      try {
+        const workspace = await adapter.resolveWorkspace(browserWorkspaceId);
+        if (signal.aborted) return;
+        let result: { entries: FileHubEntry[]; truncated: boolean };
+        if (activeSource === "artifacts") {
+          result = await adapter.listWorkspaceArtifacts(browserWorkspaceId, signal);
+          if (searchQuery.trim()) {
+            const normalized = searchQuery.trim().toLocaleLowerCase();
+            result = {
+              ...result,
+              entries: result.entries.filter((entry) =>
+                entry.name.toLocaleLowerCase().includes(normalized),
+              ),
+            };
+          }
+        } else if (searchQuery.trim()) {
+          result = await adapter.searchWorkspaceFiles(
+            browserWorkspaceId,
+            searchQuery,
+            currentPath,
+            signal,
+          );
+        } else {
+          result = await adapter.listWorkspaceDirectory(browserWorkspaceId, currentPath);
+        }
+        if (signal.aborted) return;
+        setWorkspaceName(workspace.name);
+        setFiles(result.entries);
+        setTruncated(result.truncated);
+      } catch (loadError) {
+        if (signal.aborted) return;
+        setFiles([]);
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "The browser Library could not load files.",
+        );
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    },
+    [adapter, activeSource, browserWorkspaceId, currentPath, searchQuery],
+  );
 
   useEffect(() => {
     closePreview();
@@ -672,7 +680,11 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
   }, [browserWorkspaceId, closePreview]);
 
   useEffect(() => {
-    if (!showRecent) void loadFiles();
+    if (showRecent) return;
+    const request = new AbortController();
+    loadRequestRef.current = request;
+    void loadFiles(request.signal);
+    return () => request.abort();
   }, [loadFiles, showRecent]);
 
   const remember = (entry: FileHubEntry) => {
@@ -827,7 +839,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
         <button
           onClick={() => {
             closePreview();
-            loadRequestSeqRef.current += 1;
+            loadRequestRef.current?.abort();
             setLoading(false);
             setTruncated(false);
             setError(null);

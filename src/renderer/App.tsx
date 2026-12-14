@@ -320,7 +320,9 @@ import {
   shouldRefreshCanonicalEventsForTerminalUpdate,
 } from "./utils/task-event-stream";
 import {
+  getTaskHydrationAttemptKey,
   hasTaskHydrationAttempted,
+  loadTaskForHydration,
   mergeSidebarInitialPageWithSelectedTask,
   mergeSidebarTaskSummariesWithExisting,
   pruneTaskHydrationAttemptKeys,
@@ -3460,7 +3462,7 @@ export function App() {
   }, [sideChatEventTarget]);
 
   const timelineHistoryLoadInFlightRef = useRef(false);
-  const selectedTaskHydrationInFlightRef = useRef<Set<string>>(new Set());
+  const selectedTaskHydrationInFlightRef = useRef(new Map<string, Promise<Task | null>>());
   const selectedTaskHydrationAttemptedRef = useRef<Set<string>>(new Set());
   const restoredSelectionWorkspaceRef = useRef<string | null>(null);
   const selectionRestorationSettledWorkspaceRef = useRef<string | null>(null);
@@ -3661,6 +3663,9 @@ export function App() {
     }
     for (const key of taskTimelinePageStateRef.current.keys()) {
       if (!activeIds.has(key)) taskTimelinePageStateRef.current.delete(key);
+    }
+    for (const id of fetchedFullTaskForMentionMetadataRef.current) {
+      if (!activeIds.has(id)) fetchedFullTaskForMentionMetadataRef.current.delete(id);
     }
     pruneTaskHydrationAttemptKeys(selectedTaskHydrationAttemptedRef.current, activeIds);
   }, [tasks]);
@@ -4796,26 +4801,32 @@ export function App() {
 
   useEffect(() => {
     if (!selectedTaskId || remoteTaskView || !window.electronAPI?.getTask) return;
-    if (selectedTask && !shouldHydrateTaskSummary(selectedTask)) return;
-
+    // One full task read supplies both the prompt and any integration mentions.
     if (
-      selectedTaskHydrationInFlightRef.current.has(selectedTaskId) ||
+      !shouldHydrateTaskSummary(
+        selectedTask,
+        fetchedFullTaskForMentionMetadataRef.current.has(selectedTaskId),
+      )
+    )
+      return;
+    if (
       hasTaskHydrationAttempted(
         selectedTaskHydrationAttemptedRef.current,
         selectedTaskId,
         selectedTask,
       )
-    ) {
+    )
       return;
-    }
 
-    selectedTaskHydrationInFlightRef.current.add(selectedTaskId);
     let cancelled = false;
-
-    void window.electronAPI
-      .getTask(selectedTaskId)
-      .then((task: Task | null) => {
+    void loadTaskForHydration(
+      selectedTaskHydrationInFlightRef.current,
+      getTaskHydrationAttemptKey(selectedTaskId, selectedTask),
+      () => window.electronAPI.getTask(selectedTaskId),
+    )
+      .then((task) => {
         if (cancelled || !task || task.id !== selectedTaskId) return;
+        fetchedFullTaskForMentionMetadataRef.current.add(selectedTaskId);
         recordTaskHydrationAttemptSuccess(
           selectedTaskHydrationAttemptedRef.current,
           selectedTaskId,
@@ -4828,9 +4839,6 @@ export function App() {
         if (!cancelled) {
           console.error("Failed to hydrate selected task:", error);
         }
-      })
-      .finally(() => {
-        selectedTaskHydrationInFlightRef.current.delete(selectedTaskId);
       });
 
     return () => {
@@ -7424,10 +7432,10 @@ export function App() {
   const deferredEvents = useDeferredValue(events);
   const selectedTaskUsesLiveProjection =
     !replayControls.isReplayMode && isTaskPossiblyRunning(selectedTask?.status);
+  const projectionSource = selectedTaskUsesLiveProjection ? deferredEvents : events;
   const projectedTaskEvents = useMemo(
-    () =>
-      scopeEventsToTask(selectedTaskUsesLiveProjection ? deferredEvents : events, selectedTask?.id),
-    [selectedTaskUsesLiveProjection, deferredEvents, events, selectedTask?.id],
+    () => scopeEventsToTask(projectionSource, selectedTask?.id),
+    [projectionSource, selectedTask?.id],
   );
   const sharedTaskEventUi = useMemo(
     () =>
@@ -8708,44 +8716,6 @@ export function App() {
   const handleRightPanelHighlightConsumed = useCallback(() => {
     setRightPanelHighlight((prev) => (prev && prev.taskId === selectedTaskId ? null : prev));
   }, [selectedTaskId]);
-
-  // When opening a session from history, ensure we have the full task (including prompt)
-  // in case it wasn't in the initial list or has stale data
-  useEffect(() => {
-    if (!selectedTaskId || remoteTaskView || !window.electronAPI?.getTask) return;
-
-    const hasPrompt =
-      selectedTask && (selectedTask.rawPrompt || selectedTask.userPrompt || selectedTask.prompt);
-    const displayPrompt = [
-      selectedTask?.rawPrompt,
-      selectedTask?.userPrompt,
-      selectedTask?.prompt,
-    ].find((value) => typeof value === "string" && value.trim().length > 0);
-    const mayNeedMentionMetadata =
-      typeof displayPrompt === "string" &&
-      displayPrompt.includes("@") &&
-      !selectedTask?.agentConfig?.integrationMentions &&
-      !fetchedFullTaskForMentionMetadataRef.current.has(selectedTaskId);
-    if (hasPrompt && !mayNeedMentionMetadata) return;
-
-    let cancelled = false;
-    const fetchTask = async () => {
-      try {
-        const fullTask = (await window.electronAPI.getTask(selectedTaskId)) as Task | null;
-        if (cancelled || !fullTask) return;
-        fetchedFullTaskForMentionMetadataRef.current.add(selectedTaskId);
-        setTasks((prev) =>
-          upsertTaskPreservingIdentity(prev, fullTask, { prependIfMissing: true }),
-        );
-      } catch (error) {
-        if (!cancelled) console.error("Failed to fetch task for session view:", error);
-      }
-    };
-    void fetchTask();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedTaskId, remoteTaskView, selectedTask]);
 
   const openTaskById = useCallback(
     async (taskId: string, loadedTask?: Task) => {

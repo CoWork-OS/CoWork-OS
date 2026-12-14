@@ -33,6 +33,63 @@ export function splitLinesKeepEndings(text: string): string[] {
 
 type Op = { kind: "equal" | "removed" | "added"; text: string };
 
+// A path with at most this many insertions and deletions never moves farther
+// than this from the diagonal, even if the edits are thousands of lines apart.
+const EDIT_BAND = 16;
+
+/** Longest common subsequence lengths for the suffixes starting at (i, j). */
+function buildLcs(a: string[], b: string[]): (i: number, j: number) => number {
+  if (!a.length || !b.length) return () => 0;
+  if (Math.min(a.length, b.length) <= 4 * EDIT_BAND) return lcsTable(a, b);
+
+  // Compare integer IDs instead of repeatedly comparing the same long lines.
+  // Zero is reserved for lines absent from the earlier version.
+  const ids = new Map<string, number>();
+  const left = a.map((line) => {
+    let id = ids.get(line);
+    if (id === undefined) {
+      id = ids.size + 1;
+      ids.set(line, id);
+    }
+    return id;
+  });
+  const right = b.map((line) => ids.get(line) ?? 0);
+  if (!right.some(Boolean)) return () => 0;
+  const tryBand = Math.abs(a.length - b.length) <= EDIT_BAND;
+  return lcsTable(left, right, tryBand ? EDIT_BAND : 0);
+}
+
+function lcsTable(
+  a: string[] | number[],
+  b: string[] | number[],
+  band = 0,
+): (i: number, j: number) => number {
+  const n = a.length;
+  const m = b.length;
+  // Each band row represents columns i-band through i+band, plus a zero
+  // guard on either side. A full table uses ordinary row-major indexing.
+  const width = band ? 2 * band + 3 : m + 1;
+  const rowStart = (i: number) => i * width + (band ? band + 1 - i : 0);
+  // The shorter side has at most sqrt(MAX_DIFF_CELLS) lines.
+  const lengths = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    const row = rowStart(i);
+    const next = rowStart(i + 1);
+    const first = band ? Math.max(0, i - band) : 0;
+    const end = band ? Math.min(m, i + band + 1) : m;
+    for (let j = end - 1; j >= first; j--) {
+      lengths[row + j] =
+        a[i] === b[j]
+          ? lengths[next + j + 1] + 1
+          : Math.max(lengths[next + j], lengths[row + j + 1]);
+    }
+  }
+  // Accept the narrow table only when it proves *every* optimal path fits.
+  // Otherwise recompute in full, preserving the original deletion-first ties.
+  if (band && n + m - 2 * lengths[rowStart(0)] > band) return lcsTable(a, b);
+  return (i, j) => lengths[rowStart(i) + j];
+}
+
 function diffOps(a: string[], b: string[]): Op[] | null {
   // Common head and tail first: most edits are small and local.
   let head = 0;
@@ -49,15 +106,7 @@ function diffOps(a: string[], b: string[]): Op[] | null {
   const n = midA.length;
   const m = midB.length;
   if (n * m > MAX_DIFF_CELLS) return null;
-  // Longest common subsequence table, from the end.
-  const width = m + 1;
-  const lcs = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i -= 1)
-    for (let j = m - 1; j >= 0; j -= 1)
-      lcs[i * width + j] =
-        midA[i] === midB[j]
-          ? lcs[(i + 1) * width + j + 1] + 1
-          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+  const lcs = buildLcs(midA, midB);
   const ops: Op[] = a.slice(0, head).map((text) => ({ kind: "equal" as const, text }));
   let i = 0;
   let j = 0;
@@ -66,7 +115,7 @@ function diffOps(a: string[], b: string[]): Op[] | null {
       ops.push({ kind: "equal", text: midA[i] });
       i += 1;
       j += 1;
-    } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) {
+    } else if (lcs(i + 1, j) >= lcs(i, j + 1)) {
       ops.push({ kind: "removed", text: midA[i] });
       i += 1;
     } else {
@@ -164,8 +213,11 @@ export function revertHunk(
   return out.join("");
 }
 
-/** Rows for showing the diff: changed lines with a few lines around them, the rest folded. */
-export function diffRows(before: string, after: string): DiffRow[] | null {
+/** Review needs both rows and revert keys. Compute the alignment only once. */
+export function buildLineDiff(
+  before: string,
+  after: string,
+): { rows: DiffRow[]; hunks: DiffHunk[] } | null {
   const ops = diffOps(splitLinesKeepEndings(before), splitLinesKeepEndings(after));
   if (!ops) return null;
   const hunks = groupHunks(ops);
@@ -207,5 +259,10 @@ export function diffRows(before: string, after: string): DiffRow[] | null {
     }
   });
   flush();
-  return rows;
+  return { rows, hunks: hunks.map(({ opStart: _s, opEnd: _e, ...hunk }) => hunk) };
+}
+
+/** Changed lines with a few lines of context, the rest folded. */
+export function diffRows(before: string, after: string): DiffRow[] | null {
+  return buildLineDiff(before, after)?.rows ?? null;
 }

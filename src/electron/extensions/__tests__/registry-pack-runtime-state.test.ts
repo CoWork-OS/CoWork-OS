@@ -169,6 +169,34 @@ describe("PluginRegistry pack runtime state", () => {
     fs.rmSync(mocks.userDataDir, { recursive: true, force: true });
   });
 
+  it("lets queued work run between slow registrations without reordering or repeating packs", async () => {
+    const registry = await loadRegistry();
+    const manifests = ["one", "two"].map((name) => makeManifest({ name, skills: [] }));
+    mocks.discoverPlugins.mockResolvedValue(
+      manifests.map((manifest) => ({ path: manifest.name, manifest })),
+    );
+    const order: string[] = [];
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    try {
+      for (const manifest of manifests) {
+        mocks.loadPlugin.mockImplementationOnce(async () => {
+          order.push(manifest.name);
+          if (manifest.name === "one") {
+            elapsed += 20;
+            setImmediate(() => order.push("pending"));
+          }
+          return { success: true, plugin: makeLoadedPlugin(manifest) };
+        });
+      }
+      await Promise.all([registry.initialize(), registry.initialize()]);
+      expect(order).toEqual(["one", "pending", "two"]);
+      expect(mocks.discoverPlugins).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("does not register runtime content for admin-blocked packs", async () => {
     mocks.isPackAllowed.mockReturnValue(false);
     const registry = await loadRegistry();

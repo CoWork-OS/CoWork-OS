@@ -508,6 +508,17 @@ describe("GrepTools serialized output budget", () => {
     expect(matches).toEqual([row(first, 1), row("needle", 2)]);
   });
 
+  it("keeps counting matches after context fills the output budget", async () => {
+    const lines = Array.from({ length: 400 }, (_, i) => "needle " + i + "x".repeat(220));
+    const matches = await search(lines, 300);
+    expect(matches).toHaveLength(1);
+    expect(matches[0].line).toBe(1);
+    expect(mockDaemon.logEvent).toHaveBeenLastCalledWith("task", "tool_result", {
+      tool: "grep",
+      result: expect.objectContaining({ matchCount: 200, totalMatches: 200, truncated: true }),
+    });
+  });
+
   it("clips an oversized match on a Unicode boundary, counting its JSON escapes", async () => {
     const original = "needle " + '👋"\\\u0001'.repeat(12_000);
     const [match] = await search([original]);

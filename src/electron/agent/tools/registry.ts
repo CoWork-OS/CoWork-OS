@@ -17,7 +17,11 @@ import {
   DELEGATION_BRIEF_COMPLETION_HEADER,
   STRUCTURED_DELEGATION_BRIEF_HEADER,
 } from "../executor-prompt-heuristics-utils";
-import { isEnvironmentTool } from "../../../shared/execution-environment";
+import {
+  isEnvironmentTool,
+  isToolSupportedInEnvironment,
+  type ExecutionEnvironmentSelection,
+} from "../../../shared/execution-environment";
 import { describeSpaceExecution } from "../../../shared/space-sandbox";
 import { trailingBackgroundCommand } from "./trailing-background-command";
 import { pushesSpawnedAgentResult } from "../background-process-notifications";
@@ -718,6 +722,11 @@ const MAX_NATIVE_CONNECT_CARDS = 2;
 /** Tools that write a file, after which after_file_edit hooks run. */
 const FILE_EDIT_TOOLS = new Set(["write_file", "edit_file", "copy_file", "rename_file"]);
 
+interface ToolListingContext {
+  environmentSelected: boolean;
+  thirdPartyGatewayTask: boolean;
+}
+
 export class ToolRegistry {
   private attemptSource?: () => ToolAttemptTracker;
 
@@ -969,7 +978,9 @@ export class ToolRegistry {
     this.toolDescriptionsCache.clear();
   }
 
-  private buildToolCatalogVersion(): string {
+  private buildToolCatalogVersion(
+    executionEnvironment: ExecutionEnvironmentSelection | null,
+  ): string {
     const hash = createHash("sha1");
     const builtinSettings = BuiltinToolsSettingsManager.loadSettings();
     const mcpSettings = MCPSettingsManager.loadSettings();
@@ -1023,7 +1034,7 @@ export class ToolRegistry {
         deniedTools: Array.from(this.toolRestrictionSet.tools.values()).sort(),
         deniedGroups: Array.from(this.toolRestrictionSet.groups.values()).sort(),
         denyAllTools: this.toolRestrictionSet.denyAll,
-        executionEnvironment: this.environmentController?.().selection() ?? null,
+        executionEnvironment,
         botWorksOn: this.currentBotWorksOn() ?? null,
         headless: isHeadlessMode(),
         deepWorkMode: this._deepWorkMode,
@@ -1056,12 +1067,14 @@ export class ToolRegistry {
   }
 
   getToolCatalogVersion(): string {
-    return this.buildToolCatalogVersion();
+    return this.buildToolCatalogVersion(this.environmentController?.().selection() ?? null);
   }
 
-  private buildToolDefinitionsCacheKey(): string {
+  private buildToolDefinitionsCacheKey(
+    executionEnvironment = this.environmentController?.().selection() ?? null,
+  ): string {
     return JSON.stringify({
-      catalogVersion: this.getToolCatalogVersion(),
+      catalogVersion: this.buildToolCatalogVersion(executionEnvironment),
       workspacePath: this.workspace.path,
       workspaceId: this.workspace.id,
       shellEnabled: this.workspace.permissions.shell,
@@ -1070,7 +1083,7 @@ export class ToolRegistry {
       deniedTools: Array.from(this.toolRestrictionSet.tools.values()).sort(),
       deniedGroups: Array.from(this.toolRestrictionSet.groups.values()).sort(),
       denyAllTools: this.toolRestrictionSet.denyAll,
-      executionEnvironment: this.environmentController?.().selection() ?? null,
+      executionEnvironment,
       botWorksOn: this.currentBotWorksOn() ?? null,
       headless: isHeadlessMode(),
       deepWorkMode: this._deepWorkMode,
@@ -1216,35 +1229,33 @@ export class ToolRegistry {
   private validateToolSemanticsInvariant(tools: LLMTool[]): void {
     if (this.semanticsInvariantLogged) return;
 
-    const duplicateToolNames = tools
-      .map((tool) => String(tool?.name || ""))
-      .filter(Boolean)
-      .filter((toolName, index, list) => list.indexOf(toolName) !== index)
-      .filter((toolName, index, list) => list.indexOf(toolName) === index);
-
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    const missingSemantics: string[] = [];
+    const artifactSchemaMismatches: string[] = [];
+    const artifactToolNames: string[] = [];
     const artifactToolPattern = /^(?:create|generate)_(?:document|spreadsheet|presentation)$/;
-    const missingSemantics = tools
-      .map((tool) => String(tool?.name || ""))
-      .filter((toolName) => artifactToolPattern.test(toolName))
-      .filter((toolName) => !getToolSemanticsUtil(toolName));
-    const artifactSchemaMismatches = tools
-      .map((tool) => {
-        const toolName = String(tool?.name || "");
-        const semantics = getToolSemanticsUtil(toolName);
-        if (!semantics || !isArtifactGenerationToolNameUtil(toolName)) return null;
-        if (toolName !== semantics.canonicalName) return null;
-        const requiredInputSchemaKey = semantics.requiredInputSchemaKey;
-        if (!requiredInputSchemaKey) return null;
-        const properties = (tool as Any)?.input_schema?.properties;
-        if (
-          properties &&
-          Object.prototype.hasOwnProperty.call(properties, requiredInputSchemaKey)
-        ) {
-          return null;
-        }
-        return `${toolName} missing required input schema key "${requiredInputSchemaKey}"`;
-      })
-      .filter((entry): entry is string => Boolean(entry));
+    for (const tool of tools) {
+      const toolName = String(tool?.name || "");
+      if (!toolName) continue;
+      if (seen.has(toolName)) duplicates.add(toolName);
+      else seen.add(toolName);
+      const semantics = getToolSemanticsUtil(toolName);
+      if (!semantics) {
+        if (artifactToolPattern.test(toolName)) missingSemantics.push(toolName);
+        continue;
+      }
+      if (!isArtifactGenerationToolNameUtil(toolName)) continue;
+      artifactToolNames.push(toolName);
+      if (toolName !== semantics.canonicalName) continue;
+      const key = semantics.requiredInputSchemaKey;
+      if (!key) continue;
+      const properties = tool?.input_schema?.properties;
+      if (!properties || !Object.prototype.hasOwnProperty.call(properties, key)) {
+        artifactSchemaMismatches.push(`${toolName} missing required input schema key "${key}"`);
+      }
+    }
+    const duplicateToolNames = [...duplicates];
 
     const invariantViolations = [
       ...(duplicateToolNames.length > 0
@@ -1266,9 +1277,6 @@ export class ToolRegistry {
       return;
     }
 
-    const artifactToolNames = tools
-      .map((tool) => String(tool?.name || ""))
-      .filter((toolName) => isArtifactGenerationToolNameUtil(toolName));
     if (artifactToolNames.length > 0) {
       console.log(
         `[ToolRegistry] Tool semantics invariant passed for: ${artifactToolNames.join(", ")}`,
@@ -1584,10 +1592,14 @@ export class ToolRegistry {
   }
 
   /** Whether the bot's "Works on" setting takes this tool away. */
-  private isBlockedByBotWorksOn(toolName: string): boolean {
+  private isBlockedByBotWorksOn(toolName: string, environmentSelected?: boolean): boolean {
     const worksOn = this.currentBotWorksOn();
     const restricted = worksOn === "browser" || worksOn === "off" || worksOn === "own_desktop";
-    if (this.environmentController?.().isSelected() && isEnvironmentTool(toolName)) return false;
+    if (
+      (environmentSelected ?? this.environmentController?.().isSelected()) &&
+      isEnvironmentTool(toolName)
+    )
+      return false;
     const kind = computerToolKind(toolName, {
       // Only a restricted setting needs to know whether an MCP tool drives this computer.
       hostDesktopMcp: restricted && this.getCodexConsentServer(toolName) !== null,
@@ -1643,10 +1655,14 @@ export class ToolRegistry {
    * The boundary of a run in a bot's own folder, by the tool's class (shared/tool-boundaries):
    * a tool nobody classified, or one that reaches past the bot's folder, is refused.
    */
-  private isBlockedByBotContainment(toolName: string): boolean {
+  private isBlockedByBotContainment(toolName: string, environmentSelected?: boolean): boolean {
     if (!this.isBotContainedTask()) return false;
     // These tools are dispatched to the selected guest, never to the host boundary class.
-    if (this.environmentController?.().isSelected() && isEnvironmentTool(toolName)) return false;
+    if (
+      (environmentSelected ?? this.environmentController?.().isSelected()) &&
+      isEnvironmentTool(toolName)
+    )
+      return false;
     let prefix = "mcp_";
     try {
       prefix = MCPSettingsManager.loadSettings().toolNamePrefix || prefix;
@@ -1661,59 +1677,46 @@ export class ToolRegistry {
   }
 
   /** Denied by this task's own restrictions (agent config, skills or the task's wording). */
-  private isDeniedByTaskRestrictions(toolName: string): boolean {
+  private isDeniedByTaskRestrictions(toolName: string, listing?: ToolListingContext): boolean {
     if (isToolDeniedByRestrictions(toolName, this.toolRestrictionSet)) return true;
     if (this.isConnectorTurnedOff(toolName)) return true;
     try {
-      if (this.isBlockedByBotWorksOn(toolName)) return true;
-      if (this.isBlockedByBotContainment(toolName)) return true;
+      if (this.isBlockedByBotWorksOn(toolName, listing?.environmentSelected)) return true;
+      if (this.isBlockedByBotContainment(toolName, listing?.environmentSelected)) return true;
     } catch {
       // Unavailable routing/containment authority is a denial, never a host fallback.
       return true;
     }
-    if (TERMINAL_TAB_TOOL_NAMES.has(toolName) && this.isTerminalTabReadDenied()) return true;
-    return false;
+    return TERMINAL_TAB_TOOL_NAMES.has(toolName) && this.isTerminalTabReadDenied(listing);
   }
 
   /**
    * The user's own terminal tabs: never read for someone else's channel message, and only
    * where this task may run commands (a task-level run_command restriction covers them too).
    */
-  private isTerminalTabReadDenied(): boolean {
+  private isTerminalTabReadDenied(listing?: ToolListingContext): boolean {
     return (
-      isThirdPartyGatewayTask(this.daemon.getTask?.(this.taskId)) ||
-      this.isDeniedByTaskRestrictions("run_command")
+      (listing?.thirdPartyGatewayTask ??
+        isThirdPartyGatewayTask(this.daemon.getTask?.(this.taskId))) ||
+      this.isDeniedByTaskRestrictions("run_command", listing)
     );
   }
 
   isToolAllowed(toolName: string): boolean {
     try {
-      if (
-        this.environmentController?.().isSelected() &&
-        !this.environmentController().supports(toolName)
-      )
-        return false;
+      return this.isToolAllowedForListing(toolName, {
+        environmentSelected: this.environmentController().isSelected(),
+        thirdPartyGatewayTask: isThirdPartyGatewayTask(this.daemon.getTask?.(this.taskId)),
+      });
     } catch {
       return false;
     }
-    if (
-      toolName.startsWith("android_phone_") &&
-      isThirdPartyGatewayTask(this.daemon.getTask?.(this.taskId))
-    )
-      return false;
-    if (TERMINAL_TAB_TOOL_NAMES.has(toolName) && this.isTerminalTabReadDenied()) return false;
-    if (isToolDeniedByRestrictions(toolName, this.toolRestrictionSet)) {
-      return false;
-    }
-    if (this.isConnectorTurnedOff(toolName)) return false;
-    if (this.isBlockedByBotWorksOn(toolName)) {
-      return false;
-    }
-    // A contained run refuses these when called (isDeniedByTaskRestrictions); offering them
-    // would only spend the model's turns on calls that cannot succeed.
-    if (this.isBlockedByBotContainment(toolName)) {
-      return false;
-    }
+  }
+
+  private isToolAllowedForListing(toolName: string, listing: ToolListingContext): boolean {
+    if (listing.environmentSelected && !isToolSupportedInEnvironment(toolName)) return false;
+    if (toolName.startsWith("android_phone_") && listing.thirdPartyGatewayTask) return false;
+    if (this.isDeniedByTaskRestrictions(toolName, listing)) return false;
     return isToolAllowedQuick(toolName, this.workspace, this.gatewayContext);
   }
 
@@ -1723,7 +1726,11 @@ export class ToolRegistry {
    * Sorts tools by priority (high priority tools first)
    */
   getTools(): LLMTool[] {
-    const cacheKey = this.buildToolDefinitionsCacheKey();
+    // Selection reads the task and possibly its role from SQLite. Share it only within
+    // this synchronous listing so the cache key and all tools see the same environment.
+    const executionEnvironment = this.environmentController().selection() ?? null;
+    const environmentSelected = executionEnvironment !== null;
+    const cacheKey = this.buildToolDefinitionsCacheKey(executionEnvironment);
     if (this.cachedToolDefinitionsKey === cacheKey && this.cachedToolDefinitions) {
       return this.cachedToolDefinitions.slice();
     }
@@ -1756,7 +1763,7 @@ export class ToolRegistry {
           )
         : []),
     ];
-    if (this.approvedProofLabCase && !this.environmentController().isSelected()) {
+    if (this.approvedProofLabCase && !environmentSelected) {
       allTools.push(PROOF_LAB_TOOL);
     }
     if (this.protectedCredentialService) {
@@ -2029,7 +2036,7 @@ export class ToolRegistry {
 
     // Always add mention tools (enables multi-agent collaboration)
     allTools.push(...MentionTools.getToolDefinitions());
-    if (this.environmentController().isSelected())
+    if (environmentSelected)
       allTools.push({
         name: "computer_environment",
         description:
@@ -2092,8 +2099,17 @@ export class ToolRegistry {
     }
 
     // Filter tools based on security policy (workspace + gateway context)
-    let filteredTools = allTools.filter((tool) => this.isToolAllowed(tool.name));
-    if (this.environmentController().isSelected())
+    const listing = {
+      environmentSelected,
+      thirdPartyGatewayTask: isThirdPartyGatewayTask(proposingTask),
+    };
+    const blockedTools: string[] = [];
+    let filteredTools = allTools.filter((tool) => {
+      const allowed = this.isToolAllowedForListing(tool.name, listing);
+      if (!allowed && this.gatewayContext) blockedTools.push(tool.name);
+      return allowed;
+    });
+    if (environmentSelected)
       filteredTools = filteredTools.map((tool) =>
         isEnvironmentTool(tool.name)
           ? {
@@ -2165,11 +2181,10 @@ export class ToolRegistry {
     });
 
     // Log filtered tools for debugging
-    const blockedTools = allTools.filter((tool) => !this.isToolAllowed(tool.name));
     if (blockedTools.length > 0 && this.gatewayContext) {
       console.log(
         `[ToolRegistry] Blocked ${blockedTools.length} tools for ${this.gatewayContext} context:`,
-        blockedTools.map((t) => t.name).join(", "),
+        blockedTools.join(", "),
       );
     }
     if (disabledBySettings.length > 0) {

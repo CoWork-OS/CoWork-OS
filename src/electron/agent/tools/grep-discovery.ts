@@ -13,9 +13,6 @@ import {
 } from "../../security/project-access";
 const MAX_GREP_FILE_BYTES = 1024 * 1024;
 class FileDiscoveryLimitError extends Error {}
-interface CandidateEvaluator {
-  evaluate(pattern: string, flags: string, texts: string[], mode: "test"): Promise<number[]>;
-}
 const GIT_IGNORE_LIST_TIMEOUT_MS = 5_000;
 const GIT_IGNORE_LIST_MAX_BYTES = 8 * 1024 * 1024;
 // Git pointer files (`.git` files, `commondir`, a worktree's `gitdir`) hold one path; anything
@@ -50,7 +47,6 @@ export class GrepDiscovery {
     globPattern: string | undefined,
     agentRoleId: string | null,
     projectAccessCache: Map<string, boolean>,
-    evaluator: CandidateEvaluator,
   ): Promise<{ files: string[]; gitIgnoredSkipped: number }> {
     this.startedAt = Date.now();
     this.entriesVisited = 0;
@@ -65,7 +61,6 @@ export class GrepDiscovery {
       globRegex,
       agentRoleId,
       projectAccessCache,
-      evaluator,
       gitIgnored,
     );
 
@@ -194,7 +189,6 @@ export class GrepDiscovery {
     globRegex: RegExp | null,
     agentRoleId: string | null,
     projectAccessCache: Map<string, boolean>,
-    evaluator: CandidateEvaluator,
     gitIgnored: { paths: ReadonlySet<string>; skipped: number },
     depth: number = 0,
   ): Promise<void> {
@@ -245,32 +239,6 @@ export class GrepDiscovery {
       return;
     }
 
-    // Glob candidates are tested in batches inside this worker; flush before
-    // recursing so files keep their directory-walk order.
-    const globCandidates: Array<{
-      fullPath: string;
-      relative: string;
-      name: string;
-      ignored: boolean;
-    }> = [];
-    const flushGlobCandidates = async () => {
-      if (!globRegex || globCandidates.length === 0) return;
-      const batch = globCandidates.splice(0);
-      const matched = new Set(
-        await evaluator.evaluate(
-          globRegex.source,
-          globRegex.flags,
-          batch.flatMap((candidate) => [candidate.relative, candidate.name]),
-          "test",
-        ),
-      );
-      batch.forEach((candidate, index) => {
-        if (!matched.has(2 * index) && !matched.has(2 * index + 1)) return;
-        if (candidate.ignored) gitIgnored.skipped += 1;
-        else files.push(candidate.fullPath);
-      });
-    };
-
     try {
       const entries = fs.readdirSync(currentPath, { withFileTypes: true });
 
@@ -283,6 +251,13 @@ export class GrepDiscovery {
         const fullPath = path.join(currentPath, entry.name);
         const relativePath = path.relative(basePath, fullPath).split(path.sep).join("/");
 
+        // Match names inside the deadline-bound discovery worker. Only matching
+        // text files need path resolution. Check access before stat or counting skips.
+        if (entry.isFile()) {
+          if (this.isBinaryFile(entry.name)) continue;
+          if (globRegex && !globRegex.test(relativePath) && !globRegex.test(entry.name)) continue;
+        }
+
         if (
           evaluateWorkspaceFilesystemAccess(this.workspace, fullPath, "read").decision !== "allow"
         ) {
@@ -294,7 +269,6 @@ export class GrepDiscovery {
             gitIgnored.skipped += 1;
             continue;
           }
-          await flushGlobCandidates();
           await this.walkDirectory(
             fullPath,
             basePath,
@@ -302,7 +276,6 @@ export class GrepDiscovery {
             globRegex,
             agentRoleId,
             projectAccessCache,
-            evaluator,
             gitIgnored,
             depth + 1,
           );
@@ -310,9 +283,6 @@ export class GrepDiscovery {
           if (await this.isDeniedByProjectAccess(fullPath, agentRoleId, projectAccessCache)) {
             continue;
           }
-
-          // Skip binary and large files
-          if (this.isBinaryFile(entry.name)) continue;
 
           try {
             const stats = fs.statSync(fullPath);
@@ -322,13 +292,7 @@ export class GrepDiscovery {
             continue;
           }
 
-          // Apply glob filter if specified; ignored files only count as skipped if they match it.
-          const ignored = gitIgnored.paths.has(relativePath);
-          if (globRegex) {
-            globCandidates.push({ fullPath, relative: relativePath, name: entry.name, ignored });
-            continue;
-          }
-          if (ignored) {
+          if (gitIgnored.paths.has(relativePath)) {
             gitIgnored.skipped += 1;
             continue;
           }
@@ -336,7 +300,6 @@ export class GrepDiscovery {
           files.push(fullPath);
         }
       }
-      await flushGlobCandidates();
     } catch (error) {
       if (error instanceof FileDiscoveryLimitError) throw error;
       // Skip directories we can't read

@@ -45,6 +45,13 @@ describe("saved artifact inspection", () => {
     expect(good.scope).toContain("Line totals checked");
   });
 
+  it("keeps the arithmetic size limit when checking previously parsed records", async () => {
+    const csv = "item,quantity,unit_cost,total\n" + "x".repeat(100_000) + ",1,2,99";
+    const result = await inspect("csv", csv);
+    expect(result.scope).toContain("structure only");
+    expect(result.findings).toEqual([]);
+  });
+
   it("does not generalize arithmetic to unknown tables or miscount quoted lines", async () => {
     expect((await inspect("csv", 'a,b,c\r\n"one,\ntwo",2,3')).findings).toEqual([]);
     expect((await inspect("tsv", "a\tb\nc\td\te")).findings).toEqual([

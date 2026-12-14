@@ -4,10 +4,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
+import { readFile } from "fs/promises";
 import os from "os";
 import path from "path";
 import type { Workspace } from "../../../../shared/types";
 import { FileTools } from "../file-tools";
+
+vi.mock("fs/promises", { spy: true });
 
 describe("FileTools search_files truncation", () => {
   let tmpDir: string;
@@ -61,5 +64,26 @@ describe("FileTools search_files truncation", () => {
     expect(result.matches).toEqual([]);
     expect(result.truncated).toBe(false);
     expect(result.truncationReason).toBeUndefined();
+  });
+
+  it("prefers name hits without opening those files and still searches inside matching directories", async () => {
+    const dir = path.join(tmpDir, "Notes");
+    fs.mkdirSync(dir);
+    const nameHit = path.join(dir, "notes.txt");
+    const contentHit = path.join(dir, "other.txt");
+    fs.writeFileSync(nameHit, "NOTES");
+    fs.writeFileSync(contentHit, "Notes");
+    vi.mocked(readFile).mockClear();
+    const result = await fileTools.searchFiles("nOtEs");
+    expect(result.matches).toHaveLength(3);
+    expect(result.matches).toEqual(
+      expect.arrayContaining([
+        { path: "Notes", type: "filename" },
+        { path: path.relative(tmpDir, nameHit), type: "filename" },
+        { path: path.relative(tmpDir, contentHit), type: "content" },
+      ]),
+    );
+    expect(readFile).not.toHaveBeenCalledWith(nameHit, "utf-8");
+    expect(readFile).toHaveBeenCalledWith(contentHit, "utf-8");
   });
 });

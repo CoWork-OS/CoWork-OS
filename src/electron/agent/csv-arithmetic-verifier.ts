@@ -1,7 +1,20 @@
 import path from "node:path";
 
+export const MAX_CSV_ARITHMETIC_CHARS = 100_000;
+
 /** Parse whole records, including quoted separators and newlines, within the caller's size limit. */
-export function parseTableRecords(content: string, separator: "," | "\t"): string[][] | null {
+export function parseTableRecords(
+  content: string,
+  separator: "," | "\t",
+  options?: { allowWhitespaceAfterQuote?: boolean },
+): string[][] | null {
+  if (!content.includes('"')) {
+    const lines = content.split(/\r\n|[\r\n]/);
+    // Trim blank records using the same rule as the quoted parser, including
+    // records containing only separators and whitespace.
+    const rows = lines.map((line) => line.split(separator));
+    return trimBlankRecords(rows);
+  }
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -30,12 +43,17 @@ export function parseTableRecords(content: string, separator: "," | "\t"): strin
       }
     } else if (ch === '"' && !field && !closedQuote) quoted = true;
     else {
+      if (closedQuote && options?.allowWhitespaceAfterQuote && /\s/.test(ch)) continue;
       if (closedQuote || ch === '"') return null;
       field += ch;
     }
   }
   if (quoted) return null;
   if (field || row.length || closedQuote) rows.push([...row, field]);
+  return trimBlankRecords(rows);
+}
+
+function trimBlankRecords(rows: string[][]): string[][] {
   // Trailing blank lines are not data rows.
   while (rows.length && rows[rows.length - 1].every((cell) => !cell.trim())) rows.pop();
   return rows;
@@ -45,9 +63,12 @@ export function parseTableRecords(content: string, separator: "," | "\t"): strin
 // final TOTAL row. Tax, discounts, formulas, subtotals and rounding policies
 // need an explicit schema and are not inferred here.
 export function checkCsvArithmetic(content: string): string[] | null {
-  if (content.length > 100_000) return null;
+  if (content.length > MAX_CSV_ARITHMETIC_CHARS) return null;
   const rows = parseTableRecords(content, ",");
-  if (!rows) return null;
+  return rows ? checkCsvRecordArithmetic(rows) : null;
+}
+
+export function checkCsvRecordArithmetic(rows: string[][]): string[] | null {
   if (rows.length < 2 || rows.length > 1_000) return null;
   const header = rows[0].map((cell) =>
     cell

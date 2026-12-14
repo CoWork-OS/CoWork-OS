@@ -1033,7 +1033,9 @@ export function installBrowserHostBridge(
     supported[name] = async (...args: unknown[]) => {
       while (args.length > 0 && args[args.length - 1] === undefined) args.pop();
       if (name === "getLLMSettings") return readProviderSettingsSnapshot();
-      const requestArgs = [...args];
+      // Only Electron accepts a workspace for task skills. The browser host
+      // exposes the shared catalog through a zero-argument read.
+      const requestArgs = name === "listTaskSkills" ? [] : [...args];
       const providerSettingsMutation = PROVIDER_SETTINGS_MUTATION_METHODS.has(name);
       if (providerSettingsMutation) {
         if (providerSettingsRevisionBlocked) {
@@ -1744,6 +1746,9 @@ export function installBrowserHostBridge(
     "onTraySelectWorkspace",
     "checkForUpdates",
     "listBotConversations",
+    // Home reads personalApps.list when a real workspace opens. A generic method
+    // stub would masquerade as this desktop-only namespace and crash startup.
+    "personalApps",
     // Local server management is optional in ElectronAPI and currently has no
     // browser-host service. The settings UI checks the method manifest and
     // disables these controls with an explanation.

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>CoWork OS · Blind review</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f7f6f0; color: #172f2d; font: 16px/1.5 system-ui, sans-serif }
+    main { max-width: 55rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 3rem }
+    header, footer, nav { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap }
+    header, footer { padding-block: 1rem; border-block: 1px solid #c8cfc9; justify-content: space-between }
+    header { border-top: 0; padding-top: 0 }
+    h1 { font: 500 clamp(2rem, 5vw, 3rem)/1.12 Georgia, serif; margin: 0 }
+    p { margin: .65rem 0 }
+    small, label { font-size: .89rem; font-weight: 550 }
+    small, .note { color: #44635d }
+    .note { font-size: .88rem }
+    nav { margin-top: 1.4rem; justify-content: space-between }
+    nav select { max-width: 100%; text-transform: capitalize }
+    section { padding: .5rem 0 1.3rem }
+    aside { padding-left: 1rem; margin: 1rem 0 .4rem; border-left: 3px solid #bb572f }
+    .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: 1rem }
+    fieldset { min-width: 0; margin: 0; border: 0; padding: 0 }
+    .pair fieldset { border-top: 1px solid #aebfb8; padding-top: .5rem }
+    legend { padding: 0 .65rem 0 0; font-weight: 650; font-size: 1.05rem }
+    label { display: block }
+    label > :is(input, select, textarea) { width: 100%; display: block; margin: .2rem 0 .7rem }
+    button, select, textarea, input { font: inherit; color: inherit; border: 1px solid #99aca5; border-radius: .4rem; background: #fff; padding: .6rem .8rem; min-height: 2.7rem }
+    button, select, input[type=radio] { cursor: pointer }
+    :focus-visible { outline: 3px solid #b7512e; outline-offset: 3px }
+    button.primary { color: white; background: #124e44; border-color: #124e44 }
+    button:hover:enabled { box-shadow: inset 0 0 0 1px currentColor }
+    button:disabled { opacity: .48; cursor: default }
+    input[type=radio] { min-height: auto; margin: 0 .2rem 0 0; accent-color: #124e44 }
+    #choice { margin: .8rem 0 .4rem }
+    #choice label { display: inline-flex; gap: .2rem; align-items: center; padding: .5rem 1.2rem .5rem 0; cursor: pointer }
+    #reason { resize: vertical; font-weight: 400 }
+    #status { color: #8d361a; font-weight: 550 }
+    footer { border-bottom: 0 }
+    progress { width: 100%; height: .4rem; accent-color: #124e44; display: block }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div><small>CoWork OS</small><h1>Blind review</h1></div>
+      <button id="resume">Resume from file</button>
+      <input id="upload" type="file" accept=".json" hidden>
+    </header>
+    <nav aria-label="Select a brief">
+      <select id="picker" aria-label="Brief"></select>
+      <small id="count" aria-live="polite"></small>
+      <progress aria-label="Completed briefs"></progress>
+    </nav>
+    <section aria-label="Assignment" aria-live="polite">
+      <p id="assignment"></p>
+      <aside><strong>Check both versions</strong><p id="check"></p></aside>
+      <p class="note">Open the A and B files for this brief. Judge the first delivery before making edits. Leave repair time blank if you didn’t measure it.</p>
+    </section>
+    <div class="pair"></div>
+    <template>
+      <fieldset>
+        <legend></legend>
+        <label>Would you use it as delivered?
+          <select><option value="">Choose…</option><option value="yes">Yes</option><option value="no">No</option></select>
+        </label>
+        <label>Repair time in minutes <input type="number" step="any" min="0" inputmode="decimal"></label>
+      </fieldset>
+    </template>
+    <fieldset id="choice">
+      <legend>Which would you choose?</legend>
+      <label><input type="radio" name="preference" value="A">A</label>
+      <label><input type="radio" name="preference" value="B">B</label>
+      <label><input type="radio" name="preference" value="tie">Equal</label>
+      <label><input type="radio" name="preference" value="neither">Neither</label>
+    </fieldset>
+    <label>What decided it?<textarea id="reason" rows="2" placeholder="Name a specific detail, decision or error."></textarea></label>
+    <p id="status" role="status"></p>
+    <footer>
+      <button id="back">Previous</button>
+      <button id="next">Next brief</button>
+      <button class="primary" id="save">Save review</button>
+    </footer>
+    <p class="note">Your answers stay on this page until you save a local JSON file. You can resume with that file later.</p>
+  </main>
+  <script type="application/json" id="packet">__BLIND_SHEET__</script>
+  <script>
+    const $ = (selector) => document.querySelector(selector);
+    const sheet = JSON.parse($("#packet").textContent);
+    const ids = Object.keys(sheet.cases);
+    const picker = $("#picker");
+    const sides = ["A", "B"];
+    for (const [index, id] of ids.entries()) picker.add(new Option((index + 1) + ". " + id.replaceAll("-", " "), id));
+    const controls = sides.map(side => {
+      const field = $("template").content.firstElementChild.cloneNode(true);
+      field.querySelector("legend").textContent = "Version " + side;
+      $(".pair").append(field);
+      return { side, accept: field.querySelector("select"), minutes: field.querySelector("input") };
+    });
+    const choices = [...document.getElementsByName("preference")];
+    const complete = row => row.preferred && row.reason.trim() && sides.every(side => row[side].acceptedFirstTry !== null);
+    let current = ids[0];
+    let dirty = false;
+    function progress() {
+      const count = ids.filter(id => complete(sheet.cases[id])).length;
+      $("#count").textContent = count + " of " + ids.length + " reviewed";
+      $("progress").max = ids.length;
+      $("progress").value = count;
+    }
+    function show(id) {
+      current = picker.value = id;
+      const row = sheet.cases[id];
+      $("#assignment").textContent = row.assignment;
+      $("#check").textContent = row.check;
+      for (const {side, accept, minutes} of controls) {
+        const answer = row[side];
+        accept.value = answer.acceptedFirstTry === null ? "" : answer.acceptedFirstTry ? "yes" : "no";
+        minutes.value = answer.correctionMinutes ?? "";
+      }
+      for (const item of choices) item.checked = item.value === row.preferred;
+      $("#reason").value = row.reason;
+      $("#status").textContent = "";
+      $("#back").disabled = id === ids[0];
+      $("#next").disabled = id === ids.at(-1);
+      progress();
+    }
+    function record() {
+      const row = sheet.cases[current];
+      for (const {side, accept, minutes} of controls) {
+        row[side].acceptedFirstTry = accept.value ? accept.value === "yes" : null;
+        row[side].correctionMinutes = minutes.value === "" ? null : minutes.valueAsNumber;
+      }
+      row.preferred = choices.find(item => item.checked)?.value ?? null;
+      row.reason = $("#reason").value;
+      dirty = true;
+      progress();
+      $("#status").textContent = "";
+    }
+    function move(id) {
+      picker.value = current;
+      if (controls.some(({minutes}) => !minutes.reportValidity())) return;
+      show(id);
+      picker.focus();
+    }
+    for (const el of document.querySelectorAll(".pair select,.pair input,#choice input,textarea"))
+      el.addEventListener("input", record);
+    picker.onchange = () => move(picker.value);
+    $("#back").onclick = () => move(ids[ids.indexOf(current) - 1]);
+    $("#next").onclick = () => move(ids[ids.indexOf(current) + 1]);
+    $("#save").onclick = () => {
+      if (controls.some(({minutes}) => !minutes.reportValidity())) return;
+      const file = new Blob([JSON.stringify(sheet, null, 2)], {type:"application/json"});
+      const link = document.createElement("a");
+      link.download = "review.json";
+      link.href = URL.createObjectURL(file);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+      dirty = false;
+      $("#status").textContent = "Download requested. Check that review.json was saved before closing.";
+    };
+    $("#resume").onclick = () => $("#upload").click();
+    $("#upload").onchange = async (event) => {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      try {
+        const incoming = JSON.parse(await file.text());
+        if (incoming.run !== sheet.run) throw new Error();
+        for (const id of ids) {
+          const row = incoming.cases[id];
+          if (row.assignment !== sheet.cases[id].assignment || row.check !== sheet.cases[id].check ||
+              typeof row.reason !== "string" || ![null,"A","B","tie","neither"].includes(row.preferred)) throw new Error();
+          for (const side of sides) {
+            const {acceptedFirstTry, correctionMinutes: minutes} = row[side];
+            if (![null,true,false].includes(acceptedFirstTry) || (minutes !== null && (!Number.isFinite(minutes) || minutes < 0))) throw new Error();
+          }
+        }
+        if (dirty && !confirm("Replace your unsaved answers with this file?")) return;
+        sheet.cases = incoming.cases;
+        dirty = false;
+        show(ids.find(id => !complete(sheet.cases[id])) ?? ids[0]);
+      } catch {
+        $("#status").textContent = "Choose a review.json saved from this set of briefs.";
+      }
+    };
+    window.addEventListener("beforeunload", event => {
+      if (dirty) { event.preventDefault(); event.returnValue = true; }
+    });
+    show(current);
+  </script>
+</body>
+</html>

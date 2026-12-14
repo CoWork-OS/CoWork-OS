@@ -1129,7 +1129,7 @@ export class WorkSessionProtocolRepository {
     const existing = this.findBoundSessionId(normalizedTaskId);
     if (existing && existing !== normalizedSessionId) {
       throw new WorkSessionProtocolError(
-        `Task ${normalizedTaskId} is already bound to session ${existing.session_id}`,
+        `Task ${normalizedTaskId} is already bound to session ${existing}`,
         "TASK_SESSION_CONFLICT",
       );
     }

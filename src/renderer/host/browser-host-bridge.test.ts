@@ -222,7 +222,7 @@ describe("browser host bridge", () => {
     dispose();
   });
 
-  it("leaves optional native local-model controls absent so browser UI can gate them", () => {
+  it("leaves optional native APIs absent so browser UI can gate them", () => {
     const fakeWindow = stubBrowserWindow();
     const dispose = installBrowserHostBridge(
       { request: vi.fn() } as unknown as BrowserHostTransport,
@@ -238,7 +238,21 @@ describe("browser host bridge", () => {
     expect(api.onTrayNewTask).toBeUndefined();
     expect(api.onTrayOpenSettings).toBeUndefined();
     expect(api.onTraySelectWorkspace).toBeUndefined();
+    expect(api.personalApps).toBeUndefined();
     expect(typeof api.createTask).toBe("function");
+    dispose();
+  });
+
+  it("loads the browser shortcut catalog when Home passes an Electron workspace ID", async () => {
+    const fakeWindow = stubBrowserWindow();
+    const request = vi.fn(async () => [{ id: "outline" }]);
+    const dispose = installBrowserHostBridge({ request } as unknown as BrowserHostTransport, {
+      ...session,
+      desktopMethods: { listTaskSkills: { mutation: false } },
+    });
+    const api = fakeWindow.electronAPI as unknown as typeof window.electronAPI;
+    expect(await api.listTaskSkills(workspace.id)).toEqual([{ id: "outline" }]);
+    expect(request).toHaveBeenCalledWith("desktop.listTaskSkills", { args: [] }, expect.anything());
     dispose();
   });
 

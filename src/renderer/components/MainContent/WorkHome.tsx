@@ -135,13 +135,11 @@ export function HomeWork({
   const waiting = hasToday ? [] : sessions.needsYou;
   const recent = sessions.recent;
   const empty = !hasToday && !waiting.length && !recent.length;
-  const showExamples = !hasDraft;
-  const examples = showExamples && (
+  const examples = (
     <button type="button" className="work-home-link" onClick={onExamples}>
       Browse examples
     </button>
   );
-  if (empty && !showExamples) return null;
   return (
     <div className="work-home-activity">
       {waiting.length > 0 && (
@@ -176,8 +174,8 @@ export function HomeWork({
           ))}
         </section>
       )}
-      {!recent.length && (hasToday || waiting.length > 2) && examples}
-      {empty && (
+      {!recent.length && (hasToday || waiting.length > 2 || (empty && hasDraft)) && examples}
+      {empty && !hasDraft && (
         <section aria-label="Start with a draft">
           <div className="work-home-section">
             <h2>Start with a draft</h2>

@@ -156,8 +156,9 @@ export async function inspectWorkbookArchive(zip: JSZip, includeUnmappedParts = 
       }
     }
   }
+  // Some exporters place chart parts relative to the drawing that owns them.
   const chartCount = Object.keys(zip.files).filter((name) =>
-    /^xl\/charts\/chart\d+\.xml$/.test(name),
+    /^xl\/(?:drawings\/)?charts\/chart\d+\.xml$/.test(name),
   ).length;
   return {
     summary: {

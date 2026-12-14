@@ -1,9 +1,25 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import "./use-cases-gallery.css";
 
-export type UseCaseCategory = "cowork" | "build" | "bots";
+const FinishedWork = lazy(() =>
+  import("./finished-work/FinishedWork").catch(() => ({
+    default: () => (
+      <p role="status">
+        The example files couldn’t load. The Tasks, Build and Bots prompts are still available.
+      </p>
+    ),
+  })),
+);
+
+const categories = [
+  { id: "finished", label: "Finished work" },
+  { id: "cowork", label: "Tasks" },
+  { id: "build", label: "Build" },
+  { id: "bots", label: "Bots" },
+] as const;
+export type UseCaseCategory = (typeof categories)[number]["id"];
 
 interface UseCase {
   emoji: string;
@@ -576,105 +592,146 @@ interface UseCasesGalleryProps {
   contained?: boolean;
 }
 
-export function UseCasesGallery({
-  open,
-  initialCategory = "cowork",
+const prompts = { cowork: COWORK_USE_CASES, build: BUILD_USE_CASES, bots: BOT_USE_CASES };
+
+export function UseCasesGallery({ open, ...props }: UseCasesGalleryProps) {
+  return open ? <GalleryDialog {...props} /> : null;
+}
+
+function GalleryDialog({
+  initialCategory = "finished",
   onClose,
   onSelect,
   contained = false,
-}: UseCasesGalleryProps) {
-  const [category, setCategory] = useState<UseCaseCategory>(initialCategory);
+}: Omit<UseCasesGalleryProps, "open">) {
+  const [category, setCategory] = useState(initialCategory);
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  // Build and Bots have their own creation forms. The finished examples start task drafts.
+  const tabs =
+    initialCategory === "build" || initialCategory === "bots" ? categories.slice(1) : categories;
 
-  useEffect(() => {
-    if (open) setCategory(initialCategory);
-  }, [open, initialCategory]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    const pane = contained && element.parentElement;
+    // A native modal traps focus, but lives in the top layer outside its pane's layout.
+    const sizeToPane = () => {
+      if (!pane) return;
+      const { left, top, width, height } = pane.getBoundingClientRect();
+      element.style.setProperty("--pane-left", left + "px");
+      element.style.setProperty("--pane-top", top + "px");
+      element.style.setProperty("--pane-width", width + "px");
+      element.style.setProperty("--pane-height", height + "px");
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    const observer = new ResizeObserver(sizeToPane);
+    if (pane) {
+      sizeToPane();
+      observer.observe(pane);
+    }
+    element.showModal();
+    element.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    return () => {
+      observer.disconnect();
+      element.close();
+    };
+  }, [contained]);
 
-  if (!open) return null;
+  function close() {
+    // Restore the opener before a selection hands focus to a composer.
+    dialog.current?.close();
+    onClose();
+  }
 
-  const items =
-    category === "cowork"
-      ? COWORK_USE_CASES
-      : category === "build"
-        ? BUILD_USE_CASES
-        : BOT_USE_CASES;
+  function select(prompt: string) {
+    close();
+    onSelect?.(prompt, category);
+  }
 
   const gallery = (
-    <div
-      className={`use-cases-overlay${contained ? " use-cases-overlay-contained" : ""}`}
-      onMouseDown={onClose}
+    <dialog
+      ref={dialog}
+      className={contained ? "use-cases-overlay use-cases-overlay-contained" : "use-cases-overlay"}
+      aria-labelledby={id}
+      data-expanded={expanded || undefined}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (expanded) setExpanded(false);
+        else close();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
     >
-      <div
-        className="use-cases-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="use-cases-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+      <div className="use-cases-dialog">
         <div className="use-cases-header">
-          <h2 id="use-cases-title">See how people use CoWork OS</h2>
-          <button type="button" className="use-cases-close" onClick={onClose} aria-label="Close">
+          <h2 id={id}>Examples</h2>
+          <div className="use-cases-tabs" role="tablist" aria-label="Examples">
+            {tabs.map(({ id: tab, label }, index) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                id={id + tab}
+                aria-selected={category === tab}
+                aria-controls={id + "-panel"}
+                tabIndex={category === tab ? 0 : -1}
+                onClick={() => setCategory(tab)}
+                onKeyDown={(event) => {
+                  const next = {
+                    ArrowRight: (index + 1) % tabs.length,
+                    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                    Home: 0,
+                    End: tabs.length - 1,
+                  }[event.key];
+                  if (next === undefined) return;
+                  event.preventDefault();
+                  setCategory(tabs[next].id);
+                  document.getElementById(id + tabs[next].id)?.focus();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="use-cases-close" onClick={close} aria-label="Close">
             <X size={20} />
           </button>
         </div>
-        <div className="use-cases-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={category === "cowork"}
-            className={category === "cowork" ? "active" : ""}
-            onClick={() => setCategory("cowork")}
-          >
-            Tasks
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={category === "build"}
-            className={category === "build" ? "active" : ""}
-            onClick={() => setCategory("build")}
-          >
-            Build
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={category === "bots"}
-            className={category === "bots" ? "active" : ""}
-            onClick={() => setCategory("bots")}
-          >
-            Bots
-          </button>
-        </div>
-        <div className="use-cases-grid">
-          {items.map((item) => (
-            <button
-              key={item.prompt}
-              type="button"
-              className="use-cases-card"
-              disabled={!onSelect}
-              onClick={() => {
-                onSelect?.(item.run ?? item.prompt, category);
-                onClose();
-              }}
-            >
-              <span className="use-cases-emoji" aria-hidden="true">
-                {item.emoji}
-              </span>
-              <span className="use-cases-prompt">{item.prompt}</span>
-            </button>
-          ))}
+        <div
+          key={category}
+          id={id + "-panel"}
+          role="tabpanel"
+          aria-labelledby={id + category}
+          className={category === "finished" ? "use-cases-examples" : "use-cases-grid"}
+        >
+          {category === "finished" ? (
+            <Suspense fallback={<p role="status">Loading examples…</p>}>
+              <FinishedWork
+                onDraft={onSelect ? select : undefined}
+                expanded={expanded}
+                onToggleSize={() => setExpanded(!expanded)}
+              />
+            </Suspense>
+          ) : (
+            prompts[category].map((item) => (
+              <button
+                key={item.prompt}
+                type="button"
+                className="use-cases-card"
+                disabled={!onSelect}
+                onClick={() => select(item.run ?? item.prompt)}
+              >
+                <span className="use-cases-emoji" aria-hidden="true">
+                  {item.emoji}
+                </span>
+                <span className="use-cases-prompt">{item.prompt}</span>
+              </button>
+            ))
+          )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 
   return contained ? gallery : createPortal(gallery, document.body);

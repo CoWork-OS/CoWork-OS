@@ -8,6 +8,7 @@ vi.mock("../../../reports/UsageInsightsProjector", () => ({ UsageInsightsProject
 
 import Database from "better-sqlite3";
 import { estimateTaskCost, estimateTaskDuration } from "../usage-telemetry";
+import { UsageTelemetryStore } from "../usage-telemetry-sql";
 
 function setup(rows: Array<[string, string, number]>) {
   const db = new Database(":memory:");
@@ -30,6 +31,38 @@ function setup(rows: Array<[string, string, number]>) {
   );
   state.db = db;
 }
+
+describe("recent usage samples", () => {
+  it("counts older calls for recent tasks and filters incomplete durations after the limit", () => {
+    const rows: Array<[string, string, number]> = [["t30", "model", 100]];
+    for (let i = 0; i < 1100; i++) rows.push(["other", "unrelated", 1]);
+    for (let i = 0; i <= 30; i++) rows.push(["t" + i, "model", i + 1]);
+    setup(rows);
+    const db = state.db as Database.Database;
+    db.exec(
+      "CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT, created_at INTEGER, completed_at INTEGER)",
+    );
+    const add = db.prepare("INSERT INTO tasks VALUES (?, ?, 0, ?)");
+    for (let i = 0; i <= 30; i++) add.run("t" + i, i === 30 ? "failed" : "completed", i + 1);
+    const store = new UsageTelemetryStore(db);
+    const costs = store.taskCostTotals("model");
+    expect(costs).toHaveLength(30);
+    expect(costs[0]).toBe(131);
+    expect(costs).not.toContain(1);
+    expect(store.taskDurations("model").sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 29 }, (_, i) => i + 2),
+    );
+  });
+
+  it("reaches beyond recent zero-cost calls for sparse positive totals", () => {
+    const rows: Array<[string, string, number]> = [["old", "model", 25]];
+    for (let i = 0; i < 1100; i++) rows.push(["free" + i, "model", 0]);
+    rows.push(["new", "model", 1]);
+    setup(rows);
+    const store = new UsageTelemetryStore(state.db as Database.Database);
+    expect(store.taskCostTotals("model")).toEqual([1, 25]);
+  });
+});
 
 describe("estimateTaskCost", () => {
   it("summarizes per-task totals from local history", async () => {

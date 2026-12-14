@@ -5,6 +5,7 @@ import {
   responsesReplayItems,
 } from "./reasoning-replay";
 import { isGpt6FixedEffortModel } from "../../../shared/llm-provider-catalog";
+import { Utf8LineBuffer } from "../../utils/utf8-line-buffer";
 import {
   LLMProvider,
   LLMProviderConfig,
@@ -466,9 +467,8 @@ export class AzureOpenAIProvider implements LLMProvider {
       throw new Error("Azure OpenAI streaming response body is unavailable");
     }
 
-    let buffer = "";
+    const lines = new Utf8LineBuffer();
     let eventDataLines: string[] = [];
-    const textDecoder = new TextDecoder();
 
     const flushEvent = () => {
       if (eventDataLines.length === 0) return true;
@@ -478,43 +478,17 @@ export class AzureOpenAIProvider implements LLMProvider {
       return keepReading;
     };
 
+    const consumeLine = (line: string) => {
+      if (line === "") return flushEvent();
+      if (line.startsWith("data:")) eventDataLines.push(line.slice(5).trimStart());
+      return true;
+    };
+
     try {
       while (true) {
         const { value, done } = await reader.read();
-        if (value) {
-          buffer += textDecoder.decode(value, { stream: !done });
-        }
-
-        let newlineIndex = buffer.indexOf("\n");
-        while (newlineIndex !== -1) {
-          let line = buffer.slice(0, newlineIndex);
-          buffer = buffer.slice(newlineIndex + 1);
-          if (line.endsWith("\r")) {
-            line = line.slice(0, -1);
-          }
-
-          if (line === "") {
-            if (!flushEvent()) return;
-          } else if (line.startsWith("data:")) {
-            eventDataLines.push(line.slice(5).trimStart());
-          }
-
-          newlineIndex = buffer.indexOf("\n");
-        }
-
+        if (!lines.push(value, consumeLine, done)) return;
         if (done) {
-          buffer += textDecoder.decode();
-          if (buffer.length > 0) {
-            let line = buffer;
-            if (line.endsWith("\r")) {
-              line = line.slice(0, -1);
-            }
-            if (line === "") {
-              flushEvent();
-            } else if (line.startsWith("data:")) {
-              eventDataLines.push(line.slice(5).trimStart());
-            }
-          }
           flushEvent();
           break;
         }

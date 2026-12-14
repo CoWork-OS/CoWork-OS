@@ -16,6 +16,7 @@ import {
   JSONRPCNotification,
 } from "../../types";
 import { createLogger } from "../../../utils/logger";
+import { Utf8LineBuffer } from "../../../utils/utf8-line-buffer";
 import { withoutVaultTokens } from "../../../security/secret-references/secret-cli";
 
 interface PendingRequest {
@@ -167,7 +168,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
   private closeHandler: ((error?: Error) => void) | null = null;
   private errorHandler: ((error: Error) => void) | null = null;
   private pendingRequests: Map<string | number, PendingRequest> = new Map();
-  private buffer = "";
+  private stdoutLines = new Utf8LineBuffer();
   private stderrBuffer = ""; // Capture stderr for better error messages
   private connected = false;
   private requestId = 0;
@@ -501,14 +502,8 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
    * Handle incoming data from stdout
    */
   private handleData(data: Buffer): void {
-    this.buffer += data.toString();
-
-    // Process complete lines (JSON-RPC messages are newline-delimited)
-    let newlineIndex: number;
-    while ((newlineIndex = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, newlineIndex).trim();
-      this.buffer = this.buffer.slice(newlineIndex + 1);
-
+    this.stdoutLines.push(data, (raw) => {
+      const line = raw.trim();
       if (line) {
         try {
           const message = JSON.parse(line);
@@ -517,7 +512,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
           logger.warn(`Failed to parse message: ${line}`);
         }
       }
-    }
+    });
   }
 
   /**
@@ -554,7 +549,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
    */
   private cleanup(): void {
     this.connected = false;
-    this.buffer = "";
+    this.stdoutLines = new Utf8LineBuffer();
     this.stderrBuffer = "";
 
     // Reject all pending requests so callers don't hang forever

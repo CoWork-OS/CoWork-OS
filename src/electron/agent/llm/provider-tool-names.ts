@@ -72,8 +72,12 @@ export function buildProviderToolNameMap(
 }
 
 function pickAlias(name: string, maxLength: number, taken: ReadonlyMap<string, string>): string {
+  const normalized = name.replace(UNSAFE_TOOL_NAME_CHARS, "_");
+  const preferred = normalized.slice(0, maxLength);
+  // Only collisions and empty names need a hash suffix.
+  if (preferred && !taken.has(preferred)) return preferred;
   const hash = createHash("sha256").update(name).digest("hex").slice(0, 8);
-  const base = name.replace(UNSAFE_TOOL_NAME_CHARS, "_") || `tool_${hash}`;
+  const base = normalized || `tool_${hash}`;
   let alias = base.slice(0, maxLength);
   for (let attempt = 0; taken.has(alias); attempt += 1) {
     const suffix = attempt === 0 ? `_${hash}` : `_${hash}_${attempt}`;
@@ -142,7 +146,8 @@ export async function withProviderSafeToolNames(
   maxLength: number,
   send: (request: LLMRequest) => Promise<LLMResponse>,
 ): Promise<LLMResponse> {
-  const map = buildProviderToolNameMap(requestToolNames(request), maxLength);
-  if (!map.renamed) return send(request);
+  const names = requestToolNames(request);
+  if (names.every((name) => isProviderSafeToolName(name, maxLength))) return send(request);
+  const map = buildProviderToolNameMap(names, maxLength);
   return fromProviderToolNames(await send(toProviderToolNames(request, map)), map);
 }

@@ -101,8 +101,32 @@ describe("truncateToolResult with a spill sink", () => {
       .split("\n")
       .map((line) => JSON.parse(line));
     expect(kept).toHaveLength(Number(match![1]));
-    expect(kept[0]).toEqual(items[parsed.length - 1]);
-    expect(kept[kept.length - 1]).toEqual(items[items.length - 1]);
+    expect([...parsed.slice(0, -1), ...kept]).toEqual(items);
+  });
+
+  it("keeps nested rows in order and leaves the earlier spill notice reachable on a second trim", () => {
+    const { sink, parts } = memorySink();
+    const rows = Array.from({ length: 4200 }, (_, i) => [i, "line\n" + i, true]);
+    const first = JSON.parse(truncateToolResult(JSON.stringify(rows), { spill: sink }));
+    const priorNotice = first.at(-1);
+    const extended = [...rows.slice(0, 1000), ...first];
+    const second = JSON.parse(truncateToolResult(JSON.stringify([extended]), { spill: sink }))[0];
+    const handle = /handle="([^"]+)"/.exec(second.at(-1))![1];
+    const lines = parts.get(handle)!.split("\n");
+    expect(lines.pop()).toBe(priorNotice);
+    expect([...second.slice(0, -1), ...lines.map((line) => JSON.parse(line))]).toEqual(
+      extended.slice(0, -1),
+    );
+  });
+
+  it("counts JSON escapes when choosing which strings to shorten", () => {
+    const { sink, parts } = memorySink();
+    const text = "\u0000".repeat(8000);
+    const parsed = JSON.parse(
+      truncateToolResult(JSON.stringify({ short: "x", text }), { spill: sink }),
+    );
+    expect(parsed.short).toBe("x");
+    expect(parts.get(splitAtNotice(parsed.text).handle!)).toBe(text);
   });
 
   it("falls back to plain markers when the text could not be kept", () => {

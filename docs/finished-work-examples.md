@@ -67,3 +67,7 @@ COWORK_QA_FINISHED_WORK=1 node scripts/qa/desktop-journey-smoke.mjs terminal dar
 The desktop harness uses a disposable profile with the control plane restricted to `127.0.0.1`. It exercises all eight downloads, keyboard navigation, the compact layout at 130% zoom, preview state, draft replacement and the absence of a submitted task. Use `COWORK_QA_SCREENSHOTS` for captures or set `COWORK_QA_DESKTOP_ARCHIVE` to a local test build of `app.asar` to exercise archive downloads. Testing an archive does not establish that a signed installer works.
 
 For the paired browser, use a fresh local workspace on `127.0.0.1`. Check that example files are requested only after opening the gallery. Interrupt the first presentation download and verify **Retry file**. Save each example and compare the file with its source. Open the saved website offline and change nights using the arrow keys at a width of 320 pixels.
+
+## Measuring whether this helps
+
+Use the [20-brief comparison kit](finished-work-comparison.md) to compare first deliveries, repair time, preferences, elapsed time and cost. The checks above verify the files and the product flow. A blind comparison of new outputs is still needed to measure any improvement in quality.

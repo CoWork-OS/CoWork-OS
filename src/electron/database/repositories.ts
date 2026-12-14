@@ -3299,21 +3299,17 @@ export class TaskEventRepository {
     if (pendingTimelineTaskRows(this.db, taskId).length) return [];
     // Keep the existence probe separate. Combining it with the ordered query
     // can make SQLite sort the entire history before applying the limit.
-    const hasPlan = this.db
-      .prepare(`
+    const hasPlan = this.prepareTimelineRead(`
         SELECT 1 FROM task_events
         WHERE task_id = ? AND COALESCE(legacy_type, type) IN ('plan_created', 'plan_revised')
         LIMIT 1
-      `)
-      .get(taskId);
+      `).get(taskId);
     if (!hasPlan) return [];
-    const rows = this.db
-      .prepare(`
+    const rows = this.prepareTimelineRead(`
         SELECT * FROM task_events WHERE task_id = ?
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
         LIMIT 128
-      `)
-      .all(taskId) as Any[];
+      `).all(taskId) as Any[];
     if (
       rows.some(
         (row) => row.schema_version !== 2 || !isTimelineEventType(row.type) || !(row.seq > 0),

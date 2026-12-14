@@ -659,8 +659,7 @@ export class WorkSessionProtocolRepository {
         `UPDATE work_sessions SET current_turn_id = ?, status = ?, updated_at = ? WHERE id = ?`,
       )
       .run(id, sessionStatusForTurn(status), now, sessionId);
-    const row = this.db.prepare("SELECT * FROM work_session_turns WHERE id = ?").get(id) as DbRow;
-    return this.mapTurn(row);
+    return this.getTurn(id)!;
   }
 
   appendItem(input: WorkSessionItemAppendInput): WorkSessionItem {
@@ -1127,10 +1126,8 @@ export class WorkSessionProtocolRepository {
   private bindTaskSessionInTransaction(taskId: string, sessionId: string): void {
     const normalizedTaskId = requiredId(taskId, "taskId");
     const normalizedSessionId = requiredId(sessionId, "sessionId");
-    const existing = this.db
-      .prepare("SELECT session_id FROM work_session_task_bindings WHERE task_id = ?")
-      .get(normalizedTaskId) as { session_id?: string } | undefined;
-    if (existing?.session_id && String(existing.session_id) !== normalizedSessionId) {
+    const existing = this.findBoundSessionId(normalizedTaskId);
+    if (existing && existing !== normalizedSessionId) {
       throw new WorkSessionProtocolError(
         `Task ${normalizedTaskId} is already bound to session ${existing.session_id}`,
         "TASK_SESSION_CONFLICT",

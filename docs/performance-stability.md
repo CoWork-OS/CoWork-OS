@@ -4,6 +4,8 @@ This document covers performance optimizations and stability fixes applied to Co
 
 Large single-task histories use a separate bounded paging, virtualization, remote transport, checkpoint/resume, and profiling contract. See [Long-Session Timeline Performance](long-session-performance.md).
 
+See the [December 2026 runtime benchmarks](runtime-benchmarks-2026-12-14.md) for before-and-after measurements, desktop budgets and workloads that regressed.
+
 ## Problem Statement
 
 During live multitask review runs, the following resource issues were observed:

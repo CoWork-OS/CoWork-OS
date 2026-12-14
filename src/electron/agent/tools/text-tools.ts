@@ -305,28 +305,50 @@ export class TextTools {
   }
 
   private computeCounts(text: string): TextCounts {
-    const words = text.match(/\S+/g)?.length || 0;
-    const lines = text.length === 0 ? 0 : text.split(/\r\n|\n|\r/).length;
-    const trimmed = text.trim();
-    const paragraphs =
-      trimmed.length === 0
-        ? 0
-        : trimmed.split(/(?:\r\n|\n|\r)\s*(?:\r\n|\n|\r)+/).filter(Boolean).length;
-    const sentences = this.countSentences(trimmed);
+    // Count UTF-16 units directly, without allocating arrays of every word and line.
+    let nonWhitespace = 0;
+    let lines = text.length ? 1 : 0;
+    let words = 0;
+    let paragraphs = 0;
+    let sentences = 0;
+    let inWord = false;
+    let paragraphBreaks = 0;
+    let lastWasPunctuation = false;
+    const whitespace = /\s/;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && whitespace.test(text[i]))) {
+        inWord = false;
+        if (code === 13 || code === 10) {
+          // A CRLF counts as one line break. The original paragraph separator
+          // accepts any two CR/LF characters in one whitespace run, including CRLF.
+          if (code !== 10 || text.charCodeAt(i - 1) !== 13) lines++;
+          paragraphBreaks++;
+        }
+        continue;
+      }
+      if (!inWord) {
+        words++;
+        if (words === 1 || paragraphBreaks >= 2) paragraphs++;
+        paragraphBreaks = 0;
+      }
+      // Each nonempty run of non-punctuation in the trimmed text is a sentence.
+      // Whitespace between punctuation groups belongs to such a run too.
+      const punctuation = code === 46 || code === 33 || code === 63;
+      if (punctuation && nonWhitespace > 0 && (!inWord || !lastWasPunctuation)) sentences++;
+      lastWasPunctuation = punctuation;
+      nonWhitespace++;
+      inWord = true;
+    }
+    if (nonWhitespace && !lastWasPunctuation) sentences++;
     return {
       characters: text.length,
-      characters_no_whitespace: text.replace(/\s/g, "").length,
+      characters_no_whitespace: nonWhitespace,
       words,
       lines,
       paragraphs,
       sentences,
     };
-  }
-
-  private countSentences(text: string): number {
-    if (!text) return 0;
-    const matches = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g);
-    return matches ? matches.length : 0;
   }
 
   private buildTopCharacters(
@@ -336,18 +358,34 @@ export class TextTools {
     character: string;
     count: number;
   }> {
-    const frequency = new Map<string, number>();
-    for (const char of text) {
-      frequency.set(char, (frequency.get(char) || 0) + 1);
+    // Keep insertion order for collation ties, but avoid hashing a string for
+    // every Latin-1 character. Astral characters count as one code point.
+    const latin = new Uint32Array(256);
+    const other = new Map<number, number>();
+    const seen: number[] = [];
+    for (let i = 0; i < text.length; i++) {
+      const code = text.codePointAt(i)!;
+      if (code < latin.length) {
+        if (latin[code]++ === 0) seen.push(code);
+      } else {
+        if (code > 0xffff) i++;
+        const count = other.get(code) ?? 0;
+        if (!count) seen.push(code);
+        other.set(code, count + 1);
+      }
     }
 
-    return Array.from(frequency.entries())
+    return seen
+      .map((code) => ({
+        character: String.fromCodePoint(code),
+        count: code < latin.length ? latin[code] : other.get(code)!,
+      }))
       .sort((a, b) => {
-        if (b[1] !== a[1]) return b[1] - a[1];
-        return a[0].localeCompare(b[0]);
+        if (b.count !== a.count) return b.count - a.count;
+        return a.character.localeCompare(b.character);
       })
       .slice(0, limit)
-      .map(([character, count]) => ({
+      .map(({ character, count }) => ({
         character: this.displayCharacter(character),
         count,
       }));

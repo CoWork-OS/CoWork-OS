@@ -35,8 +35,8 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { isStaleBundledSnapshot } from "./skill-lineage";
 import { createLogger } from "../utils/logger";
 import {
+  createSkillRoutingMatcher,
   isModelInvocableSkill,
-  matchesSkillRoutingQuery,
   rankModelInvocableSkillsForQuery,
   rankSkillsForQuery,
   sanitizeRoutingQuery,
@@ -173,7 +173,6 @@ export class CustomSkillLoader {
   // Debounce state for reloadSkills
   private reloadDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private reloadPromise: Promise<CustomSkill[]> | null = null;
-  private isReloading: boolean = false;
   private lastLoadStats: {
     bundled: number;
     external: number;
@@ -231,8 +230,8 @@ export class CustomSkillLoader {
         fs.mkdirSync(this.managedSkillsDir, { recursive: true });
       }
 
-      // Load all skills
-      await this.reloadSkills();
+      // Initial discovery has no file-change burst to debounce.
+      await this.scheduleReload(false);
 
       this.initialized = true;
       logger.info(`Initialized with ${this.skills.size} skills`);
@@ -434,32 +433,29 @@ export class CustomSkillLoader {
       return this.listSkills();
     }
 
-    // If already reloading, return the existing promise
-    if (this.isReloading && this.reloadPromise) {
+    return this.scheduleReload(true);
+  }
+
+  private scheduleReload(debounce: boolean): Promise<CustomSkill[]> {
+    if (this.reloadPromise) {
+      // Refresh the trailing timer without abandoning any earlier callers.
+      if (debounce) this.reloadDebounceTimer?.refresh();
       return this.reloadPromise;
     }
 
-    // Clear any pending debounce timer
-    if (this.reloadDebounceTimer) {
-      clearTimeout(this.reloadDebounceTimer);
-      this.reloadDebounceTimer = null;
-    }
-
-    // Create a debounced reload promise
-    this.reloadPromise = new Promise((resolve) => {
-      this.reloadDebounceTimer = setTimeout(async () => {
-        this.isReloading = true;
-        try {
-          const result = await this.doReloadSkills();
-          resolve(result);
-        } finally {
-          this.isReloading = false;
-          this.reloadPromise = null;
-          this.reloadDebounceTimer = null;
-        }
-      }, RELOAD_DEBOUNCE_MS);
-    });
-
+    const ready = debounce
+      ? new Promise<void>((resolve) => {
+          this.reloadDebounceTimer = setTimeout(() => {
+            this.reloadDebounceTimer = null;
+            resolve();
+          }, RELOAD_DEBOUNCE_MS);
+        })
+      : Promise.resolve();
+    this.reloadPromise = ready
+      .then(() => this.doReloadSkills())
+      .finally(() => {
+        this.reloadPromise = null;
+      });
     return this.reloadPromise;
   }
 
@@ -793,10 +789,17 @@ export class CustomSkillLoader {
   }
 
   matchesSkillRoutingQuery(skill: CustomSkill, query: string): boolean {
-    const matched = matchesSkillRoutingQuery(skill, query);
-    if (!matched)
-      logger.debug(`Routing gate BLOCKED skill "${skill.id}" for query "${query.slice(0, 80)}"`);
-    return matched;
+    return this.routingMatcher(query)(skill);
+  }
+
+  private routingMatcher(query: string) {
+    const matches = createSkillRoutingMatcher(query);
+    return (skill: CustomSkill) => {
+      const matched = matches(skill);
+      if (!matched)
+        logger.debug(`Routing gate BLOCKED skill "${skill.id}" for query "${query.slice(0, 80)}"`);
+      return matched;
+    };
   }
 
   private rankSkillsForQuery(skills: CustomSkill[], query: string): RankedSkillMatch[] {
@@ -832,9 +835,7 @@ export class CustomSkillLoader {
     // Hard gate: skills with routing keywords are hidden from the model unless a keyword matches.
     // This prevents keyword-gated skills (e.g. codex-cli) from appearing in the
     // model's skill list for unrelated tasks.
-    const eligibleSkills = skills.filter((skill) =>
-      this.matchesSkillRoutingQuery(skill, normalizedQuery),
-    );
+    const eligibleSkills = skills.filter(this.routingMatcher(normalizedQuery));
     logger.info(
       `shortlistSkillsForQuery: ${skills.length} skills → ${eligibleSkills.length} after keyword gate (query="${normalizedQuery.slice(0, 80)}")`,
     );

@@ -443,8 +443,14 @@ export class PluginRegistry extends EventEmitter {
       // Discover plugins
       const discovered = await discoverPlugins(extensionDirs);
 
-      // Load and register each plugin
+      // Declarative packs may complete entirely in microtasks. Give pending
+      // desktop IPC a turn between batches, preserving registration order.
+      let sliceStart = performance.now();
       for (const { path: pluginPath, manifest, securityReport } of discovered) {
+        if (performance.now() - sliceStart >= 6) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          sliceStart = performance.now();
+        }
         await this.loadAndRegister(pluginPath, manifest, securityReport || undefined);
       }
 

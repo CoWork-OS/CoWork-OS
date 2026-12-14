@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { checkCsvArithmetic, CsvArithmeticVerifier } from "../csv-arithmetic-verifier";
+import {
+  checkCsvArithmetic,
+  CsvArithmeticVerifier,
+  parseTableRecords,
+} from "../csv-arithmetic-verifier";
 
 const budget = (total = "135.00", posters = "21") =>
   `item,quantity,unit_cost,total\nBooks,12,8,96\nPosters,6,3.5,${posters}\nRefreshments,8,2.25,18\nTOTAL,,,${total}\n`;
 
 describe("CSV arithmetic verification", () => {
+  it("keeps embedded blank rows and empty cells, trimming only trailing blank records", () => {
+    expect(parseTableRecords("a\tb\r\n\n1\t\r2\t3\n\t \r", "\t")).toEqual([
+      ["a", "b"],
+      [""],
+      ["1", ""],
+      ["2", "3"],
+    ]);
+    expect(parseTableRecords('"a" ,b', ",")).toBeNull();
+  });
+
   it("catches the observed saved grand-total error", () => {
     expect(checkCsvArithmetic(budget("135.50"))).toEqual([
       "TOTAL is 135.50; expected 135.00 from quantity × unit_cost.",

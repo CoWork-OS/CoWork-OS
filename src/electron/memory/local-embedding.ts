@@ -153,3 +153,41 @@ export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): nu
   if (aNorm === 0 || bNorm === 0) return 0;
   return dot / Math.sqrt(aNorm * bNorm);
 }
+
+/** Store the norm alongside the cache's immutable vector, after any Float32 rounding. */
+export function prepareEmbedding<T extends ArrayLike<number>>(embedding: T) {
+  let squaredNorm = 0;
+  for (let i = 0; i < embedding.length; i++) squaredNorm += embedding[i] * embedding[i];
+  return { embedding, squaredNorm };
+}
+
+/** Queries usually touch only a few of the 256 dimensions. Keep their original
+ * order so skipping the zero products preserves the dense calculation's score. */
+export function createCosineScorer(query: number[]) {
+  const { squaredNorm: queryNorm } = prepareEmbedding(query);
+  const indices: number[] = [];
+  for (let i = 0; i < query.length; i++) {
+    if (query[i] !== 0) indices.push(i);
+  }
+  // Indirect loads only pay off for sparse queries. Long prompts touch most
+  // dimensions and are faster to scan sequentially.
+  const sparse = indices.length <= query.length / 4;
+  return ({ embedding, squaredNorm }: { embedding: ArrayLike<number>; squaredNorm?: number }) => {
+    // Older vectors of different lengths use norms over the shared prefix only.
+    if (
+      embedding.length !== query.length ||
+      squaredNorm === undefined ||
+      !Number.isFinite(squaredNorm)
+    ) {
+      return cosineSimilarity(query, embedding);
+    }
+    if (!queryNorm || !squaredNorm) return 0;
+    let dot = 0;
+    if (sparse) {
+      for (const i of indices) dot += query[i] * embedding[i];
+    } else {
+      for (let i = 0; i < query.length; i++) dot += query[i] * embedding[i];
+    }
+    return dot / Math.sqrt(queryNorm * squaredNorm);
+  };
+}

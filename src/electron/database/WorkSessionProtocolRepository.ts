@@ -14,6 +14,7 @@ import type {
   WorkSessionTurnCreateInput,
   WorkSessionTurnStatus,
 } from "../../shared/types";
+import { visitSqliteRowsUntil } from "./sqlite-instrumentation";
 
 type DbRow = Record<string, unknown>;
 
@@ -551,6 +552,39 @@ export class WorkSessionProtocolRepository {
     return Math.max(0, Number(row?.count || 0));
   }
 
+  hasMultipleItems(sessionId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM work_session_items WHERE session_id = ? LIMIT 1 OFFSET 1")
+      .get(requiredId(sessionId, "sessionId"));
+  }
+
+  /** Source-linked items always project to one event. Only unlinked items
+   * need their payloads decoded to distinguish messages from bookkeeping. */
+  countProjectedItems(
+    sessionId: string,
+    includeUnlinked: (item: WorkSessionItem) => boolean,
+  ): number {
+    const id = requiredId(sessionId, "sessionId");
+    // Both reads must see the same snapshot if the writer appends a turn.
+    return this.db.transaction(() => {
+      const { count } = this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM work_session_items WHERE session_id = ? AND sequence > 0",
+        )
+        .get(id) as { count: number };
+      const unlinked = this.db.prepare<unknown[], DbRow>(`
+        SELECT * FROM work_session_items WHERE session_id = ? AND sequence > 0
+          AND (source_event_id IS NULL OR source_event_id = '')
+      `);
+      let projected = count;
+      visitSqliteRowsUntil(unlinked, [id], (row) => {
+        if (!includeUnlinked(this.mapItem(row))) projected--;
+        return false;
+      });
+      return projected;
+    })();
+  }
+
   assertExpectedTurn(sessionId: string, expectedTurnId: string): WorkSessionTurn {
     const normalizedSessionId = requiredId(sessionId, "sessionId");
     const expected = requiredId(expectedTurnId, "expectedTurnId");
@@ -878,6 +912,26 @@ export class WorkSessionProtocolRepository {
         return this.getTurn(normalizedTurnId)!;
       })
       .immediate();
+  }
+
+  /** Apply the limit after projection. A filtered read can skip any number of
+   * housekeeping items or unrelated events before finding the requested tail. */
+  listRecentProjectedItems<T>(
+    sessionId: string,
+    limit: number,
+    project: (item: WorkSessionItem) => T | undefined,
+  ): T[] {
+    const statement = this.db.prepare<unknown[], DbRow>(`
+      SELECT * FROM work_session_items WHERE session_id = ? AND sequence > 0
+      ORDER BY sequence DESC
+    `);
+    const matches: T[] = [];
+    visitSqliteRowsUntil(statement, [requiredId(sessionId, "sessionId")], (row) => {
+      const value = project(this.mapItem(row));
+      if (value !== undefined) matches.push(value);
+      return matches.length >= limit;
+    });
+    return matches.reverse();
   }
 
   listItems(

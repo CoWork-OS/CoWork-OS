@@ -4,6 +4,7 @@ import {
   fingerprintSql,
   getSqliteInstrumentationSnapshot,
   instrumentDatabase,
+  readSqliteRowsUntil,
   recordHostOperation,
   resetSqliteInstrumentation,
   type SlowSqliteOperation,
@@ -97,6 +98,18 @@ describeWithSqlite("instrumentDatabase", () => {
     expect(db.pragma("user_version", { simple: true })).toBe(0);
     expect(db.exec("SELECT 1")).toBe(db);
     expect(label("PRAGMA user_version")).toMatchObject({ kind: "pragma", count: 1 });
+  });
+
+  it("counts only consumed rows and releases an iterator after stopping early", () => {
+    const sql = "SELECT name FROM items ORDER BY id";
+    db.exec("INSERT INTO items(name) VALUES ('a'), ('b'), ('c')");
+    const statement = db.prepare(sql);
+    expect(readSqliteRowsUntil(statement, [], (_, count) => count === 2)).toEqual([
+      { name: "a" },
+      { name: "b" },
+    ]);
+    expect(statement.busy).toBe(false);
+    expect(label(sql)).toMatchObject({ kind: "read", count: 1, rows: 2 });
   });
 
   it("times each transaction mode without double-counting nested statements", () => {

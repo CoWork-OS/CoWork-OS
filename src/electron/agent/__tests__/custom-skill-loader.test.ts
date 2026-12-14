@@ -488,6 +488,23 @@ describe("CustomSkillLoader", () => {
   });
 
   describe("reloadSkills", () => {
+    it("resolves every caller after a burst of changes with one trailing reload", async () => {
+      vi.useFakeTimers();
+      try {
+        const reload = vi.spyOn(loader as Any, "doReloadSkills").mockResolvedValue([]);
+        const first = loader.reloadSkills();
+        await vi.advanceTimersByTimeAsync(80);
+        const second = loader.reloadSkills();
+        await vi.advanceTimersByTimeAsync(80);
+        expect(reload).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(await Promise.all([first, second])).toEqual([[], []]);
+        expect(reload).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("should clear existing skills before loading", async () => {
       const skill1 = createTestSkill({ id: "skill-1" });
       mockFiles.set("skill-1.json", JSON.stringify(skill1));
@@ -550,6 +567,23 @@ describe("CustomSkillLoader", () => {
   });
 
   describe("initialize", () => {
+    it("starts immediately, shares failures and can retry without waiting for a timer", async () => {
+      vi.useFakeTimers();
+      try {
+        const reload = vi
+          .spyOn(loader as Any, "doReloadSkills")
+          .mockRejectedValueOnce(new Error("load failed"))
+          .mockResolvedValue([]);
+        const results = await Promise.allSettled([loader.initialize(), loader.reloadSkills()]);
+        expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+        expect(reload).toHaveBeenCalledTimes(1);
+        await loader.initialize();
+        expect(reload).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("should only initialize once", async () => {
       const skill = createTestSkill({ id: "init-skill" });
       mockFiles.set("init-skill.json", JSON.stringify(skill));

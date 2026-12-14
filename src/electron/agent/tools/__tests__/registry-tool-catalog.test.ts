@@ -316,6 +316,40 @@ async function assertResearcherDispatchBoundary(task: Any): Promise<void> {
 }
 
 describe("ToolRegistry tool catalog versioning", () => {
+  it("reads the role environment once per catalog request and sees changes immediately", () => {
+    const daemon = createDaemon();
+    daemon.getTask = vi.fn(() => ({ id: "task", assignedAgentRoleId: "role" }));
+    daemon.getAgentRoleById = vi.fn(() => ({}));
+    const registry = new ToolRegistry(createWorkspace(), daemon, "task");
+    const catalog = () => {
+      daemon.getTask.mockClear();
+      daemon.getAgentRoleById.mockClear();
+      const tools = registry.getTools();
+      expect(daemon.getAgentRoleById).toHaveBeenCalledTimes(1);
+      // Environment, task-specific definitions, and containment are independent of tool count.
+      expect(daemon.getTask.mock.calls.length).toBeLessThanOrEqual(3);
+      return tools.map((tool) => tool.name);
+    };
+
+    const local = catalog();
+    expect(local).toContain("get_env");
+    expect(local).not.toContain("computer_environment");
+    expect(catalog()).toEqual(local);
+
+    daemon.getAgentRoleById.mockReturnValue({
+      executionEnvironment: { backend: "bot-desktop", lifetime: "task" },
+    });
+    expect(registry.isToolAllowed("get_env")).toBe(false);
+    const guest = catalog();
+    expect(guest).toContain("computer_environment");
+    expect(guest).toContain("run_command");
+    expect(guest).not.toContain("get_env");
+
+    daemon.getAgentRoleById.mockReturnValue({});
+    expect(registry.isToolAllowed("get_env")).toBe(true);
+    expect(catalog()).toEqual(local);
+  });
+
   it("loads a large MCP server's tools through tool_search instead of every request", () => {
     const previous = {
       tools: mockMcpState.tools,
@@ -1432,6 +1466,9 @@ describe("ToolRegistry tool catalog versioning", () => {
     );
     expect(thirdParty.isToolAllowed("run_command")).toBe(true);
     expect(thirdParty.isToolAllowed("read_terminal")).toBe(false);
+    const offered = thirdParty.getTools().map((tool) => tool.name);
+    expect(offered).not.toContain("read_terminal");
+    expect(offered).not.toContain("android_phone_devices");
     await expect(thirdParty.executeTool("read_terminal", { tab_id: "tab-1" })).rejects.toThrow();
   });
 
@@ -1490,6 +1527,14 @@ describe("ToolRegistry tool catalog versioning", () => {
     const result = registry.searchDeferredTools(`${target?.name} ${target?.description}`, 5);
     expect(result.matches.length).toBeGreaterThan(0);
     expect(result.matches.some((match) => match.name === target?.name)).toBe(true);
+  });
+
+  it("reports each repeated name once in the order duplicates appear", () => {
+    const registry = new ToolRegistry(createWorkspace(), createDaemon(), "duplicates");
+    const tools = ["first", "second", "second", "first", "second"].map((name) => ({ name }));
+    expect(() => (registry as Any).validateToolSemanticsInvariant(tools)).toThrow(
+      /duplicate tool names detected: second, first$/,
+    );
   });
 
   it("fails loudly in test when duplicate artifact tool semantics drift is detected", () => {

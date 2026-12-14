@@ -16,8 +16,9 @@ export function rankModelInvocableSkillsForQuery(
   query: string,
   options: SkillInvocationContext & { limit?: number } = {},
 ): RankedSkillMatch[] {
+  const matches = createSkillRoutingMatcher(query);
   const eligible = skills.filter(
-    (skill) => isModelInvocableSkill(skill, options) && matchesSkillRoutingQuery(skill, query),
+    (skill) => isModelInvocableSkill(skill, options) && matches(skill),
   );
   const ranked = rankSkillsForQuery(eligible, query);
   const limit =
@@ -139,6 +140,10 @@ export function matchesExplicitSkillInvocationPhrase(
     return false;
   }
 
+  // Every pattern needs this literal segment, including across line breaks.
+  const firstWord = normalizedPhrase.split(" ", 1)[0];
+  if (/^[a-z0-9]+$/.test(firstWord) && !normalizedQuery.toLowerCase().includes(firstWord))
+    return false;
   const phrasePattern = normalizedPhrase
     .split(" ")
     .filter(Boolean)
@@ -269,13 +274,14 @@ function escapeRegExp(text: string): string {
 }
 
 function isRoutingPhraseExcluded(query: string, phrase: string): boolean {
-  const phrasePattern = normalizeRoutingPhrase(phrase)
-    .split(" ")
-    .filter(Boolean)
-    .map(escapeRegExp)
-    .join("\\s+");
+  return isNormalizedRoutingPhraseExcluded(normalizeRoutingPhrase(query), phrase);
+}
+
+function isNormalizedRoutingPhraseExcluded(normalized: string, phrase: string): boolean {
+  const normalizedPhrase = normalizeRoutingPhrase(phrase);
+  if (/^[a-z0-9 ]+$/.test(normalizedPhrase) && !normalized.includes(normalizedPhrase)) return false;
+  const phrasePattern = normalizedPhrase.split(" ").filter(Boolean).map(escapeRegExp).join("\\s+");
   if (!phrasePattern) return false;
-  const normalized = normalizeRoutingPhrase(query);
   const target = `(?:the\\s+)?(?:skill\\s+)?${phrasePattern}(?:\\s+skill)?`;
   const modifiers = `(?:(?:ever|even|just|still|yet|always|again|[a-z]+ly)\\s+)*`;
   return [
@@ -291,25 +297,29 @@ function canonicalRoutingExample(text: string): string {
     .trim();
 }
 
-function queryContainsRoutingPhrase(query: string, phrase: string): boolean {
-  const normalizedQuery = normalizeRoutingPhrase(query);
+function queryContainsRoutingPhrase(
+  normalizedQuery: string,
+  queryTokens: Set<string>,
+  phrase: string,
+): boolean {
   const normalizedPhrase = normalizeRoutingPhrase(phrase);
   if (!normalizedQuery || !normalizedPhrase) return false;
 
-  const escapedPhrasePattern = normalizedPhrase
-    .split(" ")
-    .filter(Boolean)
-    .map((segment) => escapeRegExp(segment))
-    .join("\\s+");
+  if (!/^[a-z0-9 ]+$/.test(normalizedPhrase) || normalizedQuery.includes(normalizedPhrase)) {
+    const escapedPhrasePattern = normalizedPhrase
+      .split(" ")
+      .filter(Boolean)
+      .map((segment) => escapeRegExp(segment))
+      .join("\\s+");
 
-  if (!escapedPhrasePattern) return false;
+    if (!escapedPhrasePattern) return false;
 
-  if (
-    new RegExp(`(?:^|[^a-z0-9])${escapedPhrasePattern}(?:$|[^a-z0-9])`, "i").test(normalizedQuery)
-  )
-    return true;
+    if (
+      new RegExp(`(?:^|[^a-z0-9])${escapedPhrasePattern}(?:$|[^a-z0-9])`, "i").test(normalizedQuery)
+    )
+      return true;
+  }
   const phraseTokens = tokenizeForRouting(normalizedPhrase);
-  const queryTokens = tokenizeForRouting(normalizedQuery);
   // Multi-word topics can be reordered or separated by descriptive words.
   return phraseTokens.size >= 2 && [...phraseTokens].every((token) => queryTokens.has(token));
 }
@@ -319,11 +329,10 @@ function requiresExplicitSkillInvocation(skill: CustomSkill): boolean {
 }
 
 function matchesExplicitSkillInvocationTarget(
-  query: string,
+  normalizedQuery: string,
   phrase: string,
   exclusionPhrases: readonly string[] = [phrase],
 ): boolean {
-  const normalizedQuery = normalizeSkillInvocationText(sanitizeRoutingQuery(query));
   const normalizedPhrase = normalizeRoutingPhrase(phrase);
   return matchesExplicitSkillInvocationPhrase(
     normalizedQuery,
@@ -346,81 +355,94 @@ function matchesExplicitSkillInvocation(skill: CustomSkill, query: string): bool
   );
 }
 
-function explicitInvocationSpecificity(skill: CustomSkill, query: string): number {
+function explicitInvocationSpecificity(
+  skill: CustomSkill,
+  query: string,
+  invocationQuery: string,
+): number {
   return Math.max(
     0,
     ...[skill.id, skill.name]
       .filter(
         (phrase) =>
           phrase &&
-          (matchesExplicitSkillInvocationTarget(query, phrase, [skill.id, skill.name]) ||
-            new RegExp(
-              `^${normalizeRoutingPhrase(phrase).split(" ").map(escapeRegExp).join("\\s+")}\\s*:`,
-              "i",
-            ).test(normalizeRoutingPhrase(query))),
+          (matchesExplicitSkillInvocationTarget(invocationQuery, phrase, [skill.id, skill.name]) ||
+            (query.includes(":") &&
+              new RegExp(
+                `^${normalizeRoutingPhrase(phrase).split(" ").map(escapeRegExp).join("\\s+")}\\s*:`,
+                "i",
+              ).test(normalizeRoutingPhrase(query)))),
       )
       .map((phrase) => normalizeRoutingPhrase(phrase).length),
   );
 }
 
 export function matchesSkillRoutingQuery(skill: CustomSkill, query: string): boolean {
+  return createSkillRoutingMatcher(query)(skill);
+}
+
+export function createSkillRoutingMatcher(query: string) {
   const sanitized = sanitizeRoutingQuery(query);
-  const explicitMatch = matchesExplicitSkillInvocation(skill, query);
-  if (
-    !explicitMatch &&
-    [skill.id, skill.name].some((phrase) => phrase && isRoutingPhraseExcluded(sanitized, phrase))
-  )
-    return false;
+  const normalizedQuery = normalizeRoutingPhrase(sanitized);
+  const normalizedTokens = tokenizeForRouting(normalizedQuery);
   const canonicalQuery = canonicalRoutingExample(query);
-  if (
-    canonicalQuery &&
-    getRoutingExamples(skill, "negative").some(
-      (example) => canonicalRoutingExample(example) === canonicalQuery,
+  const invocationQuery = normalizeSkillInvocationText(sanitized);
+  const tokens = tokenizeForRouting(sanitized);
+  return (skill: CustomSkill): boolean => {
+    const explicitMatch = matchesExplicitSkillInvocation(skill, invocationQuery);
+    if (
+      !explicitMatch &&
+      [skill.id, skill.name].some(
+        (phrase) => phrase && isNormalizedRoutingPhraseExcluded(normalizedQuery, phrase),
+      )
     )
-  )
-    return false;
-  if (requiresExplicitSkillInvocation(skill)) {
-    return explicitMatch;
-  }
+      return false;
+    if (
+      canonicalQuery &&
+      getRoutingExamples(skill, "negative").some(
+        (example) => canonicalRoutingExample(example) === canonicalQuery,
+      )
+    )
+      return false;
+    if (requiresExplicitSkillInvocation(skill)) {
+      return explicitMatch;
+    }
 
-  if (explicitMatch) {
-    return true;
-  }
+    if (explicitMatch) {
+      return true;
+    }
 
-  // Authored task examples are also admission signals. A strong match can express
-  // the supported task without repeating a literal keyword (e.g. a paraphrase).
-  if (
-    getBestExampleOverlap(tokenizeForRouting(sanitized), getRoutingExamples(skill, "positive")) >=
-    0.8
-  ) {
-    return true;
-  }
+    // Authored task examples are also admission signals. A strong match can express
+    // the supported task without repeating a literal keyword (e.g. a paraphrase).
+    if (getBestExampleOverlap(tokens, getRoutingExamples(skill, "positive")) >= 0.8) {
+      return true;
+    }
 
-  const routing = skill.metadata?.routing;
-  const hasRoutingMetadata =
-    Boolean(routing?.useWhen) ||
-    Boolean(routing?.dontUseWhen) ||
-    Boolean(routing?.outputs) ||
-    Boolean(routing?.successCriteria) ||
-    (Array.isArray(routing?.expectedArtifacts) && routing.expectedArtifacts.length > 0) ||
-    (Array.isArray(routing?.keywords) && routing.keywords.length > 0) ||
-    (Array.isArray(routing?.examples?.positive) && routing.examples.positive.length > 0) ||
-    (Array.isArray(routing?.examples?.negative) && routing.examples.negative.length > 0);
-  if (!hasRoutingMetadata) {
-    return true;
-  }
+    const routing = skill.metadata?.routing;
+    const hasRoutingMetadata =
+      Boolean(routing?.useWhen) ||
+      Boolean(routing?.dontUseWhen) ||
+      Boolean(routing?.outputs) ||
+      Boolean(routing?.successCriteria) ||
+      (Array.isArray(routing?.expectedArtifacts) && routing.expectedArtifacts.length > 0) ||
+      (Array.isArray(routing?.keywords) && routing.keywords.length > 0) ||
+      (Array.isArray(routing?.examples?.positive) && routing.examples.positive.length > 0) ||
+      (Array.isArray(routing?.examples?.negative) && routing.examples.negative.length > 0);
+    if (!hasRoutingMetadata) {
+      return true;
+    }
 
-  const keywords = routing?.keywords;
-  if (!Array.isArray(keywords) || keywords.length === 0) return true;
+    const keywords = routing?.keywords;
+    if (!Array.isArray(keywords) || keywords.length === 0) return true;
 
-  const normalizedQuery = normalizeRoutingPhrase(sanitizeRoutingQuery(query));
-  if (!normalizedQuery) return false;
+    if (!normalizedQuery) return false;
 
-  const matched = keywords.some(
-    (keyword) =>
-      typeof keyword === "string" && queryContainsRoutingPhrase(normalizedQuery, keyword),
-  );
-  return matched;
+    return keywords.some(
+      (keyword) =>
+        typeof keyword === "string" &&
+        queryContainsRoutingPhrase(normalizedQuery, normalizedTokens, keyword),
+    );
+  };
 }
 
 function scoreTextOverlap(queryTokens: Set<string>, texts: string[]): number {
@@ -510,11 +532,14 @@ export function rankSkillsForQuery(skills: CustomSkill[], query: string): Ranked
     const matched = [...tokens].filter((token) => queryTokens.has(token)).length;
     return matched / Math.max(tokens.size, 1);
   };
+  const invocationQuery = normalizeSkillInvocationText(sanitizeRoutingQuery(normalizedQuery));
+  const dominantQueryIntent = inferDominantIntentCue([normalizedQuery]);
+  const lowerQuery = normalizedQuery.toLowerCase();
   const ranked = skills
     .map((skill) => ({
       skill,
       score:
-        scoreSkillForQuery(skill, normalizedQuery, queryTokens) +
+        scoreSkillForQuery(skill, lowerQuery, queryTokens, dominantQueryIntent) +
         2 * weightedCoverage(tokenizeForRouting(`${skill.id} ${skill.name}`)) +
         0.5 * titlePrecision(skill) +
         weightedCoverage(
@@ -522,7 +547,7 @@ export function rankSkillsForQuery(skills: CustomSkill[], query: string): Ranked
             `${skill.description || ""} ${skill.metadata?.routing?.useWhen || ""}`,
           ),
         ),
-      explicit: explicitInvocationSpecificity(skill, normalizedQuery),
+      explicit: explicitInvocationSpecificity(skill, normalizedQuery, invocationQuery),
       example: getBestExampleOverlap(queryTokens, getRoutingExamples(skill, "positive")),
     }))
     .sort(
@@ -546,7 +571,12 @@ export function rankSkillsForQuery(skills: CustomSkill[], query: string): Ranked
   return result;
 }
 
-function scoreSkillForQuery(skill: CustomSkill, query: string, queryTokens: Set<string>): number {
+function scoreSkillForQuery(
+  skill: CustomSkill,
+  query: string,
+  queryTokens: Set<string>,
+  dominantQueryIntent: RoutingIntentCue | null,
+): number {
   if (!query || queryTokens.size === 0) return 0;
 
   const positiveExamples = getRoutingExamples(skill, "positive");
@@ -574,8 +604,7 @@ function scoreSkillForQuery(skill: CustomSkill, query: string, queryTokens: Set<
   ]);
   const negativePenalty = Math.min(0.65, negativeOverlap * 0.85);
 
-  const dominantQueryIntent = inferDominantIntentCue([query]);
-  const dominantSkillIntent = inferDominantIntentCue(positiveTexts);
+  const dominantSkillIntent = dominantQueryIntent && inferDominantIntentCue(positiveTexts);
   let intentAlignmentBoost = 0;
   let intentMismatchPenalty = 0;
   if (dominantQueryIntent && dominantSkillIntent) {
@@ -588,17 +617,13 @@ function scoreSkillForQuery(skill: CustomSkill, query: string, queryTokens: Set<
     intentAlignmentBoost = 0.1;
   }
 
-  const exactIdHit = query.toLowerCase().includes((skill.id || "").toLowerCase()) ? 0.35 : 0;
-  const exactNameHit = query.toLowerCase().includes((skill.name || "").toLowerCase()) ? 0.2 : 0;
+  const exactIdHit = query.includes((skill.id || "").toLowerCase()) ? 0.35 : 0;
+  const exactNameHit = query.includes((skill.name || "").toLowerCase()) ? 0.2 : 0;
   const routingBoost = skill.metadata?.routing?.useWhen ? 0.05 : 0;
 
   // Explicit keyword triggers: any keyword match gives a guaranteed strong routing signal
   const routingKeywords = skill.metadata?.routing?.keywords ?? [];
-  const keywordHit = routingKeywords.some(
-    (kw) => kw && query.toLowerCase().includes(kw.toLowerCase()),
-  )
-    ? 0.5
-    : 0;
+  const keywordHit = routingKeywords.some((kw) => kw && query.includes(kw.toLowerCase())) ? 0.5 : 0;
 
   // Rank before capping confidence: capping here collapses strong and weak matches
   // to identical scores and lets alphabetical IDs decide instead of relevance.

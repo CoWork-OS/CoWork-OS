@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { handleMaxTokensRecovery } from "../../executor-loop-utils";
+import { ContextManager, estimateTotalTokens } from "../../context-manager";
 import {
   buildReasoningExhaustedGuidance,
   classifyOutputTruncation,
@@ -25,6 +26,36 @@ describe("output-token-policy", () => {
     phase: "escalated",
   } as const;
   const routed = { ...direct, providerType: "openrouter", modelId: "deepseek/deepseek-v4-pro" };
+
+  it("counts messages once and keeps tool-independent context overhead outside tokenizer inflation", () => {
+    const manager = new ContextManager("claude-opus-4-7", { contextWindowLimit: () => 32_000 });
+    let reads = 0;
+    const input = {
+      get content() {
+        reads++;
+        return "x".repeat(2500);
+      },
+    };
+    const messages = [
+      {
+        role: "assistant" as const,
+        content: [{ type: "tool_use" as const, id: "call", name: "edit_file", input }],
+      },
+    ];
+    const system = "System message.";
+    const budget = resolveOutputTokenBudget({
+      ...direct,
+      providerType: "anthropic",
+      modelId: "claude-opus-4-7",
+      contextManager: manager,
+      system,
+      messages,
+      evidenceTokens: 650,
+    });
+    expect(reads).toBe(1);
+    expect(budget.inputEstimateTokens).toBe(estimateTotalTokens(messages, system) + 650);
+    expect(budget.contextLimit).toBe(manager.estimateMaxOutputTokens(messages, system) - 650);
+  });
 
   it.each(["legacy", "adaptive"])(
     "aligns direct and routed DeepSeek under equivalent %s constraints",

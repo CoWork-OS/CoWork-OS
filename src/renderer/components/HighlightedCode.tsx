@@ -14,29 +14,23 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 
+// Each grammar registers its own aliases. Registering them again as languages
+// makes auto-detection parse unlabelled blocks once for every spelling.
 hljs.registerLanguage("bash", bash);
 hljs.registerLanguage("css", css);
 hljs.registerLanguage("diff", diff);
 hljs.registerLanguage("javascript", javascript);
-hljs.registerLanguage("js", javascript);
 hljs.registerLanguage("json", json);
 hljs.registerLanguage("markdown", markdown);
-hljs.registerLanguage("md", markdown);
 hljs.registerLanguage("plaintext", plaintext);
-hljs.registerLanguage("text", plaintext);
 hljs.registerLanguage("python", python);
-hljs.registerLanguage("py", python);
 hljs.registerLanguage("shell", shell);
-hljs.registerLanguage("sh", shell);
+// Preserve the existing shell-session rendering for sh instead of Bash's default alias.
+hljs.registerAliases("sh", { languageName: "shell" });
 hljs.registerLanguage("sql", sql);
 hljs.registerLanguage("typescript", typescript);
-hljs.registerLanguage("ts", typescript);
-hljs.registerLanguage("tsx", typescript);
-hljs.registerLanguage("jsx", javascript);
-hljs.registerLanguage("html", xml);
 hljs.registerLanguage("xml", xml);
 hljs.registerLanguage("yaml", yaml);
-hljs.registerLanguage("yml", yaml);
 
 function escapeHtml(text: string): string {
   return text

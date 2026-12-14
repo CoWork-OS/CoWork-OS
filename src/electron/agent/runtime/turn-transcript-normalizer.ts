@@ -81,7 +81,7 @@ function splitUserToolResultMessage(message: LLMMessage): {
   return { toolResults, trailingContent };
 }
 
-export function normalizeTurnTranscript(messages: LLMMessage[]): NormalizedTurnTranscript {
+function normalizeMessages(messages: LLMMessage[]): Omit<NormalizedTurnTranscript, "modified"> {
   const normalized: LLMMessage[] = [];
   const issues: TurnTranscriptIssue[] = [];
 
@@ -231,12 +231,15 @@ export function normalizeTurnTranscript(messages: LLMMessage[]): NormalizedTurnT
     index = cursor - 1;
   }
 
-  const modified = issues.length > 0 || JSON.stringify(normalized) !== JSON.stringify(messages);
+  return { messages: normalized, issues };
+}
 
+export function normalizeTurnTranscript(messages: LLMMessage[]): NormalizedTurnTranscript {
+  const { messages: normalized, issues } = normalizeMessages(messages);
   return {
     messages: normalized,
     issues,
-    modified,
+    modified: issues.length > 0 || JSON.stringify(normalized) !== JSON.stringify(messages),
   };
 }
 
@@ -244,7 +247,9 @@ export function assertNormalizedTurnTranscript(
   messages: LLMMessage[],
   logger?: (message: string) => void,
 ): LLMMessage[] {
-  const normalized = normalizeTurnTranscript(messages);
+  // Runtime callers need messages and diagnostics only. Comparing serialized histories
+  // would copy every prior tool result and image twice on each model turn.
+  const normalized = normalizeMessages(messages);
   if (normalized.issues.length > 0 && logger) {
     for (const issue of normalized.issues) {
       logger(

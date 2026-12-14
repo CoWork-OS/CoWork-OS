@@ -114,6 +114,20 @@ describe("sessions", () => {
     ]);
   });
 
+  it("limits recent sessions before reading previews and skips temporary sessions", () => {
+    const older = task("older", "Old", { updatedAt: 1 });
+    Object.defineProperty(older, "sidebarPromptPreview", {
+      get: () => {
+        throw new Error("read preview outside the visible page");
+      },
+    });
+    const recent = task("recent", "Recent", { updatedAt: 2, sidebarPromptPreview: "Visible" });
+    const temporary = task("temp", "Temporary", { updatedAt: 3, agentConfig: { temporary: true } });
+    expect(buildSessionItems([older, recent, temporary], "  ", 1)).toMatchObject([
+      { id: "session:recent", subtitle: "Visible" },
+    ]);
+  });
+
   it("ranks a title match above a match in the summary, newest first within a rank", () => {
     expect(buildSessionItems(tasks, "report", 5).map((item) => item.id)).toEqual([
       "session:t3",

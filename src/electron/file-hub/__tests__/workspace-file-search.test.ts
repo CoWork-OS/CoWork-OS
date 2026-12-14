@@ -172,9 +172,30 @@ describe("matching", () => {
     ]);
     expect(matchWorkspaceFiles(files, "plan", 2)).toEqual(["plan-a.md", "x/plan-c.md"]);
   });
+
+  it("admits late exact matches and breaks ties after repeatedly trimming the candidate list", () => {
+    const files = Array.from({ length: 200 }, (_, i) => `plan/${200 - i}.md`);
+    files.push("plan-a.md", "plan.bak.md", "z/plan.md", "b/PLAN.md", "a/plan.md", "plan");
+    expect(matchWorkspaceFiles(files, " PlAn ", 3)).toEqual(["plan", "a/plan.md", "b/PLAN.md"]);
+    expect(workspaceFileMatchScore("a.b/plan.bak.md", "plan")).toBe(4);
+    expect(workspaceFileMatchScore("a.b/plan.bak.md", "PLAN.bak")).toBe(5);
+    expect(workspaceFileMatchScore("a/plan.bak.md", "plan\t bak")).toBe(3);
+  });
 });
 
 describe("WorkspaceFileIndex", () => {
+  it("refreshes case-insensitive matches when the file list expires", async () => {
+    let now = 0;
+    const index = new WorkspaceFileIndex(
+      async () => ({ files: [now ? "NEW.ts" : "OLD.ts"], partial: false }),
+      () => now,
+    );
+    expect((await index.search(root, "old", 5)).hits[0].name).toBe("OLD.ts");
+    now += WORKSPACE_INDEX_TTL_MS;
+    expect((await index.search(root, "old", 5)).hits).toEqual([]);
+    expect((await index.search(root, "new", 5)).hits[0].name).toBe("NEW.ts");
+  });
+
   it("returns absolute paths under the root with the name and relative path", async () => {
     write("docs/plan.md");
     const index = new WorkspaceFileIndex();

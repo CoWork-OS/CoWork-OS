@@ -375,7 +375,7 @@ import {
   expandSkillPrompt,
   type SkillParameterFormValues,
 } from "../skill-parameter-utils";
-import { isFileEventCoveredByToolCall } from "../timeline/file-change-row";
+import { buildFileEventCoverage } from "../timeline/file-change-row";
 import {
   buildParallelGroupProjection,
   getEventGroupId,
@@ -442,7 +442,7 @@ import {
   deriveTaskHeaderPresentation,
   getAssistantOrCompletionText,
   getBotTranscriptSpeaker,
-  getCompletionSummaryText,
+  formatTranscriptTime,
   getUserEventDisplayMessage,
   isAssistantMessageInLatestTurn,
   isChatExecutionTask,
@@ -458,8 +458,9 @@ import {
 import {
   getAutoScrollTargetTop,
   getDefaultTranscriptMode,
-  isCompletionSummaryCoveredByAssistantEvent,
-  isRedundantTimelineEvidenceEvent,
+  findLastAssistantResponse,
+  findLastPublicAssistantMessage,
+  buildTimelineEvidenceCoverage,
   shouldScheduleAutoScrollWrite,
   shouldUseTurnDisclosures,
   type CanvasTimelineItem,
@@ -478,10 +479,10 @@ import {
   shouldHideApprovalEventInStepFeed,
 } from "./timeline-event-classification";
 import {
+  buildArtifactEventCoverage,
   buildWrittenFileResolver,
   collectWrittenFilePaths,
   getFinishedTurnAutoOpen,
-  isArtifactEventCoveredByFileWrite,
   stepTurnAutoOpenWatch,
 } from "./turn-outputs";
 import {
@@ -3377,12 +3378,8 @@ function MainContentComponent({
   useEffect(() => {
     if (!voiceEnabled || voiceResponseMode === "manual") return;
 
-    const assistantMessages = events.filter(
-      (e) => getEffectiveTaskEventType(e) === "assistant_message" && e.payload?.internal !== true,
-    );
-    if (assistantMessages.length === 0) return;
-
-    const lastMessage = assistantMessages[assistantMessages.length - 1];
+    const lastMessage = findLastPublicAssistantMessage(events);
+    if (!lastMessage) return;
     const messageText = lastMessage.payload?.message || "";
 
     // Skip if already spoken
@@ -4143,6 +4140,12 @@ function MainContentComponent({
     return getInlinePreviewKindForTaskEvent(event) === "video";
   }, []);
 
+  const isFileCovered = useMemo(
+    () => buildFileEventCoverage(events, workspace?.path),
+    [events, workspace?.path],
+  );
+  const isArtifactCovered = useMemo(() => buildArtifactEventCoverage(events), [events]);
+  const isEvidenceCovered = useMemo(() => buildTimelineEvidenceCoverage(events), [events]);
   const shouldRenderTimelineEventInStepFeed = useCallback(
     (event: TaskEvent): boolean => {
       const effectiveType = getEffectiveTaskEventType(event);
@@ -4162,7 +4165,7 @@ function MainContentComponent({
       if (shouldHideApprovalEventInStepFeed(event)) {
         return false;
       }
-      if (isRedundantTimelineEvidenceEvent(event, events)) {
+      if (isEvidenceCovered(event)) {
         return false;
       }
       // Suppress tool_result events that are paired with their tool_call (shown inline)
@@ -4179,16 +4182,23 @@ function MainContentComponent({
         !verboseSteps &&
         filePreviewKind !== "image" &&
         filePreviewKind !== "video" &&
-        isFileEventCoveredByToolCall(event, events, workspace?.path)
+        isFileCovered(event)
       ) {
         return false;
       }
-      if (isArtifactEventCoveredByFileWrite(event, events)) {
+      if (isArtifactCovered(event)) {
         return false;
       }
       return true;
     },
-    [toolCallPairing.claimedResultIds, events, verboseSteps, workspace?.path],
+    [
+      toolCallPairing.claimedResultIds,
+      events,
+      verboseSteps,
+      isFileCovered,
+      isArtifactCovered,
+      isEvidenceCovered,
+    ],
   );
 
   // Verbose mode keeps the detailed action header (including its duration metadata) as the
@@ -7092,48 +7102,20 @@ function MainContentComponent({
     return () => window.cancelAnimationFrame(frame);
   }, [task?.id]);
 
-  const formatTime = useCallback((timestamp: number) => {
-    return new Date(timestamp).toLocaleTimeString(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }, []);
-
-  // Get the last assistant message to always show the response
-  const lastAssistantMessage = useMemo(() => {
-    const assistantMessages = filteredEvents.filter((event) => {
-      const effectiveType = getEffectiveTaskEventType(event);
-      if (effectiveType === "assistant_message") return true;
-      return getCompletionSummaryText(event).length > 0;
-    });
-    const latest =
-      assistantMessages.length > 0 ? assistantMessages[assistantMessages.length - 1] : null;
-    if (!latest || getEffectiveTaskEventType(latest) !== "task_completed") return latest;
-
-    const completionIndex = filteredEvents.lastIndexOf(latest);
-    for (let index = completionIndex - 1; index >= 0; index -= 1) {
-      const candidate = filteredEvents[index];
-      if (
-        getEffectiveTaskEventType(candidate) !== "assistant_message" ||
-        candidate.payload?.internal === true
-      ) {
-        continue;
-      }
-      if (isCompletionSummaryCoveredByAssistantEvent(latest, candidate)) return candidate;
-      break;
-    }
-    return latest;
-  }, [filteredEvents]);
+  const lastAssistantMessage = useMemo(
+    () => findLastAssistantResponse(filteredEvents),
+    [filteredEvents],
+  );
   // The suggested next step is live only under the reply the conversation shows last,
   // once the run has stopped and before the user has said anything else.
   const nextActionMessageKey = useMemo(() => {
     if (!task?.id || followUpHold || isTaskWorking || isReplayMode || !lastAssistantMessage?.id)
       return null;
     const index = filteredEvents.lastIndexOf(lastAssistantMessage);
-    const answeredSince = filteredEvents
-      .slice(index + 1)
-      .some((event) => getEffectiveTaskEventType(event) === "user_message");
-    return answeredSince ? null : lastAssistantMessage.id;
+    for (let i = index + 1; i < filteredEvents.length; i++) {
+      if (getEffectiveTaskEventType(filteredEvents[i]) === "user_message") return null;
+    }
+    return lastAssistantMessage.id;
   }, [filteredEvents, followUpHold, isReplayMode, isTaskWorking, lastAssistantMessage, task?.id]);
   const nextActionScope = useMemo<NextActionScope>(
     () => ({
@@ -9501,7 +9483,7 @@ function MainContentComponent({
         setStepFeedbackOpen={setStepFeedbackOpen}
         setStepFeedbackText={setStepFeedbackText}
         setViewerFilePath={setViewerFilePath}
-        formatTime={formatTime}
+        formatTime={formatTranscriptTime}
         shouldRenderTimelineEventInStepFeed={shouldRenderTimelineEventInStepFeed}
         toolCallPairing={toolCallPairing}
         hasEventDetails={hasEventDetails}

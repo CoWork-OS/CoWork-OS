@@ -184,6 +184,58 @@ function isPinnedMessage(message: LLMMessage): boolean {
   return PINNED_MESSAGE_TAG_PREFIXES.some((prefix) => text.startsWith(prefix));
 }
 
+function messageTextForPaths(message: LLMMessage): string {
+  if (typeof message.content === "string") return message.content;
+  if (!Array.isArray(message.content)) return "";
+  return message.content
+    .map((block) => {
+      if (block.type === "text") return block.text || "";
+      if (block.type === "tool_use") return JSON.stringify(block.input || "");
+      if (block.type === "tool_result" && typeof block.content === "string") return block.content;
+      return "";
+    })
+    .join(" ");
+}
+
+function activePathMatcher(recent: LLMMessage[]): (message: LLMMessage) => boolean {
+  const paths = new Set<string>();
+  for (const message of recent) {
+    const matches = messageTextForPaths(message).match(/(?:\/[\w.@-]+){2,}(?:\.\w+)?/g);
+    if (matches) for (const path of matches) paths.add(path);
+  }
+  if (!paths.size) return () => false;
+  if (paths.size < 64) {
+    return (message) => {
+      const text = messageTextForPaths(message);
+      for (const path of paths) if (text.includes(path)) return true;
+      return false;
+    };
+  }
+
+  // A directory listing can contain thousands of paths. Remove extensions of
+  // shorter matches: the original substring test already accepts those. Then
+  // only the predecessor of each slash-led suffix can be a matching prefix.
+  const sorted: string[] = [];
+  for (const path of [...paths].sort()) {
+    if (!sorted.length || !path.startsWith(sorted[sorted.length - 1])) sorted.push(path);
+  }
+  return (message) => {
+    const text = messageTextForPaths(message);
+    for (let i = text.indexOf("/"); i >= 0; i = text.indexOf("/", i + 1)) {
+      const suffix = text.slice(i);
+      let low = 0;
+      let high = sorted.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (sorted[mid] <= suffix) low = mid + 1;
+        else high = mid;
+      }
+      if (low > 0 && text.startsWith(sorted[low - 1], i)) return true;
+    }
+    return false;
+  };
+}
+
 interface RetentionGroup {
   start: number;
   messages: LLMMessage[];
@@ -192,7 +244,10 @@ interface RetentionGroup {
 }
 
 /** Keep an assistant call batch atomic, including results split over consecutive user messages. */
-function buildRetentionGroups(history: LLMMessage[]): RetentionGroup[] {
+function buildRetentionGroups(
+  history: LLMMessage[],
+  tokenCounts: readonly number[],
+): RetentionGroup[] {
   const groups: RetentionGroup[] = [];
   for (let start = 0; start < history.length;) {
     const first = history[start];
@@ -216,7 +271,7 @@ function buildRetentionGroups(history: LLMMessage[]): RetentionGroup[] {
     groups.push({
       start,
       messages,
-      tokens: messages.reduce((sum, msg) => sum + estimateMessageTokens(msg), 0),
+      tokens: messages.reduce((sum, _, offset) => sum + tokenCounts[start + offset], 0),
       completedToolExchange: end > start + 1 && pending.size === 0,
     });
     start = end;
@@ -428,6 +483,16 @@ function snapTailStart(text: string, start: number): number {
   return alignCut(text, start, "forward");
 }
 
+function findTrimNotices(text: string) {
+  return Array.from(text.matchAll(omittedCharsNoticeRegExp()), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    omitted: Number(match[1]),
+    handle: match[2],
+    offset: match[3] === undefined ? undefined : Number(match[3]),
+  }));
+}
+
 /**
  * Keep the start and the end of text within maxChars and mark the omitted middle,
  * so errors and summaries at the end of an output survive truncation.
@@ -441,15 +506,10 @@ function trimHeadTail(
   maxChars: number,
   headRatio: number,
   spillHandle?: string,
+  previousNotices?: ReturnType<typeof findTrimNotices>,
 ): string {
   if (text.length <= maxChars) return text;
-  const notices = Array.from(text.matchAll(omittedCharsNoticeRegExp()), (match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-    omitted: Number(match[1]),
-    handle: match[2],
-    offset: match[3] === undefined ? undefined : Number(match[3]),
-  }));
+  const notices = previousNotices ?? findTrimNotices(text);
   const widestSpill: SpillLocation | undefined = spillHandle
     ? { handle: spillHandle, offset: text.length }
     : notices.some((notice) => notice.handle)
@@ -611,16 +671,23 @@ function fitTrimSlots(root: unknown, slots: TrimSlot[], maxChars: number): boole
     slot.escapedLength <= cap
       ? slot.original
       : slot.render(Math.floor((cap * slot.original.length) / slot.escapedLength));
-  const totalFor = (cap: number): number =>
-    candidates.reduce((sum, slot) => sum + jsonEscapedLength(valueFor(slot, cap)), fixedChars);
+  const fitsAt = (cap: number): boolean => {
+    let used = fixedChars;
+    for (const slot of candidates) {
+      used +=
+        slot.escapedLength <= cap ? slot.escapedLength : jsonEscapedLength(valueFor(slot, cap));
+      if (used > maxChars) return false;
+    }
+    return true;
+  };
 
   let low = MIN_TRIMMED_STRING_CHARS;
   let high = candidates.reduce((max, slot) => Math.max(max, slot.escapedLength), low);
-  const fits = totalFor(low) <= maxChars;
+  const fits = fitsAt(low);
   if (fits) {
     while (high - low > 32) {
       const mid = Math.floor((low + high) / 2);
-      if (totalFor(mid) <= maxChars) low = mid;
+      if (fitsAt(mid)) low = mid;
       else high = mid;
     }
   }
@@ -638,11 +705,20 @@ function collectTrimSlots(
 ): void {
   const value = (parent as Any)[key];
   if (typeof value === "string") {
+    // JSON escapes expand each UTF-16 unit by at most six characters.
+    if (value.length * 6 <= MIN_TRIMMED_STRING_CHARS) return;
+    const escapedLength = jsonEscapedLength(value);
+    if (escapedLength <= MIN_TRIMMED_STRING_CHARS) return;
+    // The budget search can render the same string many times at different lengths.
+    let notices: ReturnType<typeof findTrimNotices> | undefined;
     const slot: TrimSlot = {
       label: label || "(result)",
       original: value,
-      escapedLength: jsonEscapedLength(value),
-      render: (maxRawChars) => trimHeadTail(value, maxRawChars, headRatio, slot.spillHandle),
+      escapedLength,
+      render: (maxRawChars) => {
+        notices ??= findTrimNotices(value);
+        return trimHeadTail(value, maxRawChars, headRatio, slot.spillHandle, notices);
+      },
       assign: (next) => {
         (parent as Any)[key] = next;
       },
@@ -667,7 +743,11 @@ function collectTrimSlots(
 function collectArrays(value: unknown, label: string, out: Array<{ label: string; items: Any[] }>) {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    if (value.length > 1) out.push({ label: label || "(result)", items: value });
+    // A nested array is always smaller than its enclosing array in serialized JSON.
+    if (value.length > 1) {
+      out.push({ label: label || "(result)", items: value });
+      return;
+    }
     value.forEach((item, index) => collectArrays(item, `${label}[${index}]`, out));
     return;
   }
@@ -692,17 +772,23 @@ interface DroppedArrayItems {
  */
 function dropTrailingArrayItems(
   root: unknown,
-  maxChars: number,
+  excessChars: number,
   spillHandle?: string,
 ): DroppedArrayItems | null {
   const arrays: Array<{ label: string; items: Any[] }> = [];
   collectArrays(root, "", arrays);
-  let target: { label: string; items: Any[]; size: number } | null = null;
-  for (const entry of arrays) {
-    const size = JSON.stringify(entry.items).length;
-    if (!target || size > target.size) target = { ...entry, size };
+  if (!arrays.length) return null;
+  let target = arrays[0];
+  if (arrays.length > 1) {
+    let largest = 0;
+    for (const entry of arrays) {
+      const size = JSON.stringify(entry.items).length;
+      if (size > largest) {
+        target = entry;
+        largest = size;
+      }
+    }
   }
-  if (!target) return null;
 
   const items = target.items;
   let omitted = 0;
@@ -713,22 +799,24 @@ function dropTrailingArrayItems(
   let handle = spillHandle;
   if (previousNotice) {
     items.pop();
+    excessChars -= JSON.stringify(lastItem).length + 1;
     omitted += Number(previousNotice[1]);
     handle ??= SPILL_HANDLE_IN_TEXT_RE.exec(lastItem as string)?.[1];
   }
-  const excess = JSON.stringify(root).length - maxChars + 96 + (handle ? 80 : 0);
+  const excess = excessChars + 96 + (handle ? 80 : 0);
   let removedChars = 0;
-  const dropped: Any[] = [];
+  const keptLines: string[] = [];
   while (items.length > 1 && removedChars < excess) {
     const item = items.pop();
-    dropped.unshift(item);
-    removedChars += JSON.stringify(item).length + 1;
+    const serialized = JSON.stringify(item);
+    if (spillHandle) keptLines.push(serialized);
+    removedChars += serialized.length + 1;
     omitted += 1;
   }
   items.push(omittedItemsNotice(omitted, handle));
   if (!spillHandle) return { label: target.label, items };
-  // An earlier notice goes last, so its own handle can still be followed.
-  const keptLines = dropped.map((item) => JSON.stringify(item));
+  // Restore input order once. An earlier notice goes last so its handle can still be followed.
+  keptLines.reverse();
   if (previousNotice) keptLines.push(lastItem as string);
   return { label: target.label, items, kept: { handle: spillHandle, text: keptLines.join("\n") } };
 }
@@ -779,7 +867,7 @@ function fitGenericJson(
   // Only strings long enough to be trimmed get a part handle; parts are numbered in order.
   let nextPart = 0;
   for (const slot of slots) {
-    if (spillBase && slot.escapedLength > MIN_TRIMMED_STRING_CHARS) {
+    if (spillBase) {
       slot.spillHandle = spillPartHandle(spillBase, nextPart++);
     }
     const assign = slot.assign;
@@ -791,22 +879,22 @@ function fitGenericJson(
     };
   }
 
-  const fitsBudget = () => JSON.stringify(holder.value).length <= valueBudget;
-  let fits = fitTrimSlots(holder, slots, valueBudget + wrapperChars) || fitsBudget();
+  const excessChars = () => JSON.stringify(holder.value).length - valueBudget;
+  let excess = fitTrimSlots(holder, slots, valueBudget + wrapperChars) ? 0 : excessChars();
   const droppedFrom = new Set<string>();
   const dropNotices: DroppedArrayItems[] = [];
-  for (let attempt = 0; !fits && attempt < 8; attempt += 1) {
+  for (let attempt = 0; excess > 0 && attempt < 8; attempt += 1) {
     const dropped = dropTrailingArrayItems(
       holder.value,
-      valueBudget,
+      excess,
       spillBase ? spillPartHandle(spillBase, nextPart++) : undefined,
     );
     if (!dropped) break;
     droppedFrom.add(dropped.label);
     dropNotices.push(dropped);
-    fits = fitsBudget();
+    excess = excessChars();
   }
-  if (!fits) return null;
+  if (excess > 0) return null;
 
   // Keep what was cut, all at once: every trimmed string whose notice names its handle,
   // and the dropped array items. If nothing could be kept, the notices lose their hints.
@@ -1038,7 +1126,7 @@ export function truncateToolResult(
       const fitted = fitReadFilesPayload(safeJsonParse(result), maxChars);
       if (fitted !== null) return fitted;
     }
-    const fitted = fitGenericJson(safeJsonParse(result), maxChars, options.spill);
+    const fitted = fitGenericJson(parsed, maxChars, options.spill);
     if (fitted !== null) return fitted;
   } else if (typeof parsed === "string") {
     const fitted = fitGenericJson(parsed, maxChars, options.spill);
@@ -1172,10 +1260,12 @@ export class ContextManager {
   /**
    * Estimate how many output tokens remain for a request, given current input.
    */
-  estimateMaxOutputTokens(messages: LLMMessage[], systemPrompt: string = ""): number {
-    const inputTokens = Math.ceil(
-      estimateTotalTokens(messages, systemPrompt) * this.tokenizerInflation,
-    );
+  estimateMaxOutputTokens(
+    messages: LLMMessage[],
+    systemPrompt: string = "",
+    messageAndSystemTokens = estimateTotalTokens(messages, systemPrompt),
+  ): number {
+    const inputTokens = Math.ceil(messageAndSystemTokens * this.tokenizerInflation);
     return Math.max(1, this.getContextWindowTokens() - inputTokens);
   }
 
@@ -1192,65 +1282,73 @@ export class ContextManager {
     systemPromptTokens: number = 0,
   ): CompactionResult {
     const availableTokens = this.getAvailableTokens(systemPromptTokens);
-    let currentTokens = estimateTotalTokens(messages);
+    return this.compactToTarget(messages, availableTokens, availableTokens, true);
+  }
+
+  private compactToTarget(
+    messages: LLMMessage[],
+    availableTokens: number,
+    targetTokens: number,
+    logProgress: boolean,
+  ): CompactionResult {
+    // Count each message once per pass. In particular, estimating tool calls
+    // serializes their arguments, which may contain entire files.
+    let originalTokens = 0;
+    const tokenCounts = messages.map((message) => {
+      const count = estimateMessageTokens(message);
+      originalTokens += count;
+      return count;
+    });
 
     // If we're within limits, return as-is
-    if (currentTokens <= availableTokens) {
+    if (originalTokens <= targetTokens) {
       return {
         messages,
         meta: {
           availableTokens,
-          originalTokens: currentTokens,
-          truncatedToolResults: { didTruncate: false, count: 0, tokensAfter: currentTokens },
-          removedMessages: { didRemove: false, count: 0, tokensAfter: currentTokens, messages: [] },
+          originalTokens,
+          truncatedToolResults: { didTruncate: false, count: 0, tokensAfter: originalTokens },
+          removedMessages: {
+            didRemove: false,
+            count: 0,
+            tokensAfter: originalTokens,
+            messages: [],
+          },
           kind: "none",
         },
       };
     }
 
-    console.log(`Context too large (${currentTokens} tokens), compacting...`);
+    if (logProgress) console.log(`Context too large (${originalTokens} tokens), compacting...`);
 
-    // Strategy 1: Truncate large tool results
-    const truncated = this.truncateLargeResultsWithMeta(messages);
-    currentTokens = estimateTotalTokens(truncated.messages);
+    const truncated = this.truncateLargeResultsWithMeta(messages, tokenCounts);
+    const truncatedTokens = tokenCounts.reduce((sum, count) => sum + count, 0);
+    const removed =
+      truncatedTokens <= targetTokens
+        ? { messages: truncated.messages, removedMessages: [], tokensAfter: truncatedTokens }
+        : this.removeOlderMessagesWithMeta(truncated.messages, targetTokens, tokenCounts);
 
-    if (currentTokens <= availableTokens) {
-      console.log(`After truncating tool results: ${currentTokens} tokens`);
-      return {
-        messages: truncated.messages,
-        meta: {
-          availableTokens,
-          originalTokens: estimateTotalTokens(messages),
-          truncatedToolResults: {
-            didTruncate: truncated.count > 0,
-            count: truncated.count,
-            tokensAfter: currentTokens,
-          },
-          removedMessages: { didRemove: false, count: 0, tokensAfter: currentTokens, messages: [] },
-          kind: "tool_truncation_only",
-        },
-      };
+    if (logProgress) {
+      console.log(
+        truncatedTokens <= targetTokens
+          ? `After truncating tool results: ${truncatedTokens} tokens`
+          : `After compaction: ${removed.tokensAfter} tokens, ${removed.messages.length} messages`,
+      );
     }
-
-    // Strategy 2: Remove older message pairs (keep first and recent)
-    const removed = this.removeOlderMessagesWithMeta(truncated.messages, availableTokens);
-    currentTokens = estimateTotalTokens(removed.messages);
-
-    console.log(`After compaction: ${currentTokens} tokens, ${removed.messages.length} messages`);
     return {
       messages: removed.messages,
       meta: {
         availableTokens,
-        originalTokens: estimateTotalTokens(messages),
+        originalTokens,
         truncatedToolResults: {
           didTruncate: truncated.count > 0,
           count: truncated.count,
-          tokensAfter: estimateTotalTokens(truncated.messages),
+          tokensAfter: truncatedTokens,
         },
         removedMessages: {
           didRemove: removed.removedMessages.length > 0,
           count: removed.removedMessages.length,
-          tokensAfter: currentTokens,
+          tokensAfter: removed.tokensAfter,
           messages: removed.removedMessages,
         },
         kind: removed.removedMessages.length > 0 ? "message_removal" : "tool_truncation_only",
@@ -1261,19 +1359,22 @@ export class ContextManager {
   /**
    * Truncate large tool results in messages
    */
-  private truncateLargeResultsWithMeta(messages: LLMMessage[]): {
+  private truncateLargeResultsWithMeta(
+    messages: LLMMessage[],
+    tokenCounts: number[],
+  ): {
     messages: LLMMessage[];
     count: number;
   } {
     let truncatedCount = 0;
-    const out = messages.map((msg) => {
+    const out = messages.map((msg, index) => {
       if (typeof msg.content === "string") return msg;
 
       // Check if this message has tool results
       const hasToolResults = msg.content.some((c) => c.type === "tool_result");
       if (!hasToolResults) return msg;
 
-      // Truncate tool results
+      const countBefore = truncatedCount;
       const newContent = msg.content.map((content) => {
         if (content.type === "tool_result") {
           const next = truncateToolResult(content.content);
@@ -1288,86 +1389,27 @@ export class ContextManager {
         return content;
       }) as LLMMessage["content"];
 
-      return { ...msg, content: newContent };
+      const updated = { ...msg, content: newContent };
+      if (countBefore !== truncatedCount) tokenCounts[index] = estimateMessageTokens(updated);
+      return updated;
     });
     return { messages: out, count: truncatedCount };
-  }
-
-  /**
-   * Remove older messages while preserving conversation flow
-   */
-  /**
-   * Extract file paths referenced in a set of messages (for active-work context detection).
-   */
-  private extractFilePathsFromMessages(msgs: LLMMessage[]): Set<string> {
-    const paths = new Set<string>();
-    const pathRegex = /(?:\/[\w.@-]+){2,}(?:\.\w+)?/g;
-    for (const msg of msgs) {
-      const text =
-        typeof msg.content === "string"
-          ? msg.content
-          : Array.isArray(msg.content)
-            ? (
-                msg.content as Array<{
-                  type: string;
-                  text?: string;
-                  input?: unknown;
-                  content?: string;
-                }>
-              )
-                .map((c) => {
-                  if (c.type === "text") return c.text || "";
-                  if (c.type === "tool_use") return JSON.stringify(c.input || "");
-                  if (c.type === "tool_result")
-                    return typeof c.content === "string" ? c.content : "";
-                  return "";
-                })
-                .join(" ")
-            : "";
-      const matches = text.match(pathRegex);
-      if (matches) matches.forEach((p) => paths.add(p));
-    }
-    return paths;
-  }
-
-  /**
-   * Check if a message references any of the given active file paths.
-   */
-  private messageReferencesActivePaths(msg: LLMMessage, activePaths: Set<string>): boolean {
-    if (activePaths.size === 0) return false;
-    const text =
-      typeof msg.content === "string"
-        ? msg.content
-        : Array.isArray(msg.content)
-          ? (
-              msg.content as Array<{
-                type: string;
-                text?: string;
-                input?: unknown;
-                content?: string;
-              }>
-            )
-              .map((c) => {
-                if (c.type === "text") return c.text || "";
-                if (c.type === "tool_use") return JSON.stringify(c.input || "");
-                if (c.type === "tool_result") return typeof c.content === "string" ? c.content : "";
-                return "";
-              })
-              .join(" ")
-          : "";
-    for (const path of activePaths) {
-      if (text.includes(path)) return true;
-    }
-    return false;
   }
 
   private removeOlderMessagesWithMeta(
     messages: LLMMessage[],
     targetTokens: number,
-  ): { messages: LLMMessage[]; removedMessages: LLMMessage[] } {
-    if (messages.length <= 2) return { messages, removedMessages: [] };
+    tokenCounts: readonly number[] = messages.map(estimateMessageTokens),
+  ): { messages: LLMMessage[]; removedMessages: LLMMessage[]; tokensAfter: number } {
+    if (messages.length <= 2) {
+      return {
+        messages,
+        removedMessages: [],
+        tokensAfter: tokenCounts.reduce((sum, n) => sum + n, 0),
+      };
+    }
 
-    const groups = buildRetentionGroups(messages);
+    const groups = buildRetentionGroups(messages, tokenCounts);
     const keep = new Set<RetentionGroup>([groups[0]]);
     let latestRequest: RetentionGroup | undefined;
     let latestExchange: RetentionGroup | undefined;
@@ -1394,14 +1436,13 @@ export class ContextManager {
     let currentTokens = Array.from(keep).reduce((sum, group) => sum + group.tokens, 0);
 
     const recentSliceStart = Math.max(1, messages.length - ACTIVE_PATH_CONTEXT_WINDOW);
-    const activePaths = this.extractFilePathsFromMessages(messages.slice(recentSliceStart));
+    const referencesActivePath = activePathMatcher(messages.slice(recentSliceStart));
     const activeFileBudget = targetTokens * 0.15;
     let activeFileTokensUsed = 0;
     for (const group of groups) {
       if (group.start >= recentSliceStart) break;
       if (keep.has(group) || activeFileTokensUsed + group.tokens > activeFileBudget) continue;
-      if (!group.messages.some((msg) => this.messageReferencesActivePaths(msg, activePaths)))
-        continue;
+      if (!group.messages.some(referencesActivePath)) continue;
       keep.add(group);
       activeFileTokensUsed += group.tokens;
       currentTokens += group.tokens;
@@ -1415,12 +1456,13 @@ export class ContextManager {
       currentTokens += group.tokens;
     }
 
-    return {
-      messages: groups.filter((group) => keep.has(group)).flatMap((group) => group.messages),
-      removedMessages: groups
-        .filter((group) => !keep.has(group))
-        .flatMap((group) => group.messages),
-    };
+    const retained: LLMMessage[] = [];
+    const removedMessages: LLMMessage[] = [];
+    for (const group of groups) {
+      const destination = keep.has(group) ? retained : removedMessages;
+      for (const message of group.messages) destination.push(message);
+    }
+    return { messages: retained, removedMessages, tokensAfter: currentTokens };
   }
 
   /**
@@ -1466,65 +1508,6 @@ export class ContextManager {
   ): CompactionResult {
     const availableTokens = this.getAvailableTokens(systemPromptTokens);
     const targetTokens = Math.floor(availableTokens * targetUtilization);
-    let currentTokens = estimateTotalTokens(messages);
-    const originalTokens = currentTokens;
-
-    if (currentTokens <= targetTokens) {
-      return {
-        messages,
-        meta: {
-          availableTokens,
-          originalTokens,
-          truncatedToolResults: { didTruncate: false, count: 0, tokensAfter: currentTokens },
-          removedMessages: { didRemove: false, count: 0, tokensAfter: currentTokens, messages: [] },
-          kind: "none",
-        },
-      };
-    }
-
-    // Strategy 1: Truncate large tool results
-    const truncated = this.truncateLargeResultsWithMeta(messages);
-    currentTokens = estimateTotalTokens(truncated.messages);
-
-    if (currentTokens <= targetTokens) {
-      return {
-        messages: truncated.messages,
-        meta: {
-          availableTokens,
-          originalTokens,
-          truncatedToolResults: {
-            didTruncate: truncated.count > 0,
-            count: truncated.count,
-            tokensAfter: currentTokens,
-          },
-          removedMessages: { didRemove: false, count: 0, tokensAfter: currentTokens, messages: [] },
-          kind: "tool_truncation_only",
-        },
-      };
-    }
-
-    // Strategy 2: Remove older messages down to targetTokens
-    const removed = this.removeOlderMessagesWithMeta(truncated.messages, targetTokens);
-    currentTokens = estimateTotalTokens(removed.messages);
-
-    return {
-      messages: removed.messages,
-      meta: {
-        availableTokens,
-        originalTokens,
-        truncatedToolResults: {
-          didTruncate: truncated.count > 0,
-          count: truncated.count,
-          tokensAfter: estimateTotalTokens(truncated.messages),
-        },
-        removedMessages: {
-          didRemove: removed.removedMessages.length > 0,
-          count: removed.removedMessages.length,
-          tokensAfter: currentTokens,
-          messages: removed.removedMessages,
-        },
-        kind: removed.removedMessages.length > 0 ? "message_removal" : "tool_truncation_only",
-      },
-    };
+    return this.compactToTarget(messages, availableTokens, targetTokens, false);
   }
 }

@@ -86,6 +86,9 @@ describeWithSqlite("DatabaseManager legacy_type migration", () => {
     expect(taskEventIndexes.map((index) => index.name)).toContain(
       "idx_task_events_task_effective_type_order_expr",
     );
+    expect(taskEventIndexes).toContainEqual(
+      expect.objectContaining({ name: "idx_task_events_alias", partial: 1 }),
+    );
 
     manager.close();
   });

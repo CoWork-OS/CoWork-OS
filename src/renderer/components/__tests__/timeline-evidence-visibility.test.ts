@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent } from "../../../shared/types";
-import { isRedundantTimelineEvidenceEvent } from "../MainContent/task-feed-logic";
+import { buildTimelineEvidenceCoverage } from "../MainContent/task-feed-logic";
 
 function makeEvidenceEvent(id: string, sources: string[]): TaskEvent {
   return {
@@ -33,8 +33,9 @@ describe("timeline evidence visibility", () => {
     ]);
     const events = [fullEvent, truncatedDuplicate];
 
-    expect(isRedundantTimelineEvidenceEvent(fullEvent, events)).toBe(false);
-    expect(isRedundantTimelineEvidenceEvent(truncatedDuplicate, events)).toBe(true);
+    const covered = buildTimelineEvidenceCoverage(events);
+    expect(covered(fullEvent)).toBe(false);
+    expect(covered(truncatedDuplicate)).toBe(true);
   });
 
   it("matches the current evidence event by id when renderer events are normalized copies", () => {
@@ -47,7 +48,7 @@ describe("timeline evidence visibility", () => {
       payload: { ...fullEvent.payload },
     } as TaskEvent;
 
-    expect(isRedundantTimelineEvidenceEvent(clonedFullEvent, [fullEvent])).toBe(false);
+    expect(buildTimelineEvidenceCoverage([fullEvent])(clonedFullEvent)).toBe(false);
   });
 
   it("keeps later evidence events when they add a new source", () => {
@@ -57,6 +58,30 @@ describe("timeline evidence visibility", () => {
       "https://example.com/new",
     ]);
 
-    expect(isRedundantTimelineEvidenceEvent(nextEvent, [firstEvent, nextEvent])).toBe(false);
+    expect(buildTimelineEvidenceCoverage([firstEvent, nextEvent])(nextEvent)).toBe(false);
+  });
+
+  it("requires a single earlier superset even when rows are queried in reverse", () => {
+    const first = makeEvidenceEvent("a", ["one"]);
+    const second = makeEvidenceEvent("b", ["two"]);
+    const both = makeEvidenceEvent("c", ["one", " two ", "two"]);
+    const repeated = makeEvidenceEvent("d", ["two", "one"]);
+    const covered = buildTimelineEvidenceCoverage([first, second, both, repeated]);
+    expect(covered(repeated)).toBe(true);
+    expect(covered(both)).toBe(false);
+    expect(covered({ ...first })).toBe(false);
+    expect(covered(makeEvidenceEvent("outside", ["one", "two"]))).toBe(true);
+  });
+
+  it("uses the first repeated ID and keeps blank IDs distinct by reference", () => {
+    const first = makeEvidenceEvent("a", ["one"]);
+    const second = makeEvidenceEvent("", ["two"]);
+    const repeated = makeEvidenceEvent("a", ["two"]);
+    const last = makeEvidenceEvent("", ["two"]);
+    const covered = buildTimelineEvidenceCoverage([first, second, repeated, last]);
+    expect(covered(last)).toBe(true);
+    expect(covered(repeated)).toBe(false);
+    expect(covered(second)).toBe(false);
+    expect(covered(makeEvidenceEvent("empty", [" "]))).toBe(false);
   });
 });

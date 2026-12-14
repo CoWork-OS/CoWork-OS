@@ -506,6 +506,10 @@ function parseFrameDirective(
 
 export function parseAssistantMessageSegments(message: string): MessageSegment[] {
   const sanitized = sanitizeToolCallTextFromAssistant(String(message || "")).text;
+  // Ordinary Markdown (including most code fences) needs no per-line directive parsing.
+  if (!/```(?:html|cowork-ui)|::|<rich-frame|osascript/i.test(sanitized)) {
+    return [{ type: "markdown", content: sanitized }];
+  }
   const lines = sanitized.split("\n");
   const segments: MessageSegment[] = [];
   let markdownBuffer: string[] = [];
@@ -579,7 +583,8 @@ export function parseAssistantMessageSegments(message: string): MessageSegment[]
       continue;
     }
 
-    if (line.trimStart().startsWith("::video{")) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("::video{")) {
       flushMarkdown();
       const parsed = parseVideoDirective(line);
       if (parsed.type === "markdown") {
@@ -589,7 +594,7 @@ export function parseAssistantMessageSegments(message: string): MessageSegment[]
       }
       continue;
     }
-    if (line.trimStart().startsWith("::model{")) {
+    if (trimmed.startsWith("::model{")) {
       flushMarkdown();
       const parsed = parseModelDirective(line);
       if (parsed.type === "markdown") {
@@ -599,7 +604,7 @@ export function parseAssistantMessageSegments(message: string): MessageSegment[]
       }
       continue;
     }
-    if (line.trimStart().startsWith("::html{")) {
+    if (trimmed.startsWith("::html{")) {
       flushMarkdown();
       const parsed = parseHtmlDirective(line);
       if (parsed.type === "markdown") {
@@ -609,7 +614,7 @@ export function parseAssistantMessageSegments(message: string): MessageSegment[]
       }
       continue;
     }
-    if (line.trimStart().startsWith("::frame{")) {
+    if (trimmed.startsWith("::frame{")) {
       flushMarkdown();
       const htmlFence = collectHtmlFence(lines, lineIndex + 1);
       const parsed = parseFrameDirective(line, { requirePath: !htmlFence });
@@ -633,7 +638,7 @@ export function parseAssistantMessageSegments(message: string): MessageSegment[]
       }
       continue;
     }
-    if (line.trimStart().toLowerCase().startsWith("<rich-frame")) {
+    if (/^<rich-frame/i.test(trimmed)) {
       flushMarkdown();
       const parsed = parseRichFrameTagDirective(line);
       if (parsed.type === "markdown") {

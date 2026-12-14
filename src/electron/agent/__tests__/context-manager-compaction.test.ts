@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   ContextManager,
   estimateMessageTokens,
+  estimateTotalTokens,
   getTokenizerInflation,
   truncateToolResult,
 } from "../context-manager";
@@ -182,6 +183,36 @@ describe("ContextManager.compactMessagesWithMeta", () => {
     expect(res.messages).toEqual(messages);
   });
 
+  it.each(["hard", "proactive"])("reports exact totals at every %s compaction stage", (mode) => {
+    const cm = new ContextManager("gpt-4");
+    const input = { content: "x".repeat(12_000) };
+    const messages: LLMMessage[] = [
+      { role: "user", content: "Initial request" },
+      { role: "assistant", content: [{ type: "tool_use", id: "a", name: "write_file", input }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "b", name: "read_file", input: {} }] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "b", content: "y".repeat(62_000) }],
+      },
+    ];
+    for (const size of [12_000, 15_000]) {
+      input.content = "x".repeat(size);
+      const result =
+        mode === "hard"
+          ? cm.compactMessagesWithMeta(messages)
+          : cm.proactiveCompactWithMeta(messages);
+      const { meta } = result;
+      expect(meta.originalTokens).toBe(estimateTotalTokens(messages));
+      expect(meta.truncatedToolResults.count).toBe(1);
+      expect(meta.removedMessages.count).toBe(2);
+      expect(meta.removedMessages.tokensAfter).toBe(estimateTotalTokens(result.messages));
+      expect(meta.truncatedToolResults.tokensAfter).toBe(
+        estimateTotalTokens(result.messages) + estimateTotalTokens(meta.removedMessages.messages),
+      );
+    }
+  });
+
   it("keeps pinned messages and reports removed messages", () => {
     const cm = new ContextManager("gpt-3.5-turbo");
     const pinned: LLMMessage = {
@@ -273,6 +304,24 @@ describe("ContextManager active-file path retention", () => {
   function fillerMsg(role: "user" | "assistant", size = 500): LLMMessage {
     return { role, content: "x".repeat(size) };
   }
+
+  it("matches paths embedded in longer names after a large directory listing", () => {
+    const cm = new ContextManager("gpt-3.5-turbo");
+    const keep = msgWithPath("assistant", "/parent/src/main.tsx");
+    const stale = msgWithPath("assistant", "/parent/src/old.ts");
+    const paths = Array.from({ length: 100 }, (_, i) => "/src/file" + i + ".ts");
+    const messages: LLMMessage[] = [
+      { role: "user", content: "Review these files" },
+      keep,
+      stale,
+      ...Array.from({ length: 60 }, () => fillerMsg("assistant", 1000)),
+      { role: "user", content: [...paths, "/src/main.ts", "/src/main.ts.map"].join("\n") },
+    ];
+    const result = cm.compactMessagesWithMeta(messages, 0);
+    expect(result.meta.kind).toBe("message_removal");
+    expect(result.messages).toContainEqual(keep);
+    expect(result.meta.removedMessages.messages).toContainEqual(stale);
+  });
 
   it("retains an older message referencing a file touched in recent turns during compaction", () => {
     const cm = new ContextManager("gpt-3.5-turbo");

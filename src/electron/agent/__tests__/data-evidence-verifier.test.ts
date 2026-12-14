@@ -15,6 +15,41 @@ function createVerifier(content = sourceCsv, truncated = false) {
 }
 
 describe("CsvReportEvidenceVerifier", () => {
+  it("checks duplicate groups even for a report without numeric claims", () => {
+    const verifier = createVerifier();
+    const issues = verifier.validateMarkdownWrite({
+      filePath: "summary.md",
+      content: "| Region | Notes |\n|---|---|\n| Lisbon | high |\n| LISBON | low |",
+      requestText: "Summarize orders.csv.",
+    });
+    expect(issues.join(" ")).toContain("more than once");
+  });
+
+  it("preserves currency precision, quote padding and refreshes the summary on reread", () => {
+    const verifier = createVerifier(
+      'region,amount,units\r"North"  ,"USD 1,004.1200" ,2\rNorth,€-4.1,1\r',
+    );
+    const request = "Summarize orders.csv";
+    expect(verifier.getEvidenceSummary(request)).toContain("sum(amount)=1000.0200");
+    expect(verifier.getEvidenceSummary(request)).toContain("North (2 rows, amount=1000.0200");
+    verifier.recordRead("orders.csv", "region,amount\nSouth,2.50", false);
+    expect(verifier.getEvidenceSummary(request)).toContain("South (1 rows, amount=2.50)");
+    expect(verifier.getEvidenceSummary(request)).not.toContain("North");
+  });
+
+  it("treats multiple spellings of a requested group as one value", () => {
+    const verifier = createVerifier("region,amount\nNew-York,7\nnew york,5\nLondon,8");
+    expect(
+      verifier
+        .validateMarkdownWrite({
+          filePath: "summary.md",
+          content: "Total amount: 20",
+          requestText: "Summarize orders.csv for New York.",
+        })
+        .join(" "),
+    ).toContain("total amount is 12");
+  });
+
   it("accepts the explicit currency in an invoice amount_eur source header", () => {
     const verifier = new CsvReportEvidenceVerifier("/workspace");
     verifier.recordRead(

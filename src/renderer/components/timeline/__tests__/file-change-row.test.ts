@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../../../shared/types";
 import {
-  isFileEventCoveredByToolCall,
+  buildFileEventCoverage,
   normalizeFileChangePath,
   summarizeFileChange,
 } from "../file-change-row";
@@ -85,17 +85,27 @@ describe("summarizeFileChange", () => {
   });
 });
 
-describe("isFileEventCoveredByToolCall", () => {
+describe("buildFileEventCoverage", () => {
   const writeCall = call("write", "write_file", 10, { path: "/ws/docs/plan.md", content: "x" });
 
   it("matches a file event to an earlier call on the same workspace path", () => {
     const fileEvent = event("file", "file_created", 11, { path: "docs/plan.md" });
-    expect(isFileEventCoveredByToolCall(fileEvent, [writeCall, fileEvent], "/ws")).toBe(true);
+    expect(buildFileEventCoverage([writeCall, fileEvent], "/ws")(fileEvent)).toBe(true);
   });
 
   it("keeps file events that no tool call produced", () => {
     const fileEvent = event("file", "file_created", 11, { path: "docs/other.md" });
-    expect(isFileEventCoveredByToolCall(fileEvent, [writeCall, fileEvent], "/ws")).toBe(false);
+    expect(buildFileEventCoverage([writeCall, fileEvent], "/ws")(fileEvent)).toBe(false);
+  });
+
+  it("uses the earliest matching call even out of order and never crosses tasks", () => {
+    const later = call("later", "edit_file", 20, { file_path: "./docs/plan.md" });
+    const covered = buildFileEventCoverage([later, writeCall], "/ws");
+    const file = event("file", "file_modified", 10, { path: "docs/plan.md" });
+    expect(covered(file)).toBe(true);
+    expect(covered({ ...file, timestamp: 9 })).toBe(false);
+    expect(covered({ ...file, taskId: "other" })).toBe(false);
+    expect(covered(writeCall)).toBe(false);
   });
 
   it("normalizes separators, workspace prefixes and leading ./", () => {

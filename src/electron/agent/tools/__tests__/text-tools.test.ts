@@ -91,6 +91,21 @@ describe("TextTools", () => {
     }
   });
 
+  it("preserves UTF-16 counts and the existing separator rules across whitespace and punctuation", async () => {
+    const text = "\uFEFF... !😀?\r\nOne\u00A0two\n\t\nThree\u2028four.  ";
+    const result = await tools.countText({ text });
+    expect(result.success && result.counts).toEqual({
+      characters: text.length,
+      characters_no_whitespace: text.replace(/\s/g, "").length,
+      words: 6,
+      lines: 4,
+      paragraphs: 3,
+      sentences: 3,
+    });
+    const normalized = await tools.countText({ text, normalize_newlines: true });
+    expect(normalized.success && normalized.counts.paragraphs).toBe(2);
+  });
+
   it("text_metrics supports top character frequencies", async () => {
     const result = await tools.textMetrics({
       text: "aaabbc\n",
@@ -106,6 +121,19 @@ describe("TextTools", () => {
         { character: "\\n", count: 1 },
       ]);
     }
+  });
+
+  it("counts code points across Latin-1, non-Latin text, emoji and unmatched surrogates", async () => {
+    const result = await tools.textMetrics({
+      text: "😀é中😀é😀中é😀中中中\ud800",
+      include_top_characters: true,
+    });
+    expect(result.success && result.top_characters).toEqual([
+      { character: "中", count: 5 },
+      { character: "😀", count: 4 },
+      { character: "é", count: 3 },
+      { character: "\ud800", count: 1 },
+    ]);
   });
 
   it("returns validation error when both text and path are provided", async () => {

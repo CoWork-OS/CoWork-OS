@@ -4012,6 +4012,8 @@ export class DatabaseManager {
           ON task_events(task_id, COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_task_events_task_effective_type_order_expr
           ON task_events(task_id, COALESCE(legacy_type, type), COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_task_events_alias
+          ON task_events(event_id) WHERE event_id IS NOT NULL AND event_id IS NOT id;
       `);
       const elapsedMs = Date.now() - startedAt;
       if (elapsedMs > 250) {
@@ -4043,9 +4045,32 @@ export class DatabaseManager {
             COALESCE(updated_at, created_at) DESC,
             created_at DESC
           );
+        -- Project groups request the first page within one workspace. Include the
+        -- final ID tie-breaker so SQLite can stop as soon as the page is full.
+        CREATE INDEX IF NOT EXISTS idx_tasks_workspace_sidebar_order
+          ON tasks(
+            workspace_id,
+            CASE WHEN COALESCE(is_pinned, 0) = 1 THEN 0 ELSE 1 END,
+            CASE WHEN status IN ('executing', 'planning', 'interrupted', 'paused', 'blocked') THEN 0 ELSE 1 END,
+            COALESCE(updated_at, created_at) DESC,
+            created_at DESC,
+            id DESC
+          );
       `);
     } catch {
       // Index can be retried on the next startup after schema repair.
+    }
+
+    // Both bot lists filter on valid configs and read newest first. Leading with
+    // that equality lets SQLite seek this sparse index even for workspace queries.
+    try {
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tasks_bot_conversations_recent
+          ON tasks(json_valid(agent_config), COALESCE(updated_at, created_at) DESC, created_at DESC, id DESC)
+          WHERE json_valid(agent_config) = 1 AND json_extract(agent_config, '$.botConversation') = 1;
+      `);
+    } catch {
+      // Retry after schema repair on the next startup.
     }
 
     // Add index for parent_task_id lookups

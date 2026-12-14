@@ -1,4 +1,7 @@
 import crypto from "crypto";
+import { createCosineScorer, prepareEmbedding } from "./local-embedding";
+import { TopMatches } from "./top-matches";
+
 import type Database from "better-sqlite3";
 import {
   LIKE_ESCAPE_CLAUSE,
@@ -8,6 +11,8 @@ import {
   quoteFtsTerm,
   splitSearchTokens,
 } from "../database/fts-query";
+
+export { cosineSimilarity } from "./local-embedding";
 
 /**
  * The markdown memory index as synchronous SQL: the store the memory domain's transaction
@@ -176,6 +181,7 @@ type ParsedChunkRow = {
   endLine: number;
   text: string;
   embedding: number[];
+  squaredNorm: number;
   mtime: number;
   updatedAt: number;
 };
@@ -324,22 +330,6 @@ export function createLocalEmbedding(text: string): number[] {
   }
 
   return Array.from(vec);
-}
-
-export function cosineSimilarity(a: number[], b: number[]): number {
-  if (a.length === 0 || b.length === 0) return 0;
-  const dims = Math.min(a.length, b.length);
-  let dot = 0;
-  let aNorm = 0;
-  let bNorm = 0;
-
-  for (let i = 0; i < dims; i++) {
-    dot += a[i] * b[i];
-    aNorm += a[i] * a[i];
-    bNorm += b[i] * b[i];
-  }
-  if (aNorm === 0 || bNorm === 0) return 0;
-  return dot / Math.sqrt(aNorm * bNorm);
 }
 
 export function normalizeBm25Rank(rank: number): number {
@@ -822,21 +812,23 @@ export class MarkdownIndexStore {
 
     const rows = this.getParsedChunksForWorkspace(workspaceId);
 
-    return rows
-      .map((row) => {
-        const score = cosineSimilarity(queryEmbedding, row.embedding);
-        return {
-          id: row.id,
-          path: row.path,
-          startLine: row.startLine,
-          endLine: row.endLine,
-          snippet: normalizeSnippet(row.text),
-          vectorScore: Number.isFinite(score) ? Math.max(0, score) : 0,
-          createdAt: row.mtime,
-        };
-      })
-      .sort((a, b) => b.vectorScore - a.vectorScore)
-      .slice(0, limit);
+    const score = createCosineScorer(queryEmbedding);
+    const top = new TopMatches<ParsedChunkRow>(limit);
+    for (const row of rows) {
+      const similarity = score(row);
+      top.add(row, Number.isFinite(similarity) ? Math.max(0, similarity) : 0);
+    }
+
+    // Only the winning chunks need whitespace normalization and truncation.
+    return top.sorted().map(({ value: row, score: vectorScore }) => ({
+      id: row.id,
+      path: row.path,
+      startLine: row.startLine,
+      endLine: row.endLine,
+      snippet: normalizeSnippet(row.text),
+      vectorScore,
+      createdAt: row.mtime,
+    }));
   }
 
   private computeOverlapScore(query: string, relPath: string, snippet: string): number {
@@ -884,7 +876,7 @@ export class MarkdownIndexStore {
       startLine: row.start_line,
       endLine: row.end_line,
       text: row.text,
-      embedding: parseEmbedding(row.embedding),
+      ...prepareEmbedding(parseEmbedding(row.embedding)),
       mtime: row.mtime,
       updatedAt: row.updated_at,
     }));

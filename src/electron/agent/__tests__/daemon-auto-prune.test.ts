@@ -54,7 +54,7 @@ describe("daemon auto-prune cleanup ordering", () => {
       };
       const tasks = [task];
       const repo = {
-        findAll: () => tasks,
+        findSessionSummaryTasks: () => tasks,
         findBySessionId: (id: string) => tasks.filter((row) => row.sessionId === id),
         findById: (id: string) => tasks.find((row) => row.id === id),
         deleteIfSessionPrunable: () => {
@@ -116,7 +116,7 @@ describe("daemon auto-prune cleanup ordering", () => {
             },
           },
         },
-        { findByTaskIds: () => [], findByTaskId: () => [] },
+        { findSessionUsageEvents: () => [], findByTaskId: () => [] },
       );
       expect(cleanupDeletedWorktree).toHaveBeenCalledTimes(resume ? 0 : 1);
       expect(purgeTaskFiles).toHaveBeenCalledTimes(resume ? 0 : 1);

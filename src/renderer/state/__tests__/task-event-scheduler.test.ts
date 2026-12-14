@@ -185,6 +185,27 @@ describe("TaskEventScheduler", () => {
     expect(retained[1]?.payload).toEqual({ updatedAgain: true });
   });
 
+  it("replaces a retained event by either alias across flushes, including a changed row id", () => {
+    const scheduler = createTaskEventScheduler();
+    const taskTarget = target("task-a");
+    const generation = scheduler.switchTarget(taskTarget);
+    const updates = [
+      event("one", "tool_result", { eventId: "original" }),
+      event("two", "tool_result", { eventId: "original" }),
+      event("two", "tool_result", { eventId: "new" }),
+    ];
+    for (const update of updates) {
+      enqueue(scheduler, taskTarget, generation, update);
+      scheduler.flush(taskTarget);
+      expect(scheduler.getSnapshot(taskTarget).events).toEqual([update]);
+    }
+    // The superseded aliases are available again once the replacement has been flushed.
+    enqueue(scheduler, taskTarget, generation, updates[0]);
+    scheduler.flush(taskTarget);
+    expect(scheduler.getSnapshot(taskTarget).events).toHaveLength(2);
+    scheduler.dispose();
+  });
+
   it("retains distinct tool calls and tool results instead of coalescing them", () => {
     const scheduler = createTaskEventScheduler();
     const taskTarget = target("task-a");

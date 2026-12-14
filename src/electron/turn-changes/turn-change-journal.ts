@@ -19,6 +19,9 @@ import {
   type TurnFileRevertResult,
 } from "../../shared/turn-changes";
 import { revertHunk } from "../../shared/line-diff";
+import { countLineChanges } from "../../shared/line-change-stats";
+
+export { countLineChanges };
 
 /**
  * A per-task record of what CoWork's file tools changed: each file's state before and after
@@ -107,31 +110,6 @@ function sameState(a: FileState, b: FileState): boolean {
 
 function isText(bytes: Buffer): boolean {
   return !bytes.subarray(0, 8192).includes(0);
-}
-
-/** Lines added and removed, counted as a multiset (order-insensitive, cheap, close enough). */
-export function countLineChanges(
-  before: string,
-  after: string,
-): { added: number; removed: number } {
-  const counts = new Map<string, number>();
-  const split = (text: string) => {
-    if (text.length === 0) return [];
-    const lines = text.replace(/\r\n/g, "\n").split("\n");
-    // A final newline ends the last line; it does not start another.
-    if (lines[lines.length - 1] === "") lines.pop();
-    return lines;
-  };
-  for (const line of split(before)) counts.set(line, (counts.get(line) ?? 0) + 1);
-  let added = 0;
-  for (const line of split(after)) {
-    const left = counts.get(line) ?? 0;
-    if (left > 0) counts.set(line, left - 1);
-    else added += 1;
-  }
-  let removed = 0;
-  for (const left of counts.values()) removed += left;
-  return { added, removed };
 }
 
 export class TurnChangeJournal {

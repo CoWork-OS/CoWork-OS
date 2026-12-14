@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { diffHunks, diffRows } from "../../../shared/line-diff";
+import { buildLineDiff } from "../../../shared/line-diff";
 import {
   TURN_FILE_UNDO_BLOCK_TEXT,
   type TurnChangeSet,
@@ -29,14 +29,12 @@ function FileChanges({
   onRevert: (hunk?: { index: number; key: string }) => void;
 }) {
   const hasText = typeof diff.before === "string" && typeof diff.after === "string";
-  const rows = useMemo(
-    () => (hasText ? diffRows(diff.before!, diff.after!) : null),
+  const review = useMemo(
+    () => (hasText ? buildLineDiff(diff.before!, diff.after!) : null),
     [hasText, diff.before, diff.after],
   );
-  const hunks = useMemo(
-    () => (hasText ? diffHunks(diff.before!, diff.after!) : null),
-    [hasText, diff.before, diff.after],
-  );
+  const rows = review?.rows;
+  const hunks = review?.hunks;
   const canRevert = !diff.blocked;
   const byHunk = Boolean(hunks && hunks.length > 1 && canRevert && diff.kind === "modified");
 

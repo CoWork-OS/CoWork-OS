@@ -251,31 +251,36 @@ export function buildSessionItems(
   const recentFirst = tasks
     .filter((task) => task.agentConfig?.temporary !== true)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-  return rankByScore(
-    recentFirst.map((task) => ({
-      item: {
-        kind: "session" as const,
-        id: `session:${task.id}`,
-        title: task.title?.trim() || "Untitled session",
-        subtitle: sessionSubtitle(task),
-        taskId: task.id,
-      },
-      score: commandMenuMatchScore(
-        task.title ?? "",
-        [
-          task.sidebarPromptPreview,
-          (task.prompt ?? "").slice(0, MAX_SEARCHED_PROMPT_LENGTH),
-          task.resultSummary,
-          task.semanticSummary,
-          task.id,
-        ]
-          .filter(Boolean)
-          .join(" "),
-        query,
-      ),
-    })),
-    limit,
-  );
+  // The unfiltered menu only shows recent sessions. In either mode, format
+  // potentially long subtitles only for the rows that will be displayed.
+  const selected = normalizeCommandMenuQuery(query)
+    ? rankByScore(
+        recentFirst.map((task) => ({
+          item: task,
+          score: commandMenuMatchScore(
+            task.title ?? "",
+            [
+              task.sidebarPromptPreview,
+              (task.prompt ?? "").slice(0, MAX_SEARCHED_PROMPT_LENGTH),
+              task.resultSummary,
+              task.semanticSummary,
+              task.id,
+            ]
+              .filter(Boolean)
+              .join(" "),
+            query,
+          ),
+        })),
+        limit,
+      )
+    : recentFirst.slice(0, limit);
+  return selected.map((task) => ({
+    kind: "session",
+    id: `session:${task.id}`,
+    title: task.title?.trim() || "Untitled session",
+    subtitle: sessionSubtitle(task),
+    taskId: task.id,
+  }));
 }
 
 /**

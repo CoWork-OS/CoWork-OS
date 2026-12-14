@@ -221,6 +221,43 @@ describeWithSqlite("WorkSessionProtocolService", () => {
     ).toBeDefined();
   });
 
+  it("counts and limits visible events after filtering bookkeeping and effective types", () => {
+    const task = createTask();
+    const session = service.ensureForTask(task);
+    service.getReliabilityService().rollout.updateConfig({ enabled: true, cohortPercent: 100 });
+    const append = (payload: Record<string, unknown>, sourceEventId?: string) =>
+      service.getRepository().appendItem({
+        sessionId: session.session.id,
+        turnId: session.turns[0].id,
+        actor: "assistant",
+        kind: "message",
+        payload,
+        sourceEventId,
+      });
+    append({ message: "first" });
+    const middle = append({ event: "turn.completed", legacyType: "assistant_message" }, "linked");
+    const latest = append({
+      eventType: "timeline_step_updated",
+      payload: { legacyType: "assistant_message" },
+    });
+    append({ eventType: "tool_call" });
+    append({ event: "turn.completed" });
+    const legacy = (): never => {
+      throw new Error("unexpected legacy read");
+    };
+    const all = service.readTaskEvents(task.id, undefined, legacy);
+    expect(all).toHaveLength(4);
+    expect(service.readTaskEventCount(task.id, legacy)).toBe(all.length);
+    expect(service.readTaskEvents(task.id, { limit: 1 }, legacy)).toEqual(all.slice(-1));
+    const tail = service.readTaskEvents(
+      task.id,
+      { limit: 2, types: ["assistant_message"] },
+      legacy,
+    );
+    expect(tail.map((event) => event.id)).toEqual([middle.sourceEventId, latest.id]);
+    expect(service.readTaskEvents(task.id, { limit: 1, types: ["absent"] }, legacy)).toEqual([]);
+  });
+
   it("switches TaskEvent reads by cohort and falls back immediately on rollback", () => {
     const task = createTask();
     const event = addEvent(task.id, "canary-1", "assistant_message", {
@@ -235,9 +272,11 @@ describeWithSqlite("WorkSessionProtocolService", () => {
     const canaryEvents = service.readTaskEvents(task.id, undefined, legacyRead);
     expect(canaryEvents.some((candidate) => candidate.eventId === "canary-1")).toBe(true);
     expect(canaryEvents.every((candidate) => candidate.schemaVersion === 2)).toBe(true);
+    expect(service.readTaskEventCount(task.id, () => 42)).toBe(canaryEvents.length);
 
     service.getReliabilityService().rollout.setLegacyReadRollback(true);
     expect(service.readTaskEvents(task.id, undefined, legacyRead)).toEqual(legacyRead());
+    expect(service.readTaskEventCount(task.id, () => 42)).toBe(42);
   });
 
   it("recovers a task into the current workspace without copying the foreign transcript", () => {

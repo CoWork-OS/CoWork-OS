@@ -48,6 +48,14 @@ function calls(text: string, userText?: string) {
 }
 
 describe("parseTextToolCalls formats", () => {
+  it("terminates the preceding-line scan at a leading newline and still masks examples", () => {
+    const tag = '<tool_call>{"name":"read_file","arguments":{"path":"a.txt"}}</tool_call>';
+    expect(calls("\n" + tag).toolUses.map((call) => call.input)).toEqual([{ path: "a.txt" }]);
+    expect(calls("\n\nFor example:\n" + tag).toolUses).toEqual([]);
+    expect(calls("\n\n```ts\n" + tag + "\n```").toolUses).toEqual([]);
+    expect(calls("\n\n" + tag).toolUses).toHaveLength(1);
+  });
+
   it("parses a Hermes/Qwen <tool_call> block and keeps the surrounding prose", () => {
     const result = calls(
       'Let me read it.\n<tool_call>\n{"name": "read_file", "arguments": {"path": "README.md"}}\n</tool_call>',

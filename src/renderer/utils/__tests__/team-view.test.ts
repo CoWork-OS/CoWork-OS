@@ -83,6 +83,48 @@ function build(input: Partial<Parameters<typeof buildTeamModel>[0]> = {}) {
 }
 
 describe("buildTeamModel", () => {
+  it("uses the queue's owner order and counts each decision once per role and schedule", () => {
+    const model = build({
+      roles: [role("ops"), role("other")],
+      tasks: [task("item", { assignedAgentRoleId: "ops", status: "executing" })],
+      attention: [
+        { ...approval("item"), id: "delegated", ownerAgentRoleIds: ["other", "other"] },
+        { ...approval("item"), id: "none", ownerAgentRoleIds: [] },
+        { ...approval("item"), id: "own" },
+      ],
+      cronJobs: [
+        job("schedule", {
+          state: {
+            runHistory: [
+              { taskId: "item", status: "ok", runAtMs: NOW - HOUR },
+              { taskId: "item", status: "ok", runAtMs: NOW - 25 * HOUR },
+            ],
+          },
+        }),
+      ],
+    });
+    const waiting = Object.fromEntries(
+      model.members.map((member) => [member.id, member.waiting.map((item) => item.id)]),
+    );
+    expect(waiting).toEqual({
+      "role:ops": ["own"],
+      "role:other": ["delegated"],
+      "cron:schedule": ["delegated", "none", "own"],
+    });
+    const history = model.members.find((member) => member.id === "cron:schedule")!.recent;
+    const clock = (at: number) =>
+      new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const day = new Date(NOW - 25 * HOUR).toLocaleDateString(undefined, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+    expect(history.map((entry) => entry.title)).toEqual([
+      `today ${clock(NOW - HOUR)}`,
+      `${day} ${clock(NOW - 25 * HOUR)}`,
+    ]);
+  });
+
   it("lists your bots, and built-in agents only when they have work or check in", () => {
     const model = build({
       roles: [

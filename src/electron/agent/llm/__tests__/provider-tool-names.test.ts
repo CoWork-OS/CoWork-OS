@@ -76,6 +76,30 @@ describe("buildProviderToolNameMap", () => {
 describe("withProviderSafeToolNames", () => {
   const dotted = "google-workspace.calendar_events_list";
 
+  it("checks historical tool names even if all offered names are already safe", async () => {
+    const request: LLMRequest = {
+      model: "model",
+      maxTokens: 64,
+      system: "",
+      tools: [tool("history_only")],
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "prev", name: "history.only", input: {} }],
+        },
+      ],
+    };
+    const send = vi.fn(async (sent: LLMRequest): Promise<LLMResponse> => ({
+      content: sent.messages[0].content as LLMResponse["content"],
+      stopReason: "tool_use",
+    }));
+    const result = await withProviderSafeToolNames(request, 64, send);
+    expect(send.mock.calls[0][0].messages[0].content).toMatchObject([
+      { name: expect.stringMatching(/^history_only_[0-9a-f]{8}$/) },
+    ]);
+    expect(result.content).toEqual(request.messages[0].content);
+  });
+
   it("sends a request with safe names unchanged", async () => {
     const request: LLMRequest = {
       model: "model",

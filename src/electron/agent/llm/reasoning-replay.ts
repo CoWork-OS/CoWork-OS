@@ -41,10 +41,14 @@ export function prepareReasoningReplay(
   }
   const messages = request.messages.map((message, index) => {
     if (!message.reasoning?.length) return message;
-    const visibleHash = through(index + 1);
-    const reasoning = message.reasoning.filter(
-      (item) => item.format === format && item.replayHash === digest([visibleHash, item.data]),
-    );
+    // Foreign or unbound items cannot replay. Leave their visible messages
+    // for through() to include if a later signed item needs the prefix.
+    let visibleHash: string | undefined;
+    const reasoning = message.reasoning.filter((item) => {
+      if (item.format !== format || !item.replayHash) return false;
+      visibleHash ??= through(index + 1);
+      return item.replayHash === digest([visibleHash, item.data]);
+    });
     // Later signed items depend on this assistant's verified opaque state too.
     if (reasoning.length) prefix = digest([visibleHash, reasoning.map((item) => item.replayHash)]);
     return { ...message, reasoning };

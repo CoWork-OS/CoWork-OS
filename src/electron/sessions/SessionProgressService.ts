@@ -136,6 +136,23 @@ function extractEventHeadline(event: TaskEvent): string | undefined {
   return boundedText(payload.summary || payload.message || payload.content || payload.text);
 }
 
+function planStepsForEvent(event: TaskEvent): unknown[] | undefined {
+  const type = eventType(event);
+  if (type !== "plan_created" && type !== "plan_revised") return undefined;
+  const plan = payloadRecord(event).plan;
+  const steps =
+    plan && typeof plan === "object" ? (plan as Record<string, unknown>).steps : undefined;
+  return Array.isArray(steps) ? steps : undefined;
+}
+
+function latestHeadline(events: TaskEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const candidate = extractEventHeadline(events[i]);
+    if (candidate) return candidate;
+  }
+  return undefined;
+}
+
 function mapArtifact(artifact: Artifact | undefined): SessionProgressArtifact | undefined {
   if (!artifact) return undefined;
   return {
@@ -245,8 +262,15 @@ export class SessionProgressService {
   rebuild(taskId: string): SessionProgressState | undefined {
     const task = this.taskRepo.findById(taskId);
     if (!task) return undefined;
-    const events = this.eventRepo.findByTaskId(taskId);
-    const state = this.derive(task, events);
+    // A valid plan replaces every older step. A headline can predate the
+    // plan, so require both before discarding the rest of the history.
+    let events = this.eventRepo.findRecentProgressEvents(taskId);
+    let headline = events.some(planStepsForEvent) ? latestHeadline(events) : undefined;
+    if (!headline) {
+      events = this.eventRepo.findByTaskId(taskId);
+      headline = latestHeadline(events);
+    }
+    const state = this.derive(task, events, headline);
     this.persist(state);
     return state;
   }
@@ -279,41 +303,36 @@ export class SessionProgressService {
       });
   }
 
-  private derive(task: Task, events: TaskEvent[]): SessionProgressState {
+  private derive(task: Task, events: TaskEvent[], eventHeadline?: string): SessionProgressState {
     const planSteps = new Map<string, SessionProgressStep>();
-    let headline = boundedText(task.resultSummary || task.error) || defaultHeadline(task);
-    let latestEvent: TaskEvent | undefined;
+    const headline =
+      eventHeadline || boundedText(task.resultSummary || task.error) || defaultHeadline(task);
+    const latestEvent = events.at(-1);
 
     for (const event of events) {
-      latestEvent = event;
-      const type = eventType(event);
-      const payload = payloadRecord(event);
-      if (type === "plan_created" || type === "plan_revised") {
-        const rawSteps =
-          payload.plan && typeof payload.plan === "object"
-            ? (payload.plan as Record<string, unknown>).steps
-            : undefined;
-        if (Array.isArray(rawSteps)) {
-          planSteps.clear();
-          for (const rawStep of rawSteps) {
-            if (!rawStep || typeof rawStep !== "object") continue;
-            const step = rawStep as Record<string, unknown>;
-            const id = typeof step.id === "string" ? step.id.trim() : "";
-            const description = boundedText(step.description || step.title, 240);
-            if (!id || !description) continue;
-            const status =
-              step.status === "completed" ||
-              step.status === "in_progress" ||
-              step.status === "failed" ||
-              step.status === "skipped"
-                ? step.status
-                : "pending";
-            planSteps.set(id, { id, description, status });
-          }
+      const rawSteps = planStepsForEvent(event);
+      if (rawSteps) {
+        planSteps.clear();
+        for (const rawStep of rawSteps) {
+          if (!rawStep || typeof rawStep !== "object") continue;
+          const step = rawStep as Record<string, unknown>;
+          const id = typeof step.id === "string" ? step.id.trim() : "";
+          const description = boundedText(step.description || step.title, 240);
+          if (!id || !description) continue;
+          const status =
+            step.status === "completed" ||
+            step.status === "in_progress" ||
+            step.status === "failed" ||
+            step.status === "skipped"
+              ? step.status
+              : "pending";
+          planSteps.set(id, { id, description, status });
         }
       }
 
-      const eventStep = stepFromPayload(payload);
+      if (!planSteps.size) continue;
+      const type = eventType(event);
+      const eventStep = stepFromPayload(payloadRecord(event));
       const eventStepId = eventStep?.id || (typeof event.stepId === "string" ? event.stepId : "");
       if (eventStepId && planSteps.has(eventStepId)) {
         const existing = planSteps.get(eventStepId)!;
@@ -329,9 +348,6 @@ export class SessionProgressService {
                   : eventStep?.status || existing.status;
         planSteps.set(eventStepId, { ...existing, status });
       }
-
-      const eventHeadline = extractEventHeadline(event);
-      if (eventHeadline) headline = eventHeadline;
     }
 
     const steps = [...planSteps.values()];

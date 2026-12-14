@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApprovalStore,
   ArtifactStore,
@@ -50,6 +50,7 @@ describeWithSqlite("SessionProgressService", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     manager.close();
     if (previousUserDataDir === undefined) delete process.env.COWORK_USER_DATA_DIR;
     else process.env.COWORK_USER_DATA_DIR = previousUserDataDir;
@@ -78,6 +79,54 @@ describeWithSqlite("SessionProgressService", () => {
       seq: Number(id.replace(/\D/g, "")) || undefined,
     });
   }
+
+  it("uses the newest visible headline and retains the actual tail event ID", () => {
+    const task = createTask("Research");
+    addEvent(task.id, "event-1", "assistant_message", { message: "First" });
+    addEvent(task.id, "event-2", "assistant_message", { message: "Second  reply" });
+    addEvent(task.id, "event-3", "assistant_message", { message: "Private", internal: true });
+    addEvent(task.id, "event-4", "log", { message: "Diagnostic" });
+    expect(service.rebuild(task.id)).toMatchObject({
+      headline: "Second reply",
+      lastEventId: "event-4",
+    });
+  });
+
+  it("reads a bounded suffix only when both the plan and headline are recoverable", () => {
+    const task = createTask("Research");
+    const append = (seq: number, legacyType: string, payload: Record<string, unknown>) =>
+      eventRepo.create({
+        id: "e" + seq,
+        taskId: task.id,
+        timestamp: seq,
+        seq,
+        type: "timeline_step_updated",
+        legacyType: legacyType as never,
+        payload,
+      });
+    const plan = (id: string) => ({ plan: { steps: [{ id, description: id }] } });
+    append(1, "plan_created", plan("old"));
+    append(2, "assistant_message", { message: "Previous headline" });
+    for (let seq = 3; seq < 140; seq++) append(seq, "log", {});
+    append(140, "plan_revised", plan("current"));
+    const fullRead = vi.spyOn(TaskEventRepository.prototype, "findByTaskId");
+    expect(service.rebuild(task.id)).toMatchObject({
+      headline: "Previous headline",
+      currentStep: { id: "current" },
+      totalSteps: 1,
+    });
+    expect(fullRead).toHaveBeenCalledTimes(1);
+    append(141, "step_started", { step: { id: "current", description: "current" } });
+    append(142, "log", { message: "internal" });
+    fullRead.mockClear();
+    expect(service.rebuild(task.id)).toMatchObject({
+      headline: "Working on current",
+      currentStep: { id: "current", status: "in_progress" },
+      totalSteps: 1,
+      lastEventId: "e142",
+    });
+    expect(fullRead).not.toHaveBeenCalled();
+  });
 
   it("persists plan progress, waiting state, and the latest artifact", () => {
     const task = createTask("Prepare launch brief");

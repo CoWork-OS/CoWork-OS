@@ -53,7 +53,7 @@ class FakeReplayDb {
     const hasLimit = sql.includes("LIMIT ?");
     const limit = hasLimit ? Number(args[args.length - 1]) : Number.POSITIVE_INFINITY;
     const requiresSnapshot = sql.includes("= 'conversation_snapshot'");
-    const requestedEventId = sql.includes("(id = ? OR event_id = ?)") ? String(args[1]) : null;
+    const requestedEventId = sql.includes("event_id = ?") ? String(args[1]) : null;
 
     return this.rows
       .filter((row) => row.task_id === taskId)

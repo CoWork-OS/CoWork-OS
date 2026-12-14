@@ -118,6 +118,99 @@ describeWithSqlite("reads over pending timeline rows", () => {
   const committedCount = () =>
     (db.prepare("SELECT COUNT(*) AS n FROM task_events").get() as { n: number }).n;
 
+  it("reads usage without tool inputs and keeps pending usage exactly once across commits", () => {
+    const repo = new TaskEventRepository(db);
+    commit(1, "tool_call");
+    commit(2, "llm_usage");
+    commit(3, "assistant_message");
+    const summary = repo.findSessionUsageEvents([taskId]);
+    expect(summary).toMatchObject([
+      { taskId, legacyType: "tool_call", payload: null },
+      { taskId, legacyType: "llm_usage", payload: { n: 2 } },
+    ]);
+    accept(2, "llm_usage");
+    accept(4, "tool_call");
+    accept(5, "llm_usage");
+    const pending = repo.findSessionUsageEvents([taskId]);
+    expect(pending.map((row) => row.legacyType)).toEqual([
+      "tool_call",
+      "llm_usage",
+      "tool_call",
+      "llm_usage",
+    ]);
+    expect(pending.at(-1)?.payload).toMatchObject({ n: 5 });
+    expect(committedCount()).toBe(3);
+  });
+
+  it("retains normalization for legacy session events alongside canonical rows", () => {
+    const repo = new TaskEventRepository(db);
+    commit(1, "llm_usage");
+    db.prepare(`INSERT INTO task_events (id, task_id, timestamp, type, payload, schema_version)
+      VALUES ('old', ?, 1002, 'tool_call', '{}', 1)`).run(taskId);
+    expect(repo.findSessionUsageEvents([taskId])).toEqual(
+      repo.findByTaskIds([taskId], ["llm_usage", "tool_call"]),
+    );
+  });
+
+  it("counts pending events once across a worker commit without loading event payloads", () => {
+    const repo = new TaskEventRepository(db);
+    expect(repo.countByTaskId(taskId)).toBe(0);
+    commit(1);
+    expect(repo.countByTaskId(taskId)).toBe(1);
+    accept(1);
+    accept(2);
+    expect(repo.countByTaskId(taskId)).toBe(2);
+    expect(repo.countByTaskId("other")).toBe(0);
+    expect(committedCount()).toBe(1);
+    commit(2);
+    expect(repo.countByTaskId(taskId)).toBe(repo.findByTaskId(taskId).length);
+  });
+
+  it("seeks by sequence before breaking replay ties by timestamp and ID", () => {
+    for (const seq of [1, 2, 3, 4, 5]) commit(seq);
+    db.exec("UPDATE task_events SET timestamp = 9999 WHERE seq = 1");
+    db.exec("UPDATE task_events SET timestamp = 0 WHERE seq = 5");
+    db.exec("UPDATE task_events SET seq = 2 WHERE seq = 3 OR seq = 4");
+    db.exec("UPDATE task_events SET timestamp = 1002 WHERE id = 'e-3'");
+    const events = new TaskEventRepository(db);
+    expect(
+      ids(
+        events.findReplayTailAfterCursor(taskId, { order: 2, timestamp: 1002, id: "e-2" }, [
+          "assistant_message",
+        ]),
+      ),
+    ).toEqual(["e-3", "e-4", "e-5"]);
+  });
+
+  it("merges typed histories by sequence, time and id with and without a limit", () => {
+    commit(1, "plan_created");
+    commit(2, "plan_updated");
+    commit(3, "plan_created");
+    commit(4, "plan_revised");
+    commit(5, "tool_call");
+    db.exec("UPDATE task_events SET seq = 2, timestamp = 1002 WHERE seq = 3");
+    const repo = new TaskEventRepository(db);
+    const types = [" plan_updated ", "plan_created", "plan_revised", "plan_updated"];
+    expect(ids(repo.findByTaskIdAndTypes(taskId, types, 2))).toEqual(["e-3", "e-4"]);
+    expect(
+      ids(repo.findByTaskIdAndTypes(taskId, ["plan_created", "other", "tool_call"], 2)),
+    ).toEqual(["e-3", "e-5"]);
+    accept(6, "plan_updated");
+    expect(ids(repo.findByTaskIdAndTypes(taskId, types, 2))).toEqual(["e-4", "e-6"]);
+    const broad = types.concat(Array.from({ length: 20 }, (_, i) => "other-" + i));
+    expect(ids(repo.findByTaskIdAndTypes(taskId, broad, 3))).toEqual(["e-3", "e-4", "e-6"]);
+    for (const filter of [types, broad]) {
+      expect(ids(repo.findByTaskIdAndTypes(taskId, filter))).toEqual([
+        "e-1",
+        "e-2",
+        "e-3",
+        "e-4",
+        "e-6",
+      ]);
+    }
+    expect(committedCount()).toBe(5);
+  });
+
   it("merges pending rows into full, typed, limited and replay reads without writing", () => {
     for (const seq of [1, 2, 3]) commit(seq);
     accept(4);

@@ -28,7 +28,7 @@ import { LLMProviderFactory } from "../agent/llm";
 import { recordLlmCallError, recordLlmCallSuccess } from "../agent/llm/usage-telemetry";
 import { estimateTokens } from "../agent/context-manager";
 import { InputSanitizer } from "../agent/security";
-import { createLocalEmbedding } from "./local-embedding";
+import { createLocalEmbedding, prepareEmbedding } from "./local-embedding";
 import { planHybridMemories, wantsSemanticStage } from "./memory-hybrid-rank";
 import {
   MarkdownMemoryIndexService,
@@ -216,6 +216,8 @@ export interface MemoryImportSession {
   finish(): Promise<{ created: number }>;
 }
 
+type CachedMemoryEmbedding = { updatedAt: number; embedding: Float32Array; squaredNorm: number };
+
 export class MemoryService {
   private static memoryRepo: MemoryRepository;
   private static embeddingRepo: MemoryEmbeddingRepository;
@@ -223,11 +225,11 @@ export class MemoryService {
   private static markdownIndex: MarkdownMemoryIndexService | null = null;
   private static memoryEmbeddingsByWorkspace = new Map<
     string,
-    Map<string, { updatedAt: number; embedding: Float32Array }>
+    Map<string, CachedMemoryEmbedding>
   >();
   private static importedEmbeddings = new Map<
     string,
-    { updatedAt: number; embedding: Float32Array; workspaceId: string }
+    CachedMemoryEmbedding & { workspaceId: string }
   >();
   private static importedEmbeddingsLoaded = false;
   private static importedEmbeddingBackfillInProgress = false;
@@ -956,14 +958,14 @@ export class MemoryService {
       if (generation !== this.embeddingCacheGeneration) return;
       const map =
         this.memoryEmbeddingsByWorkspace.get(workspaceId) ??
-        new Map<string, { updatedAt: number; embedding: Float32Array }>();
+        new Map<string, CachedMemoryEmbedding>();
       for (const row of embeddings) {
         const cached = map.get(row.memoryId);
         if (cached && cached.updatedAt >= row.updatedAt) continue;
         if (Array.isArray(row.embedding) && row.embedding.length > 0) {
           map.set(row.memoryId, {
             updatedAt: row.updatedAt,
-            embedding: Float32Array.from(row.embedding),
+            ...prepareEmbedding(Float32Array.from(row.embedding)),
           });
         }
       }
@@ -988,7 +990,7 @@ export class MemoryService {
       ws = new Map();
       this.memoryEmbeddingsByWorkspace.set(workspaceId, ws);
     }
-    ws.set(memoryId, { updatedAt, embedding: Float32Array.from(embedding) });
+    ws.set(memoryId, { updatedAt, ...prepareEmbedding(Float32Array.from(embedding)) });
   }
 
   private static kickoffEmbeddingBackfill(workspaceId: string): void {
@@ -1100,7 +1102,7 @@ export class MemoryService {
         if (!Array.isArray(row.embedding) || row.embedding.length === 0) continue;
         this.importedEmbeddings.set(row.memoryId, {
           updatedAt: row.updatedAt,
-          embedding: Float32Array.from(row.embedding),
+          ...prepareEmbedding(Float32Array.from(row.embedding)),
           workspaceId: row.workspaceId,
         });
       }
@@ -1141,7 +1143,7 @@ export class MemoryService {
           if (!written.has(row.memoryId)) continue;
           this.importedEmbeddings.set(row.memoryId, {
             updatedAt: row.updatedAt,
-            embedding: Float32Array.from(row.embedding),
+            ...prepareEmbedding(Float32Array.from(row.embedding)),
             workspaceId: row.workspaceId,
           });
         }
@@ -1907,7 +1909,7 @@ export class MemoryService {
         if (this.importedEmbeddingsLoaded) {
           this.importedEmbeddings.set(memory.id, {
             updatedAt: embedding.updatedAt,
-            embedding: Float32Array.from(embedding.values),
+            ...prepareEmbedding(Float32Array.from(embedding.values)),
             workspaceId,
           });
         }
@@ -2281,7 +2283,7 @@ export class MemoryService {
       if (this.importedEmbeddingsLoaded) {
         this.importedEmbeddings.set(memoryId, {
           updatedAt,
-          embedding: Float32Array.from(embedding),
+          ...prepareEmbedding(Float32Array.from(embedding)),
           workspaceId,
         });
       }

@@ -1,3 +1,4 @@
+import { prepareEmbedding } from "./local-embedding";
 import type Database from "better-sqlite3";
 import { buildImportedMemoryFilterSql } from "../database/fts-utils";
 
@@ -16,6 +17,7 @@ export type EmbeddingInvalidation =
 
 interface CachedEmbedding {
   embedding: Float32Array;
+  squaredNorm: number;
 }
 
 const MAX_IMPORTED_EMBEDDINGS = 200_000;
@@ -117,7 +119,7 @@ export class MemoryEmbeddingCache {
         .all(workspaceId) as Array<{ memory_id: string; embedding: string }>;
       for (const row of rows) {
         const embedding = parseEmbedding(row.embedding);
-        if (embedding) map.set(row.memory_id, { embedding });
+        if (embedding) map.set(row.memory_id, prepareEmbedding(embedding));
       }
       this.byWorkspace.set(workspaceId, map);
     }
@@ -140,7 +142,7 @@ export class MemoryEmbeddingCache {
         .all(MAX_IMPORTED_EMBEDDINGS) as Array<{ memory_id: string; embedding: string }>;
       for (const row of rows) {
         const embedding = parseEmbedding(row.embedding);
-        if (embedding) map.set(row.memory_id, { embedding });
+        if (embedding) map.set(row.memory_id, prepareEmbedding(embedding));
       }
       this.imported = map;
     }
@@ -177,8 +179,9 @@ export class MemoryEmbeddingCache {
       for (const row of rows) {
         const embedding = parseEmbedding(row.embedding);
         if (!embedding) continue;
-        this.byWorkspace.get(row.workspace_id)?.set(row.memory_id, { embedding });
-        if (row.imported === 1) this.imported?.set(row.memory_id, { embedding });
+        const entry = prepareEmbedding(embedding);
+        this.byWorkspace.get(row.workspace_id)?.set(row.memory_id, entry);
+        if (row.imported === 1) this.imported?.set(row.memory_id, entry);
       }
     }
   }

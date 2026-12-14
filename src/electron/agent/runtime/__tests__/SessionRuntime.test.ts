@@ -374,7 +374,7 @@ function createHarness() {
     callLLMWithRetry: async (requestFn) => requestFn(0),
     createMessageWithTimeout,
     log: () => {},
-    getTaskEvents: () => [],
+    getTaskEventCount: () => 0,
     getReplayEventType: (event) => event.type,
     loadCheckpointPayload: () => checkpointPayload,
     pruneOldSnapshots: () => {},

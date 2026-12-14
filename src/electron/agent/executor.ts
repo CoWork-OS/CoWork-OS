@@ -4322,6 +4322,12 @@ export class TaskExecutor {
     this.applyAcpPromptResult(result, "initial", { prompt, startedAt });
   }
 
+  private getTaskEventCount(taskId: string): number {
+    return (
+      this.daemon.getTaskEventCount?.(taskId) ?? this.daemon.getTaskEvents?.(taskId)?.length ?? 0
+    );
+  }
+
   private acceptFollowUpRun(current: Task): void {
     if ((current.runId ?? current.id) !== (this.task.runId ?? this.task.id)) {
       // Conversation and permissions survive a turn. Proof of the new work does not.
@@ -4332,7 +4338,7 @@ export class TaskExecutor {
       this.lastAssistantOutput = null;
       this.lastNonVerificationOutput = null;
       this.nativeOutputCheck = undefined;
-      this.windowStartEventCount = this.daemon.getTaskEvents?.(current.id)?.length ?? 0;
+      this.windowStartEventCount = this.getTaskEventCount(current.id);
     }
     this.task = { ...this.task, ...current };
   }
@@ -6569,6 +6575,10 @@ export class TaskExecutor {
       totalTokens >= EXPLICIT_CHAT_SUMMARY_TRIGGER_TOKENS;
 
     const useCachedSummary = Boolean(this.explicitChatSummaryBlock);
+    if (!useCachedSummary && !shouldSummarize) {
+      return fullMessages;
+    }
+
     const summaryInputSignature = (() => {
       try {
         return createHash("sha256").update(JSON.stringify(baseHistory)).digest("hex");
@@ -6579,10 +6589,6 @@ export class TaskExecutor {
     const previousSummaryInputSignature =
       this._runtime?.state.transcript.explicitChatSummaryInputSignature ||
       this.explicitChatSummaryInputSignature;
-    if (!useCachedSummary && !shouldSummarize) {
-      return fullMessages;
-    }
-
     // Token pressure can be caused by a few very large messages even when the
     // count is below the normal 16-message window. Retain a smaller tail in
     // that case so oversized turns cannot bypass compaction entirely.
@@ -7993,7 +7999,7 @@ ${transcript}
       createMessageWithTimeout: (request: Any, timeoutMs: number, operation: string) =>
         this.createMessageWithTimeout(request, timeoutMs, operation),
       log: (message: string) => logger.info(`${this.logTag}${message}`),
-      getTaskEvents: () => this.daemon.getTaskEvents?.(this.task.id) ?? [],
+      getTaskEventCount: () => this.getTaskEventCount(this.task.id),
       getReplayEventType: (event: TaskEvent) => this.getReplayEventType(event),
       loadCheckpointPayload: () =>
         TranscriptStore.loadCheckpointSync(this.workspace.path, this.task.id, (candidatePath) =>
@@ -9180,7 +9186,7 @@ ${transcript}
       allowsClarifyingHumanInput(this.humanInputPolicy) &&
       !task.parentTaskId &&
       (task.agentType ?? "main") === "main";
-    this.windowStartEventCount = this.daemon.getTaskEvents(this.task.id).length;
+    this.windowStartEventCount = this.getTaskEventCount(this.task.id);
     const isVerificationTask =
       task.agentConfig?.verificationAgent === true ||
       /^verify\s*:/i.test(task.title) ||

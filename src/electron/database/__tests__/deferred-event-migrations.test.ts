@@ -96,6 +96,28 @@ describeWithSqlite("deferred legacy event migrations", () => {
     expect(events.findByTaskId(taskId)).toEqual(first);
   });
 
+  it("keeps partial reads from persisting subset sequence numbers over a whole history", async () => {
+    seedLegacy(20);
+    const events = new TaskEventRepository(db);
+    const original = await pageThrough(events);
+    const toolEvents = events.findByTaskIdAndTypes(taskId, ["tool_call"], 3);
+    expect(toolEvents.map((event) => event.id)).toEqual(["legacy-15", "legacy-17", "legacy-19"]);
+    expect(toolEvents.every((event) => event.schemaVersion === 2)).toBe(true);
+    expect(events.findByTaskIds([taskId], ["assistant_message"])).toHaveLength(10);
+    expect(events.findRecentByTaskId(taskId, 5)).toHaveLength(5);
+    expect(events.findEventDetailById("legacy-12").event?.schemaVersion).toBe(2);
+    await nextTick();
+    expect(legacyRows()).toBe(20);
+    expect(await pageThrough(events)).toEqual(original);
+
+    // A later partial read must not replace the full conversion already queued.
+    const full = events.findByTaskId(taskId);
+    events.findByTaskIdAndTypes(taskId, ["tool_call"]);
+    await nextTick();
+    expect(legacyRows()).toBe(0);
+    expect(events.findByTaskId(taskId)).toEqual(full);
+  });
+
   it("writes pending conversions before SQL that reads the converted columns", () => {
     seedLegacy(10);
     const events = new TaskEventRepository(db);

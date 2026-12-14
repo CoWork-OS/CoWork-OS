@@ -286,6 +286,13 @@ export interface WorkSessionTaskEventResult {
   item?: WorkSessionItem;
 }
 
+// Synthetic session/turn records support replay but are absent from the task timeline.
+function projectsToTaskEvent(item: WorkSessionItem): boolean {
+  if (item.sourceEventId) return true;
+  const event = item.payload?.event;
+  return event !== "session.created" && !(typeof event === "string" && event.startsWith("turn."));
+}
+
 export class WorkSessionProtocolService {
   private readonly taskRepo: TaskStore;
   private readonly eventRepo: TaskEventRepository;
@@ -310,6 +317,22 @@ export class WorkSessionProtocolService {
   ensureForTask(
     task: Pick<Task, "id" | "workspaceId" | "sessionId" | "status">,
   ): WorkSessionAggregate {
+    return this.repository.findById(this.ensureTaskSessionId(task))!;
+  }
+
+  /** Refresh the session row after any recovery or backfill without
+   * materializing the item stream for callers that only need session state. */
+  ensureSessionForTask(
+    task: Pick<Task, "id" | "workspaceId" | "sessionId" | "status">,
+  ): WorkSession {
+    return this.repository.getSessionById(this.ensureTaskSessionId(task))!;
+  }
+
+  /** Resolve the binding and perform recovery/backfill without reading and
+   * checksumming the entire transcript for callers that only need its ID. */
+  private ensureTaskSessionId(
+    task: Pick<Task, "id" | "workspaceId" | "sessionId" | "status">,
+  ): string {
     const sessionId = task.sessionId?.trim() || task.id;
     const binding: WorkSessionTaskBinding = {
       taskId: task.id,
@@ -317,10 +340,10 @@ export class WorkSessionProtocolService {
       sessionId,
       status: protocolStatusForTask(task.status),
     };
-    let aggregate: WorkSessionAggregate;
+    let session: WorkSession;
     let recovered: ReturnType<WorkSessionProtocolRepository["recoverForTask"]> | undefined;
     try {
-      aggregate = this.repository.ensureForTask(binding);
+      session = this.repository.ensureSessionForTask(binding);
     } catch (error) {
       if (
         !(error instanceof WorkSessionProtocolError) ||
@@ -336,7 +359,7 @@ export class WorkSessionProtocolService {
           workspaceId: task.workspaceId,
         },
       });
-      aggregate = recovered.aggregate;
+      session = recovered.aggregate.session;
       this.db
         .prepare("UPDATE tasks SET session_id = ? WHERE id = ?")
         .run(recovered.replacementSessionId, task.id);
@@ -358,7 +381,7 @@ export class WorkSessionProtocolService {
           workspaceId: task.workspaceId,
         },
       });
-      this.recordTaskEventForAggregate(task, { session: aggregate.session }, recoveryEvent);
+      this.recordTaskEventForAggregate(task, { session }, recoveryEvent);
     }
     // Existing task rows created before the protocol rollout may not have a
     // session_id. Backfill the stable id without changing task semantics.
@@ -370,10 +393,16 @@ export class WorkSessionProtocolService {
         .run(sessionId, task.id);
       invalidateTaskRowReads(this.db);
     }
-    if (aggregate.items.length <= 1) {
-      this.backfillTaskEvents(task, aggregate);
+    // Recovery already appended its notice. Use the pre-notice state to
+    // decide whether the task's earlier events still need projecting.
+    if (
+      recovered
+        ? recovered.aggregate.items.length <= 1
+        : !this.repository.hasMultipleItems(session.id)
+    ) {
+      this.backfillTaskEvents(task, { session });
     }
-    return this.repository.findById(aggregate.session.id) || aggregate;
+    return session.id;
   }
 
   /**
@@ -479,48 +508,51 @@ export class WorkSessionProtocolService {
     );
   }
 
+  readTaskEventCount(taskId: string, legacy: () => number): number {
+    return this.readWithRollout(
+      taskId,
+      () => {
+        const task = this.taskRepo.findById(taskId);
+        if (!task) return 0;
+        return this.repository.countProjectedItems(
+          this.ensureTaskSessionId(task),
+          projectsToTaskEvent,
+        );
+      },
+      legacy,
+    );
+  }
+
   private readCanonicalTaskEvents(
     taskId: string,
     options?: { limit?: number; types?: string[] },
   ): TaskEvent[] {
     const task = this.taskRepo.findById(taskId);
     if (!task) return [];
-    const aggregate = this.getSessionForTask(taskId);
-    if (!aggregate) return [];
+    const sessionId = this.ensureTaskSessionId(task);
 
     const normalizedTypes = new Set(
       (options?.types || [])
         .map((type) => (typeof type === "string" ? type.trim() : ""))
         .filter(Boolean),
     );
-    const events = aggregate.items
-      .filter((item) => {
-        const raw = item.payload && typeof item.payload === "object" ? item.payload : {};
-        // The protocol creates these bookkeeping items without a source
-        // TaskEvent. They are useful for canonical replay but are not part of
-        // the legacy timeline contract.
-        const syntheticEvent = (raw as Record<string, unknown>).event;
-        if (
-          !item.sourceEventId &&
-          (syntheticEvent === "session.created" ||
-            (typeof syntheticEvent === "string" && syntheticEvent.startsWith("turn.")))
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .map((item) => this.mapCanonicalItemToTaskEvent(task.id, item))
-      .filter((event) => {
-        if (normalizedTypes.size === 0) return true;
-        const effectiveType = String(event.legacyType || event.type || "");
-        return normalizedTypes.has(effectiveType);
-      });
-
-    const limit =
-      typeof options?.limit === "number" && Number.isFinite(options.limit)
-        ? Math.min(200, Math.max(1, Math.floor(options.limit)))
-        : undefined;
-    return limit && events.length > limit ? events.slice(-limit) : events;
+    const project = (item: WorkSessionItem) => {
+      if (!projectsToTaskEvent(item)) return undefined;
+      const event = this.mapCanonicalItemToTaskEvent(task.id, item);
+      if (normalizedTypes.size && !normalizedTypes.has(event.legacyType || event.type))
+        return undefined;
+      return event;
+    };
+    if (typeof options?.limit === "number" && Number.isFinite(options.limit)) {
+      const limit = Math.min(200, Math.max(1, Math.floor(options.limit)));
+      return this.repository.listRecentProjectedItems(sessionId, limit, project);
+    }
+    const events: TaskEvent[] = [];
+    for (const item of this.repository.listAllItems(sessionId)) {
+      const event = project(item);
+      if (event) events.push(event);
+    }
+    return events;
   }
 
   private mapCanonicalItemToTaskEvent(taskId: string, item: WorkSessionItem): TaskEvent {
@@ -603,8 +635,7 @@ export class WorkSessionProtocolService {
   assertExpectedTurnForTask(taskId: string, expectedTurnId: string): WorkSessionTurn {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error(`Task ${taskId} not found`);
-    const session = this.ensureForTask(task);
-    return this.repository.assertExpectedTurn(session.session.id, expectedTurnId);
+    return this.repository.assertExpectedTurn(this.ensureTaskSessionId(task), expectedTurnId);
   }
 
   beginUserMessage(
@@ -618,9 +649,9 @@ export class WorkSessionProtocolService {
   ): { session: WorkSession; turn: WorkSessionTurn; item: WorkSessionItem } {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error(`Task ${taskId} not found`);
-    const session = this.ensureForTask(task);
+    const sessionId = this.ensureTaskSessionId(task);
     const result = this.repository.appendUserMessage({
-      sessionId: session.session.id,
+      sessionId,
       taskId: task.id,
       message,
       actor: "user",
@@ -628,7 +659,7 @@ export class WorkSessionProtocolService {
       idempotencyKey: options?.idempotencyKey,
       policySnapshot: options?.policySnapshot,
     });
-    return { session: this.repository.findById(session.session.id)!.session, ...result };
+    return { session: this.repository.getSessionById(sessionId)!, ...result };
   }
 
   /**
@@ -658,7 +689,7 @@ export class WorkSessionProtocolService {
       session = recovered.session;
     }
     const sessionRef: Pick<WorkSessionAggregate, "session"> = { session };
-    if (this.repository.countItems(session.id) <= 1) {
+    if (!this.repository.hasMultipleItems(session.id)) {
       this.backfillTaskEvents(task, sessionRef, event);
     }
     const currentSession = this.repository.getSessionById(session.id) || session;

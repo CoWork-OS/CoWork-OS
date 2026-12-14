@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApprovalStore,
   InputRequestStore,
@@ -94,6 +94,17 @@ describeWithSqlite("WorkSessionContractService", () => {
       eventId: id,
     });
   }
+
+  it("returns current session state without loading the full transcript on a contract refresh", () => {
+    const task = createTask();
+    addEvent(task.id, "existing", "assistant_message", { message: "Earlier reply" });
+    const initial = service.ensureForTask(task);
+    expect(initial.session.lastSequence).toBeGreaterThan(1);
+    const readAll = vi.spyOn(protocol.getRepository(), "listAllItems");
+    const refreshed = service.ensureForTask(task);
+    expect(refreshed.session).toEqual(initial.session);
+    expect(readAll).not.toHaveBeenCalled();
+  });
 
   it("closes live approval waits when a run ends and does not restore them on reload", () => {
     const task = createTask();

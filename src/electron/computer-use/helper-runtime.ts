@@ -132,10 +132,75 @@ export class HelperCommandError extends Error {
   constructor(
     message: string,
     readonly code?: string,
+    /** Machine-readable detail for `code`, e.g. `user_input_overlap` under `outcome_unknown`. */
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "HelperCommandError";
   }
+}
+
+/**
+ * Live-session only: lets a background action proceed while the target app is frontmost,
+ * provided the hardware has been idle at least this long. Any hardware input after
+ * dispatch begins makes the outcome unknown (`reason: "user_input_overlap"`).
+ */
+export const LIVE_IDLE_MS_RANGE = { min: 300, max: 5000 } as const;
+/** Long edge of live-watch frames in pixels; frames are never upscaled. */
+export const LIVE_WATCH_MAX_EDGE_RANGE = { min: 64, max: 4096 } as const;
+/** Minimum time between live-watch frames. */
+export const LIVE_WATCH_MIN_INTERVAL_MS_RANGE = { min: 50, max: 10_000 } as const;
+
+export interface BackgroundCommandOptions {
+  /** See LIVE_IDLE_MS_RANGE. Omit for every non-live caller. */
+  liveIdleMs?: number;
+}
+
+export interface LiveWatchOptions {
+  pid: number;
+  windowId: number;
+  maxEdge: number;
+  minIntervalMs: number;
+}
+
+/** A separate `--live-watch` helper process; never the RPC helper. */
+export type LiveWatchProcess = ChildProcessWithoutNullStreams;
+
+export function assertIntegerInRange(
+  name: string,
+  value: unknown,
+  range: { readonly min: number; readonly max: number },
+): asserts value is number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < range.min ||
+    value > range.max
+  ) {
+    throw new RangeError(`${name} must be an integer from ${range.min} to ${range.max}.`);
+  }
+}
+
+function liveWatchArgs(options: LiveWatchOptions): string[] {
+  assertIntegerInRange("pid", options.pid, { min: 1, max: 2 ** 31 - 1 });
+  assertIntegerInRange("windowId", options.windowId, { min: 1, max: 2 ** 32 - 1 });
+  assertIntegerInRange("maxEdge", options.maxEdge, LIVE_WATCH_MAX_EDGE_RANGE);
+  assertIntegerInRange("minIntervalMs", options.minIntervalMs, LIVE_WATCH_MIN_INTERVAL_MS_RANGE);
+  // The helper also refuses its host's windows; refuse them here before spawning.
+  if (options.pid === process.pid) {
+    throw new RangeError("The live window watch never watches CoWork's own windows.");
+  }
+  return [
+    "--live-watch",
+    "--pid",
+    String(options.pid),
+    "--window",
+    String(options.windowId),
+    "--max-edge",
+    String(options.maxEdge),
+    "--min-interval-ms",
+    String(options.minIntervalMs),
+  ];
 }
 
 function normalizeError(error: unknown): Error {
@@ -738,7 +803,11 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
             ? parsed.error.message
             : `Computer-use helper command '${pending.cmd}' failed.`;
         const code = typeof parsed?.error?.code === "string" ? parsed.error.code : undefined;
-        pending.reject(new HelperCommandError(message, code));
+        const reason =
+          typeof parsed?.error?.reason === "string" && /^[a-z_]{1,64}$/.test(parsed.error.reason)
+            ? parsed.error.reason
+            : undefined;
+        pending.reject(new HelperCommandError(message, code, reason));
       }
     }
   }
@@ -751,8 +820,37 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
-  async background(request: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.bridgeCommand("background", request, 25_000);
+  async background(
+    request: Record<string, unknown>,
+    options: BackgroundCommandOptions = {},
+  ): Promise<Record<string, unknown>> {
+    // The live-session idle allowance is reachable only through the typed option,
+    // never smuggled in with a request built from tool input.
+    if (Object.prototype.hasOwnProperty.call(request, "liveIdleMs")) {
+      throw new RangeError("liveIdleMs is accepted only as an explicit background option.");
+    }
+    if (options.liveIdleMs === undefined) {
+      return this.bridgeCommand("background", request, 25_000);
+    }
+    assertIntegerInRange("liveIdleMs", options.liveIdleMs, LIVE_IDLE_MS_RANGE);
+    return this.bridgeCommand("background", { ...request, liveIdleMs: options.liveIdleMs }, 25_000);
+  }
+
+  /**
+   * Starts a separate `--live-watch` process of the helper binary for one window. It
+   * never shares the RPC process or its command queue; the caller owns the process and
+   * must stop it (see LiveWatchClient).
+   */
+  async startLiveWatch(options: LiveWatchOptions): Promise<LiveWatchProcess> {
+    if (process.platform !== "darwin") {
+      throw new Error("The live window watch is only available on macOS.");
+    }
+    const args = liveWatchArgs(options);
+    await this.ensureHelperInstalled();
+    if (!(await isExecutable(HELPER_PATH))) {
+      throw new HelperTransportError(`Computer-use helper is missing at ${HELPER_PATH}.`);
+    }
+    return spawn(HELPER_PATH, args, { stdio: ["pipe", "pipe", "pipe"] });
   }
 
   private async bridgeCommand<T = unknown>(

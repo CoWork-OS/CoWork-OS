@@ -99,7 +99,7 @@ const ElementId = z
   .regex(/^\d{1,6}\.\d{1,4}$/, "Use an element id like 3.7 from the latest view");
 const Coordinate = z.number().finite().min(0).max(100_000);
 /** The most actions one steps call may run. */
-export const MAX_LIVE_STEPS = 20;
+export const MAX_LIVE_STEPS = 40;
 
 /** The label an element shows in the view ("Equals", "7"): unique labels can stand for ids. */
 const ElementLabel = z.string().trim().min(1).max(120);

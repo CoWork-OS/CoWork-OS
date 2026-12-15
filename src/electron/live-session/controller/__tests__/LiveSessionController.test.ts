@@ -523,8 +523,20 @@ describe("confirmations", () => {
     expect(h.executeNativeApp.mock.calls.some(([input]) => input.action === "press")).toBe(false);
     expect(h.logs("live_confirmation")[0]).toMatchObject({ answer: "cancel" });
 
+    // Asking again at once is refused without another card.
     await h.adapter.call("observe", {});
-    const again = h.adapter.call("press", { token: "2.1" });
+    const shown = () => h.pill.states.filter((state) => state.pending?.kind === "confirm").length;
+    const cardsBefore = shown();
+    expect(await h.adapter.call("press", { token: "2.1" })).toMatchObject({
+      ok: false,
+      cancelled: true,
+      error: expect.stringMatching(/already declined/),
+    });
+    expect(shown()).toBe(cardsBefore);
+
+    // Once the person speaks again, the card comes back.
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u2" });
+    const again = h.adapter.call("press", { label: "Send" });
     const second = await h.pill.waitForPrompt("confirm");
     h.pill.act({ type: "answer", promptId: second.id, choice: "do_it" });
     expect(await again).toMatchObject({ ok: true });

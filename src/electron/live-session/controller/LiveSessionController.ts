@@ -29,6 +29,7 @@ import {
   findAssistantApprovalOptionLabel,
 } from "../../agent/assistant-approval";
 import { USER_SPOKEN_TASK_PROMPT } from "../../agent/task-prompt-provenance";
+import { redactSecrets } from "../../memory/sensitive-content";
 import { createLogger } from "../../utils/logger";
 import type { LiveAdapterEvent, LiveModelAdapter, LiveSessionConfig } from "../adapters/types";
 import { LIVE_DECISION_QUESTIONS, type Decider } from "../deciders";
@@ -419,6 +420,11 @@ class LiveSession {
   private readonly transcriptWaiters = new Set<() => void>();
   private lastAgentLine?: string;
   private readonly actionsDone: string[] = [];
+  /**
+   * Actions the person declined on a confirm card since they last spoke. The same action is
+   * refused without a new card until they ask again: the model may not keep asking.
+   */
+  private readonly declined = new Set<string>();
   private prompts: PromptEntry[] = [];
   private shownPromptId?: string;
   private toolChain: Promise<unknown> = Promise.resolve();
@@ -954,6 +960,7 @@ class LiveSession {
       case "user_turn_ended":
         this.touch();
         this.requestActed = false;
+        this.declined.clear();
         this.clearDone();
         if (this.holdResponses) {
           const itemId = event.itemId;
@@ -1524,6 +1531,12 @@ class LiveSession {
     if (this.ended || this.endingPromise)
       return fail({ ok: false, error: "The session is ending." });
 
+    if (decision.confirm && this.declined.has(description))
+      return fail({
+        ok: false,
+        cancelled: true,
+        error: "The person already declined this action. Do not try it again unless they ask.",
+      });
     if (decision.confirm) {
       this.holdHighlight(resolved.rect ?? null);
       const promptId = `confirm-${this.env.randomId()}`;
@@ -1547,12 +1560,14 @@ class LiveSession {
         answer,
         ...tag,
       });
-      if (answer !== "do_it")
+      if (answer !== "do_it") {
+        this.declined.add(description);
         return fail({
           ok: false,
           cancelled: true,
           error: "The person did not confirm this action. Do not try it again unless they ask.",
         });
+      }
     }
 
     let changedRetried = false;
@@ -2109,7 +2124,12 @@ export class LiveSessionController implements LiveSessionHost {
           : error instanceof LiveSetupError
             ? new LiveSessionStartError("setup", error.message)
             : new LiveSessionStartError("failed", startFailureMessage(error));
-      log.warn("Live session could not start", refusal.code);
+      // The cause, clipped and with key-shaped text masked: a provider error may quote a key.
+      log.warn(
+        "Live session could not start",
+        refusal.code,
+        clip(redactSecrets(errorText(error)).text, 300),
+      );
       await session.end("error", refusal.message);
       throw refusal;
     }

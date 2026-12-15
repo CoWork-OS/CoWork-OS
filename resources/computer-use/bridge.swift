@@ -6,6 +6,9 @@ import ScreenCaptureKit
 struct BridgeFailure: Error {
 	let message: String
 	let code: String
+	/// Optional machine-readable detail for a code (for example `user_input_overlap`
+	/// under `outcome_unknown`). Serialized only when set.
+	var reason: String? = nil
 }
 
 final class AXRefStore {
@@ -102,13 +105,17 @@ final class Bridge {
 					"result": result,
 				])
 			} catch let failure as BridgeFailure {
+				var error: [String: Any] = [
+					"message": failure.message,
+					"code": failure.code,
+				]
+				if let reason = failure.reason {
+					error["reason"] = reason
+				}
 				send([
 					"id": id,
 					"ok": false,
-					"error": [
-						"message": failure.message,
-						"code": failure.code,
-					],
+					"error": error,
 				])
 			} catch {
 				send([
@@ -1669,13 +1676,36 @@ final class BackgroundController {
         }
         return (matches[0],bounds)
     }
+    // Live-session foreground allowance. This is a deliberate, narrowly scoped policy
+    // change used only by the live-session path: while the user talks to the target
+    // app instead of typing into it, that app is usually frontmost, and refusing with
+    // user_conflict would make the session useless. The exception applies only when the
+    // request carries `liveIdleMs` and the hardware has been idle at least that long;
+    // any hardware input after dispatch begins makes the outcome unknown. Requests
+    // without `liveIdleMs` (every non-live caller) behave exactly as before.
+    private func liveIdleSeconds(_ r: [String:Any]) throws -> TimeInterval? {
+        guard let raw=r["liveIdleMs"] else { return nil }
+        guard let n=raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
+              n.doubleValue == n.doubleValue.rounded(), n.doubleValue >= 300, n.doubleValue <= 5000 else {
+            throw fail("liveIdleMs must be an integer from 300 to 5000", "invalid_args")
+        }
+        return n.doubleValue/1000
+    }
+    /// Seconds since the last hardware keyboard, pointer or scroll event.
+    private func hidIdleSeconds() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+    }
+    private func inputOverlap() -> BridgeFailure {
+        BridgeFailure(message: "Your input arrived while a live action was being dispatched. Outcome unknown; inspect, never replay", code: "outcome_unknown", reason: "user_input_overlap")
+    }
     private func context() -> [String:Any] {
         let p=CGEvent(source:nil)?.location ?? .zero
         return ["frontmostPid":Int(liveFrontmostApplication()?.processIdentifier ?? 0),
                 "pointer":["x":p.x,"y":p.y],
                 "physicalMouseEvents":Int(CGEventSource.counterForEventType(.hidSystemState,eventType:.mouseMoved))]
     }
-    private func finish(_ before: [String:Any], _ pid: pid_t, _ dispatched: Bool) throws -> [String:Any] {
+    /// `liveSince` is set only on the live foreground path: the uptime at which dispatch began.
+    private func finish(_ before: [String:Any], _ pid: pid_t, _ dispatched: Bool, _ liveSince: TimeInterval? = nil) throws -> [String:Any] {
         let after=context()
         if (after["frontmostPid"] as? Int) == Int(pid), (before["frontmostPid"] as? Int) != Int(pid) {
             throw fail("Target became foreground. Outcome unknown; stop and inspect, never replay or restore user focus", "outcome_unknown")
@@ -1685,20 +1715,25 @@ final class BackgroundController {
            (before["physicalMouseEvents"] as? Int) == (after["physicalMouseEvents"] as? Int) {
             throw fail("Pointer changed without a physical movement. Outcome unknown; stop and inspect", dispatched ? "outcome_unknown" : "background_interference")
         }
-        return ["before":before,"after":after,"globalInput":false,"clipboardUsed":false,
+        // The target was frontmost: hardware input after dispatch began may have interleaved with ours.
+        if let liveSince, hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-liveSince { throw inputOverlap() }
+        var result:[String:Any] = ["before":before,"after":after,"globalInput":false,"clipboardUsed":false,
                 "frontmostUnchanged":(before["frontmostPid"] as? Int)==(after["frontmostPid"] as? Int),
                 "pointerUnchanged":NSDictionary(dictionary:before["pointer"] as? [String:Any] ?? [:]) == NSDictionary(dictionary:after["pointer"] as? [String:Any] ?? [:])]
+        if liveSince != nil { result["liveForeground"]=true }
+        return result
     }
     func handle(_ r: [String:Any]) throws -> [String:Any] {
         let action=r["action"] as? String ?? ""
         let session=r["session"] as? String ?? ""
         guard !session.isEmpty else { throw fail("Host-owned session is required", "invalid_args") }
+        let liveIdle=try liveIdleSeconds(r)
         try requireSession()
         if action == "launch" { return try launch(r) }
         guard let pid=(r["pid"] as? NSNumber)?.int32Value, pid>0,
               let wid=(r["windowId"] as? NSNumber)?.uint32Value, wid>0 else { throw fail("Exact pid and windowId required", "invalid_args") }
         if action == "observe" { return try observe(session,pid,wid,r["screenshot"] as? Bool ?? true) }
-        return try act(r,session,pid,wid)
+        return try act(r,session,pid,wid,liveIdle)
     }
     private func launch(_ r:[String:Any]) throws -> [String:Any] {
         guard let bundle=r["bundleId"] as? String,
@@ -1750,15 +1785,32 @@ final class BackgroundController {
         if screenshot { result["capture"]=try capture(wid) }
         return result
     }
-    private func act(_ r:[String:Any],_ session:String,_ pid:pid_t,_ wid:UInt32) throws -> [String:Any] {
+    private func act(_ r:[String:Any],_ session:String,_ pid:pid_t,_ wid:UInt32,_ liveIdle:TimeInterval?) throws -> [String:Any] {
         guard let id=r["snapshotId"] as? String,let s=snapshots[id],s.session==session,s.pid==pid,s.windowId==wid,
               Date().timeIntervalSince(s.created)<60,NSRunningApplication(processIdentifier:pid)?.launchDate==s.processStart else {
             throw fail("Snapshot expired, consumed, replaced, or belongs to a different target/session", "stale_snapshot")
         }
         let (window,bounds)=try target(pid,wid)
         guard CFEqual(window,s.window),sameFrame(bounds,s.frame) else { throw fail("Window changed since observation", "stale_snapshot") }
-        guard liveFrontmostApplication()?.processIdentifier != pid else {
-            throw fail("You are using the target app. Background control pauses instead of sharing your typing", "user_conflict")
+        // Taken before the idle check, so input between the check and dispatch counts as overlap.
+        let dispatchStart=ProcessInfo.processInfo.systemUptime
+        var liveForeground=false
+        if liveFrontmostApplication()?.processIdentifier == pid {
+            // Only the live-session allowance (see liveIdleSeconds) lets a frontmost target through.
+            guard let liveIdle, hidIdleSeconds() >= liveIdle else {
+                throw fail("You are using the target app. Background control pauses instead of sharing your typing", "user_conflict")
+            }
+            liveForeground=true
+        }
+        let liveSince:TimeInterval?=liveForeground ? dispatchStart : nil
+        // Background path: the target must stay in the background while input is posted.
+        // Live foreground path: the target is already frontmost, so stop at any hardware input instead.
+        func ensureUndisturbed(_ message:String) throws {
+            if let liveSince {
+                guard hidIdleSeconds() >= ProcessInfo.processInfo.systemUptime-liveSince else { throw inputOverlap() }
+            } else {
+                guard liveFrontmostApplication()?.processIdentifier != pid else { throw fail(message, "outcome_unknown") }
+            }
         }
         let before=context(),action=r["action"] as? String ?? ""
         let semantic:[String:String] = ["press":"AXPress","increment":"AXIncrement","decrement":"AXDecrement","confirm":"AXConfirm"]
@@ -1780,7 +1832,7 @@ final class BackgroundController {
                 guard AXUIElementIsAttributeSettable(e,"AXValue" as CFString,&settable) == .success,settable.boolValue else { throw fail("AX value is not writable") }
                 snapshots.removeValue(forKey:id)
                 guard AXUIElementSetAttributeValue(e,"AXValue" as CFString,replacement as CFTypeRef) == .success else { throw fail("Set value was dispatched but not acknowledged; inspect before any further action", "outcome_unknown") }
-                let guardResult=try finish(before,pid,true)
+                let guardResult=try finish(before,pid,true,liveSince)
                 return ["action":action,"dispatch":"acknowledged","effect":"unverified","valueReadbackMatches":value(e)==replacement,"preservation":guardResult,"note":"AX echo is not domain proof; inspect the fresh screenshot and application outcome."]
             }
             let name=semantic[action]!
@@ -1806,7 +1858,7 @@ final class BackgroundController {
             snapshots.removeValue(forKey:id)
             let chunks=action == "type_text" ? input.unicodeScalars.map{String($0)} : [input]
             for chunk in chunks {
-                guard liveFrontmostApplication()?.processIdentifier != pid else { throw fail("Target became active mid-action", "outcome_unknown") }
+                try ensureUndisturbed("Target became active mid-action")
                 guard let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else { throw fail("Input creation failed after dispatch began", "outcome_unknown") }
                 down.flags=flags;up.flags=flags
                 if !chunk.isEmpty { let units=Array(chunk.utf16);units.withUnsafeBufferPointer { buf in if let base=buf.baseAddress { down.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base);up.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base) } } }
@@ -1826,7 +1878,7 @@ final class BackgroundController {
                 e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(wid))
             }
             func post(_ e:CGEvent) throws {
-                guard liveFrontmostApplication()?.processIdentifier != pid else { throw fail("User entered the target app during input", "outcome_unknown") }
+                try ensureUndisturbed("User entered the target app during input")
                 stamp(e)
                 e.postToPid(pid)
             }
@@ -1862,8 +1914,13 @@ final class BackgroundController {
                 }
             }
         } else { throw fail("Unsupported background action; use semantic controls or another qualified route", "background_unavailable") }
-        return ["action":action,"dispatch":"acknowledged","effect":"unverified","preservation":try finish(before,pid,true),"note":"Take a fresh observation and verify the requested application outcome. Never infer success from dispatch alone."]
+        return ["action":action,"dispatch":"acknowledged","effect":"unverified","preservation":try finish(before,pid,true,liveSince),"note":"Take a fresh observation and verify the requested application outcome. Never infer success from dispatch alone."]
     }
+}
+
+// `--live-watch` runs a separate watch process (see LiveWatch); without it the RPC loop runs as before.
+if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--live-watch" {
+	runLiveWatch(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 let bridge = Bridge()
@@ -1904,4 +1961,516 @@ func axWindowInventory(_ app: AXUIElement) -> (AXError, [AXUIElement]) {
 func liveFrontmostApplication() -> NSRunningApplication? {
 	for _ in 0..<3 { RunLoop.current.run(mode: .default, before: Date()) }
 	return NSWorkspace.shared.frontmostApplication
+}
+
+// MARK: - Live window watch
+
+/// Arguments of `bridge --live-watch --pid <pid> --window <windowId> --max-edge <px> --min-interval-ms <ms>`.
+struct LiveWatchArguments {
+	static let maxEdgeRange = 64...4096
+	static let minIntervalRange = 50...10_000
+
+	let pid: pid_t
+	let windowId: CGWindowID
+	let maxEdge: Int
+	let minIntervalMs: Int
+
+	static func parse(_ arguments: [String]) -> LiveWatchArguments? {
+		let keys: Set<String> = ["--pid", "--window", "--max-edge", "--min-interval-ms"]
+		var values: [String: Int] = [:]
+		var index = 0
+		while index < arguments.count {
+			let key = arguments[index]
+			guard keys.contains(key), values[key] == nil, index + 1 < arguments.count,
+				let value = Int(arguments[index + 1])
+			else { return nil }
+			values[key] = value
+			index += 2
+		}
+		guard let pid = values["--pid"], pid > 0, pid <= Int(Int32.max),
+			let window = values["--window"], window > 0, window <= Int(UInt32.max),
+			let maxEdge = values["--max-edge"], maxEdgeRange.contains(maxEdge),
+			let interval = values["--min-interval-ms"], minIntervalRange.contains(interval)
+		else { return nil }
+		return LiveWatchArguments(pid: pid_t(pid), windowId: CGWindowID(window), maxEdge: maxEdge, minIntervalMs: interval)
+	}
+
+	/// An integer JSON value inside `range`; booleans and fractions are refused.
+	static func integer(_ raw: Any?, in range: ClosedRange<Int>) -> Int? {
+		guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+			number.doubleValue.isFinite, number.doubleValue == number.doubleValue.rounded(),
+			number.doubleValue >= Double(range.lowerBound), number.doubleValue <= Double(range.upperBound)
+		else { return nil }
+		return number.intValue
+	}
+}
+
+/// Writes the watch's stdout lines from one thread. Control lines (activity, escape,
+/// errors) keep their order and never give way to frames. At most one frame waits behind
+/// them and a newer frame replaces it, so a slow reader loses intermediate frames but
+/// always receives the latest one. All state is guarded by `condition`.
+final class LiveWatchOutput: @unchecked Sendable {
+	private static let maxQueuedLines = 1024
+	private let condition = NSCondition()
+	private var lines: [Data] = []
+	private var frame: Data?
+	private var writing = false
+	private var closed = false
+
+	init() {
+		let thread = Thread { [unowned self] in self.drain() }
+		thread.name = "live-watch.stdout"
+		thread.start()
+	}
+
+	static func encode(_ payload: [String: Any]) -> Data? {
+		guard JSONSerialization.isValidJSONObject(payload),
+			var data = try? JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+		else { return nil }
+		data.append(0x0A)
+		return data
+	}
+
+	/// A droppable line (user activity) is skipped only when the queue is already full.
+	func send(_ payload: [String: Any], droppable: Bool = false) {
+		guard let data = LiveWatchOutput.encode(payload) else { return }
+		condition.lock()
+		defer { condition.unlock() }
+		guard !closed, !(droppable && lines.count >= LiveWatchOutput.maxQueuedLines) else { return }
+		lines.append(data)
+		condition.broadcast()
+	}
+
+	func sendFrame(_ payload: [String: Any]) {
+		guard let data = LiveWatchOutput.encode(payload) else { return }
+		condition.lock()
+		defer { condition.unlock() }
+		guard !closed else { return }
+		frame = data
+		condition.broadcast()
+	}
+
+	/// Flushes queued control lines (never a waiting frame) for up to a second, then exits.
+	func finish(exitCode: Int32) -> Never {
+		condition.lock()
+		closed = true
+		frame = nil
+		let deadline = Date().addingTimeInterval(1)
+		while (writing || !lines.isEmpty) && condition.wait(until: deadline) {}
+		condition.unlock()
+		exit(exitCode)
+	}
+
+	private func drain() {
+		while true {
+			condition.lock()
+			while lines.isEmpty && frame == nil { condition.wait() }
+			let next: Data
+			if lines.isEmpty {
+				next = frame!
+				frame = nil
+			} else {
+				next = lines.removeFirst()
+			}
+			writing = true
+			condition.unlock()
+			let delivered = LiveWatchOutput.write(next)
+			condition.lock()
+			writing = false
+			condition.broadcast()
+			condition.unlock()
+			// The reader is gone; nobody is watching.
+			if !delivered { exit(0) }
+		}
+	}
+
+	private static func write(_ data: Data) -> Bool {
+		data.withUnsafeBytes { raw -> Bool in
+			guard var pointer = raw.baseAddress else { return true }
+			var remaining = raw.count
+			while remaining > 0 {
+				let written = Darwin.write(STDOUT_FILENO, pointer, remaining)
+				if written < 0 {
+					if errno == EINTR { continue }
+					return false
+				}
+				remaining -= written
+				pointer = pointer.advanced(by: written)
+			}
+			return true
+		}
+	}
+}
+
+/// Watches exactly one window of another app, as its own process beside the RPC helper.
+///
+/// - Frames: a ScreenCaptureKit stream of that window alone (desktop-independent window
+///   filter, never a display, never the host's own windows, no cursor). Only frames whose
+///   status is `.complete` are sent, so an unchanged window sends nothing. Frames are JPEG
+///   in memory and written only to stdout, never to disk.
+/// - Input: global monitors report that a key was pressed or the pointer was used. Key
+///   identities, characters and modifiers are never reported; Escape (key code 53) alone
+///   raises a dedicated flag so the user can interrupt.
+///
+/// Threading: mutable state is touched only on the main thread; frames are encoded on
+/// `frameQueue` and written by `LiveWatchOutput`.
+@available(macOS 14.0, *)
+final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+	private static let activityIntervalMs = 200
+	private static let maxJpegBytes = 5 * 1024 * 1024
+	private static let escapeKeyCode: UInt16 = 53
+
+	private let pid: pid_t
+	private let windowId: CGWindowID
+	private let output = LiveWatchOutput()
+	private let frameQueue = DispatchQueue(label: "live-watch.frames")
+	// Main-thread state.
+	private var maxEdge: Int
+	private var minIntervalMs: Int
+	private var stream: SCStream?
+	private var filter: SCContentFilter?
+	private var configuration = SCStreamConfiguration()
+	private var windowSize = CGSize.zero
+	private var monitors: [Any] = []
+	private var lastActivityMs: [String: Int] = [:]
+	private var keyframePending = false
+	private var stopping = false
+
+	init(_ arguments: LiveWatchArguments) {
+		pid = arguments.pid
+		windowId = arguments.windowId
+		maxEdge = arguments.maxEdge
+		minIntervalMs = arguments.minIntervalMs
+		super.init()
+	}
+
+	func run() -> Never {
+		let app = NSApplication.shared
+		// No Dock icon or menu bar, and the process can never be activated.
+		app.setActivationPolicy(.prohibited)
+		// Checked without prompting; the host decides whether and how to ask.
+		guard CGPreflightScreenCaptureAccess() else {
+			fail("permission_required", "Screen Recording permission is required to watch the window")
+		}
+		readCommands()
+		let pid = self.pid, windowId = self.windowId
+		Task {
+			do {
+				let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+				let window = content.windows.first(where: { $0.windowID == windowId })
+				nonisolated(unsafe) let found = window
+				DispatchQueue.main.async { self.begin(found, pid: pid) }
+			} catch {
+				DispatchQueue.main.async { self.fail("capture_unavailable", LiveWatch.describe(error)) }
+			}
+		}
+		app.run()
+		exit(0)
+	}
+
+	private static func nowMs() -> Int {
+		Int((Date().timeIntervalSince1970 * 1000).rounded())
+	}
+
+	private static func describe(_ error: Error) -> String {
+		String(error.localizedDescription.prefix(300))
+	}
+
+	private func begin(_ window: SCWindow?, pid: pid_t) {
+		guard let window else { fail("window_not_found", "The window is not available for capture") }
+		let owner = window.owningApplication
+		guard owner?.processID == pid else { fail("window_mismatch", "The window does not belong to the selected app") }
+		// Never the host's own windows: the host is this process's parent.
+		let hostBundle = NSRunningApplication(processIdentifier: getppid())?.bundleIdentifier
+		guard pid != getppid(), pid != getpid(), hostBundle == nil || hostBundle != owner?.bundleIdentifier else {
+			fail("window_not_allowed", "The host's own windows are never watched")
+		}
+		guard let bounds = currentBounds() else { windowGone() }
+		let filter = SCContentFilter(desktopIndependentWindow: window)
+		let configuration = makeConfiguration(size: bounds.size, scale: CGFloat(filter.pointPixelScale))
+		let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+		do {
+			try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
+		} catch {
+			fail("capture_failed", LiveWatch.describe(error))
+		}
+		self.filter = filter
+		self.configuration = configuration
+		self.stream = stream
+		windowSize = bounds.size
+		let monitoring = installInputMonitors()
+		output.send(["type": "ready"])
+		output.send([
+			"type": "input_watch",
+			"available": monitoring.keyboard && monitoring.pointer,
+			"keyboard": monitoring.keyboard,
+			"pointer": monitoring.pointer,
+		])
+		stream.startCapture { error in
+			guard let error else { return }
+			DispatchQueue.main.async { self.fail("capture_failed", LiveWatch.describe(error)) }
+		}
+		Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.checkWindow() }
+	}
+
+	/// Pixel size of the window scaled so its long edge is at most `maxEdge`; never upscaled.
+	private func makeConfiguration(size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
+		let pixelWidth = max(1, size.width * max(scale, 1))
+		let pixelHeight = max(1, size.height * max(scale, 1))
+		let factor = min(1, CGFloat(maxEdge) / max(pixelWidth, pixelHeight))
+		let config = SCStreamConfiguration()
+		config.width = max(2, Int((pixelWidth * factor).rounded()))
+		config.height = max(2, Int((pixelHeight * factor).rounded()))
+		config.minimumFrameInterval = CMTime(value: CMTimeValue(minIntervalMs), timescale: 1000)
+		config.showsCursor = false
+		config.capturesAudio = false
+		config.pixelFormat = kCVPixelFormatType_32BGRA
+		config.colorSpaceName = CGColorSpace.sRGB
+		config.queueDepth = 3
+		config.scalesToFit = true
+		config.preservesAspectRatio = true
+		config.ignoreShadowsSingleWindow = true
+		return config
+	}
+
+	private func currentBounds() -> CGRect? {
+		guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowId) as? [[String: Any]],
+			let row = rows.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowId }),
+			(row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+			let raw = row[kCGWindowBounds as String] as? [String: Any],
+			let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary)
+		else { return nil }
+		return bounds
+	}
+
+	private func checkWindow() {
+		guard !stopping else { return }
+		guard let bounds = currentBounds(), NSRunningApplication(processIdentifier: pid) != nil else { windowGone() }
+		if abs(bounds.width - windowSize.width) >= 1 || abs(bounds.height - windowSize.height) >= 1 {
+			windowSize = bounds.size
+			applyConfiguration()
+		}
+	}
+
+	private func applyConfiguration() {
+		guard let stream, let filter else { return }
+		let next = makeConfiguration(size: windowSize, scale: CGFloat(filter.pointPixelScale))
+		configuration = next
+		stream.updateConfiguration(next) { [weak self] error in
+			guard let error else { return }
+			self?.nonFatal("config_failed", LiveWatch.describe(error))
+		}
+	}
+
+	// MARK: Frames
+
+	func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+		// Idle, blank and suspended frames carry no new content: dropping them is the change gate.
+		guard type == .screen, sampleBuffer.isValid,
+			let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+			let rawStatus = attachments.first?[.status] as? Int,
+			SCFrameStatus(rawValue: rawStatus) == .complete,
+			let pixelBuffer = sampleBuffer.imageBuffer
+		else { return }
+		autoreleasepool {
+			if let image = LiveWatch.image(from: pixelBuffer) { emit(image) }
+		}
+	}
+
+	func stream(_ stream: SCStream, didStopWithError error: Error) {
+		DispatchQueue.main.async {
+			guard !self.stopping else { return }
+			if self.currentBounds() == nil { self.windowGone() }
+			self.fail("capture_stopped", LiveWatch.describe(error))
+		}
+	}
+
+	/// Copies a BGRA frame out of the stream's buffer pool so the pool can reuse it.
+	private static func image(from buffer: CVPixelBuffer) -> CGImage? {
+		guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+		defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+		guard let base = CVPixelBufferGetBaseAddress(buffer),
+			let space = CGColorSpace(name: CGColorSpace.sRGB)
+		else { return nil }
+		let width = CVPixelBufferGetWidth(buffer)
+		let height = CVPixelBufferGetHeight(buffer)
+		let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+		let data = Data(bytes: base, count: bytesPerRow * height)
+		guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+		let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+		return CGImage(
+			width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+			space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false,
+			intent: .defaultIntent)
+	}
+
+	private static func jpeg(_ image: CGImage) -> Data? {
+		let data = NSMutableData()
+		guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+		CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+		guard CGImageDestinationFinalize(destination) else { return nil }
+		return data as Data
+	}
+
+	/// Runs on the frame queue. The frame is held in memory only until stdout takes it.
+	private func emit(_ image: CGImage) {
+		guard let bounds = currentBounds(), let jpeg = LiveWatch.jpeg(image) else { return }
+		guard jpeg.count <= LiveWatch.maxJpegBytes else {
+			nonFatal("frame_too_large", "A frame exceeded the size limit and was dropped")
+			return
+		}
+		output.sendFrame([
+			"type": "frame",
+			"jpeg": jpeg.base64EncodedString(),
+			"width": image.width,
+			"height": image.height,
+			"windowFrame": ["x": bounds.minX, "y": bounds.minY, "w": bounds.width, "h": bounds.height],
+			"ts": LiveWatch.nowMs(),
+		])
+	}
+
+	/// One capture now, even when the window is idle.
+	private func keyframe() {
+		guard !stopping, !keyframePending, let filter else { return }
+		keyframePending = true
+		let configuration = self.configuration
+		Task {
+			do {
+				let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+				self.frameQueue.async { autoreleasepool { self.emit(image) } }
+			} catch {
+				self.nonFatal("keyframe_failed", LiveWatch.describe(error))
+			}
+			DispatchQueue.main.async { self.keyframePending = false }
+		}
+	}
+
+	// MARK: Input
+
+	private func installInputMonitors() -> (keyboard: Bool, pointer: Bool) {
+		let keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+			// Only the Escape comparison reads the event; nothing else about the key is used.
+			self?.keyPressed(isEscape: event.keyCode == LiveWatch.escapeKeyCode && !event.isARepeat)
+		}
+		let pointerEvents: NSEvent.EventTypeMask = [
+			.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+			.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+		]
+		let pointer = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents) { [weak self] _ in
+			self?.activity("mouse", at: LiveWatch.nowMs())
+		}
+		monitors = [keys, pointer].compactMap { $0 }
+		// Global key events reach a process only when it is trusted for Accessibility.
+		// Checked without prompting; the host decides whether to ask.
+		return (keys != nil && AXIsProcessTrusted(), pointer != nil)
+	}
+
+	/// Privacy: only "a key was pressed" leaves this process, plus a flag for Escape.
+	private func keyPressed(isEscape: Bool) {
+		let now = LiveWatch.nowMs()
+		if isEscape { output.send(["type": "escape", "ts": now]) }
+		activity("key", at: now)
+	}
+
+	/// At most one line per kind every 200 ms (10 lines a second for both kinds together).
+	private func activity(_ kind: String, at now: Int) {
+		if let last = lastActivityMs[kind], now - last < LiveWatch.activityIntervalMs { return }
+		lastActivityMs[kind] = now
+		let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+		output.send(["type": "user_activity", "kind": kind, "frontmostPid": Int(frontmost), "ts": now], droppable: true)
+	}
+
+	// MARK: Commands and lifecycle
+
+	private func readCommands() {
+		let thread = Thread { [unowned self] in
+			let newline = Data([0x0A])
+			var buffer = Data()
+			while true {
+				let chunk = FileHandle.standardInput.availableData
+				if chunk.isEmpty {
+					DispatchQueue.main.async { self.stop() }
+					return
+				}
+				buffer.append(chunk)
+				while let range = buffer.range(of: newline) {
+					let line = buffer.subdata(in: 0..<range.lowerBound)
+					buffer.removeSubrange(0..<range.upperBound)
+					if !line.isEmpty { DispatchQueue.main.async { self.handleCommand(line) } }
+				}
+				// Commands are tiny; a runaway line is discarded instead of buffered.
+				if buffer.count > 64 * 1024 { buffer.removeAll() }
+			}
+		}
+		thread.name = "live-watch.stdin"
+		thread.start()
+	}
+
+	private func handleCommand(_ line: Data) {
+		guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+			let cmd = object["cmd"] as? String
+		else { return nonFatal("invalid_command", "Commands are JSON objects with a cmd") }
+		switch cmd {
+		case "stop":
+			stop()
+		case "keyframe":
+			keyframe()
+		case "config":
+			let edge = object["maxEdge"], interval = object["minIntervalMs"]
+			let nextEdge = LiveWatchArguments.integer(edge, in: LiveWatchArguments.maxEdgeRange)
+			let nextInterval = LiveWatchArguments.integer(interval, in: LiveWatchArguments.minIntervalRange)
+			guard edge != nil || interval != nil, edge == nil || nextEdge != nil, interval == nil || nextInterval != nil else {
+				return nonFatal("invalid_command", "config takes maxEdge 64-4096 and/or minIntervalMs 50-10000")
+			}
+			maxEdge = nextEdge ?? maxEdge
+			minIntervalMs = nextInterval ?? minIntervalMs
+			applyConfiguration()
+		default:
+			nonFatal("invalid_command", "Unknown command")
+		}
+	}
+
+	private func nonFatal(_ code: String, _ message: String) {
+		output.send(["type": "error", "code": code, "message": message, "fatal": false], droppable: true)
+	}
+
+	private func fail(_ code: String, _ message: String) -> Never {
+		output.send(["type": "error", "code": code, "message": message, "fatal": true])
+		output.finish(exitCode: 1)
+	}
+
+	private func windowGone() -> Never {
+		output.send(["type": "window_gone"])
+		output.finish(exitCode: 0)
+	}
+
+	private func stop() {
+		guard !stopping else { return }
+		stopping = true
+		monitors.forEach { NSEvent.removeMonitor($0) }
+		monitors.removeAll()
+		guard let stream else { output.finish(exitCode: 0) }
+		stream.stopCapture { _ in DispatchQueue.main.async { self.output.finish(exitCode: 0) } }
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.output.finish(exitCode: 0) }
+	}
+}
+
+/// Entry for `--live-watch`; never returns to the RPC loop.
+func runLiveWatch(_ arguments: [String]) -> Never {
+	// A closed pipe ends the watch through a failed write, not SIGPIPE.
+	signal(SIGPIPE, SIG_IGN)
+	guard let parsed = LiveWatchArguments.parse(arguments) else {
+		liveWatchStartupFailure("invalid_args", "Expected --pid <pid> --window <id> --max-edge <64-4096> --min-interval-ms <50-10000>")
+	}
+	guard #available(macOS 14.0, *) else {
+		liveWatchStartupFailure("unsupported_os", "The live window watch requires macOS 14 or later")
+	}
+	LiveWatch(parsed).run()
+}
+
+private func liveWatchStartupFailure(_ code: String, _ message: String) -> Never {
+	if let data = LiveWatchOutput.encode(["type": "error", "code": code, "message": message, "fatal": true]) {
+		FileHandle.standardOutput.write(data)
+	}
+	exit(2)
 }

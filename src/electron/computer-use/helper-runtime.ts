@@ -142,14 +142,20 @@ export class HelperCommandError extends Error {
 
 /**
  * Live-session only: lets a background action proceed while the target app is frontmost,
- * provided the hardware has been idle at least this long. Any hardware input after
- * dispatch begins makes the outcome unknown (`reason: "user_input_overlap"`).
+ * provided the hardware has been idle at least this long and no button or modifier is held.
+ * Input since the observation or a changed focus refuses the action before dispatch
+ * (`stale_snapshot`); hardware input after dispatch begins makes the outcome unknown
+ * (`reason: "user_input_overlap"`).
  */
 export const LIVE_IDLE_MS_RANGE = { min: 300, max: 5000 } as const;
 /** Long edge of live-watch frames in pixels; frames are never upscaled. */
-export const LIVE_WATCH_MAX_EDGE_RANGE = { min: 64, max: 4096 } as const;
+export const LIVE_WATCH_MAX_EDGE_RANGE = { min: 64, max: 2048 } as const;
 /** Minimum time between live-watch frames. */
-export const LIVE_WATCH_MIN_INTERVAL_MS_RANGE = { min: 50, max: 10_000 } as const;
+export const LIVE_WATCH_MIN_INTERVAL_MS_RANGE = { min: 200, max: 10_000 } as const;
+/** CoWork's own bundle identities (release, development and plain Electron): never watched. */
+const HOST_BUNDLE_IDS = ["com.cowork-os.app", "com.cowork-os.app.dev", "com.github.Electron"];
+const MAX_LIVE_WATCH_EXCLUSIONS = 16;
+const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 
 export interface BackgroundCommandOptions {
   /** See LIVE_IDLE_MS_RANGE. Omit for every non-live caller. */
@@ -161,6 +167,10 @@ export interface LiveWatchOptions {
   windowId: number;
   maxEdge: number;
   minIntervalMs: number;
+  /** More apps whose windows must never be watched; CoWork's own are always excluded. */
+  excludeBundleIds?: string[];
+  /** More processes whose windows must never be watched; this process is always excluded. */
+  excludePids?: number[];
 }
 
 /** A separate `--live-watch` helper process; never the RPC helper. */
@@ -186,8 +196,24 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
   assertIntegerInRange("windowId", options.windowId, { min: 1, max: 2 ** 32 - 1 });
   assertIntegerInRange("maxEdge", options.maxEdge, LIVE_WATCH_MAX_EDGE_RANGE);
   assertIntegerInRange("minIntervalMs", options.minIntervalMs, LIVE_WATCH_MIN_INTERVAL_MS_RANGE);
-  // The helper also refuses its host's windows; refuse them here before spawning.
-  if (options.pid === process.pid) {
+  const excludedBundles = [...new Set([...HOST_BUNDLE_IDS, ...(options.excludeBundleIds ?? [])])];
+  const excludedPids = [...new Set([process.pid, ...(options.excludePids ?? [])])];
+  if (
+    excludedBundles.length > MAX_LIVE_WATCH_EXCLUSIONS ||
+    excludedBundles.some((id) => typeof id !== "string" || !BUNDLE_ID_PATTERN.test(id))
+  ) {
+    throw new RangeError(
+      `excludeBundleIds must be valid bundle ids, at most ${MAX_LIVE_WATCH_EXCLUSIONS} in all.`,
+    );
+  }
+  if (excludedPids.length > MAX_LIVE_WATCH_EXCLUSIONS) {
+    throw new RangeError(`excludePids must be at most ${MAX_LIVE_WATCH_EXCLUSIONS} processes.`);
+  }
+  for (const pid of excludedPids) {
+    assertIntegerInRange("excludePids", pid, { min: 1, max: 2 ** 31 - 1 });
+  }
+  // The helper refuses these too (and its parent's bundle); refuse them here before spawning.
+  if (excludedPids.includes(options.pid)) {
     throw new RangeError("The live window watch never watches CoWork's own windows.");
   }
   return [
@@ -200,6 +226,8 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
     String(options.maxEdge),
     "--min-interval-ms",
     String(options.minIntervalMs),
+    ...excludedBundles.flatMap((id) => ["--exclude-bundle", id]),
+    ...excludedPids.flatMap((pid) => ["--exclude-pid", String(pid)]),
   ];
 }
 
@@ -301,6 +329,10 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
   private requestSequence = 0;
   private pending = new Map<string, PendingRequest>();
   private queueTail: Promise<void> = Promise.resolve();
+  // Serializes helper installs with live-watch spawns, so a recompile never replaces the
+  // binary under a watch that is starting.
+  private installTail: Promise<void> = Promise.resolve();
+  private liveWatches = new Set<LiveWatchProcess>();
 
   getHelperPath(): string {
     return HELPER_PATH;
@@ -364,7 +396,21 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
+  /** Stops the RPC helper and every live-watch process. */
   stop(): void {
+    this.stopHelperProcess();
+    this.stopLiveWatches();
+  }
+
+  stopLiveWatches(): void {
+    for (const watch of this.liveWatches) {
+      if (watch.exitCode === null && !watch.killed) watch.kill("SIGTERM");
+    }
+    this.liveWatches.clear();
+  }
+
+  /** Stops only the RPC helper, e.g. to restart it; live watches keep running. */
+  private stopHelperProcess(): void {
     this.rejectAllPending(new HelperTransportError("Computer-use helper stopped."));
     const helper = this.helper;
     this.helper = null;
@@ -658,7 +704,26 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
+  private async withInstallLock<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.installTail;
+    let release!: () => void;
+    this.installTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous.catch(() => undefined);
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
   private async ensureHelperInstalled(): Promise<void> {
+    await this.withInstallLock(() => this.installHelperIfNeeded());
+  }
+
+  /** Call only under withInstallLock. A recompile stops the RPC helper and live watches. */
+  private async installHelperIfNeeded(): Promise<void> {
     const sourcePath = this.getHelperSourcePath();
     if (!sourcePath) {
       throw new Error("Computer-use helper source is missing from bundled resources.");
@@ -846,11 +911,18 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
       throw new Error("The live window watch is only available on macOS.");
     }
     const args = liveWatchArgs(options);
-    await this.ensureHelperInstalled();
-    if (!(await isExecutable(HELPER_PATH))) {
-      throw new HelperTransportError(`Computer-use helper is missing at ${HELPER_PATH}.`);
-    }
-    return spawn(HELPER_PATH, args, { stdio: ["pipe", "pipe", "pipe"] });
+    return await this.withInstallLock(async () => {
+      await this.installHelperIfNeeded();
+      if (!(await isExecutable(HELPER_PATH))) {
+        throw new HelperTransportError(`Computer-use helper is missing at ${HELPER_PATH}.`);
+      }
+      const watch = spawn(HELPER_PATH, args, { stdio: ["pipe", "pipe", "pipe"] });
+      this.liveWatches.add(watch);
+      const forget = () => this.liveWatches.delete(watch);
+      watch.once("exit", forget);
+      watch.once("error", forget);
+      return watch;
+    });
   }
 
   private async bridgeCommand<T = unknown>(
@@ -864,7 +936,8 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
         const id = `req_${++this.requestSequence}`;
         try {
           const result = await new Promise<T>((resolve, reject) => {
-            const payload = `${JSON.stringify({ id, cmd, ...args })}\n`;
+            // id and cmd last, so an args key can never replace them.
+            const payload = `${JSON.stringify({ ...args, id, cmd })}\n`;
             const timer = setTimeout(() => {
               this.pending.delete(id);
               reject(
@@ -904,7 +977,7 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
             ["ax_inventory_failed", "ax_inventory_unavailable"].includes(error.code || "") &&
             (cmd === "listWindows" || (cmd === "background" && args.action === "observe"))
           ) {
-            this.stop();
+            this.stopHelperProcess();
             continue;
           }
           if (
@@ -923,10 +996,10 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
               "axFindActionableElement",
             ].includes(cmd)
           ) {
-            this.stop();
+            this.stopHelperProcess();
             continue;
           }
-          if (error instanceof HelperTransportError) this.stop();
+          if (error instanceof HelperTransportError) this.stopHelperProcess();
           throw normalizeError(error);
         }
       }

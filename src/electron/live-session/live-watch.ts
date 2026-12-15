@@ -21,7 +21,6 @@ export const LIVE_WATCH_STOP_TIMEOUT_MS = 2000;
 /** How long after `exit` to wait for `close` (stdout drained) before reporting closure. */
 const EXIT_CLOSE_GRACE_MS = 1000;
 const MAX_FRAME_EDGE = 8192;
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 type LiveWatchStarter = Pick<ComputerUseHelperRuntime, "startLiveWatch">;
 
@@ -42,10 +41,13 @@ export interface LiveWatchFrame {
   ts: number;
 }
 
+/**
+ * The user pressed a key or used the pointer in the watched app while it was frontmost.
+ * Activity in other apps is never reported, nor which key or any text.
+ */
 export interface LiveWatchUserActivity {
-  /** Only that a key was pressed or the pointer was used; never which key or any text. */
   kind: "key" | "mouse";
-  frontmostPid: number;
+  /** Rounded down to 500 ms. */
   ts: number;
 }
 
@@ -107,7 +109,13 @@ const LiveWatchLineSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("frame"),
-      jpeg: z.string().min(4).max(LIVE_WATCH_MAX_LINE_LENGTH).regex(BASE64),
+      // Length only here; the characters are checked by decoding (see decodeJpeg), which is
+      // far cheaper than a regular expression over megabytes of base64.
+      jpeg: z
+        .string()
+        .min(4)
+        .max(LIVE_WATCH_MAX_LINE_LENGTH)
+        .refine((value) => value.length % 4 === 0),
       width: edge,
       height: edge,
       windowFrame: z.object({ x: coordinate, y: coordinate, w: extent, h: extent }).strict(),
@@ -118,7 +126,6 @@ const LiveWatchLineSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("user_activity"),
       kind: z.enum(["key", "mouse"]),
-      frontmostPid: z.number().int().nonnegative(),
       ts: timestamp,
     })
     .strict(),
@@ -142,8 +149,16 @@ const LiveWatchLineSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-function isJpeg(buffer: Buffer): boolean {
-  return buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+/**
+ * Decodes a frame's base64 and returns it only if it is a JPEG. Node skips characters
+ * outside the base64 alphabet, so any such character makes the decoded length fall short.
+ */
+function decodeJpeg(base64: string): Buffer | null {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  const jpeg = Buffer.from(base64, "base64");
+  if (jpeg.length !== (base64.length / 4) * 3 - padding) return null;
+  const isJpeg = jpeg.length > 3 && jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff;
+  return isJpeg ? jpeg : null;
 }
 
 /**
@@ -216,14 +231,17 @@ export class LiveWatchClient extends EventEmitter<LiveWatchEventMap> {
     return this.closedInfo !== null;
   }
 
-  /** Resolves on `ready`; rejects on a fatal error, on exit before ready, or on timeout. */
+  /**
+   * Resolves on `ready`; rejects on a fatal error, on exit before ready, or on timeout.
+   * A watch that is not ready in time is killed, so it never runs unobserved.
+   */
   async waitUntilReady(timeoutMs = 10_000): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Live window watch was not ready within ${timeoutMs} ms.`)),
-        timeoutMs,
-      );
+      timer = setTimeout(() => {
+        if (!this.closedInfo) this.child.kill("SIGKILL");
+        reject(new Error(`Live window watch was not ready within ${timeoutMs} ms.`));
+      }, timeoutMs);
     });
     try {
       await Promise.race([this.readyPromise, timeout]);
@@ -345,8 +363,8 @@ export class LiveWatchClient extends EventEmitter<LiveWatchEventMap> {
         this.safeEmit("ready");
         return;
       case "frame": {
-        const jpeg = Buffer.from(event.jpeg, "base64");
-        if (!isJpeg(jpeg)) {
+        const jpeg = decodeJpeg(event.jpeg);
+        if (!jpeg) {
           this.reportProtocolError("malformed");
           return;
         }
@@ -360,11 +378,7 @@ export class LiveWatchClient extends EventEmitter<LiveWatchEventMap> {
         return;
       }
       case "user_activity":
-        this.safeEmit("user_activity", {
-          kind: event.kind,
-          frontmostPid: event.frontmostPid,
-          ts: event.ts,
-        });
+        this.safeEmit("user_activity", { kind: event.kind, ts: event.ts });
         return;
       case "escape":
         this.handleEscape(event.ts);

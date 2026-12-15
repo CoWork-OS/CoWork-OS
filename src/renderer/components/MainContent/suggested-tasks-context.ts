@@ -10,6 +10,8 @@ export interface SuggestedTasksContextValue {
   state: TaskProposalsState;
   optionsContext: SuggestedTaskOptionsContext;
   onOpenTask?: (taskId: string) => void;
+  /** False on a live session record, which takes no follow-ups, so "Do it here" is hidden. */
+  doHereAvailable?: boolean;
 }
 
 export const SuggestedTasksContext = createContext<SuggestedTasksContextValue | null>(null);

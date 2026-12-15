@@ -1,6 +1,6 @@
 # Live session (macOS)
 
-A live session lets you talk to CoWork while it works in one app on your Mac. You press a shortcut in the app you want help with, say what you want, and CoWork answers out loud and acts in that app: it sees the app's window, clicks, types and reads the result back to you. You can interrupt it at any time, and your own keyboard and mouse always come first.
+A live session lets you talk to CoWork while it works in one app on your Mac. You press a shortcut in the app you want help with, say what you want, and CoWork does it in that app: it sees the app's window, clicks and types, then waits for your next request. It works without talking. It replies only to answer a question you asked, to ask you back, or to say that something failed, and the reply shows in the pill (or is spoken, with **Speak replies** on). Your own keyboard and mouse always come first.
 
 Live session is off until you turn it on, and it runs on macOS only.
 
@@ -21,7 +21,7 @@ The microphone menu under the checklist is the same one dictation and voice task
 
 1. Click into the app you want help with, so it is the app in front. Password managers, Keychain Access and System Settings can't be used: a session doesn't start there.
 2. Press **Control+Shift+L** (or the shortcut you chose). A pill at the bottom of the screen shows that CoWork is listening and which app it works in.
-3. Talk. CoWork replies out loud; start talking over it and it stops to listen.
+3. Say what you want. CoWork does it at once and doesn't describe what it is doing; the pill shows **Done** for a moment when it has finished. With **Speak replies** on, start talking over a spoken reply and it stops to listen.
 
 A session ends when you:
 
@@ -39,9 +39,9 @@ Each session is recorded as a session in CoWork, named after the app, with what 
 
 The pill shows:
 
-- what CoWork is doing: **Listening**, **Thinking**, **Speaking**, **Acting**, **Paused** or **Waiting for you**;
+- what CoWork is doing: **Listening**, **Thinking**, **Speaking** (with **Speak replies** on), **Acting**, **Done** (for a moment after a request), **Paused** or **Waiting for you**;
 - the app it works in;
-- the latest thing said, by you or by CoWork;
+- what you said last, or CoWork's latest reply;
 - what the session has cost so far, against its cap, and **not fully tracked** when some of it couldn't be counted (a quick check or `look` on a model without a known price);
 - **Stop**, and the reminder **Esc twice to stop**.
 
@@ -60,6 +60,10 @@ The pill shows only approvals for the session's own actions; anything else waiti
 A suggested task is never started from the pill. **Open in CoWork** opens the session's record, where the suggestion shows in full as a **Suggested task** card; read it and start it there. The started task runs with your usual access limits, without the extra tools a task you typed yourself may get, and it is marked as coming from content CoWork read on screen.
 
 The pill and the ring never take focus: the app you are in keeps the keyboard.
+
+## How CoWork works through a request
+
+When you finish speaking, CoWork reads the app's window and gives it to the voice model with your request, so the model can act straight away instead of looking first. When it knows several actions, it does them in one go: each is checked, and asked about when it needs to be, exactly as on its own. It stops at the first one that can't be done or that you cancel, and continues from what the window shows then.
 
 ## Your keyboard and mouse come first
 
@@ -80,6 +84,8 @@ The app you are talking about is usually the app in front, so CoWork acts there 
 | Any CoWork model (voice pipeline) | The latest picture with each turn | Your voice to your speech-to-text provider, pictures to the model you pick, replies through your text-to-speech provider. With local models, nothing leaves this Mac. |
 
 You can set the model id and voice for each provider; empty means the provider's default.
+
+**Speak replies** is off by default: CoWork works silently and shows its few replies in the pill. Turn it on to hear them in the voice you chose. With it off, OpenAI and Azure OpenAI answer in text alone. xAI Grok Voice and Gemini Live always answer in audio, so their replies are still made (and billed) as audio, just not played; the pill shows what they said. The voice pipeline skips text-to-speech.
 
 **Quick checks** answer small yes-or-no questions during a session: was that speech meant for CoWork, did the last action do what it should, and is the next action risky.
 
@@ -130,6 +136,7 @@ All of these are under **Settings > Voice Mode > Live session** and are saved en
 - **Shortcut**: click it and press the new keys. It needs two of Control, Option and Command, or one of them with Shift; a function key may use one. Escape can't be used, and neither can Control+Option+Space (macOS switches keyboard input sources with it) or CoWork's dictation, voice task and Quick task shortcuts.
 - **Voice model**, **Model**, **Voice**, and the model that sees the window for the voice pipeline.
 - **Quick checks**, **Route** and **TypeSafe key** for TypeSafe Jev, and **Quick-check model**.
+- **Speak replies** (off by default).
 - **Ignore speech not meant for CoWork**.
 - **Limits** and **Wait for your keyboard and mouse to be still for**.
 
@@ -141,6 +148,7 @@ All of these are under **Settings > Voice Mode > Live session** and are saved en
 - `src/electron/live-session/live-session-shortcut.ts`: the global shortcut, registered from `TrayManager` only while Live session is on. Dictation, voice tasks and live sessions don't run at once.
 - `src/electron/ipc/live-session-handlers.ts`: `liveSession:*` IPC for the settings screen, from the main window only, with zod validation and rate limits. Starting takes no arguments: the session works in the app in front.
 - Background control: the helper's `liveIdleMs` allowance; see [Background app control](local-background-app-control.md#live-session-allowance). The allowance is bound to the session's own tool registry, not to its task id: `LiveTaskRegistry.register` returns an unforgeable `LiveSessionCapability` that the controller attaches to its own `ToolRegistry` (`attachLiveSession`), and `liveIdleMsFor` requires it along with the exact process and window. A registry the daemon builds for the same task id gets no allowance. Approvals raised while the controller's own `native_app` call waits are marked on the capability, and only those reach the pill.
+- Speed: with **Speak replies** off, `LiveSessionConfig.outputAudio` is false. OpenAI and Azure sessions then ask for `output_modalities: ["text"]` and turn `response.output_text.*` into captions; xAI and Gemini keep audio, which the controller drops. Adapters with `capabilities.preloadContext` (OpenAI, Azure, the voice pipeline) hold every turn: on `user_turn_ended` the controller reads the window (at most 400 ms, on the tool chain) and adds the compact view and a new frame with `addContext()` before `releaseResponse()`; only the latest context item is kept. The `steps` tool runs up to 20 single actions in order, resolving later element ids by identity in the view the previous step read back. A live action's readback in `native_app` skips the screenshot. The compact view leaves out the window, layout containers and rows with nothing to do or read.
 - `controller/risk-rules.ts`: deterministic confirmation rules (labels, keys, typed text, app categories from `computer-use/always-allowed-apps.ts`) and the record-only action descriptions. A flagged action is always confirmed; a quick check may only add a confirmation.
 - The session's task carries `agentConfig.liveSession`: startup recovery closes it, and the daemon refuses `startTask`, `sendMessage`, `resumeTask`, forks, durable-wait resumes and watchdog recovery or requeueing for it. It also carries an untrusted `app-window://<bundle id>` source in `initialUntrustedSources`, which suggested tasks (`TaskProposalService`) inherit.
 - Decider requests refuse redirects (`redirect: "error"`). Gemini Live keeps the key in the `key` query parameter, the only form its WebSocket guide documents; the socket refuses redirects and never logs its URL.

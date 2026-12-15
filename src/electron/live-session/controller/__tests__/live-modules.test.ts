@@ -368,6 +368,10 @@ describe("live tools", () => {
     expect(bad([{ action: "observe" }])).toBe(false);
     expect(bad([{ action: "press", token: "2.7", text: "x" }])).toBe(false);
     expect(bad([{ action: "press" }])).toBe(false);
+    // An element may be named by its label instead of its id.
+    expect(bad([{ action: "press", label: "Equals" }])).toBe(true);
+    expect(bad([{ action: "set_text", label: "To", text: "x" }])).toBe(true);
+    expect(bad([{ action: "set_text", text: "x" }])).toBe(false);
     expect(bad([{ action: "key", name: "f13" }])).toBe(false);
     expect(bad([{ action: "start_task", title: "t", prompt: "p" }])).toBe(false);
     const many = Array.from({ length: MAX_LIVE_STEPS + 1 }, () => ({
@@ -629,6 +633,32 @@ describe("spending that has no hold or no price", () => {
     meter.responseDone("resp-1", undefined);
     await meter.settle();
     expect((await budget.status("s4")).session?.accountedUsd).toBeCloseTo(0.2, 6);
+  });
+
+  it("shows what was spent, not the hold reserved for a reply", async () => {
+    const budget = new LiveBudget(join(mkdtempSync(join(tmpdir(), "live-meter-")), "b.json"));
+    await budget.configure({ lifetimeCapUsd: 5, sessionCapUsd: 1, sessionMinutesCap: 10 });
+    const onChange = vi.fn();
+    const meter = new LiveSpendMeter({
+      budget,
+      sessionId: "s6",
+      mode: "tokens",
+      row,
+      timeRow: row,
+      onLimit: vi.fn(),
+      onChange,
+    });
+    meter.setResponseHold(200_000);
+    await meter.open();
+    expect(await meter.reserveHeldTurn()).toBe(true);
+    expect(meter.spendUsd).toBe(0);
+    expect(meter.accountedUsd).toBeCloseTo(0.2, 6);
+    meter.responseStarted("resp-1");
+    meter.responseDone("resp-1", usage);
+    await meter.settle();
+    expect(meter.spendUsd).toBeCloseTo(0.0064, 6);
+    expect(meter.accountedUsd).toBeCloseTo(0.0064, 6);
+    expect(onChange).not.toHaveBeenCalledWith(0.2);
   });
 
   it("says spend isn't fully tracked once a model without a price is called", async () => {

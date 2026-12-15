@@ -144,6 +144,7 @@ export class LiveSpendMeter {
   private readonly pending = new Set<Promise<unknown>>();
   private lastTick: number;
   private spend = 0;
+  private accounted = 0;
   private stopped = false;
   /** A call went to a model without a price, so its spend is missing from the total. */
   private unpricedCalls = false;
@@ -169,8 +170,14 @@ export class LiveSpendMeter {
     return (this.options.now ?? Date.now)();
   }
 
+  /** What the session has cost so far; a reply's hold counts only once it is settled. */
   get spendUsd(): number {
     return this.spend;
+  }
+
+  /** Spend plus open holds, as the caps see it; at the end, holds without usage stay in. */
+  get accountedUsd(): number {
+    return this.accounted;
   }
 
   /** False when this session's spend can't be counted (unpriced model). */
@@ -384,7 +391,10 @@ export class LiveSpendMeter {
   private async refresh(): Promise<void> {
     try {
       const status = await this.options.budget.status(this.options.sessionId, this.options.timeRow);
-      const spend = status.session?.accountedUsd ?? this.spend;
+      this.accounted = status.session?.accountedUsd ?? this.accounted;
+      // The pill shows what was spent: a hold is reserved for every reply and is often
+      // far above what the reply costs.
+      const spend = status.session?.spentUsd ?? this.spend;
       if (spend !== this.spend) {
         this.spend = spend;
         this.options.onChange?.(spend);

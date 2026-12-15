@@ -1326,7 +1326,9 @@ class LiveSession {
     call: ActionCall,
   ): ({ ok: true } & ResolvedTarget) | { ok: false; error: string } {
     if (call.name === "press" || call.name === "set_text") {
-      const found = this.view.lookup(call.args.token);
+      const id = this.view.idFor(call.args);
+      if (!id.ok) return id;
+      const found = this.view.lookup(id.id);
       if (!found.ok) return found;
       if (found.row.enabled === false) return { ok: false, error: "That element is disabled." };
       if (found.row.secure) return { ok: false, error: "Secure fields can't be filled by CoWork." };
@@ -1367,11 +1369,11 @@ class LiveSession {
   }
 
   private async runAction(call: ActionCall): Promise<ToolResult> {
-    // Element ids only make sense against the view the model saw; other actions may look
-    // again first when the view is missing or old.
+    // Element ids only make sense against the view the model saw; other actions (and
+    // elements named by label alone) may look again first when the view is missing or old.
     let observeMs = 0;
     if (!this.snapshotFresh()) {
-      if (call.name === "press" || call.name === "set_text")
+      if (namesElementById(call))
         return { ok: false, error: "The view is out of date. Call observe and use the new ids." };
       observeMs = await this.observe();
     }
@@ -1393,18 +1395,25 @@ class LiveSession {
    */
   private async runSteps(steps: LiveStep[]): Promise<ToolResult> {
     const calls = steps.map(stepToCall);
-    const usesIds = calls.some((call) => call.name === "press" || call.name === "set_text");
+    const usesIds = calls.some(namesElementById);
     let observeMs = 0;
     if (!this.snapshotFresh()) {
       if (usesIds)
         return { ok: false, error: "The view is out of date. Call observe and use the new ids." };
       observeMs = await this.observe();
     }
-    // Every id must be in the current view before anything runs.
+    // Every element must be in the current view before anything runs. Labels become ids here:
+    // later steps find the same elements again after earlier steps change the window.
+    const ids: (string | undefined)[] = [];
     for (const [index, call] of calls.entries()) {
-      if (call.name !== "press" && call.name !== "set_text") continue;
-      const found = this.view.lookup(call.args.token);
+      if (call.name !== "press" && call.name !== "set_text") {
+        ids.push(undefined);
+        continue;
+      }
+      const id = this.view.idFor(call.args);
+      const found = id.ok ? this.view.lookup(id.id) : id;
       if (!found.ok) return { ok: false, stepsDone: 0, failedStep: index + 1, error: found.error };
+      ids.push(id.ok ? id.id : undefined);
     }
     const planned = this.view.rows();
     const done: string[] = [];
@@ -1416,7 +1425,8 @@ class LiveSession {
         failure = { step, result: { ok: false, error: "The session is ending." } };
         break;
       }
-      const target = index === 0 ? this.resolveTarget(call) : this.resolveStep(call, planned);
+      const target =
+        index === 0 ? this.resolveTarget(call) : this.resolveStep(call, planned, ids[index]);
       if (!target.ok) {
         failure = { step, result: { ok: false, error: target.error } };
         break;
@@ -1458,9 +1468,10 @@ class LiveSession {
   private resolveStep(
     call: ActionCall,
     planned: ReadonlyMap<string, LiveAxRow>,
+    plannedId: string | undefined,
   ): ({ ok: true } & ResolvedTarget) | { ok: false; error: string } {
     if (call.name !== "press" && call.name !== "set_text") return this.resolveTarget(call);
-    const before = planned.get(call.args.token);
+    const before = plannedId === undefined ? undefined : planned.get(plannedId);
     if (!before) return { ok: false, error: "No element has that id in the view the steps used." };
     const matches = this.view.matching(before);
     if (matches.length !== 1)
@@ -1952,7 +1963,8 @@ class LiveSession {
     if (taskId) {
       this.audit({
         kind: "live_cost",
-        spendUsd: this.meter.spendUsd,
+        // As the budget charged it: a hold whose usage never came stays in (fails closed).
+        spendUsd: Math.max(this.meter.spendUsd, this.meter.accountedUsd),
         spendTracked: this.meter.tracked,
         spendFullyTracked: this.meter.fullyTracked,
       });
@@ -2003,6 +2015,11 @@ function watchStartError(error: unknown): LiveSessionStartError {
   log.warn("The window watch did not start", clip(text, 300));
   const code = /\(([a-z0-9_]+)\)/.exec(text)?.[1];
   return new LiveSessionStartError("target", watchErrorMessage(code, text));
+}
+
+/** An action that names its element by id, which only the view the model saw can resolve. */
+function namesElementById(call: ActionCall): boolean {
+  return (call.name === "press" || call.name === "set_text") && call.args.token !== undefined;
 }
 
 // ---- The host ----

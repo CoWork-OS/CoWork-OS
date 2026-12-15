@@ -324,3 +324,67 @@ describe("no fixed waits", () => {
     await h.controller.stop("user_stop");
   });
 });
+
+describe("elements named by label", () => {
+  it("run steps the same as by id, matching the label without regard to case", async () => {
+    const h = await started();
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "observe") return viewResult(SNAPSHOT_1);
+      return shiftedView(input.snapshotId === SNAPSHOT_1 ? SNAPSHOT_2 : SNAPSHOT_3);
+    });
+    await h.adapter.call("observe", {});
+    const result = await h.adapter.call("steps", {
+      steps: [
+        { action: "press", label: "Bold" },
+        { action: "set_text", label: "title", text: "New title" },
+      ],
+    });
+    expect(result).toMatchObject({ ok: true, stepsDone: 2 });
+    expect(mutations(h.executeNativeApp.mock.calls)).toEqual([
+      expect.objectContaining({ action: "press", snapshotId: SNAPSHOT_1, token: TOKEN_BOLD }),
+      expect.objectContaining({ action: "set_value", snapshotId: SNAPSHOT_2, token: NEW_FIELD }),
+    ]);
+    await h.controller.stop("user_stop");
+  });
+
+  it("refuse a label that is missing or shared, and an id and label that disagree, before acting", async () => {
+    const h = await started();
+    h.executeNativeApp.mockImplementation(async () =>
+      viewResult(SNAPSHOT_1, [{ token: ITALIC, role: "AXButton", title: "bold", enabled: true }]),
+    );
+    await h.adapter.call("observe", {});
+    expect(
+      await h.adapter.call("steps", { steps: [{ action: "press", label: "Bold" }] }),
+    ).toMatchObject({
+      ok: false,
+      stepsDone: 0,
+      failedStep: 1,
+      error: 'Several elements are labelled "Bold" (1.2, 1.4). Use an id.',
+    });
+    expect(await h.adapter.call("press", { label: "Italic" })).toMatchObject({
+      ok: false,
+      error: 'No element is labelled "Italic" in the latest view.',
+    });
+    expect(await h.adapter.call("press", { token: "1.2", label: "Send" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/different elements/),
+    });
+    expect(await h.adapter.call("press", {})).toMatchObject({ ok: false });
+    expect(mutations(h.executeNativeApp.mock.calls)).toEqual([]);
+    await h.controller.stop("user_stop");
+  });
+
+  it("look again first when there is no current view, where an id would be refused", async () => {
+    const h = await started();
+    h.executeNativeApp.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(viewResult()), 700)),
+    );
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u1" });
+    await until(() => h.adapter.releaseResponse.mock.calls.length === 1);
+    expect(await h.adapter.call("press", { label: "Bold" })).toMatchObject({ ok: true });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "press", token: TOKEN_BOLD }),
+    );
+    await h.controller.stop("user_stop");
+  });
+});

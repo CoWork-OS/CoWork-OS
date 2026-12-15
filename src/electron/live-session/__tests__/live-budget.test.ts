@@ -99,7 +99,8 @@ describe("LiveBudget", () => {
     });
     const status = await budget.status("s1");
     expect(status.lifetimeAccountedUsd).toBeCloseTo((2 * hold) / 1e6, 6);
-    expect(status.session).toMatchObject({ openHolds: 1, accountedUsd: hold / 1e6 });
+    // An open hold counts against the caps but isn't spent yet.
+    expect(status.session).toMatchObject({ openHolds: 1, accountedUsd: hold / 1e6, spentUsd: 0 });
   });
 
   it("enforces the session time cap", async () => {
@@ -193,7 +194,7 @@ describe("LiveBudget", () => {
     await budget.reconcile("s1", "r1", usage(), OPENAI);
     const reloaded = new LiveBudget(file, { now: clock });
     const status = await reloaded.status("s1");
-    expect(status.session).toMatchObject({ accountedUsd: 0.5384, openHolds: 1 });
+    expect(status.session).toMatchObject({ accountedUsd: 0.5384, spentUsd: 0.0384, openHolds: 1 });
     await expect(reloaded.reserve("s1", "r1", 1)).rejects.toMatchObject({
       code: "duplicate_reservation",
     });

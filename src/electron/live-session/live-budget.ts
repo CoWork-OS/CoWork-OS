@@ -146,6 +146,13 @@ function sessionTotal(session: LedgerSession): number {
   return total;
 }
 
+/** Connected time and settled entries: open holds left out. */
+function sessionSpent(session: LedgerSession): number {
+  let total = session.minuteMicros;
+  for (const entry of Object.values(session.entries)) if (entry.settled) total += entry.charged;
+  return total;
+}
+
 function lifetimeTotal(state: LedgerState): number {
   let total = state.archivedMicros;
   for (const session of Object.values(state.sessions)) total += sessionTotal(session);
@@ -198,7 +205,10 @@ export interface LiveBudgetStatus {
   sessionCapUsd: number;
   sessionMinutesCap: number;
   session?: {
+    /** Spent plus what open holds keep back: what the caps are checked against. */
     accountedUsd: number;
+    /** Connected time and settled responses only: what the session has actually cost. */
+    spentUsd: number;
     availableUsd: number;
     connectedMs: number;
     remainingMs: number;
@@ -549,6 +559,7 @@ export class LiveBudget {
         const total = sessionTotal(session);
         result.session = {
           accountedUsd: toUsd(total),
+          spentUsd: toUsd(sessionSpent(session)),
           availableUsd: toUsd(
             Math.max(0, Math.min(state.sessionCap - total, state.lifetimeCap - lifetime)),
           ),

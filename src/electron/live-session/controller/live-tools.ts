@@ -101,8 +101,19 @@ const Coordinate = z.number().finite().min(0).max(100_000);
 /** The most actions one steps call may run. */
 export const MAX_LIVE_STEPS = 20;
 
-const PressArgs = z.object({ token: ElementId }).strict();
-const SetTextArgs = z.object({ token: ElementId, text: z.string().max(10_000) }).strict();
+/** The label an element shows in the view ("Equals", "7"): unique labels can stand for ids. */
+const ElementLabel = z.string().trim().min(1).max(120);
+// An element by id, by label, or both (they must then be the same element).
+const PressArgs = z
+  .object({ token: ElementId.optional(), label: ElementLabel.optional() })
+  .strict();
+const SetTextArgs = z
+  .object({
+    token: ElementId.optional(),
+    label: ElementLabel.optional(),
+    text: z.string().max(10_000),
+  })
+  .strict();
 const TypeTextArgs = z.object({ text: z.string().min(1).max(2000) }).strict();
 const KeyArgs = z
   .object({
@@ -133,11 +144,21 @@ const LiveStep = z.discriminatedUnion("action", [
 ]);
 export type LiveStep = z.infer<typeof LiveStep>;
 
+/** press and set_text need their element named, by label or id. */
+function namesElement(args: { token?: string; label?: string }): boolean {
+  return args.token !== undefined || args.label !== undefined;
+}
+const NAME_THE_ELEMENT = { message: "Name the element by its label or its id" };
+const CheckedStep = LiveStep.refine(
+  (step) => (step.action !== "press" && step.action !== "set_text") || namesElement(step),
+  NAME_THE_ELEMENT,
+);
+
 export const LIVE_TOOL_ARGS = {
   observe: z.object({}).strict(),
-  steps: z.object({ steps: z.array(LiveStep).min(1).max(MAX_LIVE_STEPS) }).strict(),
-  press: PressArgs,
-  set_text: SetTextArgs,
+  steps: z.object({ steps: z.array(CheckedStep).min(1).max(MAX_LIVE_STEPS) }).strict(),
+  press: PressArgs.refine(namesElement, NAME_THE_ELEMENT),
+  set_text: SetTextArgs.refine(namesElement, NAME_THE_ELEMENT),
   type_text: TypeTextArgs,
   key: KeyArgs,
   click: ClickArgs,
@@ -210,7 +231,15 @@ function spec(
 }
 
 const TOKEN_PARAM = {
-  token: { type: "string", description: "Element id from the latest view, like 3.7" },
+  label: {
+    type: "string",
+    description:
+      'The element\'s label exactly as the view shows it, like "Equals" or "7". Use it when no other element has that label.',
+  },
+  token: {
+    type: "string",
+    description: "Element id from the latest view, like 3.7, when the label is not unique",
+  },
 };
 
 /** The tools offered to the model. `look` only when it cannot see frames itself. */
@@ -228,7 +257,7 @@ export function buildLiveToolSpecs(options: {
     ),
     spec(
       "steps",
-      `Run several actions in order in one call: the fastest way to do a request. Each step is one of press, set_text, type_text, key, click or scroll, with that action's fields. Element ids come from the latest view; later steps find the same elements again after earlier steps change the window. Stops at the first step that fails and says what was done. At most ${MAX_LIVE_STEPS} steps.`,
+      `Run several actions in order in one call: the fastest way to do a request. Each step is one of press, set_text, type_text, key, click or scroll, with that action's fields. Elements are named by label (or id) from the latest view; later steps find the same elements again after earlier steps change the window. Stops at the first step that fails and says what was done. At most ${MAX_LIVE_STEPS} steps.`,
       {
         steps: {
           type: "array",
@@ -260,14 +289,16 @@ export function buildLiveToolSpecs(options: {
       },
       ["steps"],
     ),
-    spec("press", "Press a button, link, menu item, checkbox or tab by element id.", TOKEN_PARAM, [
-      "token",
-    ]),
+    spec(
+      "press",
+      "Press a button, link, menu item, checkbox or tab, by label or element id.",
+      TOKEN_PARAM,
+    ),
     spec(
       "set_text",
-      "Replace the whole text of an editable field by element id.",
+      "Replace the whole text of an editable field, by label or element id.",
       { ...TOKEN_PARAM, text: { type: "string", description: "The new full text" } },
-      ["token", "text"],
+      ["text"],
     ),
     spec(
       "type_text",
@@ -440,6 +471,10 @@ function listable(row: LiveAxRow, label: string, value: string): boolean {
   return actions.length > 0 || row.canSetValue === true || (TEXT_ROLES.has(role) && Boolean(label));
 }
 
+function labelKey(text: string | undefined): string {
+  return clean(text, LABEL_CHARS).toLowerCase();
+}
+
 export interface LiveViewEntry {
   id: string;
   row: LiveAxRow;
@@ -510,6 +545,51 @@ export class LiveView {
     const row = this.entries.get(id);
     if (!row) return { ok: false, error: "No element has that id in the latest view." };
     return { ok: true, row };
+  }
+
+  /**
+   * The id of the element named by id, by label, or both. A label matches the label the view
+   * shows (or the element's title, description or identifier), ignoring case and spacing, and
+   * must name exactly one listed element.
+   */
+  idFor(target: {
+    token?: string;
+    label?: string;
+  }): { ok: true; id: string } | { ok: false; error: string } {
+    const byLabel = target.label === undefined ? undefined : this.idForLabel(target.label);
+    if (byLabel && !byLabel.ok) return byLabel;
+    if (target.token !== undefined) {
+      if (byLabel && byLabel.id !== target.token)
+        return { ok: false, error: "That id and label are different elements. Name one element." };
+      return { ok: true, id: target.token };
+    }
+    if (byLabel) return byLabel;
+    return { ok: false, error: "Name the element by its label or its id." };
+  }
+
+  private idForLabel(label: string): { ok: true; id: string } | { ok: false; error: string } {
+    if (!this.snapshotId) return { ok: false, error: "There is no current view. Call observe." };
+    const key = labelKey(label);
+    if (!key) return { ok: false, error: "Name the element by its label or its id." };
+    const ids: string[] = [];
+    for (const id of this.order) {
+      const row = this.entries.get(id) as LiveAxRow;
+      const shown = clean(row.title || row.description || row.identifier, LABEL_CHARS);
+      const value = row.secure ? "" : clean(row.value, VALUE_CHARS);
+      if (!listable(row, shown, value)) continue;
+      const names = [shown, row.title, row.description, row.identifier].map(labelKey);
+      if (names.includes(key)) ids.push(id);
+    }
+    if (ids.length === 1) return { ok: true, id: ids[0] as string };
+    if (ids.length === 0)
+      return {
+        ok: false,
+        error: `No element is labelled "${clean(label, 60)}" in the latest view.`,
+      };
+    return {
+      ok: false,
+      error: `Several elements are labelled "${clean(label, 60)}" (${ids.slice(0, 6).join(", ")}). Use an id.`,
+    };
   }
 
   /** The smallest listed element whose frame contains this screen point. */

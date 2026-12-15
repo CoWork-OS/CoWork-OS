@@ -2253,8 +2253,10 @@ function parseLimit(ctx: CommandContext, fallback: number, flag = "--limit"): nu
 function sessionPruneDirectArgs(ctx: CommandContext): string[] {
   const out: string[] = [];
   const pushValue = (flag: string, directFlag = flag) => {
+    if (!hasFlag(ctx.parsed, flag)) return;
     const value = getFlag(ctx.parsed, flag);
-    if (!value) return;
+    // Dropping a filter typed without a value would widen what the prune deletes.
+    if (!value) throw new Error(`Missing value for ${flag}.`);
     out.push(directFlag, value);
   };
 

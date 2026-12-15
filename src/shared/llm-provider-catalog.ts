@@ -473,7 +473,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "sk-...",
     apiKeyUrl: "https://cloud.atlara.ai",
     description:
-      "Local-first, OpenAI-compatible Atlara endpoint for open models plus Claude, GPT and Gemini under one key.",
+      "OpenAI-compatible Atlara endpoint for open models plus Claude and Gemini under one key.",
   },
   {
     id: "kimi-code",

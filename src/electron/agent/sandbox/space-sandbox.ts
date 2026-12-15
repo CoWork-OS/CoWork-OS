@@ -25,6 +25,7 @@ import {
   validateSpaceOutputs,
 } from "./space-files";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 
 const log = createLogger("SpaceSandbox");
 const activeRuns = new Set<string>();
@@ -197,8 +198,7 @@ export class SpaceSandbox implements ISandbox {
   private guestCwd(cwd: string): string {
     const relative = path.relative(path.resolve(this.workspace.path), path.resolve(cwd));
     if (relative === "") return "/workspace";
-    if (relative.startsWith("..") || path.isAbsolute(relative))
-      throw new Error("SPACE cwd must be inside the workspace");
+    if (relativePathEscapes(relative)) throw new Error("SPACE cwd must be inside the workspace");
     spaceRelativePath(relative.split(path.sep).join("/"));
     if (
       evaluateWorkspaceFilesystemAccess(this.workspace, cwd, "read").decision !== "allow" ||

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { relativePathEscapes } from "../utils/path-containment";
 import type { Annotation, AnnotationUndoResult, ArtifactRevision } from "../../shared/types";
 import type { AnnotationRepository } from "../database/repository-facades";
 import type { WorkSessionContractService } from "../sessions/WorkSessionContractService";
@@ -84,7 +85,7 @@ async function resolveInside(root: string, filePath: string): Promise<string | u
     }
   }
   const relative = path.relative(realRoot, real);
-  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? real : undefined;
+  return relative && !relativePathEscapes(relative) ? real : undefined;
 }
 
 /**

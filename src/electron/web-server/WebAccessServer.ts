@@ -8,6 +8,7 @@
 
 import * as http from "http";
 import * as path from "path";
+import { isPathInside } from "../utils/path-containment";
 import * as fs from "fs";
 import * as crypto from "crypto";
 import { WebAccessConfig, WebAccessStatus, DEFAULT_WEB_ACCESS_CONFIG } from "./types";
@@ -472,8 +473,7 @@ export class WebAccessServer {
   }
 
   private isPathWithinBase(targetPath: string, basePath: string): boolean {
-    const relative = path.relative(basePath, targetPath);
-    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    return isPathInside(basePath, targetPath);
   }
 }
 

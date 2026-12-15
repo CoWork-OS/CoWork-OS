@@ -16,6 +16,7 @@ import { MODEL_FILE_EXT_RE } from "../meshy/meshy-library";
 import { errorText, getMeshyService, type MeshyService } from "../meshy/meshy-service";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
+import { isPathInside } from "../utils/path-containment";
 
 /** The viewer holds a model in memory; Meshy's largest GLBs (8K textures) stay well under this. */
 const MAX_MODEL_BYTES = 256 * 1024 * 1024;
@@ -58,8 +59,7 @@ function assertAppWindow(event: IpcMainInvokeEvent): void {
 }
 
 function isInside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(parent, child);
 }
 
 /**

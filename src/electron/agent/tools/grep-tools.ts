@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import {
@@ -254,8 +255,7 @@ export class GrepTools {
           const content = fs.readFileSync(file, "utf-8");
           // Files outside the workspace (the memory folder) are reported by absolute path.
           const fromWorkspace = path.relative(this.workspace.path, file);
-          const relativePath =
-            fromWorkspace.startsWith("..") || path.isAbsolute(fromWorkspace) ? file : fromWorkspace;
+          const relativePath = relativePathEscapes(fromWorkspace) ? file : fromWorkspace;
 
           if (outputMode === "count") {
             // Count matches in file

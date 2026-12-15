@@ -32,6 +32,7 @@ import {
 import { extractPptxContentFromFile } from "../../utils/pptx-extractor";
 import { extractPdfText } from "../../utils/pdf-text";
 import { detectWorkspacePathAlias, shouldRewriteWorkspaceAliasPath } from "../path-alias";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { watchFileChanges } from "../../turn-changes/turn-change-journal";
 import {
   buildManagedAutomatedOutputPath,
@@ -261,11 +262,7 @@ export class FileTools {
       // case from an ordinary outside path on its own.
       const lexicalWorkspace = path.resolve(this.workspace.path);
       const lexicalRelative = path.relative(lexicalWorkspace, path.resolve(absolutePath));
-      if (
-        decision.reason === "outside_workspace" &&
-        !lexicalRelative.startsWith("..") &&
-        !path.isAbsolute(lexicalRelative)
-      ) {
+      if (decision.reason === "outside_workspace" && !relativePathEscapes(lexicalRelative)) {
         return;
       }
       throw new Error(`Path is denied by the active workspace access policy: ${absolutePath}`);
@@ -296,7 +293,7 @@ export class FileTools {
     const remapped =
       suffix.length > 0 ? path.join(normalizedWorkspace, ...suffix) : normalizedWorkspace;
     const relative = path.relative(normalizedWorkspace, remapped);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (relativePathEscapes(relative)) return null;
 
     return remapped;
   }
@@ -339,7 +336,7 @@ export class FileTools {
     const pushCandidate = (candidate: string | null): void => {
       if (!candidate) return;
       const relative = path.relative(normalizedWorkspace, candidate);
-      if (relative.startsWith("..") || path.isAbsolute(relative)) return;
+      if (relativePathEscapes(relative)) return;
       candidates.add(candidate);
     };
 
@@ -405,7 +402,7 @@ export class FileTools {
 
       // Check if it's inside workspace (always allowed)
       const relativeToWorkspace = path.relative(normalizedWorkspace, absolutePath);
-      if (!relativeToWorkspace.startsWith("..") && !path.isAbsolute(relativeToWorkspace)) {
+      if (!relativePathEscapes(relativeToWorkspace)) {
         return finish(absolutePath);
       }
 
@@ -480,7 +477,7 @@ export class FileTools {
     const resolved = path.resolve(normalizedWorkspace, inputPath);
     const relative = path.relative(normalizedWorkspace, resolved);
 
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (relativePathEscapes(relative)) {
       // Path escapes workspace via ../ traversal
       const legacyTemporaryAccess =
         this.workspace.isTemp === true &&
@@ -566,7 +563,7 @@ export class FileTools {
       if (!resolutionFailed && resolvedPath) {
         const lexicalWorkspace = path.resolve(this.workspace.path);
         const lexicalRelative = path.relative(lexicalWorkspace, path.resolve(resolvedPath));
-        if (!lexicalRelative.startsWith("..") && !path.isAbsolute(lexicalRelative)) {
+        if (!relativePathEscapes(lexicalRelative)) {
           // Keep an in-workspace symlink on the normal path so the async
           // symlink guard reports the boundary that blocked the mutation.
           return { path: resolvedPath, externalApprovalGranted: false };
@@ -721,7 +718,7 @@ export class FileTools {
     const normalizedWorkspace = path.resolve(this.workspace.path);
     const normalizedPath = path.resolve(absolutePath);
     const relative = path.relative(normalizedWorkspace, normalizedPath);
-    return !relative.startsWith("..") && !path.isAbsolute(relative);
+    return !relativePathEscapes(relative);
   }
 
   private isInsideWorkspaceRealpathAware(absolutePath: string): boolean {
@@ -735,7 +732,7 @@ export class FileTools {
         ? fsSync.realpathSync.native(absolutePath)
         : fsSync.realpathSync(absolutePath);
       const relative = path.relative(path.resolve(workspaceReal), path.resolve(pathReal));
-      return !relative.startsWith("..") && !path.isAbsolute(relative);
+      return !relativePathEscapes(relative);
     } catch {
       return false;
     }
@@ -1516,7 +1513,7 @@ export class FileTools {
       }
       const toWorkspaceRelative = (base: string, target: string): string | null => {
         const rel = path.relative(base, target);
-        if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        if (!relativePathEscapes(rel)) {
           return rel.replace(/\\/g, "/");
         }
         return null;

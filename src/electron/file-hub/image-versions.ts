@@ -5,11 +5,11 @@
  */
 import * as fs from "fs/promises";
 import * as path from "path";
+import { isPathInside } from "../utils/path-containment";
 import { imageVersionOf, MAX_IMAGE_VERSIONS, type ImageVersion } from "../../shared/image-versions";
 
 function isInside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(parent, child);
 }
 
 export async function listImageVersions(

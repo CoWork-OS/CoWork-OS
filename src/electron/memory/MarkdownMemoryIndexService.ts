@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import type Database from "better-sqlite3";
 import { estimateTokens } from "../agent/context-manager";
 import type { Memory, MemorySearchResult, MemoryTimelineEntry } from "../database/repositories";
@@ -472,7 +473,7 @@ export class MarkdownMemoryIndexService {
         if (stat.size > MAX_INDEXED_FILE_BYTES) continue;
 
         const relPath = path.relative(workspacePath, absPath).replace(/\\/g, "/");
-        if (!relPath || relPath.startsWith("..")) continue;
+        if (!relPath || relativePathEscapes(relPath, path.posix)) continue;
         if (isExcludedMarkdownIndexPath(relPath)) continue;
 
         entries.push({

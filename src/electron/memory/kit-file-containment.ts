@@ -5,6 +5,7 @@
  */
 import fsp from "fs/promises";
 import path from "path";
+import { isPathInside } from "../utils/path-containment";
 
 /**
  * Kit files that carry (or once carried) generated memory blocks: the one-time strip
@@ -13,8 +14,7 @@ import path from "path";
 export const KIT_FILE_NAMES: readonly string[] = ["USER.md", "MEMORY.md", "MISTAKES.md", "LORE.md"];
 
 function isInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, candidate);
 }
 
 /**

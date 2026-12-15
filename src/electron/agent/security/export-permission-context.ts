@@ -7,6 +7,7 @@ import type {
   Workspace,
 } from "../../../shared/types";
 import { FileProvenanceRegistry } from "../../security/file-provenance-registry";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { isUntrustedExternalSource } from "./untrusted-content-source";
 
 // Defined beside the rest of the untrusted-source rules; re-exported for existing callers.
@@ -15,7 +16,7 @@ export { isUntrustedExternalSource };
 function toDisplayPath(workspace: Workspace | undefined, absolutePath: string): string {
   if (!workspace?.path) return absolutePath;
   const rel = path.relative(workspace.path, absolutePath);
-  if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+  if (!relativePathEscapes(rel)) {
     return rel.replace(/\\/g, "/");
   }
   return absolutePath;

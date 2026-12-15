@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { isPathStrictlyInside } from "../utils/path-containment";
 import { MAX_RECIPE_COPY_BYTES, normalizeRecipePath } from "../../shared/worktree-recipe";
 
 export interface RecipeCopyResult {
@@ -19,8 +20,7 @@ export interface RecipeCopyResult {
 }
 
 function within(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathStrictlyInside(root, candidate);
 }
 
 /**

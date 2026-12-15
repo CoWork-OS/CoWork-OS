@@ -56,6 +56,7 @@ import {
   WorkspaceRepository,
 } from "./database/repository-facades";
 import path from "path";
+import { isPathInside } from "./utils/path-containment";
 import os from "os";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
@@ -1322,8 +1323,7 @@ function isAppOwnedUrl(url: string): boolean {
     return false;
   }
   const rendererRoot = path.resolve(__dirname, "../../renderer");
-  const relative = path.relative(rendererRoot, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(rendererRoot, target);
 }
 
 function applyStableUserDataPath(): string {

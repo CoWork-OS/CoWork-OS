@@ -144,7 +144,7 @@ describe("output-token-policy", () => {
     );
     expect(a).toMatchObject({ limitingFactor: "cost", chosenBudget: 1_000, priceStatus: "priced" });
     expect(b.limitingFactor).toBe("cost");
-    expect(b.chosenBudget).toBe(Math.floor(1_980 / 1.5069));
+    expect(b.chosenBudget).toBe(Math.floor(1_980 / 1.5625));
     expect(
       resolveOutputTokenBudget({ ...direct, messages: [], remainingCostUsd: 0 }).chosenBudget,
     ).toBe(0);

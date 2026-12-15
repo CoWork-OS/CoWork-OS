@@ -12,15 +12,24 @@ import {
 } from "./memory-repo-access";
 import { HOME_CREDENTIAL_STORE_PATHS } from "./credential-store-paths";
 import { isSkillPackReadAllowed } from "./skill-pack-read-access";
+import { isFilesystemPathInside, relativePathEscapes } from "../utils/path-containment";
 
 export type AccessFilesystemOperation = "read" | "write" | "delete";
 export type AccessFilesystemDecision = "allow" | "deny" | "unmatched";
 
+/**
+ * Whether `candidatePath` is `parentPath` or inside it, after canonicalizing both
+ * (symlinks, the macOS /var alias) and folding the spellings the platform's
+ * filesystem treats as equal: letter case on macOS and Windows, Unicode
+ * normalization on macOS. Without the folding, a deny rule on a folder that
+ * does not exist yet missed `Future/x` for `future/`, and `café` typed with a
+ * combining accent for `café`.
+ */
 export function isAccessPathWithin(parentPath: string, candidatePath: string): boolean {
-  const parent = canonicalizeAccessPath(parentPath);
-  const candidate = canonicalizeAccessPath(candidatePath);
-  const relative = nodePath.relative(parent, candidate);
-  return relative === "" || (!relative.startsWith("..") && !nodePath.isAbsolute(relative));
+  return isFilesystemPathInside(
+    canonicalizeAccessPath(parentPath),
+    canonicalizeAccessPath(candidatePath),
+  );
 }
 
 /**
@@ -467,7 +476,7 @@ export function isProtectedWorkspacePath(
   const target = nodePath.resolve(absolutePath);
   for (const root of roots) {
     const relative = nodePath.relative(root, target);
-    if (!relative || relative.startsWith("..") || nodePath.isAbsolute(relative)) continue;
+    if (!relative || relativePathEscapes(relative)) continue;
     const segments = relative.split(/[\\/]/).map((segment) => segment.toLowerCase());
 
     const isException = PROTECTED_WORKSPACE_EXCEPTIONS.some(
@@ -533,7 +542,7 @@ export function isApprovalRequiredWorkspacePath(
   for (const root of roots) {
     for (const target of targets) {
       const relative = nodePath.relative(root, target);
-      if (!relative || relative.startsWith("..") || nodePath.isAbsolute(relative)) continue;
+      if (!relative || relativePathEscapes(relative)) continue;
       const segments = relative.split(/[\\/]/).map((segment) => segment.toLowerCase());
       const inSkillRecords = APPROVAL_REQUIRED_WORKSPACE_SEGMENTS.some((required) =>
         segments.some((_, index) =>
@@ -578,7 +587,7 @@ function classifyMemoryRepoPath(
   for (const base of roots) {
     for (const target of [nodePath.resolve(lexicalPath), canonicalPath]) {
       const relative = nodePath.relative(base, target);
-      if (relative.startsWith("..") || nodePath.isAbsolute(relative)) continue;
+      if (relativePathEscapes(relative)) continue;
       const first = relative.split(/[\\/]/)[0]?.toLowerCase();
       if (first === ".git") return "repo_git";
       inside = true;
@@ -606,7 +615,7 @@ function isWithinReadableSwarmFolder(lexicalPath: string, canonicalPath: string)
   const inside = (target: string) =>
     [...bases].some((base) => {
       const relative = nodePath.relative(base, target);
-      return relative === "" || (!relative.startsWith("..") && !nodePath.isAbsolute(relative));
+      return !relativePathEscapes(relative);
     });
   return inside(nodePath.resolve(lexicalPath)) && inside(canonicalPath);
 }
@@ -629,7 +638,7 @@ function isOtherBotMemoryPath(lexicalPath: string, canonicalPath: string): boole
   for (const base of bases) {
     for (const target of [nodePath.resolve(lexicalPath), canonicalPath]) {
       const relative = nodePath.relative(base, target);
-      if (!relative || relative.startsWith("..") || nodePath.isAbsolute(relative)) continue;
+      if (!relative || relativePathEscapes(relative)) continue;
       const normalized = relative.split(nodePath.sep).join("/");
       const segments = normalized.split("/");
       if (segments[0]?.toLowerCase() !== "bots" || segments.length === 1) continue;
@@ -679,16 +688,9 @@ function credentialStoreLocations(): readonly CredentialStoreLocation[] {
   return stores;
 }
 
-/** Plain containment on already-resolved paths, case-insensitive where the filesystem usually is. */
+/** Plain containment on already-resolved paths, folded the way the platform's filesystem compares names. */
 function isResolvedPathWithin(parentPath: string, candidatePath: string): boolean {
-  const fold = (value: string) => (process.platform === "linux" ? value : value.toLowerCase());
-  const relative = nodePath.relative(fold(parentPath), fold(candidatePath));
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${nodePath.sep}`) &&
-      !nodePath.isAbsolute(relative))
-  );
+  return isFilesystemPathInside(parentPath, candidatePath);
 }
 
 /**

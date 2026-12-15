@@ -27,6 +27,7 @@ import {
   RUN_COMMAND_MAX_TIMEOUT_MS,
 } from "../run-command-timeouts";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 import {
   describeFormulaCacheRestore,
   restoreXlsxFormulaCaches,
@@ -604,7 +605,7 @@ function resolveCommandCwd(workspacePath: string, cwd?: string): string {
 function resolveDockerSandboxCwd(workspacePath: string, cwd: string): string {
   const relative = path.relative(path.resolve(workspacePath), path.resolve(cwd));
   if (relative === "") return "/workspace";
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return cwd;
+  if (relativePathEscapes(relative)) return cwd;
   return path.posix.join("/workspace", relative.split(path.sep).join("/"));
 }
 
@@ -1824,8 +1825,7 @@ export class ShellTools {
         }
         const restore = await restoreXlsxFormulaCaches(realPath);
         const relative = path.relative(this.workspace.path, file);
-        const label =
-          relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file;
+        const label = relative && !relativePathEscapes(relative) ? relative : file;
         const note = describeFormulaCacheRestore(label, restore);
         if (note) notes.push(note);
       } catch (error) {

@@ -12,6 +12,7 @@ import {
 import { projectFilePathSchema } from "../../../shared/project-delivery";
 import { isScratchOutputPath } from "../../../shared/scratch-paths";
 import type { Workspace } from "../../../shared/types";
+import { modifiedSince } from "../../utils/file-freshness";
 import { readSlidePreviewCheck } from "../../utils/slide-preview-check";
 import { WorkspaceArtifactEvidenceInspector } from "../../sessions/WorkspaceArtifactEvidenceInspector";
 import { checkArtifactBrief, type ArtifactBrief } from "./brief";
@@ -172,7 +173,7 @@ export class ArtifactReviewSession {
       return;
     }
     if (
-      Math.ceil(snapshot.modifiedAtMs ?? 0) < since ||
+      !modifiedSince(snapshot.modifiedAtMs, since) ||
       (digest !== undefined && snapshot.sha256 !== digest)
     )
       return this.limited(candidate, "changed");

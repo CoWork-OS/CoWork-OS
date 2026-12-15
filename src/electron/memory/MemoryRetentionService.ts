@@ -36,6 +36,7 @@ import type Database from "better-sqlite3";
 import type { Workspace } from "../../shared/types";
 import { createLogger } from "../utils/logger";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { isPathStrictlyInside } from "../utils/path-containment";
 import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { pruneKitSnapshots } from "../context/kit-revisions";
 import { SubconsciousSettingsManager } from "../subconscious/SubconsciousSettingsManager";
@@ -141,8 +142,7 @@ function realpathOrNull(target: string): string | null {
 }
 
 function isWithin(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathStrictlyInside(parent, child);
 }
 
 /** Canonical `<root>/<relativeDir>` when it exists as a real directory inside `<root>/.cowork`. */

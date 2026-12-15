@@ -7,6 +7,7 @@
 
 import * as fsPromises from "fs/promises";
 import * as path from "path";
+import { isPathInside, relativePathEscapes } from "../utils/path-containment";
 import { isMeshyTaskId } from "../../shared/meshy";
 import type { MeshyLibrary } from "./meshy-library";
 import { MODEL_FILE_EXT_RE } from "./meshy-library";
@@ -58,8 +59,7 @@ function directiveValue(value: string): string {
 const CONTROL_CHARS = new RegExp("[\\u0000-\\u001f\\u007f]");
 
 function isInside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(parent, child);
 }
 
 /**
@@ -95,7 +95,7 @@ async function insideWorkspace(filePath: string, workspacePath: string): Promise
       fsPromises.realpath(workspacePath),
     ]);
     const relative = path.relative(realRoot, realFile);
-    return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : null;
+    return relative && !relativePathEscapes(relative) ? relative : null;
   } catch {
     return null;
   }

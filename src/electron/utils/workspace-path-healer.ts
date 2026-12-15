@@ -1,6 +1,7 @@
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { relativePathEscapes } from "./path-containment";
 import type { Workspace } from "../../shared/types";
 
 interface WorkspacePathHealOptions {
@@ -50,7 +51,7 @@ export function findMovedDesktopWorkspacePath(
   }
 
   const relative = path.relative(desktopRoot, normalized);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (!relative || relativePathEscapes(relative)) {
     return null;
   }
 

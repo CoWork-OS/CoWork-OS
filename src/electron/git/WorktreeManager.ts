@@ -16,6 +16,7 @@ import {
   PullRequestResult,
 } from "../../shared/types";
 import { createLogger } from "../utils/logger";
+import { relativePathEscapes } from "../utils/path-containment";
 
 const WORKTREES_DIR = ".cowork-worktrees";
 const SETTINGS_KEY = "worktree_settings";
@@ -448,7 +449,7 @@ export class WorktreeManager {
     if (this.gitignoreUpdated.has(repoPath)) return;
 
     const relativeToWorkspace = path.relative(path.resolve(workspacePath), path.resolve(repoPath));
-    if (relativeToWorkspace.startsWith("..") || path.isAbsolute(relativeToWorkspace)) {
+    if (relativePathEscapes(relativeToWorkspace)) {
       logger.warn(
         `Skipping .gitignore update outside workspace boundary: repo=${repoPath} workspace=${workspacePath}`,
       );

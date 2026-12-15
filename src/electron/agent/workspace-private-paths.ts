@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 
 export const COWORK_TASK_TMP_ROOT = ".cowork/tmp";
 export const COWORK_AUTOMATED_OUTPUT_ROOT = ".cowork/automated-outputs";
@@ -64,7 +65,7 @@ function buildExcludeEntry(
 ): string | null {
   const absoluteTarget = path.resolve(workspacePath, workspaceRelativePath);
   const relativeToRepo = path.relative(repoRoot, absoluteTarget);
-  if (!relativeToRepo || relativeToRepo.startsWith("..") || path.isAbsolute(relativeToRepo)) {
+  if (!relativeToRepo || relativePathEscapes(relativeToRepo)) {
     return null;
   }
 

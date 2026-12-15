@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { isPathInside } from "../utils/path-containment";
 import { Readable } from "stream";
 
 const MEDIA_SCHEME = "media";
@@ -40,8 +41,7 @@ function purgeExpiredTokens(now = Date.now()): void {
 function isPathWithinWorkspace(resolvedPath: string, workspaceRoot: string): boolean {
   const normalizedWorkspace = path.resolve(workspaceRoot);
   const normalizedFile = path.resolve(resolvedPath);
-  const relative = path.relative(normalizedWorkspace, normalizedFile);
-  return !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathInside(normalizedWorkspace, normalizedFile);
 }
 
 function isSupportedMediaFile(resolvedPath: string, mimeType: string): boolean {

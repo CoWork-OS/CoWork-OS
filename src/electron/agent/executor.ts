@@ -69,6 +69,7 @@ import { NotCheckedLedger } from "./not-checked-ledger";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
+import { modifiedSince } from "../utils/file-freshness";
 import { resolveInteractionMode } from "./strategy/interaction-mode";
 import { QUALITY_PASS_SYSTEM_PROMPT, isQualityRewriteSafe } from "./quality-pass-output";
 import {
@@ -444,6 +445,7 @@ import {
   normalizeSkillInvocationText,
 } from "./skill-invocation-utils";
 import { createLogger } from "../utils/logger";
+import { relativePathEscapes } from "../utils/path-containment";
 import { initialUntrustedSourcesForTask } from "./security/untrusted-content-source";
 import {
   compactContextWithJev,
@@ -4504,7 +4506,7 @@ export class TaskExecutor {
     for (const candidate of paths) {
       const resolved = path.resolve(root, candidate);
       const relative = path.relative(root, resolved);
-      if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+      if (!relative || relativePathEscapes(relative)) continue;
       const access = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "read");
       if (access.decision !== "allow") continue;
       try {
@@ -4512,7 +4514,7 @@ export class TaskExecutor {
         if (
           !stat.isFile() ||
           !stat.size ||
-          (startedAt !== undefined && Math.ceil(stat.mtimeMs) < startedAt)
+          (startedAt !== undefined && !modifiedSince(stat.mtimeMs, startedAt))
         )
           continue;
         verified.push(relative.split(path.sep).join("/"));
@@ -4830,7 +4832,7 @@ export class TaskExecutor {
     if (resolvedAbsolute) {
       const workspaceRoot = path.resolve(this.workspace.path);
       const relative = path.relative(workspaceRoot, resolvedAbsolute);
-      if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      if (relativePathEscapes(relative)) {
         const basenameFallback = path.basename(resolvedAbsolute).replace(/\\/g, "/").trim();
         if (!basenameFallback || basenameFallback === "." || basenameFallback === "..") {
           return null;
@@ -4852,7 +4854,7 @@ export class TaskExecutor {
     if (normalized.startsWith("../")) return null;
     const absolute = path.resolve(this.workspace.path, normalized);
     const workspaceRelative = path.relative(this.workspace.path, absolute);
-    if (workspaceRelative.startsWith("..") || path.isAbsolute(workspaceRelative)) {
+    if (relativePathEscapes(workspaceRelative)) {
       return null;
     }
     return workspaceRelative.replace(/\\/g, "/") || ".";
@@ -5554,7 +5556,7 @@ export class TaskExecutor {
       const displayPath = (() => {
         try {
           const relative = path.relative(this.workspace.path, sharedPath);
-          if (relative && !relative.startsWith("..")) {
+          if (relative && !relativePathEscapes(relative)) {
             return relative.replace(/\\/g, "/");
           }
         } catch {
@@ -13470,14 +13472,14 @@ ${transcript}
     if (!trimmed) return null;
     if (!path.isAbsolute(trimmed)) {
       const normalizedRelative = path.normalize(trimmed).replace(/\\/g, "/");
-      if (normalizedRelative.startsWith("..")) return null;
+      if (relativePathEscapes(normalizedRelative)) return null;
       return normalizedRelative || ".";
     }
 
     const workspaceRoot = path.resolve(this.workspace.path);
     const absolute = path.resolve(trimmed);
     const relative = path.relative(workspaceRoot, absolute);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (relativePathEscapes(relative)) return null;
     const normalizedRelative = relative.replace(/\\/g, "/");
     return normalizedRelative || ".";
   }
@@ -16700,7 +16702,7 @@ ${transcript}
       let relativePath = "";
       if (imagePath && workspacePath && path.isAbsolute(imagePath)) {
         const candidate = path.relative(workspacePath, imagePath);
-        if (candidate && !candidate.startsWith("..") && !path.isAbsolute(candidate)) {
+        if (candidate && !relativePathEscapes(candidate)) {
           relativePath = candidate.split(path.sep).join("/");
         }
       }
@@ -23606,7 +23608,7 @@ You are continuing a previous conversation. The context from the previous conver
       let display = rawPath.trim();
       if (workspaceRoot && path.isAbsolute(display)) {
         const relative = path.relative(workspaceRoot, path.resolve(display));
-        if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+        if (relative && !relativePathEscapes(relative)) {
           display = relative;
         }
       }
@@ -28508,7 +28510,7 @@ You are continuing a previous conversation. The context from the previous conver
       const references = new Set<string>([token]);
       for (const cwdToken of cwdTokens) {
         const relative = path.posix.relative(cwdToken, token);
-        if (!relative || relative.startsWith("..") || path.posix.isAbsolute(relative)) continue;
+        if (!relative || relativePathEscapes(relative, path.posix)) continue;
         references.add(relative);
         references.add(`./${relative}`);
       }
@@ -41953,7 +41955,7 @@ Return ONLY a JSON object:
     const workspaceRoot = path.resolve(workspacePath);
     const resolvedFilePath = path.resolve(filePath);
     const relativePath = path.relative(workspaceRoot, resolvedFilePath);
-    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    if (!relativePath || relativePathEscapes(relativePath)) {
       return filePath;
     }
     return relativePath.split(path.sep).join("/");

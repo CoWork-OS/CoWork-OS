@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import type { Workspace } from "../../shared/types";
 import {
   hookMatchesFile,
@@ -218,7 +219,7 @@ export class LifecycleHooksService {
     return hooks.filter((hook) => {
       if (hook.event !== event || !approved.has(fingerprintHook(hook))) return false;
       if (event === "after_file_edit")
-        return !!relative && !relative.startsWith("..") && hookMatchesFile(hook, relative);
+        return !!relative && !relativePathEscapes(relative) && hookMatchesFile(hook, relative);
       if (event === "before_tool" || event === "after_tool")
         return hookMatchesTool(hook, context.toolName ?? "");
       return true;

@@ -2,6 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import * as path from "node:path";
+import { isPathInside } from "../path-containment";
 import * as os from "node:os";
 import type { WorkspacePermissions } from "../../../shared/types";
 import { createSandbox, type ISandbox } from "../../agent/sandbox/sandbox-factory";
@@ -63,8 +64,7 @@ function matchesAuthorizedPath(requestedPath: string, canonicalPath: string): bo
 }
 
 function isPathInsideWorkspace(targetPath: string, workspacePath: string): boolean {
-  const relative = path.relative(path.resolve(workspacePath), path.resolve(targetPath));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(path.resolve(workspacePath), path.resolve(targetPath));
 }
 
 function resolveWorkspacePath(

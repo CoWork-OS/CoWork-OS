@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { SIGNATURE_DIRECTORY_PATH } from "../../electron/security/http-message-signature";
+import { isPathInside } from "../../electron/utils/path-containment";
 import fs from "fs";
 import http from "http";
 import path from "path";
@@ -2014,8 +2015,7 @@ function writeError(res: http.ServerResponse, error: WebApplicationError): void 
 }
 
 function isWithinPath(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, target);
 }
 
 function contentTypeFor(filePath: string): string {

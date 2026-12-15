@@ -233,6 +233,28 @@ describe("bounded turn-local artifact checks", () => {
     expect(latest[0]).toMatchObject({ limit: "changed", findings: [] });
     expect(latest[0].sha256).toBeUndefined();
   });
+  it("reviews a write stamped a coarse clock tick before it started, not an older file", async () => {
+    const { session, onVerifiedCsv } = setup();
+    const since = Date.now();
+    for (const [file, ageMs] of [
+      ["fresh.csv", 10],
+      ["older.csv", 150],
+    ] as const) {
+      const absolute = path.join(root, file);
+      fs.writeFileSync(absolute, good);
+      // Linux stamps a fresh write from its coarse clock, up to a tick behind Date.now().
+      const mtime = new Date(since - ageMs);
+      fs.utimesSync(absolute, mtime, mtime);
+      session.recordWrite(file, since, digest(good));
+    }
+    await session.reviewPending(true);
+    const [fresh, older] = session.current();
+    expect(fresh).toMatchObject({ path: "fresh.csv", sha256: digest(good), findings: [] });
+    expect(fresh.limit).toBeUndefined();
+    expect(onVerifiedCsv).toHaveBeenCalledWith("fresh.csv");
+    expect(older).toMatchObject({ path: "older.csv", limit: "changed" });
+    expect(onVerifiedCsv).not.toHaveBeenCalledWith("older.csv");
+  });
   it("does not use a previous or changed file as a witness", async () => {
     const { write, session } = setup();
     write("data.csv", bad);

@@ -1,5 +1,6 @@
 import { constants as fsConstants, promises as fs } from "fs";
 import path from "path";
+import { isPathStrictlyInside } from "../utils/path-containment";
 import { randomUUID } from "crypto";
 import { isProtectedWorkspacePath } from "../security/access-profile-paths";
 import {
@@ -53,8 +54,7 @@ async function realpathOrNull(target: string): Promise<string | null> {
 }
 
 function isWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathStrictlyInside(root, target);
 }
 
 /**

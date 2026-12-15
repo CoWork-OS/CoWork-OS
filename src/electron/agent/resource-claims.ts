@@ -3,6 +3,7 @@
  * the error a file tool reports when another task in the same folder is changing that file.
  */
 import * as path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import type { ResourceClaimHolder } from "../../shared/types";
 
 /** Prefix of the wait a refused write records; the wait ends when the write goes ahead. */
@@ -21,7 +22,7 @@ export function fileResource(
     ? path.resolve(candidatePath)
     : path.resolve(root, candidatePath);
   const relative = path.relative(root, absolute);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+  if (!relative || relativePathEscapes(relative)) return undefined;
   const label = relative.split(path.sep).join("/");
   return { key: `file:${label}`, label };
 }

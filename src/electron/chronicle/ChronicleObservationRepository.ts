@@ -3,6 +3,7 @@ import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import * as path from "path";
 import { createLogger } from "../utils/logger";
+import { isPathInside } from "../utils/path-containment";
 import { DatabaseManager } from "../database/schema";
 
 import { ChronicleSettingsManager } from "./ChronicleSettingsManager";
@@ -35,8 +36,7 @@ export function isValidChronicleObservationId(value: unknown): value is string {
 export type ChronicleWriteGuard = (absolutePath: string) => boolean;
 
 function isPathWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, target);
 }
 
 function realpathOrNull(target: string): string | null {

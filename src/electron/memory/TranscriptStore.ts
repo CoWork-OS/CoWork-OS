@@ -3,6 +3,7 @@ import fsSync from "fs";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import { createHash, randomUUID } from "crypto";
 import BetterSqlite3 from "better-sqlite3";
 import type Database from "better-sqlite3";
@@ -480,7 +481,7 @@ async function resolveOwnedDirectory(
       fs.realpath(directoryPath),
     ]);
     const relative = path.relative(workspaceReal, directoryReal);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (!relative || relativePathEscapes(relative)) return null;
     const stat = await fs.lstat(directoryPath);
     return stat.isDirectory() ? directoryPath : null;
   } catch {

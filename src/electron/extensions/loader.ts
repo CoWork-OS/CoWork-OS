@@ -13,6 +13,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { getCapabilityBundleSecurityService } from "../security/capability-bundle-security";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { relativePathEscapes } from "../utils/path-containment";
 import {
   PluginManifest,
   Plugin,
@@ -310,7 +311,7 @@ export async function loadPlugin(pluginPath: string): Promise<PluginLoadResult> 
     const packRoot = path.resolve(pluginPath);
     const entryPoint = path.resolve(packRoot, normalizedManifest.main);
     const relativeEntry = path.relative(packRoot, entryPoint);
-    if (!relativeEntry || relativeEntry.startsWith("..") || path.isAbsolute(relativeEntry)) {
+    if (!relativeEntry || relativePathEscapes(relativeEntry)) {
       return {
         success: false,
         error: new Error(

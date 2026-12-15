@@ -18,6 +18,7 @@ import {
   WEB_WORKSPACE_FILE_UPLOAD_PATH,
 } from "../../shared/host-api/contracts";
 import { evaluateWorkspaceFilesystemAccess } from "../../electron/security/access-profile-paths";
+import { isPathInside, relativePathEscapes } from "../../electron/utils/path-containment";
 import {
   WebApplicationError,
   type WebRequestContext,
@@ -1396,13 +1397,12 @@ function joinRelativePath(parent: string, name: string): string {
 }
 
 function isWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, target);
 }
 
 function isReservedUploadTempPath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+  if (!relative || relativePathEscapes(relative)) return false;
   return relative.split(path.sep).some((segment) => segment.startsWith(UPLOAD_TEMP_PREFIX));
 }
 

@@ -17,6 +17,7 @@ import type {
 import type { DeclarativeConnector, PluginManifest } from "../extensions/types";
 import { createLogger } from "../utils/logger";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { relativePathEscapes } from "../utils/path-containment";
 
 const logger = createLogger("CapabilityBundleSecurity");
 const execFileAsync = promisify(execFile);
@@ -903,7 +904,7 @@ function readNvidiaFindings(outputDir: string, bundleDir: string): CapabilitySec
           code: `nvidia-${category.toLowerCase()}-${finding.check_name || "finding"}`,
           severity: blocking ? "critical" : "warning",
           path:
-            relativePath && relativePath !== "" && !relativePath.startsWith("..")
+            relativePath && !relativePathEscapes(relativePath)
               ? path.join("bundle", relativePath)
               : "bundle",
           message: finding.message || `NVIDIA SkillEvaluator reported a ${category} finding.`,

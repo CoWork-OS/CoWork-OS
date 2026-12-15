@@ -13,6 +13,7 @@ import type {
 import { getPoliciesFileVersion, loadPolicies, watchPolicies } from "../../admin/policies";
 import { getUserDataDir } from "../../utils/user-data-dir";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { AgentSecurityRepository } from "./agent-security-repository-facades";
 import { buildAgentSecurityHookPayload } from "./NumbatEventAdapter";
 import { resolveNumbatBinary, type ResolvedNumbatBinary } from "./NumbatBinaryResolver";
@@ -627,7 +628,7 @@ export class NumbatService {
     const candidate = path.join(casesDir, bundleName);
     const bundlePath = fs.realpathSync(candidate);
     const relative = path.relative(casesDir, bundlePath);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (!relative || relativePathEscapes(relative)) {
       throw new Error("Case bundle must be a direct child of the managed case directory");
     }
     if (!fs.statSync(bundlePath).isDirectory()) {
@@ -832,7 +833,7 @@ export class NumbatService {
       }
       if (workspacePath) {
         const relative = path.relative(path.resolve(workspacePath), path.resolve(ruleDir));
-        if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
+        if (!relativePathEscapes(relative)) {
           throw new Error("Custom Numbat rules must not be loaded from the active workspace");
         }
       }

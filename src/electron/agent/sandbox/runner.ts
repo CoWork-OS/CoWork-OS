@@ -27,6 +27,7 @@ export { DockerSandbox, DockerSandboxConfig } from "./docker-sandbox";
 
 import { spawn, ChildProcess, SpawnOptions } from "child_process";
 import * as path from "path";
+import { relativePathEscapes } from "../../utils/path-containment";
 import * as fs from "fs";
 import * as os from "os";
 import * as crypto from "crypto";
@@ -334,7 +335,7 @@ export class SandboxRunner {
       ];
       for (const sysPath of systemReadPaths) {
         const relative = path.relative(path.resolve(sysPath), normalizedTarget);
-        if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+        if (!relativePathEscapes(relative)) {
           return true;
         }
       }

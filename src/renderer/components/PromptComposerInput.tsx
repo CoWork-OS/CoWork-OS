@@ -824,6 +824,9 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
     );
 
     const startComposition = useCallback(() => {
+      // A selection still pending here was already applied; keeping it would pull
+      // the caret back to it at compositionend. Calls made while composing defer.
+      pendingSelectionRef.current = null;
       compositionRef.current = {
         ownValues: new Set([committedRef.current.value, editStateRef.current.value]),
         externalChange: false,

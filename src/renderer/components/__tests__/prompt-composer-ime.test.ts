@@ -359,6 +359,25 @@ describe("PromptComposerInput IME composition", () => {
     expect(selection.anchorOffset).toBe(0);
   });
 
+  it("does not move the caret back to a selection set before the composition", () => {
+    // The parent placed the caret after an inserted slash command; no render
+    // followed, so that selection was still pending when the composition began.
+    const composer = mountComposer("/review ");
+    composer.handle.setSelectionRange(8, 8);
+    const moves = selection.moves;
+
+    composer.editor.onCompositionStart();
+    for (const marked of ["/review k", "/review こ", "/review こんにちは"]) {
+      composer.browserTypes(marked);
+      composer.editor.onInput({ nativeEvent: { isComposing: true } });
+      composer.commitReported();
+    }
+    composer.editor.onCompositionEnd();
+
+    expect(selection.moves).toBe(moves);
+    expect(selection.anchorOffset).toBe("/review こんにちは".length);
+  });
+
   it("ends a composition that never sent compositionend on the next ordinary key", () => {
     const composer = mountComposer("");
     composer.editor.onCompositionStart();

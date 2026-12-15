@@ -1604,6 +1604,10 @@ final class BackgroundController {
         let focused: AXUIElement?
         let focusedValue: String?
         let observedFrontmost: Bool
+        // Pointer position, move count and other-input count at observation (see actingInputBaseline).
+        let observedPointer: CGPoint?
+        let observedMoves: Int64
+        let observedActing: Int64
     }
     private var snapshots: [String: Snapshot] = [:]
     private let capture: (UInt32) throws -> [String: Any]
@@ -1703,6 +1707,34 @@ final class BackgroundController {
     private func hidIdleSeconds() -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
     }
+    /// Hardware input that does something: keys, modifiers, buttons, drags, scrolls, system-defined
+    /// events (media keys, extra mouse buttons) and rotate, pinch and swipe gestures. Left out:
+    /// bare moves, raw trackpad touch frames (gesture, begin and end gesture), which come with
+    /// ordinary pointing, and pen hover. Types 32 and up can't be asked for: macOS answers them
+    /// with the count for all input. A type macOS never reports simply never counts.
+    private static let actingInputTypes:[CGEventType]=[.keyDown,.keyUp,.flagsChanged,.leftMouseDown,.leftMouseUp,
+        .rightMouseDown,.rightMouseUp,.otherMouseDown,.otherMouseUp,.leftMouseDragged,.rightMouseDragged,
+        .otherMouseDragged,.scrollWheel]+[14,18,30,31].compactMap { CGEventType(rawValue:$0) }
+    /// Live actions that post no pointer events. Every other action, an unknown one included,
+    /// counts every hardware event as input, pointer moves too.
+    private static let nonPointerLiveActions:Set<String>=["press","increment","decrement","confirm","set_value","keypress","type_text"]
+    /// The live idle gate's clock. For an action that posts no pointer events, moving the pointer
+    /// alone doesn't hold it back. Moves still count between observation and dispatch (see
+    /// ensureLiveReady), where hover could change what a press or key acts on.
+    private func liveInputIdleSeconds(pointerAction:Bool) -> TimeInterval {
+        if pointerAction { return hidIdleSeconds() }
+        return BackgroundController.actingInputTypes.map {
+            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
+        }.min() ?? 0
+    }
+    private func pointerMoveCount() -> Int64 {
+        Int64(CGEventSource.counterForEventType(.hidSystemState, eventType:.mouseMoved))
+    }
+    /// A running count of acting input (actingInputTypes), to compare against later.
+    private func actingInputBaseline() -> Int64 {
+        BackgroundController.actingInputTypes.reduce(0) { $0+Int64(CGEventSource.counterForEventType(.hidSystemState, eventType:$1)) }
+    }
+    private func actingInputSince(_ baseline: Int64) -> Bool { actingInputBaseline() > baseline }
     /// A held mouse button or modifier produces no new events, so it looks idle; check it directly.
     /// Caps Lock, Fn and keypad flags are not held keys and are ignored.
     private func heldInput() -> Bool {
@@ -1721,7 +1753,9 @@ final class BackgroundController {
     /// `foreground`: the target is frontmost now or was when observed, so any hardware input may
     /// have reached it. A background target only receives pointer input (scroll, hover, clicks)
     /// while the pointer is over its window, so input elsewhere does not invalidate its snapshot.
-    static func liveRefusal(foreground: Bool, inputSinceObserve: Bool, held: Bool, pointerOverWindow: Bool,
+    /// `pointerMoved`: the pointer moved since observation where it could change hover in the
+    /// target (already qualified by the caller, so reachability doesn't apply to it).
+    static func liveRefusal(foreground: Bool, inputSinceObserve: Bool, pointerMoved: Bool = false, held: Bool, pointerOverWindow: Bool,
                             frameChanged: Bool, focusChanged: Bool) -> (code: String, reason: String, message: String)? {
         let reachable=foreground || pointerOverWindow
         if frameChanged {
@@ -1729,6 +1763,9 @@ final class BackgroundController {
         }
         if inputSinceObserve && reachable {
             return ("stale_snapshot", "user_input_since_observe", "You used the keyboard or pointer on this app after the observation. Observe again before acting")
+        }
+        if pointerMoved {
+            return ("stale_snapshot", "pointer_moved", "The pointer moved over this app after the observation. Observe again before acting")
         }
         if held && reachable {
             return ("user_conflict", "held_input", "A mouse button or modifier key is held. Background control waits until you let go")
@@ -1752,7 +1789,8 @@ final class BackgroundController {
                 "physicalMouseEvents":Int(CGEventSource.counterForEventType(.hidSystemState,eventType:.mouseMoved))]
     }
     /// `liveSince` is set only on the live foreground path: the uptime at which dispatch began.
-    private func finish(_ before: [String:Any], _ pid: pid_t, _ dispatched: Bool, _ liveSince: TimeInterval? = nil) throws -> [String:Any] {
+    /// `inputSince` says whether input since a time could have met the action (default: any event).
+    private func finish(_ before: [String:Any], _ pid: pid_t, _ dispatched: Bool, _ liveSince: TimeInterval? = nil, inputSince: ((TimeInterval) -> Bool)? = nil) throws -> [String:Any] {
         let after=context()
         if (after["frontmostPid"] as? Int) == Int(pid), (before["frontmostPid"] as? Int) != Int(pid) {
             throw fail("Target became foreground. Outcome unknown; stop and inspect, never replay or restore user focus", "outcome_unknown")
@@ -1764,7 +1802,7 @@ final class BackgroundController {
         }
         // The target was frontmost: hardware input after dispatch began, or a held button or modifier,
         // may have interleaved with ours.
-        if let liveSince, hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-liveSince || heldInput() { throw inputOverlap() }
+        if let liveSince, (inputSince?(liveSince) ?? (hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-liveSince)) || heldInput() { throw inputOverlap() }
         var result:[String:Any] = ["before":before,"after":after,"globalInput":false,"clipboardUsed":false,
                 "frontmostUnchanged":(before["frontmostPid"] as? Int)==(after["frontmostPid"] as? Int),
                 "pointerUnchanged":NSDictionary(dictionary:before["pointer"] as? [String:Any] ?? [:]) == NSDictionary(dictionary:after["pointer"] as? [String:Any] ?? [:])]
@@ -1802,6 +1840,7 @@ final class BackgroundController {
     }
     private func observe(_ session:String,_ pid:pid_t,_ wid:UInt32,_ screenshot:Bool) throws -> [String:Any] {
         let observedAt=ProcessInfo.processInfo.systemUptime,focused=focusedElement(pid),focusedValue=focused.flatMap { value($0) }
+        let observedActing=actingInputBaseline(),observedMoves=pointerMoveCount(),observedPointer=CGEvent(source:nil)?.location
         let observedFrontmost=liveFrontmostApplication()?.processIdentifier == pid
         let (window,bounds)=try target(pid,wid)
         guard let app=NSRunningApplication(processIdentifier:pid) else { throw fail("App exited", "stale_target") }
@@ -1831,7 +1870,7 @@ final class BackgroundController {
         walk(window,nil,0)
         snapshots=snapshots.filter { Date().timeIntervalSince($0.value.created)<60 && !($0.value.session==session && $0.value.pid==pid && $0.value.windowId==wid) }
         if snapshots.count>=32 { snapshots.removeAll() }
-        snapshots[snapshotId]=Snapshot(session:session,pid:pid,processStart:app.launchDate,windowId:wid,window:window,frame:bounds,created:Date(),elements:refs,fingerprints:fingerprints,observedAt:observedAt,focused:focused,focusedValue:focusedValue,observedFrontmost:observedFrontmost)
+        snapshots[snapshotId]=Snapshot(session:session,pid:pid,processStart:app.launchDate,windowId:wid,window:window,frame:bounds,created:Date(),elements:refs,fingerprints:fingerprints,observedAt:observedAt,focused:focused,focusedValue:focusedValue,observedFrontmost:observedFrontmost,observedPointer:observedPointer,observedMoves:observedMoves,observedActing:observedActing)
         var result:[String:Any] = ["snapshotId":snapshotId,"expiresInMs":60000,"pid":Int(pid),"bundleId":app.bundleIdentifier ?? "","windowId":Int(wid),"windowTitle":text(window,"AXTitle"),"elements":rows,"truncated":truncated,"background":true]
         if screenshot { result["capture"]=try capture(wid) }
         return result
@@ -1845,11 +1884,20 @@ final class BackgroundController {
         guard CFEqual(window,s.window),sameFrame(bounds,s.frame) else { throw fail("Window changed since observation", "stale_snapshot") }
         // Taken before the idle check, so input between the check and dispatch counts as overlap.
         let dispatchStart=ProcessInfo.processInfo.systemUptime
+        let actionName=r["action"] as? String ?? ""
+        let pointerAction = !BackgroundController.nonPointerLiveActions.contains(actionName)
+        let dispatchActing=actingInputBaseline()
+        let liveIdleNow={ self.liveInputIdleSeconds(pointerAction:pointerAction) }
+        // Input during dispatch that could have met the action. A bare move can't change an
+        // Accessibility action or posted keys once they are sent, so only pointer actions count it.
+        let inputDuringDispatch={ (since:TimeInterval) -> Bool in
+            pointerAction ? self.hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-since : self.actingInputSince(dispatchActing)
+        }
         var liveForeground=false
         if liveFrontmostApplication()?.processIdentifier == pid {
             // Only the live-session allowance (see liveIdleSeconds) lets a frontmost target through,
             // and never while a mouse button or modifier key is held.
-            guard let liveIdle, hidIdleSeconds() >= liveIdle, !heldInput() else {
+            guard let liveIdle, liveIdleNow() >= liveIdle, !heldInput() else {
                 throw fail("You are using the target app. Background control pauses instead of sharing your typing", "user_conflict")
             }
             liveForeground=true
@@ -1863,7 +1911,8 @@ final class BackgroundController {
         // - Hardware input since observation: stale_snapshot (user_input_since_observe) when the
         //   target is frontmost now or was when observed, since that input may have focused, scrolled
         //   or typed into what was observed. For a background target only when the pointer is now
-        //   over its window, since input elsewhere cannot reach it.
+        //   over its window, since input elsewhere cannot reach it. A pointer move counts for every
+        //   action but set_value, also when the pointer was over the window at observation.
         // - A held mouse button or modifier: user_conflict (held_input), under the same condition.
         // - The app's focused control or its value changed: stale_snapshot (focus_changed), in every
         //   case. This also catches input without hardware events, such as dictation, Voice Control
@@ -1878,11 +1927,21 @@ final class BackgroundController {
             let focusedNow=focusedElement(pid)
             var sameFocus=focusedNow == nil && s.focused == nil
             if let a=focusedNow,let b=s.focused { sameFocus=CFEqual(a,b) }
+            let foreground=liveForeground || s.observedFrontmost
+            // Hover can change what a press or key acts on (a highlighted row or menu item, a
+            // floating control, a shortcut that acts on the hovered item), so a move since
+            // observation means look again: anywhere while the target is or was in front, else
+            // when the pointer is over the window now or was then. A value set names its element
+            // and checks the value it replaces, so it is the one action moves can't redirect.
+            let overObserved=s.observedPointer.map { s.frame.contains($0) } ?? true
+            let overNow=frameNow.map { f in pointer.map { f.contains($0) } ?? true } ?? true
+            let moved=actionName != "set_value" && pointerMoveCount() > s.observedMoves && (foreground || overNow || overObserved)
             let refusal=BackgroundController.liveRefusal(
-                foreground:liveForeground || s.observedFrontmost,
-                inputSinceObserve:hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-s.observedAt,
+                foreground:foreground,
+                inputSinceObserve:pointerAction ? hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-s.observedAt : actingInputSince(s.observedActing),
+                pointerMoved:moved,
                 held:heldInput(),
-                pointerOverWindow:frameNow.map { f in pointer.map { f.contains($0) } ?? true } ?? true,
+                pointerOverWindow:overNow,
                 frameChanged:frameNow.map { !sameFrame($0,s.frame) } ?? true,
                 focusChanged:!sameFocus || focusedNow.flatMap({ value($0) }) != s.focusedValue)
             if let refusal { throw BridgeFailure(message: refusal.message, code: refusal.code, reason: refusal.reason) }
@@ -1892,10 +1951,21 @@ final class BackgroundController {
         // Live foreground path: the target is already frontmost, so stop at any hardware input instead.
         func ensureUndisturbed(_ message:String) throws {
             if let liveSince {
-                guard hidIdleSeconds() >= ProcessInfo.processInfo.systemUptime-liveSince,!heldInput() else { throw inputOverlap() }
+                guard !inputDuringDispatch(liveSince),!heldInput() else { throw inputOverlap() }
             } else {
                 guard liveFrontmostApplication()?.processIdentifier != pid else { throw fail(message, "outcome_unknown") }
             }
+        }
+        // Live keys go to the app's focused control, so a focus change mid-typing (focus that
+        // follows the pointer, a window raised by the person) would send the rest elsewhere.
+        // Checked every few keys and after typed text, one Accessibility call each. Text that moves
+        // focus itself (a tab, a code field that advances) also ends here, as outcome_unknown.
+        func ensureSameFocus() throws {
+            guard liveIdle != nil else { return }
+            let focusedNow=focusedElement(pid)
+            var sameFocus=focusedNow == nil && s.focused == nil
+            if let a=focusedNow,let b=s.focused { sameFocus=CFEqual(a,b) }
+            guard sameFocus else { throw fail("The focused control changed while typing. Outcome unknown; inspect, never replay", "outcome_unknown") }
         }
         let before=context(),action=r["action"] as? String ?? ""
         let semantic:[String:String] = ["press":"AXPress","increment":"AXIncrement","decrement":"AXDecrement","confirm":"AXConfirm"]
@@ -1918,7 +1988,7 @@ final class BackgroundController {
                 snapshots.removeValue(forKey:id)
                 try ensureLiveReady()
                 guard AXUIElementSetAttributeValue(e,"AXValue" as CFString,replacement as CFTypeRef) == .success else { throw fail("Set value was dispatched but not acknowledged; inspect before any further action", "outcome_unknown") }
-                let guardResult=try finish(before,pid,true,liveSince)
+                let guardResult=try finish(before,pid,true,liveSince,inputSince:inputDuringDispatch)
                 return ["action":action,"dispatch":"acknowledged","effect":"unverified","valueReadbackMatches":value(e)==replacement,"preservation":guardResult,"note":"AX echo is not domain proof; inspect the fresh screenshot and application outcome."]
             }
             let name=semantic[action]!
@@ -1945,14 +2015,17 @@ final class BackgroundController {
             snapshots.removeValue(forKey:id)
             try ensureLiveReady()
             let chunks=action == "type_text" ? input.unicodeScalars.map{String($0)} : [input]
-            for chunk in chunks {
+            for (index,chunk) in chunks.enumerated() {
                 try ensureUndisturbed("Target became active mid-action")
+                if index % 8 == 0 { try ensureSameFocus() }
                 guard let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else { throw fail("Input creation failed after dispatch began", "outcome_unknown") }
                 down.flags=flags;up.flags=flags
                 if !chunk.isEmpty { let units=Array(chunk.utf16);units.withUnsafeBufferPointer { buf in if let base=buf.baseAddress { down.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base);up.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base) } } }
                 down.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid));up.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
                 down.postToPid(pid);up.postToPid(pid)
             }
+            // Not after a single key: Tab, Return or Escape move focus by design.
+            if action == "type_text" { try ensureSameFocus() }
         } else if ["click","double_click","scroll","drag"].contains(action) {
             func point(_ obj:[String:Any]) throws -> CGPoint {
                 guard let x=obj["x"] as? Double,let y=obj["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<bounds.width,y<bounds.height else { throw fail("Coordinates must be inside the observed window in points", "invalid_args") }
@@ -2003,7 +2076,7 @@ final class BackgroundController {
                 }
             }
         } else { throw fail("Unsupported background action; use semantic controls or another qualified route", "background_unavailable") }
-        return ["action":action,"dispatch":"acknowledged","effect":"unverified","preservation":try finish(before,pid,true,liveSince),"note":"Take a fresh observation and verify the requested application outcome. Never infer success from dispatch alone."]
+        return ["action":action,"dispatch":"acknowledged","effect":"unverified","preservation":try finish(before,pid,true,liveSince,inputSince:inputDuringDispatch),"note":"Take a fresh observation and verify the requested application outcome. Never infer success from dispatch alone."]
     }
 }
 

@@ -301,6 +301,17 @@ function sameIdentity(a: LiveAxRow, b: LiveAxRow): boolean {
   );
 }
 
+/** Both rects known and within 2 points of each other on every edge. */
+function sameRect(a: LiveScreenRect | undefined, b: LiveScreenRect | undefined): boolean {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.x - b.x) <= 2 &&
+    Math.abs(a.y - b.y) <= 2 &&
+    Math.abs(a.x + a.width - (b.x + b.width)) <= 2 &&
+    Math.abs(a.y + a.height - (b.y + b.height)) <= 2
+  );
+}
+
 function rowRect(row: LiveAxRow | undefined): LiveScreenRect | undefined {
   const frame = row?.frame;
   if (!frame || !(frame.w > 0) || !(frame.h > 0)) return undefined;
@@ -1570,7 +1581,6 @@ class LiveSession {
       }
     }
 
-    let changedRetried = false;
     let heldRetries = 0;
     let request = this.buildRequest(call, resolved);
     if (!request) return fail({ ok: false, error: "The view is out of date. Call observe again." });
@@ -1608,17 +1618,31 @@ class LiveSession {
           this.lastUserInputAt = this.env.now();
           continue;
         }
-        if (failure.kind === "changed" && !changedRetried) {
-          // Nothing was sent: the window changed since the model looked. Look once more and
-          // retry only when the same element is still there.
-          changedRetried = true;
+        if (failure.kind === "changed") {
+          // Nothing was sent. Only a bare pointer move since the model looked is retried here:
+          // wait until the person stops, look again, and act only when the same element is in the
+          // same place and the person didn't have to confirm the action. A hover can move a
+          // control without renaming it (a row's Archive button), and other input or changes can
+          // change what a button acts on (a new selection), so those go back to the model.
+          const pointerOnly = failure.reason === "pointer_moved";
+          if (pointerOnly || failure.reason === "user_input_since_observe") {
+            this.lastUserInputAt = this.env.now();
+            if (!(await this.waitForQuiet()))
+              return fail({ ok: false, error: "The session is ending." });
+          }
           timing.observeMs += await this.observe().catch(() => 0);
-          const again = this.reresolve(call, resolved);
-          const next = again ? this.buildRequest(call, again) : undefined;
-          if (again && next) {
-            resolved = again;
-            request = next;
-            continue;
+          if (pointerOnly && !decision.confirm && heldRetries < HELD_INPUT_RETRIES) {
+            const again = this.reresolve(call, resolved);
+            const next =
+              again && sameRect(again.rect, resolved.rect)
+                ? this.buildRequest(call, again)
+                : undefined;
+            if (again && next) {
+              heldRetries += 1;
+              resolved = again;
+              request = next;
+              continue;
+            }
           }
           this.audit({
             kind: "live_action_timing",
@@ -1631,7 +1655,9 @@ class LiveSession {
             ok: false,
             changed: true,
             error:
-              "The window changed, so nothing was done. I looked again; decide from this view.",
+              pointerOnly || failure.reason === "user_input_since_observe"
+                ? "The person used the app after you looked, so nothing was done. I looked again; decide from this view."
+                : "The window changed, so nothing was done. I looked again; decide from this view.",
             ...this.view.summary(),
           });
         }
@@ -1655,12 +1681,6 @@ class LiveSession {
           return fail({
             ok: false,
             error: "The person is using the app, so nothing was done. Wait until they stop.",
-          });
-        if (failure.kind === "changed")
-          return fail({
-            ok: false,
-            changed: true,
-            error: "The window keeps changing, so nothing was done. Call observe and decide again.",
           });
         return fail({ ok: false, error: describeNativeAppError(error).message });
       } finally {

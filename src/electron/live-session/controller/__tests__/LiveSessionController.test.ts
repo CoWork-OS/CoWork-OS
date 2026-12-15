@@ -349,17 +349,71 @@ describe("model tools", () => {
     await h.controller.stop("user_stop");
   });
 
-  it("looks again once and retries when the same element is still there", async () => {
+  it("after a bare pointer move, looks again and retries when the element is in place", async () => {
     const h = await started();
     await h.adapter.call("observe", {});
     h.executeNativeApp
-      .mockRejectedValueOnce(helperError("stale_snapshot", "user_input_since_observe"))
+      .mockRejectedValueOnce(helperError("stale_snapshot", "pointer_moved"))
       .mockResolvedValueOnce(viewResult(SNAPSHOT_3)); // the second look
     const result = await h.adapter.call("press", { token: "1.2" });
     expect(result).toMatchObject({ ok: true });
     const presses = h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press");
     expect(presses).toHaveLength(2);
     expect(presses[1]?.[0]).toMatchObject({ snapshotId: SNAPSHOT_3, token: TOKEN_BOLD });
+    await h.controller.stop("user_stop");
+  });
+
+  it("waits while the person keeps moving the pointer, then gives up", async () => {
+    const h = await started({ settings: { liveIdleMs: 300 } });
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "press") throw helperError("stale_snapshot", "pointer_moved");
+      return viewResult(SNAPSHOT_3);
+    });
+    const result = await h.adapter.call("press", { token: "1.2" });
+    expect(result).toMatchObject({ ok: false, changed: true });
+    expect(h.pill.states.some((state) => state.phase === "paused")).toBe(true);
+    // The first try, then one per wait for quiet, each after a fresh look.
+    expect(h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press").length).toBe(
+      1 + 3,
+    );
+    h.executeNativeApp.mockReset();
+    await h.controller.stop("user_stop");
+  }, 15_000);
+
+  it("gives the fresh view back after other input since the model looked", async () => {
+    const h = await started({ settings: { liveIdleMs: 300 } });
+    await h.adapter.call("observe", {});
+    h.executeNativeApp
+      .mockRejectedValueOnce(helperError("stale_snapshot", "user_input_since_observe"))
+      .mockResolvedValueOnce(viewResult(SNAPSHOT_3)); // the second look
+    const result = await h.adapter.call("press", { token: "1.2" });
+    // A click may have changed what the button acts on: the model decides again.
+    expect(result).toMatchObject({ ok: false, changed: true, view: 2 });
+    expect(String(result.error)).toMatch(/used the app/);
+    expect(
+      h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press"),
+    ).toHaveLength(1);
+    await h.controller.stop("user_stop");
+  });
+
+  it("does not retry after a pointer move when the element moved", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const moved = viewResult(SNAPSHOT_3);
+    moved.elements = moved.elements.map((element) =>
+      element.token === TOKEN_BOLD && element.frame
+        ? { ...element, frame: { ...element.frame, y: element.frame.y + 40 } }
+        : element,
+    );
+    h.executeNativeApp
+      .mockRejectedValueOnce(helperError("stale_snapshot", "pointer_moved"))
+      .mockResolvedValueOnce(moved);
+    const result = await h.adapter.call("press", { token: "1.2" });
+    expect(result).toMatchObject({ ok: false, changed: true });
+    expect(
+      h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press"),
+    ).toHaveLength(1);
     await h.controller.stop("user_stop");
   });
 

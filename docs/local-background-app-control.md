@@ -26,6 +26,10 @@ A [live session](live-session.md) talks about the app in front, so refusing ever
 
 - A frontmost target is allowed only when the hardware (keyboard, pointer or scroll) has been idle for at least `liveIdleMs`. Otherwise the action is refused with `user_conflict`, as before.
 - Hardware input after dispatch began, found again when the action finishes, makes the result `outcome_unknown` with reason `user_input_overlap`. The session looks at the window again and never replays the action.
+- Pointer moves since the observation count as input for every action except `set_value`, since hover can change what a press or a key acts on: anywhere while the target is or was frontmost, otherwise when the pointer is or was over its window. The refusal is `stale_snapshot` with reason `pointer_moved`. The session waits until the person stops and looks again. It retries by itself only when the same element is in the same place and the action didn't need confirming; otherwise the model gets the fresh view. Other input since the observation (`user_input_since_observe`) always goes back to the model, since a click can change what a button acts on.
+- Input is counted by type: keys, modifier keys, mouse buttons, drags, scrolls, system-defined events (media keys, extra mouse buttons) and pinch, rotate and swipe gestures. Bare moves, raw trackpad touch frames and pen hover don't count. At the idle gate and during dispatch, bare moves count only for pointer actions (click, double-click, scroll, drag) and for any action the helper doesn't know.
+- Live `keypress` and `type_text` check every few keys, and after typed text, that the app's focused control hasn't changed; if it has, the result is `outcome_unknown`. Text that moves focus by itself (a tab, a code field that advances) ends the same way.
+- For a background target, the pointer test uses the window's frame, so a popup or child window outside it isn't covered.
 - Every other check stays: exact process and window, fresh control references, secure fields, preservation evidence and the journal.
 - Requests without `liveIdleMs`, which is every caller except a live session, behave exactly as described above.
 

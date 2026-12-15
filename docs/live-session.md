@@ -31,6 +31,8 @@ A session ends when you:
 - stay quiet, with nothing happening, for the idle time in settings (2 minutes by default),
 - or reach the session's spending or minutes cap.
 
+It also ends when the app's window closes. A window that is missing from the window list for one check (about half a second) and back on the next, as can happen while a browser shows a date picker, doesn't end it.
+
 Escape is never taken from the app you are in: CoWork notices two presses without stopping them from reaching the app.
 
 Each session is recorded as a session in CoWork, named after the app, with what was said, every action and its result, approvals and the cost. No audio is stored, and neither is anything CoWork typed: the record says "Typed 24 characters" or "Pressed a key", never the text or the keys. The record is closed when the session ends; you can't send it a follow-up, resume it or fork it. Start a new task instead.

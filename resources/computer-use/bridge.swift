@@ -1635,6 +1635,44 @@ final class BackgroundController {
     private func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX-b.minX)<1 && abs(a.minY-b.minY)<1 && abs(a.width-b.width)<1 && abs(a.height-b.height)<1
     }
+    /// Whether `e` is `root` or inside it (date fields focus their month part, for example).
+    private func isSelfOrDescendant(_ e: AXUIElement, of root: AXUIElement) -> Bool {
+        var current:AXUIElement?=e
+        for _ in 0..<8 {
+            guard let c=current else { return false }
+            if CFEqual(c,root) { return true }
+            if let p=attr(c,"AXParent"),CFGetTypeID(p)==AXUIElementGetTypeID() { current=unsafeBitCast(p,to:AXUIElement.self) } else { current=nil }
+        }
+        return false
+    }
+    /// A focusable text-like field inside a web area, which can be typed into instead.
+    private func webKeyboardTextField(_ e: AXUIElement) -> Bool {
+        guard ["AXTextField","AXTextArea","AXDateField","AXComboBox","AXSearchField"].contains(text(e,"AXRole")) else { return false }
+        var settable=DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(e,"AXFocused" as CFString,&settable) == .success,settable.boolValue else { return false }
+        var ancestor:AXUIElement?=e
+        for _ in 0..<64 {
+            guard let current=ancestor else { break }
+            if text(current,"AXRole") == "AXWebArea" { return true }
+            if let p=attr(current,"AXParent"),CFGetTypeID(p)==AXUIElementGetTypeID() { ancestor=unsafeBitCast(p,to:AXUIElement.self) } else { ancestor=nil }
+        }
+        return false
+    }
+    /// The key that presses a page control from the keyboard, for controls inside a web
+    /// area whose keyboard focus can be set; nil for everything else.
+    private func webKeyboardPressKey(_ e: AXUIElement,_ role: String) -> CGKeyCode? {
+        let keys:[String:CGKeyCode]=["AXButton":49,"AXCheckBox":49,"AXRadioButton":49,"AXLink":36]
+        guard let key=keys[role] else { return nil }
+        var settable=DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(e,"AXFocused" as CFString,&settable) == .success,settable.boolValue else { return nil }
+        var ancestor:AXUIElement?=e
+        for _ in 0..<64 {
+            guard let current=ancestor else { break }
+            if text(current,"AXRole") == "AXWebArea" { return key }
+            if let p=attr(current,"AXParent"),CFGetTypeID(p)==AXUIElementGetTypeID() { ancestor=unsafeBitCast(p,to:AXUIElement.self) } else { ancestor=nil }
+        }
+        return nil
+    }
     private func actions(_ e: AXUIElement) -> [String] {
         var names: CFArray?
         guard AXUIElementCopyActionNames(e, &names) == .success else { return [] }
@@ -1673,11 +1711,26 @@ final class BackgroundController {
         guard status == .success,!windows.isEmpty else {
             throw fail("Accessibility has not supplied the existing window's identity (AX error \(status.rawValue))", "ax_inventory_unavailable")
         }
-        let matches=windows.filter { w in
-            if let n=attr(w,"AXWindowNumber") as? NSNumber { return n.uint32Value == windowId }
-            guard let f=frame(w), sameFrame(f,bounds) else { return false }
-            let title=(row[kCGWindowName as String] as? String) ?? ""
-            return title.isEmpty || text(w,"AXTitle") == title
+        let numbered=windows.filter { w in
+            guard let n=attr(w,"AXWindowNumber") as? NSNumber else { return false }
+            return n.uint32Value == windowId
+        }
+        let sameFrameWindows=windows.filter { w in
+            guard attr(w,"AXWindowNumber") == nil, let f=frame(w) else { return false }
+            return sameFrame(f,bounds)
+        }
+        // Browsers such as Chrome title the window server's window "Page" and the
+        // Accessibility window "Page - Google Chrome", so a lone frame match is enough;
+        // among several, the title must equal or start with the window server's title.
+        let title=(row[kCGWindowName as String] as? String) ?? ""
+        let matches: [AXUIElement]
+        if !numbered.isEmpty { matches=numbered }
+        else if sameFrameWindows.count == 1 { matches=sameFrameWindows }
+        else {
+            matches=sameFrameWindows.filter { w in
+                let axTitle=text(w,"AXTitle")
+                return title.isEmpty || axTitle == title || axTitle.hasPrefix(title + " ")
+            }
         }
         guard matches.count == 1 else { throw fail("Window identity is ambiguous or unavailable", "stale_target") }
         guard (attr(matches[0],"AXMinimized") as? Bool) != true else {
@@ -1988,11 +2041,63 @@ final class BackgroundController {
                 snapshots.removeValue(forKey:id)
                 try ensureLiveReady()
                 guard AXUIElementSetAttributeValue(e,"AXValue" as CFString,replacement as CFTypeRef) == .success else { throw fail("Set value was dispatched but not acknowledged; inspect before any further action", "outcome_unknown") }
+                var route="ax_value"
+                if value(e) != replacement,!replacement.isEmpty,webKeyboardTextField(e) {
+                    // Some page fields (dates, custom inputs) acknowledge AXValue and keep their
+                    // old value. Type the text instead: focus the field, confirm the focus landed,
+                    // select its text, then type it, all posted to this process only.
+                    let app=AXUIElementCreateApplication(pid)
+                    guard let f=attr(app,"AXFocusedWindow"),CFEqual(f,window),
+                          let source=CGEventSource(stateID:.privateState),
+                          AXUIElementSetAttributeValue(e,"AXFocused" as CFString,kCFBooleanTrue) == .success else { throw fail("The field did not take the text; nothing else was done", "value_not_kept") }
+                    var focusedNow=false
+                    for _ in 0..<10 {
+                        if let now=focusedElement(pid),isSelfOrDescendant(now,of:e) { focusedNow=true;break }
+                        usleep(20000)
+                    }
+                    guard focusedNow else { throw fail("The field did not take the text or keyboard focus; nothing else was done", "value_not_kept") }
+                    func post(_ code:CGKeyCode,_ flags:CGEventFlags,_ chunk:String) throws {
+                        try ensureUndisturbed("Target became active mid-action")
+                        guard let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else { throw fail("Input creation failed after dispatch began", "outcome_unknown") }
+                        down.flags=flags;up.flags=flags
+                        if !chunk.isEmpty { let units=Array(chunk.utf16);units.withUnsafeBufferPointer { buf in if let base=buf.baseAddress { down.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base);up.keyboardSetUnicodeString(stringLength:buf.count,unicodeString:base) } } }
+                        down.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid));up.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
+                        down.postToPid(pid);up.postToPid(pid)
+                    }
+                    try post(0,.maskCommand,"")
+                    for chunk in replacement.unicodeScalars.map({String($0)}) { try post(0,[],chunk) }
+                    route="keyboard_typed"
+                }
                 let guardResult=try finish(before,pid,true,liveSince,inputSince:inputDuringDispatch)
-                return ["action":action,"dispatch":"acknowledged","effect":"unverified","valueReadbackMatches":value(e)==replacement,"preservation":guardResult,"note":"AX echo is not domain proof; inspect the fresh screenshot and application outcome."]
+                return ["action":action,"dispatch":"acknowledged","route":route,"effect":"unverified","valueReadbackMatches":value(e)==replacement,"valueNow":String((value(e) ?? "").prefix(200)),"preservation":guardResult,"note":"AX echo is not domain proof; inspect the fresh screenshot and application outcome."]
             }
             let name=semantic[action]!
-            guard actions(e).contains(name),!text(e,"AXRole").contains("Menu") else { throw fail("This control has no qualified background semantic action") }
+            let role=text(e,"AXRole")
+            if action == "press",!actions(e).contains(name),!role.contains("Menu"),let key=webKeyboardPressKey(e,role) {
+                // Browsers expose page controls without AXPress until a screen reader turns on
+                // their full accessibility tree. Such a control still takes keyboard focus, so it
+                // is pressed the way a keyboard user would: focus it, confirm the focus landed,
+                // then Space (Return for links) to this process only.
+                let app=AXUIElementCreateApplication(pid)
+                guard let f=attr(app,"AXFocusedWindow"),CFEqual(f,window) else { throw fail("Keyboard target is not the app's existing focused window; no focus fallback") }
+                guard let source=CGEventSource(stateID:.privateState) else { throw fail("Private input source unavailable") }
+                snapshots.removeValue(forKey:id)
+                try ensureLiveReady()
+                guard AXUIElementSetAttributeValue(e,"AXFocused" as CFString,kCFBooleanTrue) == .success else { throw fail("This control has no qualified background semantic action") }
+                var focusedNow=false
+                for _ in 0..<10 {
+                    if let now=focusedElement(pid),CFEqual(now,e) { focusedNow=true;break }
+                    usleep(20000)
+                }
+                guard focusedNow else { throw fail("The control did not take keyboard focus; nothing was pressed") }
+                try ensureUndisturbed("Target became active mid-action")
+                guard let down=CGEvent(keyboardEventSource:source,virtualKey:key,keyDown:true),let up=CGEvent(keyboardEventSource:source,virtualKey:key,keyDown:false) else { throw fail("Input creation failed after focus moved", "outcome_unknown") }
+                down.flags=[];up.flags=[]
+                down.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid));up.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
+                down.postToPid(pid);up.postToPid(pid)
+                return ["action":action,"dispatch":"acknowledged","route":"keyboard_focus","effect":"unverified","preservation":try finish(before,pid,true,liveSince,inputSince:inputDuringDispatch),"note":"Take a fresh observation and verify the requested application outcome. Never infer success from dispatch alone."]
+            }
+            guard actions(e).contains(name),!role.contains("Menu") else { throw fail("This control has no qualified background semantic action") }
             snapshots.removeValue(forKey:id)
             try ensureLiveReady()
             guard AXUIElementPerformAction(e,name as CFString) == .success else { throw fail("Action dispatched without confirmation; inspect, do not replay", "outcome_unknown") }
@@ -2329,6 +2434,7 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 	private var filter: SCContentFilter?
 	private var configuration = SCStreamConfiguration()
 	private var windowSize = CGSize.zero
+	private var missedWindowChecks = 0
 	private var monitors: [Any] = []
 	private var lastActivityMs: [String: Int] = [:]
 	private var keyframePending = false
@@ -2453,7 +2559,15 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 
 	private func checkWindow() {
 		guard !stopping else { return }
-		guard let bounds = currentBounds(), NSRunningApplication(processIdentifier: pid) != nil else { windowGone() }
+		guard NSRunningApplication(processIdentifier: pid) != nil else { windowGone() }
+		// The window list can briefly miss a window that still exists (for example while a
+		// browser shows a date picker), so the window counts as gone only after two misses.
+		guard let bounds = currentBounds() else {
+			missedWindowChecks += 1
+			if missedWindowChecks >= 2 { windowGone() }
+			return
+		}
+		missedWindowChecks = 0
 		if abs(bounds.width - windowSize.width) >= 1 || abs(bounds.height - windowSize.height) >= 1 {
 			windowSize = bounds.size
 			applyConfiguration()

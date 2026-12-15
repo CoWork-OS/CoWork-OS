@@ -396,6 +396,11 @@ export class NativeAppTools {
             dispatch: result.dispatch,
             effect: "unverified",
             preservation: result.preservation,
+            // How the helper delivered the action, and what a set field reads back.
+            ...(result.route !== undefined ? { route: result.route } : {}),
+            ...(result.valueReadbackMatches !== undefined
+              ? { valueReadbackMatches: result.valueReadbackMatches, valueNow: result.valueNow }
+              : {}),
           };
         } catch {
           throw new HelperCommandError(

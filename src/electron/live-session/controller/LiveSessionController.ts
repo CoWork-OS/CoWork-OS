@@ -262,6 +262,15 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/** Agent text for the pill: one line, without markdown marks (**bold**, `code`, # headings). */
+export function captionText(text: string): string {
+  const plain = text
+    .replace(/\*\*|__|`/g, "")
+    .replace(/(^|\n)\s*#{1,6}\s+/g, "$1")
+    .replace(/(^|\n)\s*[-*]\s+/g, "$1");
+  return clip(plain, 400);
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error ?? "");
 }
@@ -1036,8 +1045,9 @@ class LiveSession {
     const text = typeof event.text === "string" ? event.text : "";
     if (event.role === "agent") {
       if (!event.final) {
-        this.agentPartial = clip(this.agentPartial + text, 400);
-        this.caption = { role: "agent", text: this.agentPartial };
+        // Kept raw: trimming each chunk would drop the space between chunks ("the" + " 3D").
+        this.agentPartial = (this.agentPartial + text).slice(-4000);
+        this.caption = { role: "agent", text: captionText(this.agentPartial) };
         this.render();
         return;
       }
@@ -1046,7 +1056,7 @@ class LiveSession {
       if (!line) return;
       this.lastAgentLine = line;
       this.remember("agent", line);
-      this.caption = { role: "agent", text: clip(line, 400) };
+      this.caption = { role: "agent", text: captionText(line) };
       this.audit({ kind: "live_transcript", role: "agent", text: line });
       this.render();
       return;
@@ -1608,7 +1618,7 @@ class LiveSession {
         this.actionsDone.push(record);
         this.requestActed = true;
         this.audit({ kind: "live_action_timing", action: call.name, ok: true, ...timing, ...tag });
-        return { ok: true, done: clip(description, 200) };
+        return { ok: true, done: clip(description + fieldReadback(call, result), 300) };
       } catch (error) {
         timing.dispatchMs = this.env.now() - started;
         const failure = classifyNativeAppFailure(error);
@@ -2393,4 +2403,19 @@ export function timeRowFor(plan: LiveRealtimePlan): LivePriceRow {
   return plan.billing === "pipeline" || !plan.row
     ? timeOnlyRow(plan.provider, plan.model)
     : plan.row;
+}
+
+/**
+ * For set_text, what the field shows afterwards when it differs from the text sent: page
+ * fields can keep their old value or reformat it, and the model should know.
+ */
+export function fieldReadback(call: { name: string }, result: unknown): string {
+  if (call.name !== "set_text" || !result || typeof result !== "object") return "";
+  const r = result as { valueReadbackMatches?: unknown; valueNow?: unknown; route?: unknown };
+  if (r.valueReadbackMatches !== false) return "";
+  const now = typeof r.valueNow === "string" ? r.valueNow.slice(0, 80) : "";
+  const typed = r.route === "keyboard_typed" ? " (typed from the keyboard)" : "";
+  return now
+    ? `${typed}. The field now shows "${now}"; check it in the view.`
+    : `${typed}. The field's text could not be read back; check it in the view.`;
 }

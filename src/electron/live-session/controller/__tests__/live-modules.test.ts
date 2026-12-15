@@ -13,6 +13,7 @@ import {
   prepareDecisionImage,
   watchSettingsFor,
 } from "../frame-policy";
+import { captionText, fieldReadback } from "../LiveSessionController";
 import { buildLiveInstructions } from "../instructions";
 import {
   LIVE_TOOL_NAMES,
@@ -829,5 +830,66 @@ describe("provider wiring", () => {
     const clamped = clampDecisionText(text);
     expect(clamped.length).toBeLessThanOrEqual(8000);
     expect(clamped.endsWith("line 1999")).toBe(true);
+  });
+});
+
+describe("element-named clicks", () => {
+  const offered = new Set<string>(LIVE_TOOL_NAMES);
+
+  it("turns a click by label or id into a press of that element", () => {
+    const byLabel = parseLiveToolCall("click", { label: "Team" }, offered);
+    expect(byLabel).toEqual({ ok: true, call: { name: "press", args: { label: "Team" } } });
+    const byId = parseLiveToolCall("click", { token: "3.7", double: true }, offered);
+    expect(byId).toEqual({ ok: true, call: { name: "press", args: { token: "3.7" } } });
+    // A point is still a click, and a click with neither is still refused.
+    expect(parseLiveToolCall("click", { x: 5, y: 6 }, offered)).toEqual({
+      ok: true,
+      call: { name: "click", args: { x: 5, y: 6 } },
+    });
+    expect(parseLiveToolCall("click", {}, offered).ok).toBe(false);
+  });
+
+  it("does the same inside steps", () => {
+    const parsed = parseLiveToolCall(
+      "steps",
+      {
+        steps: [
+          { action: "click", label: "Send" },
+          { action: "click", x: 1, y: 2 },
+        ],
+      },
+      offered,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.call.name !== "steps") return;
+    expect(parsed.call.args.steps.map(stepToCall)).toEqual([
+      { name: "press", args: { label: "Send" } },
+      { name: "click", args: { x: 1, y: 2 } },
+    ]);
+  });
+});
+
+describe("pill captions and field readback", () => {
+  it("keeps words apart and drops markdown marks", () => {
+    expect(captionText("Then, in the" + " 3D Viewport, press **Shift + A**.")).toBe(
+      "Then, in the 3D Viewport, press Shift + A.",
+    );
+    expect(captionText("# Steps\n- Press `G` to move")).toBe("Steps Press G to move");
+  });
+
+  it("tells the model what a set field shows when it differs", () => {
+    expect(fieldReadback({ name: "press" }, { valueReadbackMatches: false })).toBe("");
+    expect(fieldReadback({ name: "set_text" }, { valueReadbackMatches: true })).toBe("");
+    expect(
+      fieldReadback(
+        { name: "set_text" },
+        { valueReadbackMatches: false, valueNow: "", route: "keyboard_typed" },
+      ),
+    ).toBe(
+      " (typed from the keyboard). The field's text could not be read back; check it in the view.",
+    );
+    expect(
+      fieldReadback({ name: "set_text" }, { valueReadbackMatches: false, valueNow: "Choose" }),
+    ).toBe('. The field now shows "Choose"; check it in the view.');
   });
 });

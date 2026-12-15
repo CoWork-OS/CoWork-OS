@@ -193,16 +193,49 @@ export function stepToCall(step: LiveStep): LiveActionCall {
   return { name: action, args } as LiveActionCall;
 }
 
+/**
+ * Models often "click" an element by its label. A click with a label or id and no point
+ * becomes a press of that element (its args without double), so it is not refused.
+ */
+function clickByElement(name: string, args: unknown): Record<string, unknown> | null {
+  if (name !== "click" || !args || typeof args !== "object") return null;
+  const { x, y, double: _double, ...rest } = args as Record<string, unknown>;
+  if (x !== undefined || y !== undefined) return null;
+  if (rest.label === undefined && rest.token === undefined) return null;
+  return rest;
+}
+
+function stepsWithNamedClicks(args: unknown): unknown {
+  if (!args || typeof args !== "object") return args;
+  const steps = (args as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return args;
+  return {
+    ...(args as Record<string, unknown>),
+    steps: steps.map((step) => {
+      if (!step || typeof step !== "object") return step;
+      const { action, ...rest } = step as Record<string, unknown>;
+      const named = clickByElement(String(action), rest);
+      return named ? { action: "press", ...named } : step;
+    }),
+  };
+}
+
 /** Validates a model tool call. Unknown tools and bad arguments are refused here. */
 export function parseLiveToolCall(
-  name: string,
+  requestedName: string,
   args: unknown,
   offered: ReadonlySet<string>,
 ): { ok: true; call: LiveToolCall } | { ok: false; error: string } {
+  let name = requestedName;
   if (!(LIVE_TOOL_NAMES as readonly string[]).includes(name) || !offered.has(name))
     return { ok: false, error: "That tool is not available in this session." };
+  // A click that names an element instead of a point is a press of that element.
+  const named = clickByElement(name, args);
+  if (named) name = "press";
   const schema = LIVE_TOOL_ARGS[name as LiveToolName];
-  const parsed = schema.safeParse(args ?? {});
+  const parsed = schema.safeParse(
+    named ?? (name === "steps" ? stepsWithNamedClicks(args) : args) ?? {},
+  );
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue?.path?.length ? `${issue.path.join(".")}: ` : "";

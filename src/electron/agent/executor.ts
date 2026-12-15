@@ -563,6 +563,12 @@ type ChatTurnResult = { text: string; warning?: string };
 
 /** Workspace memory settings read by the injection policy are re-read at most this often. */
 const MEMORY_POLICY_SETTINGS_TTL_MS = 10_000;
+/**
+ * Slack when checking that a file was written during a turn. File mtimes come from the
+ * filesystem's coarse clock (a few ms behind Date.now() on Linux, whole seconds on HFS+),
+ * so a file written just after the turn started can look older than the turn.
+ */
+const FILE_MTIME_SLACK_MS = 1000;
 /** External memory provider context is fetched once per task per this window (PROMPT-10). */
 
 type TaskExecutorFollowUpOptions = Pick<
@@ -4422,13 +4428,14 @@ export class TaskExecutor {
       this.lastAssistantText = assistantText;
       this.lastNonVerificationOutput = assistantText;
     }
+    const writtenSince = turn ? turn.startedAt - FILE_MTIME_SLACK_MS : undefined;
     const verifiedArtifactPaths = this.verifyAcpReportedArtifacts(
       result.changedPaths || [],
-      turn?.startedAt,
+      writtenSince,
     );
     const outputs = this.turnOutputEvidence(turn?.prompt ?? this.task.prompt);
     for (const filename of verifiedArtifactPaths)
-      outputs.observeWrite(filename, undefined, turn?.startedAt);
+      outputs.observeWrite(filename, undefined, writtenSince);
     const outcome = classifyAcpPromptResult({
       stopReason: result.stopReason,
       assistantText,

@@ -331,6 +331,26 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
     expect(executor.finalizeTaskBestEffort.mock.calls[0][2]).toBeUndefined();
   });
 
+  it("accepts a write whose mtime is a few ms behind the turn start", async () => {
+    // Linux stamps mtimes from a coarse kernel clock, so a file written just after the
+    // turn starts can read a few ms older than Date.now() did.
+    const { executor, workspace } = acpExecutor();
+    executor.getAcpxRuntimeRunner = () => ({
+      createSession: vi.fn(),
+      prompt: async () => {
+        const file = path.join(workspace, "Next.md");
+        fs.writeFileSync(file, "# Next steps");
+        const coarse = new Date(Date.now() - 5);
+        fs.utimesSync(file, coarse, coarse);
+        return { assistantText: "", stopReason: "end_turn", changedPaths: ["Next.md"] };
+      },
+    });
+    executor.daemon.updateTaskStatus = vi.fn();
+    await executor.executeWithAcpxRuntime("Write Next.md.");
+    expect(executor.finalizeTaskBestEffort.mock.calls[0][0]).toContain("Next.md");
+    expect(executor.finalizeTaskBestEffort.mock.calls[0][2]).toBeUndefined();
+  });
+
   it("does not send a follow-up when the previous run is still stopping", async () => {
     const { executor } = acpExecutor();
     const runner = { ensureSession: vi.fn(), prompt: vi.fn() };

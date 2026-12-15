@@ -89,6 +89,7 @@ describe("starting a live session", () => {
       status: "executing",
       source: "manual",
       workspaceId: "ws-1",
+      agentConfig: expect.objectContaining({ liveSession: true }),
       ...USER_SPOKEN_TASK_PROMPT,
     });
     expect(String(task.prompt)).not.toMatch(/hello/);
@@ -392,6 +393,9 @@ describe("model tools", () => {
         ...USER_SPOKEN_TASK_PROMPT,
       }),
     );
+    // Only the session's own task carries the recovery marker.
+    const drafted = h.taskRepo.create.mock.calls.at(-1)?.[0] as { agentConfig?: unknown };
+    expect(drafted.agentConfig).not.toMatchObject({ liveSession: true });
     await h.controller.stop("user_stop");
   });
 
@@ -583,19 +587,19 @@ describe("approvals in the pill", () => {
 });
 
 describe("the person's input wins", () => {
-  it("pauses on input in the target, not in other apps, and tells the model nothing", async () => {
+  it("acts at once without input, pauses on input in the target, and tells the model nothing", async () => {
     const h = await started({ settings: { liveIdleMs: 400 } });
     await h.adapter.call("observe", {});
     const modelCalls = () =>
       h.adapter.sendToolResult.mock.calls.length + h.adapter.sendFrame.mock.calls.length;
     const before = modelCalls();
-    h.watch.emit("user_activity", { kind: "key", frontmostPid: 999, ts: Date.now() });
     const startedAt = Date.now();
     expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({ ok: true });
     expect(Date.now() - startedAt).toBeLessThan(400);
     expect(modelCalls()).toBe(before + 1);
 
-    h.watch.emit("user_activity", { kind: "mouse", frontmostPid: TARGET.pid, ts: Date.now() });
+    // The helper reports activity only while the watched app is in front.
+    h.watch.emit("user_activity", { kind: "mouse", ts: Date.now() });
     const pausedAt = Date.now();
     const pending = h.adapter.call("press", { token: "2.2" });
     await until(() => h.controller.status().phase === "paused");

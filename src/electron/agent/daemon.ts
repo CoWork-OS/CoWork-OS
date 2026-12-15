@@ -656,6 +656,10 @@ export function shouldRestartInterruptedTask(input: {
   );
 }
 
+/** Why a live session's task failed when the app closed before the session ended. */
+export const LIVE_SESSION_CUT_OFF_MESSAGE =
+  "The app closed during this live session, so it ended there.";
+
 /**
  * What startup does with a task a crash left planning or executing. With saved state it
  * resumes (or is skipped, for background and system work). Without any, running it again
@@ -3311,6 +3315,10 @@ export class AgentDaemon extends EventEmitter {
     const orphanedTasks = this.taskRepo.findByStatus(["planning", "executing"]).filter(available);
 
     const tasksToResume = interruptedTasks.filter((task) => {
+      if (task.agentConfig?.liveSession) {
+        this.failTask(task.id, LIVE_SESSION_CUT_OFF_MESSAGE);
+        return false;
+      }
       if (this.shouldResumeTaskOnStartup(task)) {
         return true;
       }
@@ -3323,6 +3331,11 @@ export class AgentDaemon extends EventEmitter {
         `[AgentDaemon] Found ${orphanedTasks.length} orphaned task(s) from previous session`,
       );
       for (const task of orphanedTasks) {
+        // A live session ends with the app; its controller is gone, so there is nothing to resume.
+        if (task.agentConfig?.liveSession) {
+          this.failTask(task.id, LIVE_SESSION_CUT_OFF_MESSAGE);
+          continue;
+        }
         if (
           task.agentConfig?.collaborativeMode &&
           !task.agentConfig.childAgentCollaborativeRun &&
@@ -4530,6 +4543,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   private shouldResumeTaskOnStartup(task: Task): boolean {
+    if (task.agentConfig?.liveSession) return false;
     if (task.status === "cancelled" || blocksAutomaticResume(task) || this.liveOwner(task))
       return false;
     const title = String(task.title || "").trim();

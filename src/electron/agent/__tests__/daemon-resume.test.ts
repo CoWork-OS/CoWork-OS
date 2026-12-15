@@ -460,4 +460,17 @@ describe("orphaned task recovery after a crash", () => {
       orphanedTaskRecovery({ hasSavedState: false, resumesOnStartup: false, task: typed }),
     ).toBe("fail");
   });
+
+  it("never resumes the task of a live session", () => {
+    const daemon = Object.create(AgentDaemon.prototype) as Any;
+    const live = {
+      id: "live-1",
+      status: "interrupted",
+      source: "manual",
+      title: "Live · Notes",
+      promptProvenance: "user_spoken",
+      agentConfig: { liveSession: true },
+    };
+    expect(daemon.shouldResumeTaskOnStartup(live)).toBe(false);
+  });
 });

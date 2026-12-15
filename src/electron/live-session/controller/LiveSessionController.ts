@@ -499,7 +499,8 @@ class LiveSession {
       // Owned by this controller and never queued: no executor picks it up.
       status: "executing",
       source: "manual",
-      agentConfig: this.env.taskAgentConfig(),
+      // The marker tells startup recovery to close this task, never resume it.
+      agentConfig: { ...this.env.taskAgentConfig(), liveSession: true },
       ...USER_SPOKEN_TASK_PROMPT,
     });
     this.taskId = task.id;
@@ -642,11 +643,10 @@ class LiveSession {
     }
     this.watch = watch;
     watch.on("frame", (frame) => this.onFrame(frame));
-    watch.on("user_activity", (activity) => {
-      // Only input in the watched app pauses the session. The helper reports activity only
-      // while that app is in front; 0 means it could not tell, which pauses to be safe.
-      // Nothing about it ever reaches the model.
-      if (activity.frontmostPid !== this.target.pid && activity.frontmostPid !== 0) return;
+    watch.on("user_activity", () => {
+      // Only input in the watched app pauses the session: the helper reports activity only
+      // while that app is in front, and says nothing about other apps. Nothing about it ever
+      // reaches the model.
       this.lastUserInputAt = this.env.now();
     });
     watch.on("escape_twice", () => void this.end("escape_twice"));

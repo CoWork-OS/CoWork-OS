@@ -2670,6 +2670,12 @@ export interface AgentConfig {
   /** Optional origin channel that created the task (used for channel-aware gating) */
   originChannel?: ChannelType;
   /**
+   * Set only by the main-process live-session controller on the task that records a live
+   * session. Startup recovery alone reads it: such a task is closed, never resumed. It grants
+   * nothing; what a live session may do comes from the main-process live task registry.
+   */
+  liveSession?: true;
+  /**
    * Where a task without a gateway origin replies, for reply-style norms
    * (ChannelPersonaAdapter). Set by the event trigger engine for GitHub thread events.
    */

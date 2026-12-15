@@ -6,6 +6,7 @@ const SOURCE = Buffer.from("// helper source\n");
 const STAMP = `${createHash("sha256").update(SOURCE).digest("hex")}\n`;
 
 const mocks = vi.hoisted(() => ({
+  stampOnDisk: "",
   spawn: vi.fn(),
   spawnSync: vi.fn(),
   replies: [] as Array<(request: Record<string, unknown>) => Record<string, unknown>>,
@@ -26,9 +27,11 @@ vi.mock("fs/promises", async (original) => ({
   access: vi.fn(async () => undefined),
   mkdir: vi.fn(async () => undefined),
   chmod: vi.fn(async () => undefined),
-  writeFile: vi.fn(async () => undefined),
+  writeFile: vi.fn(async (path: unknown, data: unknown) => {
+    if (String(path).endsWith("bridge.sha256")) mocks.stampOnDisk = String(data);
+  }),
   readFile: vi.fn(async (_path: unknown, encoding?: unknown) =>
-    encoding === "utf8" ? STAMP : SOURCE,
+    encoding === "utf8" ? mocks.stampOnDisk : SOURCE,
   ),
 }));
 
@@ -61,8 +64,9 @@ function setPlatform(platform: NodeJS.Platform): void {
 }
 
 beforeEach(() => {
+  mocks.stampOnDisk = STAMP;
   mocks.spawn.mockReset().mockImplementation(() => fakeProcess());
-  mocks.spawnSync.mockReset();
+  mocks.spawnSync.mockReset().mockReturnValue({ status: 0, stdout: "", stderr: "" });
   mocks.replies.length = 0;
   mocks.requests.length = 0;
   setPlatform("darwin");
@@ -78,6 +82,17 @@ async function freshRuntime() {
 }
 
 const watchOptions = { pid: 4321, windowId: 77, maxEdge: 1280, minIntervalMs: 200 };
+const hostExclusions = [
+  "--exclude-bundle",
+  "com.cowork-os.app",
+  "--exclude-bundle",
+  "com.cowork-os.app.dev",
+  "--exclude-bundle",
+  "com.github.Electron",
+  "--exclude-pid",
+  String(process.pid),
+];
+const compiles = () => mocks.spawnSync.mock.calls.filter(([command]) => command === "xcrun");
 
 describe("startLiveWatch", () => {
   it("spawns a separate watch process of the same helper binary", async () => {
@@ -98,6 +113,7 @@ describe("startLiveWatch", () => {
         "1280",
         "--min-interval-ms",
         "200",
+        ...hostExclusions,
       ],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
@@ -116,14 +132,42 @@ describe("startLiveWatch", () => {
     [{ ...watchOptions, windowId: 1.5 }],
     [{ ...watchOptions, windowId: 2 ** 32 }],
     [{ ...watchOptions, maxEdge: 63 }],
-    [{ ...watchOptions, maxEdge: 4097 }],
-    [{ ...watchOptions, minIntervalMs: 49 }],
+    [{ ...watchOptions, maxEdge: 2049 }],
+    [{ ...watchOptions, minIntervalMs: 199 }],
     [{ ...watchOptions, minIntervalMs: 10_001 }],
     [{ ...watchOptions, maxEdge: Number.NaN }],
+    [{ ...watchOptions, excludePids: [watchOptions.pid] }],
+    [{ ...watchOptions, excludePids: [1.5] }],
+    [{ ...watchOptions, excludeBundleIds: ["bad/id"] }],
+    [
+      {
+        ...watchOptions,
+        excludeBundleIds: Array.from({ length: 14 }, (_, i) => `com.example.a${i}`),
+      },
+    ],
   ])("refuses invalid options %j without spawning", async (options) => {
     const { runtime } = await freshRuntime();
     await expect(runtime.startLiveWatch(options)).rejects.toThrow(RangeError);
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it("adds caller exclusions to CoWork's own", async () => {
+    const { runtime } = await freshRuntime();
+    await runtime.startLiveWatch({
+      ...watchOptions,
+      excludeBundleIds: ["com.example.vault", "com.cowork-os.app"],
+      excludePids: [555, process.pid],
+    });
+    const args = mocks.spawn.mock.calls[0][1] as string[];
+    expect(args.slice(9)).toEqual([
+      ...hostExclusions.slice(0, 6),
+      "--exclude-bundle",
+      "com.example.vault",
+      "--exclude-pid",
+      String(process.pid),
+      "--exclude-pid",
+      "555",
+    ]);
   });
 
   it("is macOS only", async () => {
@@ -131,6 +175,77 @@ describe("startLiveWatch", () => {
     setPlatform("win32");
     await expect(runtime.startLiveWatch(watchOptions)).rejects.toThrow(/only available on macOS/);
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe("live watch lifecycle", () => {
+  it("stop() ends live watches; restarting the RPC helper does not", async () => {
+    const { runtime } = await freshRuntime();
+    const watch = (await runtime.startLiveWatch(watchOptions)) as unknown as ReturnType<
+      typeof fakeProcess
+    >;
+    // A read-only AX recovery restarts the RPC helper only.
+    mocks.replies.push(
+      () => ({ ok: false, error: { code: "ax_inventory_unavailable", message: "AX unavailable" } }),
+      () => ({ ok: true, result: [] }),
+    );
+    await expect(runtime.listWindows(42)).resolves.toEqual([]);
+    const rpcHelper = mocks.spawn.mock.results[1].value as ReturnType<typeof fakeProcess>;
+    expect(rpcHelper.kill).toHaveBeenCalledWith("SIGTERM");
+    expect(watch.kill).not.toHaveBeenCalled();
+
+    runtime.stop();
+    expect(watch.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("forgets a watch that exited on its own", async () => {
+    const { runtime } = await freshRuntime();
+    const watch = (await runtime.startLiveWatch(watchOptions)) as unknown as ReturnType<
+      typeof fakeProcess
+    >;
+    watch.emit("exit", 0, null);
+    runtime.stopLiveWatches();
+    expect(watch.kill).not.toHaveBeenCalled();
+  });
+
+  it("stops running watches before recompiling the helper", async () => {
+    const { runtime } = await freshRuntime();
+    const first = (await runtime.startLiveWatch(watchOptions)) as unknown as ReturnType<
+      typeof fakeProcess
+    >;
+    expect(compiles()).toHaveLength(0);
+    mocks.stampOnDisk = "outdated\n";
+    await runtime.startLiveWatch(watchOptions);
+    expect(compiles()).toHaveLength(1);
+    expect(first.kill).toHaveBeenCalledWith("SIGTERM");
+    expect(mocks.spawnSync.mock.invocationCallOrder[0]).toBeGreaterThan(
+      first.kill.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("serializes concurrent starts with one helper install", async () => {
+    mocks.stampOnDisk = "outdated\n";
+    const { runtime } = await freshRuntime();
+    const watches = (await Promise.all([
+      runtime.startLiveWatch(watchOptions),
+      runtime.startLiveWatch({ ...watchOptions, windowId: 78 }),
+    ])) as unknown as Array<ReturnType<typeof fakeProcess>>;
+    expect(compiles()).toHaveLength(1);
+    expect(mocks.spawnSync.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.spawn.mock.invocationCallOrder[0],
+    );
+    for (const watch of watches) expect(watch.kill).not.toHaveBeenCalled();
+  });
+});
+
+describe("helper command payload", () => {
+  it("never lets argument keys replace the request id or command", async () => {
+    const { runtime } = await freshRuntime();
+    await runtime.background({ action: "observe", cmd: "activateApp", id: "spoofed" });
+    expect(mocks.requests).toHaveLength(1);
+    expect(mocks.requests[0].cmd).toBe("background");
+    expect(mocks.requests[0].id).toMatch(/^req_\d+$/);
+    expect(mocks.requests[0].action).toBe("observe");
   });
 });
 
@@ -190,4 +305,36 @@ describe("background liveIdleMs option", () => {
     expect(failure.code).toBe("outcome_unknown");
     expect(failure.reason).toBe("user_input_overlap");
   });
+
+  it.each([
+    ["stale_snapshot", "user_input_since_observe"],
+    ["user_conflict", "held_input"],
+    ["stale_snapshot", "window_changed"],
+    ["stale_snapshot", "focus_changed"],
+  ])("surfaces the pre-dispatch refusal %s / %s", async (code, reason) => {
+    const { module, runtime } = await freshRuntime();
+    mocks.replies.push(() => ({
+      ok: false,
+      error: { code, reason, message: "Observe again before acting" },
+    }));
+    const failure = await runtime.background(request, { liveIdleMs: 800 }).catch((e) => e);
+    expect(failure).toBeInstanceOf(module.HelperCommandError);
+    expect(failure.code).toBe(code);
+    expect(failure.reason).toBe(reason);
+  });
+
+  it.each([["User-Input"], ["x".repeat(65)], [42]])(
+    "drops a malformed reason %#",
+    async (reason) => {
+      const { module, runtime } = await freshRuntime();
+      mocks.replies.push(() => ({
+        ok: false,
+        error: { code: "stale_snapshot", reason, message: "Observe again before acting" },
+      }));
+      const failure = await runtime.background(request, { liveIdleMs: 800 }).catch((e) => e);
+      expect(failure).toBeInstanceOf(module.HelperCommandError);
+      expect(failure.code).toBe("stale_snapshot");
+      expect(failure.reason).toBeUndefined();
+    },
+  );
 });

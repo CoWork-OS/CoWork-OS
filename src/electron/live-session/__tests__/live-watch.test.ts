@@ -77,8 +77,8 @@ describe("LiveWatchClient events", () => {
       { type: "ready" },
       { type: "input_watch", available: false, keyboard: false, pointer: true },
       frameLine(),
-      { type: "user_activity", kind: "key", frontmostPid: 77, ts: 1100 },
-      { type: "user_activity", kind: "mouse", frontmostPid: 0, ts: 1200 },
+      { type: "user_activity", kind: "key", ts: 1000 },
+      { type: "user_activity", kind: "mouse", ts: 1500 },
       { type: "escape", ts: 1300 },
       { type: "error", code: "keyframe_failed", message: "capture failed", fatal: false },
       { type: "window_gone" },
@@ -97,10 +97,7 @@ describe("LiveWatchClient events", () => {
       windowFrame: { x: 10, y: 20, w: 320, h: 200 },
       ts: 1000,
     });
-    expect(activity).toEqual([
-      [{ kind: "key", frontmostPid: 77, ts: 1100 }],
-      [{ kind: "mouse", frontmostPid: 0, ts: 1200 }],
-    ]);
+    expect(activity).toEqual([[{ kind: "key", ts: 1000 }], [{ kind: "mouse", ts: 1500 }]]);
     expect(escapes).toEqual([[{ ts: 1300 }]]);
     expect(errors).toEqual([
       [{ code: "keyframe_failed", message: "capture failed", fatal: false }],
@@ -127,11 +124,14 @@ describe("LiveWatchClient events", () => {
     emitLines(
       "not json",
       { type: "surprise" },
-      // Strict shapes: a key identity or text never gets through.
-      { type: "user_activity", kind: "key", frontmostPid: 1, ts: 1, keyCode: 12 },
-      { type: "user_activity", kind: "key", frontmostPid: 1, ts: 1, characters: "a" },
-      { type: "user_activity", kind: "keyboard", frontmostPid: 1, ts: 1 },
+      // Strict shapes: a key identity, text or another app's identity never gets through.
+      { type: "user_activity", kind: "key", ts: 1, keyCode: 12 },
+      { type: "user_activity", kind: "key", ts: 1, characters: "a" },
+      { type: "user_activity", kind: "key", ts: 1, frontmostPid: 77 },
+      { type: "user_activity", kind: "keyboard", ts: 1 },
       frameLine({ jpeg: "not base64!" }),
+      // Right length, but a character outside the base64 alphabet.
+      frameLine({ jpeg: `!${JPEG.toString("base64").slice(1)}` }),
       frameLine({ jpeg: Buffer.from("plain text, not a jpeg").toString("base64") }),
       frameLine({ width: 0 }),
       frameLine({ windowFrame: { x: 0, y: 0, w: 10 } }),
@@ -139,7 +139,7 @@ describe("LiveWatchClient events", () => {
       { type: "escape", ts: -1 },
     );
 
-    expect(protocol).toHaveLength(11);
+    expect(protocol).toHaveLength(13);
     expect(protocol.every(([error]) => error.reason === "malformed")).toBe(true);
     expect(activity).toHaveLength(0);
     expect(frames).toHaveLength(0);
@@ -237,6 +237,26 @@ describe("LiveWatchClient lifecycle", () => {
     expect(closed).toEqual([[{ code: null, signal: null, error: "spawn ENOENT" }]]);
   });
 
+  it("kills a watch that is not ready in time", async () => {
+    vi.useFakeTimers();
+    const { child, client } = fakeChild();
+    const ready = client.waitUntilReady(500);
+    const outcome = expect(ready).rejects.toThrow(/not ready within 500 ms/);
+    vi.advanceTimersByTime(500);
+    await outcome;
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
+  it("does not kill a watch that became ready in time", async () => {
+    vi.useFakeTimers();
+    const { child, client, emitLines } = fakeChild();
+    const ready = client.waitUntilReady(500);
+    emitLines({ type: "ready" });
+    await ready;
+    vi.advanceTimersByTime(1000);
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
   it("rejects readiness on a fatal helper error", async () => {
     const { client, emitLines } = fakeChild();
     emitLines({
@@ -280,15 +300,16 @@ describe("LiveWatchClient lifecycle", () => {
     const { client, commands } = fakeChild();
     expect(client.keyframe()).toBe(true);
     expect(client.configure({ maxEdge: 1280, minIntervalMs: 250 })).toBe(true);
-    expect(client.configure({ minIntervalMs: 50 })).toBe(true);
+    expect(client.configure({ minIntervalMs: 200 })).toBe(true);
     expect(() => client.configure({ maxEdge: 10 })).toThrow(RangeError);
-    expect(() => client.configure({ maxEdge: 5000 })).toThrow(RangeError);
+    expect(() => client.configure({ maxEdge: 2049 })).toThrow(RangeError);
+    expect(() => client.configure({ minIntervalMs: 199 })).toThrow(RangeError);
     expect(() => client.configure({ minIntervalMs: 12.5 })).toThrow(RangeError);
     expect(() => client.configure({})).toThrow(RangeError);
     expect(commands()).toEqual([
       { cmd: "keyframe" },
       { cmd: "config", maxEdge: 1280, minIntervalMs: 250 },
-      { cmd: "config", minIntervalMs: 50 },
+      { cmd: "config", minIntervalMs: 200 },
     ]);
   });
 

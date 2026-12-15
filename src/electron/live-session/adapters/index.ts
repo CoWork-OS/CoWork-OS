@@ -43,6 +43,7 @@ export interface LiveProviderInfo {
 const realtimeCaps = (
   imageInput: LiveAdapterCapabilities["imageInput"],
   userTranscriptBeforeRelease: boolean,
+  preloadContext: boolean,
 ): LiveAdapterCapabilities => ({
   imageInput,
   inputSampleRate: REALTIME_SAMPLE_RATE,
@@ -51,6 +52,7 @@ const realtimeCaps = (
   serverVad: true,
   canHoldResponses: true,
   userTranscriptBeforeRelease,
+  preloadContext,
 });
 
 export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> = Object.freeze({
@@ -58,7 +60,7 @@ export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> 
     id: "openai",
     displayName: "OpenAI Realtime",
     defaultModel: "gpt-realtime-2.1",
-    capabilities: realtimeCaps("items", true),
+    capabilities: realtimeCaps("items", true, true),
     apiKeySetting: "openai.apiKey",
     billing: "tokens",
   },
@@ -68,7 +70,7 @@ export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> 
     // A deployment name; the default assumes the deployment is named after the model.
     defaultModel: "gpt-realtime-2.1",
     // Input transcription needs a transcription deployment, so it is off by default.
-    capabilities: realtimeCaps("items", false),
+    capabilities: realtimeCaps("items", false, true),
     apiKeySetting: "azure.apiKey",
     endpointSetting: "azure.endpoint",
     billing: "tokens",
@@ -77,7 +79,7 @@ export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> 
     id: "xai",
     displayName: "xAI Grok Voice",
     defaultModel: "grok-voice-3.0",
-    capabilities: realtimeCaps("none", false),
+    capabilities: realtimeCaps("none", false, false),
     apiKeySetting: "xai.apiKey",
     billing: "minutes",
   },
@@ -93,6 +95,7 @@ export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> 
       serverVad: true,
       canHoldResponses: true,
       userTranscriptBeforeRelease: false,
+      preloadContext: false,
     },
     apiKeySetting: "gemini.apiKey",
     billing: "tokens",
@@ -109,6 +112,7 @@ export const LIVE_PROVIDERS: Readonly<Record<LiveProviderId, LiveProviderInfo>> 
       serverVad: false,
       canHoldResponses: true,
       userTranscriptBeforeRelease: true,
+      preloadContext: true,
     },
     apiKeySetting: null,
     billing: "pipeline",

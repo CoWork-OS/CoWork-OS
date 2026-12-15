@@ -112,9 +112,14 @@ describe("starting a live session", () => {
     expect(h.env.startWatch).toHaveBeenCalledWith(
       expect.objectContaining({ pid: TARGET.pid, windowId: TARGET.windowId, maxEdge: 1280 }),
     );
-    expect(h.adapter.config).toMatchObject({ model: "gpt-realtime-2.1", holdResponses: true });
+    expect(h.adapter.config).toMatchObject({
+      model: "gpt-realtime-2.1",
+      holdResponses: true,
+      outputAudio: false,
+    });
     expect(h.adapter.config?.tools.map((tool) => tool.name)).toEqual([
       "observe",
+      "steps",
       "press",
       "set_text",
       "type_text",
@@ -933,7 +938,8 @@ describe("speech meant for someone else", () => {
 
 describe("audio and audit", () => {
   it("plays replies, stops them on barge-in and logs final lines only", async () => {
-    const h = await started();
+    const h = await started({ settings: { spokenReplies: true } });
+    expect(h.adapter.config?.outputAudio).toBe(true);
     h.adapter.emit({ type: "audio", itemId: "a1", data: Buffer.from([1, 2]), format: "pcm16" });
     expect(h.pill.playAudio).toHaveBeenCalledWith(expect.objectContaining({ itemId: "a1" }));
     expect(h.controller.status().phase).toBe("speaking");

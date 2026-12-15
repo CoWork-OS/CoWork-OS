@@ -6,6 +6,7 @@ import {
   liveStatusLine,
   parseNumberInput,
   shortcutProblem,
+  speakRepliesHint,
 } from "../VoiceSettings/live-session-settings-model";
 
 const READY: LiveReadiness = {
@@ -84,6 +85,27 @@ describe("live session settings helpers", () => {
     expect(liveStatusLine({ active: true, phase: "waiting" })).toBe(
       "Live session · waiting for you",
     );
+    expect(liveStatusLine({ active: true, phase: "done", target: { appName: "Calculator" } })).toBe(
+      "Live in Calculator · done",
+    );
+  });
+
+  it("explains Speak replies for the chosen voice model", () => {
+    const off = speakRepliesHint({ spokenReplies: false, realtime: { provider: "openai" } });
+    expect(off).toMatch(/works without talking/);
+    expect(off).not.toMatch(/billed/);
+    expect(speakRepliesHint({ spokenReplies: false, realtime: { provider: "gemini" } })).toMatch(
+      /still made as audio and billed, just not played/,
+    );
+    expect(speakRepliesHint({ spokenReplies: false, realtime: { provider: "xai" } })).toMatch(
+      /just not played/,
+    );
+    expect(speakRepliesHint({ spokenReplies: true, realtime: { provider: "openai" } })).toMatch(
+      /aloud in the voice above/,
+    );
+    expect(
+      speakRepliesHint({ spokenReplies: true, realtime: { provider: "voice-pipeline" } }),
+    ).toMatch(/text-to-speech provider in Settings > Voice/);
   });
 
   it("explains a shortcut that isn't working", () => {

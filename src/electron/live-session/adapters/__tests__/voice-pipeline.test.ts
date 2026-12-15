@@ -25,6 +25,7 @@ function config(overrides: Partial<LiveSessionConfig> = {}): LiveSessionConfig {
     tools: TOOLS,
     maxContextTokens: 32_000,
     maxOutputTokens: 1024,
+    outputAudio: true,
     ...overrides,
   };
 }
@@ -275,6 +276,56 @@ describe("voice pipeline adapter", () => {
     adapter.releaseResponse();
     await settle();
     expect(deps.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers in text alone when replies are silent", async () => {
+    const { rec, deps, say } = await setup(
+      async () => ({ text: "144", toolCalls: [] }),
+      {},
+      config({ outputAudio: false }),
+    );
+    await say();
+    await settle();
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(rec.ofType("audio")).toHaveLength(0);
+    expect(rec.ofType("transcript").at(-1)).toMatchObject({
+      role: "agent",
+      text: "144",
+      final: true,
+    });
+    expect(rec.ofType("response_done")).toHaveLength(1);
+  });
+
+  it("puts the added context before the held request and keeps only the latest", async () => {
+    const requests: Array<{ messages: LivePipelineMessage[]; frame: unknown }> = [];
+    const { adapter, say } = await setup(
+      async (request) => {
+        requests.push({ messages: request.messages, frame: request.frame });
+        return { text: "", toolCalls: [] };
+      },
+      {},
+      config({ holdResponses: true }),
+    );
+    expect(adapter.capabilities.preloadContext).toBe(true);
+    const frame = jpegFrame(90);
+    await say();
+    await settle();
+    adapter.addContext("view one");
+    adapter.addContext("view two", frame);
+    adapter.releaseResponse();
+    await settle();
+    expect(requests[0]?.messages).toEqual([
+      { role: "user", content: "view two" },
+      { role: "user", content: "open the settings" },
+    ]);
+    expect(requests[0]?.frame).toBe(frame);
+    await say();
+    await settle();
+    adapter.addContext("view three");
+    adapter.releaseResponse();
+    await settle();
+    const contexts = requests[1]?.messages.filter((m) => m.content.startsWith("view"));
+    expect(contexts).toEqual([{ role: "user", content: "view three" }]);
   });
 
   it("passes the latest frame only when the model accepts images", async () => {

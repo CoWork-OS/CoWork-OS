@@ -296,7 +296,7 @@ export class NativeAppTools {
           this.taskId,
           "computer_use",
           liveConsent
-            ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it`
+            ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
             : `Control ${bundleId} in the background for this task`,
           details,
         );
@@ -379,12 +379,15 @@ export class NativeAppTools {
       if (!readOnly && input.action !== "launch") {
         try {
           assertPrivateCaptureAllowed();
+          // The live session's controller reads the element tree and streams frames of the
+          // window itself, so its readback skips the screenshot (and the PNG it would carry).
+          // Only the controller's own instance on its own window gets liveIdleMs.
           const fresh = await this.runtime.background({
             action: "observe",
             pid: input.pid,
             windowId: input.windowId,
             session: this.session,
-            screenshot: true,
+            screenshot: liveIdleMs === undefined,
           });
           assertPrivateCaptureAllowed();
           result = {

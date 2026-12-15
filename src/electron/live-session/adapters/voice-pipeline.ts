@@ -3,6 +3,7 @@ import { createLogger } from "../../utils/logger";
 import { EnergyVad } from "./energy-vad";
 import {
   LiveAdapterError,
+  MAX_CONTEXT_CHARS,
   MAX_TEXT_CHARS,
   isValidFrame,
   isValidPcm16,
@@ -76,6 +77,8 @@ export class VoicePipelineAdapter implements LiveModelAdapter {
   private turnCount = 0;
   private responseCount = 0;
   private held?: { itemId: string; text: string };
+  /** The one context message addContext() keeps in the history. */
+  private context?: LivePipelineMessage;
   private active?: Run;
   private lastSpokenItemId?: string;
   private readonly pendingResults = new Map<string, (outcome: ToolOutcome | undefined) => void>();
@@ -100,6 +103,8 @@ export class VoicePipelineAdapter implements LiveModelAdapter {
       serverVad: false,
       canHoldResponses: true,
       userTranscriptBeforeRelease: true,
+      // Turns are transcribed here before any response, so holding costs nothing.
+      preloadContext: true,
     };
   }
 
@@ -281,6 +286,8 @@ export class VoicePipelineAdapter implements LiveModelAdapter {
         final: true,
         itemId: run.itemId,
       });
+      // Silent replies: the text is the reply, with no text-to-speech.
+      if (config.outputAudio === false) return done();
       try {
         const speech = await this.deps.speak(finalText);
         if (!signal.aborted && this.phase === "ready") {
@@ -360,6 +367,20 @@ export class VoicePipelineAdapter implements LiveModelAdapter {
       return;
     }
     this.latestFrame = frame;
+  }
+
+  addContext(text: string, frame?: LiveFrame): void {
+    if (this.phase !== "ready" || typeof text !== "string" || !text.trim()) return;
+    // Only the latest context stays: the older one describes a window that has changed.
+    if (this.context) {
+      const index = this.history.indexOf(this.context);
+      if (index >= 0) this.history.splice(index, 1);
+    }
+    this.context = { role: "user", content: text.slice(0, MAX_CONTEXT_CHARS) };
+    this.history.push(this.context);
+    this.trimHistory();
+    if (frame && this.capabilities.imageInput === "items" && isValidFrame(frame))
+      this.latestFrame = frame;
   }
 
   sendToolResult(callId: string, result: unknown, opts?: { frame?: LiveFrame }): void {

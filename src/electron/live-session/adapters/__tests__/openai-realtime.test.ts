@@ -30,6 +30,7 @@ function config(overrides: Partial<LiveSessionConfig> = {}): LiveSessionConfig {
     voice: "marin",
     maxContextTokens: 32_000,
     maxOutputTokens: 1024,
+    outputAudio: true,
     ...overrides,
   };
 }
@@ -521,6 +522,98 @@ describe("OpenAI realtime adapter: conversation", () => {
     adapter.close();
     expect(rec.ofType("closed")).toHaveLength(1);
     expect(rec.ofType("response_started")).toHaveLength(0);
+  });
+});
+
+describe("OpenAI realtime adapter: silent replies", () => {
+  it("asks for text only, without audio output, and captions output_text", async () => {
+    const { socket, rec, adapter } = await connected("openai", config({ outputAudio: false }));
+    const session = socket.ofType("session.update")[0].session as Loose;
+    expect(session.output_modalities).toEqual(["text"]);
+    expect(session.audio.output).toBeUndefined();
+    expect(session.audio.input).toMatchObject({
+      format: { type: "audio/pcm", rate: 24000 },
+      turn_detection: { type: "semantic_vad" },
+    });
+    expect(adapter.capabilities.preloadContext).toBe(true);
+    const part = { response_id: "r1", item_id: "i1", output_index: 0, content_index: 0 };
+    socket.receive({ type: "response.output_text.delta", ...part, delta: "14" });
+    socket.receive({ type: "response.output_text.delta", ...part, delta: "4" });
+    socket.receive({ type: "response.output_text.done", ...part, text: "144" });
+    expect(rec.ofType("transcript")).toEqual([
+      { type: "transcript", role: "agent", text: "14", final: false, itemId: "i1" },
+      { type: "transcript", role: "agent", text: "4", final: false, itemId: "i1" },
+      { type: "transcript", role: "agent", text: "144", final: true, itemId: "i1" },
+    ]);
+    expect(rec.ofType("audio")).toHaveLength(0);
+  });
+
+  it("rejects a text-only session the provider echoes with audio output", async () => {
+    const sockets = socketFactory();
+    const adapter = new OpenAIRealtimeAdapter("openai", {
+      apiKey: "test-key",
+      model: "gpt-realtime-2.1",
+      createSocket: sockets.create,
+    });
+    const ready = adapter.connect(config({ outputAudio: false }), () => {});
+    sockets.socket.open();
+    const session = sockets.socket.ofType("session.update")[0].session as Loose;
+    sockets.socket.receive({
+      type: "session.updated",
+      session: { ...session, output_modalities: ["audio"] },
+    });
+    await expect(ready).rejects.toMatchObject({ code: "config_mismatch" });
+    expect(String((await ready.catch((e) => e)).message)).toContain("output modalities");
+  });
+
+  it("keeps xAI on audio, which has no text-only output", async () => {
+    const { socket, adapter } = await connected(
+      "xai",
+      config({ model: "grok-voice-3.0", voice: "eve", outputAudio: false }),
+    );
+    const session = socket.ofType("session.update")[0].session as Loose;
+    expect(session.voice).toBe("eve");
+    expect(session.output_modalities).toBeUndefined();
+    expect(adapter.capabilities.preloadContext).toBe(false);
+  });
+});
+
+describe("OpenAI realtime adapter: added context", () => {
+  it("adds one user item without asking for a response, and keeps only the latest", async () => {
+    const { adapter, socket } = await connected();
+    adapter.addContext("view one", jpegFrame());
+    const first = socket.ofType("conversation.item.create")[0].item as Loose;
+    expect(first).toMatchObject({ type: "message", role: "user" });
+    expect(first.content).toEqual([
+      { type: "input_text", text: "view one" },
+      { type: "input_image", image_url: expect.stringMatching(/^data:image\/jpeg;base64,/) },
+    ]);
+    // The provider assigned its own id: that is the one deleted next time.
+    socket.receive({
+      type: "conversation.item.added",
+      item: {
+        id: "server_ctx_1",
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text" }, { type: "input_image" }],
+      },
+    });
+    adapter.addContext("view two");
+    const second = socket.ofType("conversation.item.create")[1].item as Loose;
+    expect(second.content).toEqual([{ type: "input_text", text: "view two" }]);
+    adapter.addContext("x".repeat(40_000));
+    const third = socket.ofType("conversation.item.create")[2].item as Loose;
+    expect(String(third.content[0].text)).toHaveLength(32 * 1024);
+    expect(socket.ofType("conversation.item.delete").map((m) => m.item_id)).toEqual([
+      "server_ctx_1",
+      second.id,
+    ]);
+    expect(socket.ofType("response.create")).toHaveLength(0);
+    // Context is not an image item: frames still prune only frames.
+    for (let i = 0; i < MAX_IMAGE_ITEMS; i++) adapter.sendFrame(jpegFrame());
+    expect(socket.ofType("conversation.item.delete")).toHaveLength(2);
+    adapter.addContext("   ");
+    expect(socket.ofType("conversation.item.create")).toHaveLength(3 + MAX_IMAGE_ITEMS);
   });
 });
 

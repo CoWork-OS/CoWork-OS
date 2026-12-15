@@ -113,6 +113,7 @@ describe("live session IPC handlers", () => {
       decider: { id: "typesafe-jev", jevRoute: "openrouter", model: "~typesafe/jev-latest" },
       sessionCapUsd: 3.5,
       liveIdleMs: 1200,
+      spokenReplies: true,
     };
     await handlers[IPC_CHANNELS.LIVE_SESSION_SAVE_SETTINGS](patch);
     expect(d.settings.saveSettings).toHaveBeenCalledWith(patch);
@@ -128,6 +129,8 @@ describe("live session IPC handlers", () => {
       "enabled",
       [],
       { enabled: "yes" },
+      { spokenReplies: "yes" },
+      { spokenReplies: 1 },
       { unknownField: 1 },
       { typesafeApiKey: "sneaky" },
       { realtime: { provider: "someone-else" } },

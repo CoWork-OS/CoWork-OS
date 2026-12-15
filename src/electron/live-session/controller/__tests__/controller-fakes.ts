@@ -101,6 +101,7 @@ export class FakeAdapter implements LiveModelAdapter {
     this.emit({ type: "response_done", responseId, usage: SMALL_USAGE });
     for (const wake of this.waiters.splice(0)) wake();
   });
+  addContext = vi.fn();
   releaseResponse = vi.fn();
   discardTurn = vi.fn();
   interrupt = vi.fn();

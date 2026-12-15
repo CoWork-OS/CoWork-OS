@@ -18,6 +18,8 @@ export const MAX_FRAME_DIMENSION = 16384;
 export const MAX_TOOL_OUTPUT_CHARS = 64 * 1024;
 export const MAX_TOOL_ARGS_CHARS = 64 * 1024;
 export const MAX_TEXT_CHARS = 64 * 1024;
+/** Largest context text one addContext() call may add. */
+export const MAX_CONTEXT_CHARS = 32 * 1024;
 export const MAX_ID_CHARS = 256;
 
 const TOOL_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
@@ -38,6 +40,7 @@ const configSchema = z.object({
   maxContextTokens: z.number().int().min(1024).max(2_000_000),
   maxOutputTokens: z.number().int().min(1).max(200_000),
   holdResponses: z.boolean().optional(),
+  outputAudio: z.boolean(),
   inputTranscriptionModel: z.string().min(1).max(200).nullable().optional(),
 });
 

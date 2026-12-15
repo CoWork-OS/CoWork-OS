@@ -35,6 +35,7 @@ function config(overrides: Partial<LiveSessionConfig> = {}): LiveSessionConfig {
     voice: "Puck",
     maxContextTokens: 32_000,
     maxOutputTokens: 1024,
+    outputAudio: true,
     ...overrides,
   };
 }
@@ -357,6 +358,19 @@ describe("Gemini Live adapter: conversation", () => {
     expect(rec.ofType("error").map((e) => e.code)).toEqual(["invalid_event", "invalid_event"]);
     expect(rec.ofType("audio")).toHaveLength(0);
     expect(rec.ofType("closed")).toHaveLength(0);
+  });
+});
+
+describe("Gemini Live adapter: silent replies and context", () => {
+  it("keeps audio output, captioned by its transcription, and adds no context", async () => {
+    const { socket, adapter } = await connected(config({ outputAudio: false }));
+    const setup = socket.sent[0].setup as Loose;
+    expect(setup.generationConfig.responseModalities).toEqual(["AUDIO"]);
+    expect(setup.outputAudioTranscription).toEqual({});
+    expect(adapter.capabilities.preloadContext).toBe(false);
+    const sent = socket.sent.length;
+    adapter.addContext("view one", jpegFrame());
+    expect(socket.sent).toHaveLength(sent);
   });
 });
 

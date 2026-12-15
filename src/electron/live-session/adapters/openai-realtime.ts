@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EnergyVad, type EnergyVadEvent } from "./energy-vad";
 import {
   LiveAdapterError,
+  MAX_CONTEXT_CHARS,
   MAX_ID_CHARS,
   MAX_TEXT_CHARS,
   MAX_TOOL_ARGS_CHARS,
@@ -48,6 +49,15 @@ import type {
  * Holding responses on xAI therefore uses manual turns (turn_detection null) with a
  * local VAD: speech is appended live, then committed on release or cleared on
  * discard. The user transcript of a held turn only arrives after release.
+ *
+ * Silent replies (config.outputAudio false, checked 2026-12-15 against the same OpenAI
+ * references): OpenAI and Azure take session.output_modalities ["text"] ("["text"] can be
+ * used to make the model respond with text only") and answer with
+ * response.output_text.delta / response.output_text.done, which become agent transcript
+ * events. xAI documents no way to choose text output (its session parameters have no
+ * modalities field), so an xAI session keeps audio output; the runtime never plays it and
+ * captions from response.output_audio_transcript.*. xAI also lists response.text.delta and
+ * response.output_text.delta, which are handled the same way.
  */
 export type RealtimeProviderId = "openai" | "azure-openai" | "xai";
 
@@ -105,6 +115,7 @@ const AudioDelta = z.object({ response_id: Id, item_id: Id, delta: z.string() })
 const ResponseItemEvent = z.object({ response_id: Id, item_id: Id });
 const TranscriptDelta = z.object({ response_id: Id, item_id: Id, delta: Text });
 const TranscriptDone = z.object({ response_id: Id, item_id: Id, transcript: Text });
+const TextDone = z.object({ response_id: Id, item_id: Id, text: Text });
 const FunctionCallDone = z.object({
   response_id: Id.optional(),
   call_id: Id,
@@ -266,6 +277,10 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
   private readonly pendingCalls = new Map<string, string>();
   private continueAfterTools = false;
   private heldItems: string[] = [];
+  /** Text-only output (OpenAI and Azure with config.outputAudio false). */
+  private textOnly = false;
+  /** The one context item addContext() keeps in the conversation. */
+  private contextItem?: { id: string; confirmed: boolean };
 
   constructor(provider: RealtimeProviderId, deps: LiveRealtimeAdapterDeps) {
     super(deps, `LiveSession:${provider}`);
@@ -285,6 +300,8 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
       serverVad: !local,
       canHoldResponses: true,
       userTranscriptBeforeRelease: this.provider !== "xai" && this.transcriptionModel !== null,
+      // OpenAI and Azure hold with server turn detection still running; xAI needs a local VAD.
+      preloadContext: this.provider !== "xai",
     };
   }
 
@@ -297,6 +314,7 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
 
   protected connection(config: LiveSessionConfig) {
     this.hold = config.holdResponses === true;
+    this.textOnly = config.outputAudio === false && this.provider !== "xai";
     for (const tool of config.tools) this.toolNames.add(tool.name);
     if (this.provider === "openai")
       this.transcriptionModel =
@@ -336,23 +354,28 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
       if (config.voice) session.voice = config.voice;
       return session;
     }
+    const audio: Record<string, unknown> = {
+      input: {
+        format: PCM_FORMAT,
+        turn_detection: {
+          type: "semantic_vad",
+          create_response: !this.hold,
+          interrupt_response: true,
+        },
+        transcription: this.transcriptionModel ? { model: this.transcriptionModel } : null,
+      },
+    };
+    // Text-only sessions ask for no audio output at all, so no voice or output format.
+    if (!this.textOnly)
+      audio.output = config.voice
+        ? { format: PCM_FORMAT, voice: config.voice }
+        : { format: PCM_FORMAT };
     const session: Record<string, unknown> = {
       type: "realtime",
       instructions: config.instructions,
-      output_modalities: ["audio"],
+      output_modalities: [this.textOnly ? "text" : "audio"],
       max_output_tokens: config.maxOutputTokens,
-      audio: {
-        input: {
-          format: PCM_FORMAT,
-          turn_detection: {
-            type: "semantic_vad",
-            create_response: !this.hold,
-            interrupt_response: true,
-          },
-          transcription: this.transcriptionModel ? { model: this.transcriptionModel } : null,
-        },
-        output: config.voice ? { format: PCM_FORMAT, voice: config.voice } : { format: PCM_FORMAT },
-      },
+      audio,
       tools,
       tool_choice: "auto",
       // Keep the provider-side context inside the bound the budget reserved for.
@@ -400,17 +423,18 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
     if (session.type !== "realtime") return "session type";
     if (this.provider === "openai" && session.model !== config.model) return "model";
     const modalities = session.output_modalities;
-    if (!Array.isArray(modalities) || modalities.length !== 1 || modalities[0] !== "audio")
+    const wanted = this.textOnly ? "text" : "audio";
+    if (!Array.isArray(modalities) || modalities.length !== 1 || modalities[0] !== wanted)
       return "output modalities";
     if (!isPcmFormat(input.format)) return "input format";
-    if (!isPcmFormat(output.format)) return "output format";
+    if (!this.textOnly && !isPcmFormat(output.format)) return "output format";
     const turn = record(input.turn_detection);
     if (turn.type !== "semantic_vad" || (turn.create_response ?? true) !== !this.hold)
       return "turn_detection";
     if (this.transcriptionModel) {
       if (record(input.transcription).model !== this.transcriptionModel) return "transcription";
     } else if (input.transcription != null) return "transcription";
-    if (config.voice && output.voice !== config.voice) return "voice";
+    if (!this.textOnly && config.voice && output.voice !== config.voice) return "voice";
     if (!toolsMatch) return "tools";
     if (session.max_output_tokens !== config.maxOutputTokens) return "max_output_tokens";
     return undefined;
@@ -562,6 +586,34 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
         });
         return;
       }
+      case "response.output_text.delta":
+      case "response.text.delta": {
+        const parsed = TranscriptDelta.safeParse(message);
+        if (!parsed.success) return this.invalid(type);
+        if (this.suppressed.has(parsed.data.response_id)) return;
+        this.emit({
+          type: "transcript",
+          role: "agent",
+          text: parsed.data.delta,
+          final: false,
+          itemId: parsed.data.item_id,
+        });
+        return;
+      }
+      case "response.output_text.done":
+      case "response.text.done": {
+        const parsed = TextDone.safeParse(message);
+        if (!parsed.success) return this.invalid(type);
+        if (this.suppressed.has(parsed.data.response_id)) return;
+        this.emit({
+          type: "transcript",
+          role: "agent",
+          text: parsed.data.text,
+          final: true,
+          itemId: parsed.data.item_id,
+        });
+        return;
+      }
       case "response.function_call_arguments.done":
         this.onFunctionCall(message);
         return;
@@ -662,7 +714,18 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
     const parsed = ItemAdded.safeParse(message);
     if (!parsed.success) return;
     const { id, role, content } = parsed.data.item;
-    if (!id || role !== "user" || content?.[0]?.type !== "input_image") return;
+    if (!id || role !== "user") return;
+    if (content?.[0]?.type === "input_text") {
+      // Only addContext() adds user text items.
+      const context = this.contextItem;
+      if (context && (context.id === id || !context.confirmed)) {
+        // The provider assigned its own id: track that one so the next context deletes it.
+        context.id = id;
+        context.confirmed = true;
+      }
+      return;
+    }
+    if (content?.[0]?.type !== "input_image") return;
     const known = this.imageItems.find((item) => item.id === id);
     if (known) {
       known.confirmed = true;
@@ -740,6 +803,31 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
     }
   }
 
+  addContext(text: string, frame?: LiveFrame): void {
+    if (!this.isReady || typeof text !== "string" || !text.trim()) return;
+    const content: Record<string, unknown>[] = [
+      { type: "input_text", text: text.slice(0, MAX_CONTEXT_CHARS) },
+    ];
+    if (frame && this.imageInput === "items") {
+      if (isValidFrame(frame))
+        content.push({
+          type: "input_image",
+          image_url: `data:image/jpeg;base64,${frame.jpeg.toString("base64")}`,
+        });
+      else this.emitError("invalid_frame", "Frame must be a bounded JPEG", false);
+    }
+    // Only the latest context stays: the older one describes a window that has changed.
+    const previous = this.contextItem;
+    this.contextItem = undefined;
+    if (previous) this.sendJson({ type: "conversation.item.delete", item_id: previous.id });
+    const id = `ctx_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const sent = this.sendJson({
+      type: "conversation.item.create",
+      item: { id, type: "message", role: "user", content },
+    });
+    if (sent) this.contextItem = { id, confirmed: false };
+  }
+
   sendToolResult(callId: string, result: unknown, opts?: { frame?: LiveFrame }): void {
     if (!this.isReady) return;
     if (!this.pendingCalls.has(callId)) {
@@ -807,5 +895,6 @@ export class OpenAIRealtimeAdapter extends SocketLiveAdapter {
     this.pendingCalls.clear();
     this.heldItems = [];
     this.imageItems = [];
+    this.contextItem = undefined;
   }
 }

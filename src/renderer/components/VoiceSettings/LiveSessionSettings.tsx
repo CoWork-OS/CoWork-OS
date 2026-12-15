@@ -26,6 +26,7 @@ import {
   liveStatusLine,
   parseNumberInput,
   shortcutProblem,
+  speakRepliesHint,
   type LiveSettingsTarget,
 } from "./live-session-settings-model";
 import "./live-session-settings.css";
@@ -471,6 +472,27 @@ export function LiveSessionSettings() {
               </div>
             </div>
           )}
+
+          <div className="settings-field">
+            <label className="settings-checkbox-label">
+              <span>
+                Speak replies
+                <span className="settings-hint live-session-inline-hint">
+                  {speakRepliesHint(settings)}
+                </span>
+              </span>
+              <span className="toggle-switch">
+                <input
+                  type="checkbox"
+                  aria-label="Speak replies"
+                  checked={settings.spokenReplies}
+                  disabled={saving}
+                  onChange={(event) => void save({ spokenReplies: event.target.checked })}
+                />
+                <span className="toggle-slider" />
+              </span>
+            </label>
+          </div>
 
           <div className="settings-field">
             <label htmlFor="live-session-decider">Quick checks</label>

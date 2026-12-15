@@ -200,6 +200,21 @@ describe("pill protocol", () => {
       /not fully tracked/,
     );
   });
+
+  it("shows Done briefly after a request, still running, with the reply as its caption", () => {
+    const view = toLivePillView(
+      {
+        sessionId: "s",
+        phase: "done",
+        spendUsd: 0,
+        capUsd: 2,
+        caption: { role: "agent", text: "144" },
+      },
+      0,
+    );
+    expect(view).toMatchObject({ phase: "done", phaseLabel: "Done", running: true });
+    expect(view.caption).toEqual({ role: "agent", text: "144" });
+  });
 });
 
 describe("highlightBoundsFor", () => {

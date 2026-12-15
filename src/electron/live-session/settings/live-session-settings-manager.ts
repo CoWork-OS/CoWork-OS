@@ -153,6 +153,7 @@ export function normalizeLiveSessionSettings(value: unknown): LiveSessionSetting
       ...(structuredModel ? { structuredModel } : {}),
     },
     ignoreSpeechNotForCoWork: raw.ignoreSpeechNotForCoWork === true,
+    spokenReplies: raw.spokenReplies === true,
     idleTimeoutSec: clamp(
       raw.idleTimeoutSec,
       limits.idleTimeoutSec,

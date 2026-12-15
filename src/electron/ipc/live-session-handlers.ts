@@ -77,6 +77,7 @@ const SettingsPatchSchema = z
       .strict()
       .optional(),
     ignoreSpeechNotForCoWork: z.boolean().optional(),
+    spokenReplies: z.boolean().optional(),
     // Any finite number: the settings manager clamps each to LIVE_SESSION_LIMITS.
     idleTimeoutSec: z.number().finite().optional(),
     sessionCapUsd: z.number().finite().optional(),

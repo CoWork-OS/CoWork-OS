@@ -51,6 +51,13 @@ import type {
  *   barge-in is reported via serverContent.interrupted.
  * - Without context window compression, audio+video sessions end after 2 minutes;
  *   compression with triggerTokens = maxContextTokens keeps the context bounded.
+ * - Silent replies (config.outputAudio false): the docs show only AUDIO response
+ *   modalities for this model (native audio models answer in audio only), so the setup
+ *   keeps AUDIO. The runtime never plays it and captions from
+ *   serverContent.outputTranscription, which outputAudioTranscription turns on.
+ * - addContext() is a no-op: clientContent turns append text without a reply, but the
+ *   API has no way to remove an earlier one, so older views of the window would pile up
+ *   in the context. The model reads the window with its observe tool instead.
  */
 export const GEMINI_LIVE_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -304,6 +311,7 @@ export class GeminiLiveAdapter extends SocketLiveAdapter {
       serverVad: !this.hold,
       canHoldResponses: true,
       userTranscriptBeforeRelease: false,
+      preloadContext: false,
     };
   }
 
@@ -716,6 +724,9 @@ export class GeminiLiveAdapter extends SocketLiveAdapter {
     this.afterFrame = [];
     for (const callback of callbacks) callback();
   }
+
+  /** No-op: see the notes at the top of this file. */
+  addContext(_text: string, _frame?: LiveFrame): void {}
 
   sendToolResult(callId: string, result: unknown, opts?: { frame?: LiveFrame }): void {
     if (!this.isReady) return;

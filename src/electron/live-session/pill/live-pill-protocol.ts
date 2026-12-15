@@ -68,6 +68,7 @@ export const LIVE_PHASE_LABELS: Readonly<Record<LivePhase, string>> = {
   thinking: "Thinking",
   speaking: "Speaking",
   acting: "Acting",
+  done: "Done",
   paused: "Paused",
   waiting: "Waiting for you",
   ending: "Ending…",
@@ -191,6 +192,7 @@ const RUNNING_PHASES: ReadonlySet<LivePhase> = new Set([
   "thinking",
   "speaking",
   "acting",
+  "done",
   "paused",
   "waiting",
 ]);

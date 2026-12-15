@@ -179,6 +179,7 @@ export function buildLivePillHtml(): string {
   body[data-phase="thinking"] .dot { background: #ffd60a; }
   body[data-phase="speaking"] .dot { background: #64d2ff; }
   body[data-phase="acting"] .dot { background: #bf5af2; }
+  body[data-phase="done"] .dot { background: #32d74b; }
   body[data-phase="paused"] .dot, body[data-phase="waiting"] .dot { background: #ff9f0a; }
   body[data-phase="error"] .dot { background: #ff453a; }
   .phase { font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -277,7 +278,7 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
     phase.textContent = String(view.phaseLabel || "");
     target.hidden = !view.target;
     target.textContent = view.target ? String(view.target) : "";
-    const quiet = ["listening", "thinking", "speaking", "acting"].indexOf(view.phase) >= 0;
+    const quiet = ["listening", "thinking", "speaking", "acting", "done"].indexOf(view.phase) >= 0;
     const useCaption = view.caption && (quiet || !view.message);
     let text = useCaption ? String(view.caption.text) : String(view.message || "");
     if (text.length > CAPTION_CHARS) text = "…" + text.slice(text.length - CAPTION_CHARS + 1);

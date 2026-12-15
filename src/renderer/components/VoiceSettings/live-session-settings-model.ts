@@ -2,7 +2,12 @@
  * Pure helpers for Settings > Voice > Live session: the readiness checklist rows, the status
  * line and number parsing. Kept apart from the component so they can be tested without a DOM.
  */
-import type { LivePhase, LiveReadiness, LiveSessionStatus } from "../../../shared/live-session";
+import type {
+  LivePhase,
+  LiveReadiness,
+  LiveSessionSettings,
+  LiveSessionStatus,
+} from "../../../shared/live-session";
 import type { LiveShortcutStatus } from "../../../shared/live-session-ipc";
 import { formatLiveSessionAccelerator } from "../../../shared/live-session-accelerator";
 
@@ -22,6 +27,7 @@ const PHASE_WORDS: Record<LivePhase, string> = {
   thinking: "thinking",
   speaking: "speaking",
   acting: "acting",
+  done: "done",
   paused: "paused",
   waiting: "waiting for you",
   ending: "ending",
@@ -123,6 +129,22 @@ export function liveStatusLine(status: LiveSessionStatus | null): string | null 
   const phase = status.phase ? PHASE_WORDS[status.phase] : "running";
   const app = status.target?.appName?.trim();
   return app ? `Live in ${app} · ${phase}` : `Live session · ${phase}`;
+}
+
+/** The hint under "Speak replies" for the chosen voice model. */
+export function speakRepliesHint(
+  settings: Pick<LiveSessionSettings, "spokenReplies" | "realtime">,
+): string {
+  const provider = settings.realtime.provider;
+  if (settings.spokenReplies)
+    return provider === "voice-pipeline"
+      ? "CoWork reads its replies aloud with the text-to-speech provider in Settings > Voice."
+      : "CoWork reads its replies aloud in the voice above.";
+  const silent =
+    "CoWork works without talking. Its few replies (an answer you asked for, a question back, or a failure) show in the pill.";
+  return provider === "xai" || provider === "gemini"
+    ? `${silent} This voice model always answers in audio, so replies are still made as audio and billed, just not played.`
+    : silent;
 }
 
 /** A plain sentence about the shortcut, or null when it is registered or turned off. */

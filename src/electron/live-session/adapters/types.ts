@@ -36,6 +36,12 @@ export interface LiveAdapterCapabilities {
    * releaseResponse(); false when the provider only transcribes after release.
    */
   userTranscriptBeforeRelease?: boolean;
+  /**
+   * Added. True when holding every turn costs nothing extra (turn detection keeps running
+   * as it does without a hold) and addContext() reaches the model before the held response,
+   * so the runtime may always hold a turn to add the current view of the window first.
+   */
+  preloadContext?: boolean;
 }
 
 export interface LiveToolSpec {
@@ -59,6 +65,12 @@ export interface LiveSessionConfig {
    * until releaseResponse(); discardTurn() drops that turn instead.
    */
   holdResponses?: boolean;
+  /**
+   * Added. False: the model answers in text only and no reply is spoken. Adapters whose
+   * provider documents text-only output for the model ask for it; the others keep
+   * receiving audio, which the runtime never plays, and caption from its transcript.
+   */
+  outputAudio: boolean;
   /**
    * Added (OpenAI and Azure only). Model used to transcribe user speech. On Azure
    * this is a deployment name. null turns input transcription off. Input
@@ -146,6 +158,13 @@ export interface LiveModelAdapter {
   sendFrame(frame: LiveFrame): void;
   /** Then lets the model continue. */
   sendToolResult(callId: string, result: unknown, opts?: { frame?: LiveFrame }): void;
+  /**
+   * Added. Puts text (and a frame, when the model takes images) into the conversation
+   * without asking for a response, for the response a held turn releases next. Only the
+   * latest context is kept: an older one is removed. A no-op where the provider has no
+   * clean way to do this.
+   */
+  addContext(text: string, frame?: LiveFrame): void;
   releaseResponse(): void;
   discardTurn(): void;
   /** Stop the current response; OpenAI-style: truncate the assistant audio item to playedMs. */

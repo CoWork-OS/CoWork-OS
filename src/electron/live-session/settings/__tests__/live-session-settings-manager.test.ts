@@ -107,6 +107,14 @@ describe("normalizeLiveSessionSettings", () => {
     expect(normalizeLiveSessionSettings({ idleTimeoutSec: 61.6 }).idleTimeoutSec).toBe(62);
   });
 
+  it("keeps replies silent unless Speak replies is exactly on", () => {
+    expect(DEFAULT_LIVE_SESSION_SETTINGS.spokenReplies).toBe(false);
+    expect(normalizeLiveSessionSettings({}).spokenReplies).toBe(false);
+    expect(normalizeLiveSessionSettings({ spokenReplies: true }).spokenReplies).toBe(true);
+    expect(normalizeLiveSessionSettings({ spokenReplies: "true" }).spokenReplies).toBe(false);
+    expect(normalizeLiveSessionSettings({ spokenReplies: 1 }).spokenReplies).toBe(false);
+  });
+
   it("uses the defaults for non-numbers instead of the minimum", () => {
     const value = normalizeLiveSessionSettings({ sessionCapUsd: "5", lifetimeCapUsd: NaN });
     expect(value.sessionCapUsd).toBe(DEFAULT_LIVE_SESSION_SETTINGS.sessionCapUsd);

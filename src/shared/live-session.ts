@@ -44,6 +44,11 @@ export interface LiveSessionSettings {
   };
   /** Hold each reply until the quick check says the speech was meant for CoWork. */
   ignoreSpeechNotForCoWork: boolean;
+  /**
+   * Say replies out loud. Off by default: CoWork works silently and shows its few short
+   * replies (an answer, a question back, a failure) in the pill.
+   */
+  spokenReplies: boolean;
   /** Ends the session after this long with no speech and no action. */
   idleTimeoutSec: number;
   sessionCapUsd: number;
@@ -67,6 +72,7 @@ export const DEFAULT_LIVE_SESSION_SETTINGS: LiveSessionSettings = {
   realtime: { provider: "openai" },
   decider: { id: "local" },
   ignoreSpeechNotForCoWork: false,
+  spokenReplies: false,
   idleTimeoutSec: 120,
   sessionCapUsd: 2,
   sessionMinutesCap: 15,
@@ -86,6 +92,8 @@ export type LivePhase =
   | "thinking"
   | "speaking"
   | "acting"
+  /** Briefly, after a request is finished; then listening again. */
+  | "done"
   | "paused"
   | "waiting"
   | "ending"

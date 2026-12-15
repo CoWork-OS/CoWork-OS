@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildAssistantApprovalRequest } from "../../../agent/assistant-approval";
 import { NativeAppTools } from "../../../agent/tools/native-app-tools";
 import { LiveSessionCapability, LiveTaskRegistry } from "../live-task-registry";
 
@@ -92,6 +93,31 @@ describe("native_app in a live session", () => {
     expect(f.runtime.background.mock.calls[0]).toHaveLength(1);
   });
 
+  it("reads back after a live action without a screenshot; every other readback keeps it", async () => {
+    const capability = register();
+    const live = fixture("live-task", capability);
+    live.runtime.background.mockImplementation(async (...args: unknown[]) => {
+      const request = args[0] as Record<string, unknown>;
+      return request.action === "observe" && request.screenshot === true
+        ? { dispatch: "acknowledged", capture: { pngBase64: "iVBORw0KGgo=", width: 1, height: 1 } }
+        : { dispatch: "acknowledged" };
+    });
+    const result = (await live.tools.run(press())) as Record<string, unknown>;
+    expect(live.runtime.background.mock.calls[1]?.[0]).toMatchObject({
+      action: "observe",
+      screenshot: false,
+    });
+    expect(result.imageBase64).toBeUndefined();
+
+    // The same task's other window, and a task without the capability, keep the screenshot.
+    live.runtime.background.mockClear();
+    await live.tools.run(press(42, 101));
+    expect(live.runtime.background.mock.calls[1]?.[0]).toMatchObject({ screenshot: true });
+    const regular = fixture("regular-task");
+    await regular.tools.run(press());
+    expect(regular.runtime.background.mock.calls[1]?.[0]).toMatchObject({ screenshot: true });
+  });
+
   it("gives a registry the daemon builds for the same task no allowance and no live consent", async () => {
     register();
     const daemonBuilt = fixture("live-task");
@@ -132,8 +158,14 @@ describe("native_app in a live session", () => {
     expect(type).toBe("computer_use");
     expect(description).toMatch(/Target \(com\.example\.target\) during this live session/);
     expect(description).toMatch(
-      /CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it/,
+      /CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it\.$/,
     );
+    // The card's question reads as sentences: "...use it. Scope: ...".
+    const question = buildAssistantApprovalRequest("computer_use", String(description), {
+      ...(details as Record<string, unknown>),
+      permissionPrompt: { scopePreview: "Target" },
+    }).questions[0]?.question;
+    expect(question).toMatch(/pauses when you use it\. Scope: Target\./);
     expect(details).toMatchObject({ backgroundOnly: false, liveSession: true });
     expect(String((details as Record<string, unknown>).taskConsentScope)).not.toMatch(
       /no foreground/,

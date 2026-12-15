@@ -7,6 +7,10 @@
  *
  * Element ids shown to the model are "<view>.<n>": the view number changes with every
  * observation, so an id from an older view is refused instead of hitting another element.
+ *
+ * `steps` runs several of the single actions in order in one call. Each step is checked,
+ * confirmed and run exactly as the single action would be; the runtime stops at the first
+ * step that fails.
  */
 import { z } from "zod";
 import type { LiveToolSpec } from "../adapters/types";
@@ -14,6 +18,7 @@ import { TASK_PROPOSAL_LIMITS } from "../../../shared/task-proposals";
 
 export const LIVE_TOOL_NAMES = [
   "observe",
+  "steps",
   "press",
   "set_text",
   "type_text",
@@ -93,27 +98,50 @@ const ElementId = z
   .trim()
   .regex(/^\d{1,6}\.\d{1,4}$/, "Use an element id like 3.7 from the latest view");
 const Coordinate = z.number().finite().min(0).max(100_000);
+/** The most actions one steps call may run. */
+export const MAX_LIVE_STEPS = 20;
+
+const PressArgs = z.object({ token: ElementId }).strict();
+const SetTextArgs = z.object({ token: ElementId, text: z.string().max(10_000) }).strict();
+const TypeTextArgs = z.object({ text: z.string().min(1).max(2000) }).strict();
+const KeyArgs = z
+  .object({
+    name: z.enum(KEY_NAMES),
+    modifiers: z.array(z.enum(MODIFIERS)).max(4).optional(),
+  })
+  .strict();
+const ClickArgs = z
+  .object({ x: Coordinate, y: Coordinate, double: z.boolean().optional() })
+  .strict();
+const ScrollArgs = z
+  .object({
+    x: Coordinate,
+    y: Coordinate,
+    dx: z.number().int().min(-50).max(50),
+    dy: z.number().int().min(-50).max(50),
+  })
+  .strict();
+
+/** One step of `steps`: a single action's name in `action`, with that action's fields. */
+const LiveStep = z.discriminatedUnion("action", [
+  PressArgs.extend({ action: z.literal("press") }),
+  SetTextArgs.extend({ action: z.literal("set_text") }),
+  TypeTextArgs.extend({ action: z.literal("type_text") }),
+  KeyArgs.extend({ action: z.literal("key") }),
+  ClickArgs.extend({ action: z.literal("click") }),
+  ScrollArgs.extend({ action: z.literal("scroll") }),
+]);
+export type LiveStep = z.infer<typeof LiveStep>;
 
 export const LIVE_TOOL_ARGS = {
   observe: z.object({}).strict(),
-  press: z.object({ token: ElementId }).strict(),
-  set_text: z.object({ token: ElementId, text: z.string().max(10_000) }).strict(),
-  type_text: z.object({ text: z.string().min(1).max(2000) }).strict(),
-  key: z
-    .object({
-      name: z.enum(KEY_NAMES),
-      modifiers: z.array(z.enum(MODIFIERS)).max(4).optional(),
-    })
-    .strict(),
-  click: z.object({ x: Coordinate, y: Coordinate, double: z.boolean().optional() }).strict(),
-  scroll: z
-    .object({
-      x: Coordinate,
-      y: Coordinate,
-      dx: z.number().int().min(-50).max(50),
-      dy: z.number().int().min(-50).max(50),
-    })
-    .strict(),
+  steps: z.object({ steps: z.array(LiveStep).min(1).max(MAX_LIVE_STEPS) }).strict(),
+  press: PressArgs,
+  set_text: SetTextArgs,
+  type_text: TypeTextArgs,
+  key: KeyArgs,
+  click: ClickArgs,
+  scroll: ScrollArgs,
   look: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
   start_task: z
     .object({
@@ -134,6 +162,15 @@ export const LIVE_TOOL_ARGS = {
 export type LiveToolCall = {
   [K in LiveToolName]: { name: K; args: z.infer<(typeof LIVE_TOOL_ARGS)[K]> };
 }[LiveToolName];
+
+export type LiveActionName = "press" | "set_text" | "type_text" | "key" | "click" | "scroll";
+export type LiveActionCall = Extract<LiveToolCall, { name: LiveActionName }>;
+
+/** The single action a step stands for. */
+export function stepToCall(step: LiveStep): LiveActionCall {
+  const { action, ...args } = step;
+  return { name: action, args } as LiveActionCall;
+}
 
 /** Validates a model tool call. Unknown tools and bad arguments are refused here. */
 export function parseLiveToolCall(
@@ -187,7 +224,41 @@ export function buildLiveToolSpecs(options: {
   const specs: LiveToolSpec[] = [
     spec(
       "observe",
-      "Read the app window now: its elements with ids to act on. Call before acting and whenever you are unsure what is on screen.",
+      "Read the app window now: its elements with ids to act on. Call it only when you have no current view or need a newer one.",
+    ),
+    spec(
+      "steps",
+      `Run several actions in order in one call: the fastest way to do a request. Each step is one of press, set_text, type_text, key, click or scroll, with that action's fields. Element ids come from the latest view; later steps find the same elements again after earlier steps change the window. Stops at the first step that fails and says what was done. At most ${MAX_LIVE_STEPS} steps.`,
+      {
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_LIVE_STEPS,
+          items: {
+            type: "object",
+            properties: {
+              action: {
+                type: "string",
+                enum: ["press", "set_text", "type_text", "key", "click", "scroll"],
+              },
+              ...TOKEN_PARAM,
+              text: {
+                type: "string",
+                description: "set_text: the new full text; type_text: text to type",
+              },
+              name: { type: "string", enum: KEY_NAMES, description: "key: key name" },
+              modifiers: { type: "array", items: { type: "string", enum: [...MODIFIERS] } },
+              ...point,
+              double: { type: "boolean", description: "click: double-click" },
+              dx: { type: "integer", description: "scroll: horizontal lines" },
+              dy: { type: "integer", description: "scroll: vertical lines" },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
+        },
+      },
+      ["steps"],
     ),
     spec("press", "Press a button, link, menu item, checkbox or tab by element id.", TOKEN_PARAM, [
       "token",
@@ -315,6 +386,20 @@ const INTERACTIVE_ROLES = new Set([
   "AXDisclosureTriangle",
   "AXCell",
 ]);
+/** Never listed: the window itself (its title is the view's `window`) and split bars. */
+const UNLISTED_ROLES = new Set(["AXWindow", "AXSplitter"]);
+/** Text roles whose label is their text. */
+const TEXT_ROLES = new Set(["AXStaticText", "AXHeading"]);
+/** Actions that do not make an element worth acting on. */
+const PASSIVE_ACTIONS = new Set([
+  "AXRaise",
+  "AXShowMenu",
+  "AXScrollToVisible",
+  "AXScrollLeftByPage",
+  "AXScrollRightByPage",
+  "AXScrollUpByPage",
+  "AXScrollDownByPage",
+]);
 export const MAX_LISTED_ELEMENTS = 80;
 const LABEL_CHARS = 80;
 const VALUE_CHARS = 120;
@@ -326,6 +411,33 @@ function clean(text: string | undefined, max: number): string {
     .replace(/\s+/g, " ")
     .trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/**
+ * The actions of a row a press could use, or undefined when the helper did not list them.
+ * Custom actions ("Name:…") and passive ones (raise, show menu, scroll by page) don't count.
+ */
+function usableActions(row: LiveAxRow): string[] | undefined {
+  const actions = (row as { actions?: unknown }).actions;
+  if (!Array.isArray(actions)) return undefined;
+  return actions.filter(
+    (action): action is string =>
+      typeof action === "string" && !action.startsWith("Name:") && !PASSIVE_ACTIONS.has(action),
+  );
+}
+
+/**
+ * Whether the compact view lists a row: anything with text, something to do or something to
+ * fill. Layout containers (groups, split groups, scroll areas, toolbars) and the window are
+ * left out. Without an action list from the helper, labelled rows are kept as before.
+ */
+function listable(row: LiveAxRow, label: string, value: string): boolean {
+  const role = row.role ?? "";
+  if (UNLISTED_ROLES.has(role)) return false;
+  if (value || INTERACTIVE_ROLES.has(role)) return true;
+  const actions = usableActions(row);
+  if (actions === undefined) return Boolean(label);
+  return actions.length > 0 || row.canSetValue === true || (TEXT_ROLES.has(role) && Boolean(label));
 }
 
 export interface LiveViewEntry {
@@ -417,6 +529,11 @@ export class LiveView {
     return best;
   }
 
+  /** The current view's rows by id: steps resolve their ids in it after later views. */
+  rows(): ReadonlyMap<string, LiveAxRow> {
+    return new Map(this.entries);
+  }
+
   /** Rows with the same role, title, description and identifier as this one. */
   matching(row: LiveAxRow): LiveAxRow[] {
     const same = (a?: string, b?: string) => (a ?? "") === (b ?? "");
@@ -455,7 +572,7 @@ export class LiveView {
       const role = row.role ?? "";
       const label = clean(row.title || row.description || row.identifier, LABEL_CHARS);
       const value = row.secure ? "" : clean(row.value, VALUE_CHARS);
-      if (!label && !value && !INTERACTIVE_ROLES.has(role)) continue;
+      if (!listable(row, label, value)) continue;
       if (lines.length >= MAX_LISTED_ELEMENTS) {
         skipped += 1;
         continue;

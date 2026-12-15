@@ -116,6 +116,7 @@ export abstract class SocketLiveAdapter implements LiveModelAdapter {
   abstract sendAudio(pcm16: Buffer): void;
   abstract sendFrame(frame: LiveFrame): void;
   abstract sendToolResult(callId: string, result: unknown, opts?: { frame?: LiveFrame }): void;
+  abstract addContext(text: string, frame?: LiveFrame): void;
   abstract releaseResponse(): void;
   abstract discardTurn(): void;
   abstract interrupt(playedMs?: number): void;

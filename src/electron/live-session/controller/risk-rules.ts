@@ -120,11 +120,20 @@ export function refusedLiveTarget(bundleId: string): string | undefined {
     : "Live sessions don't work in System Settings or other system apps. Switch to another app and try again.";
 }
 
+/** The element's title, description and identifier, each said once ("Clear", not "Clear Clear"). */
 function elementText(element: LiveRiskElement | undefined): string {
   if (!element) return "";
-  return [element.title, element.description, element.identifier]
-    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-    .join(" ");
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const part of [element.title, element.description, element.identifier]) {
+    if (typeof part !== "string") continue;
+    const text = part.trim();
+    const key = text.toLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    parts.push(text);
+  }
+  return parts.join(" ");
 }
 
 function isMessagingContext(input: LiveRiskInput): boolean {

@@ -14,6 +14,7 @@ import { ComputerUseSessionManager } from "../../computer-use/session-manager";
 import { ComputerViewService } from "../../computer-use/computer-view-service";
 import { getDefaultRuntimeToolMetadata } from "./runtime-tool-definition";
 import { requireNativeDesktopSession } from "../../applications/native-desktop-session";
+import { LiveTaskRegistry } from "../../live-session/controller/live-task-registry";
 
 const positive = z.number().int().positive();
 const target = { pid: positive, windowId: positive };
@@ -253,13 +254,20 @@ export class NativeAppTools {
     if (!bundleId) throw new Error("Selected app exited or has no stable bundle identity");
     // The app's name, when it is running, for the approval ("Always allow TextEdit").
     const appName = apps.find((app) => app.bundleId === bundleId)?.appName;
+    // A live session may act in its target app while that app is in front (see
+    // LiveTaskRegistry), so its consent must not promise background-only control.
+    // Every other task, and any other app, keeps the background-only wording.
+    const liveConsent = LiveTaskRegistry.get(this.taskId)?.bundleId === bundleId;
     const details = {
       tool: "native_app",
       kind: "native_background_app",
       bundleId,
       ...(appName && appName !== "Unknown App" ? { targetApp: appName } : {}),
-      backgroundOnly: true,
-      taskConsentScope: `background observation, clicking and typing in ${bundleId}; no foreground or clipboard access`,
+      backgroundOnly: !liveConsent,
+      ...(liveConsent ? { liveSession: true } : {}),
+      taskConsentScope: liveConsent
+        ? `observation, clicking and typing in ${bundleId}, also while it is in front but only when your keyboard and mouse have been still; it pauses when you use the app; no clipboard access`
+        : `background observation, clicking and typing in ${bundleId}; no foreground or clipboard access`,
       taskConsentLabel: "Allow for this task",
     };
     const authority =
@@ -272,7 +280,9 @@ export class NativeAppTools {
       const approved = await this.daemon.requestApproval(
         this.taskId,
         "computer_use",
-        `Control ${bundleId} in the background for this task`,
+        liveConsent
+          ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it`
+          : `Control ${bundleId} in the background for this task`,
         details,
       );
       assertPrivateCaptureAllowed();
@@ -329,7 +339,23 @@ export class NativeAppTools {
     try {
       assertPrivateCaptureAllowed();
       dispatched = !readOnly;
-      let result = await this.runtime.background({ ...input, session: this.session, attemptId });
+      // Live sessions only: an action on the one window the session watches may dispatch
+      // while that app is in front, after the person's input has been idle this long
+      // (LiveTaskRegistry). It is a typed option, never part of the tool input, and any
+      // other task, pid or window gets none, so regular tasks keep refusing with
+      // user_conflict whenever their target app is in front.
+      const liveIdleMs = readOnly
+        ? undefined
+        : LiveTaskRegistry.liveIdleMsFor(
+            this.taskId,
+            "pid" in input ? input.pid : undefined,
+            "windowId" in input ? input.windowId : undefined,
+          );
+      const request = { ...input, session: this.session, attemptId };
+      let result =
+        liveIdleMs === undefined
+          ? await this.runtime.background(request)
+          : await this.runtime.background(request, { liveIdleMs });
       assertPrivateCaptureAllowed();
       if (!readOnly && input.action !== "launch") {
         try {

@@ -4,16 +4,12 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-// Track writes manually since mocking fs can be complex
-let writeCount = 0;
-
 // Mock fs module entirely
 vi.mock("fs", () => ({
   default: {
     existsSync: vi.fn().mockReturnValue(false),
     readFileSync: vi.fn().mockReturnValue("{}"),
     writeFileSync: vi.fn().mockImplementation((_path: string, content: string) => {
-      writeCount++;
       JSON.parse(content);
     }),
     mkdirSync: vi.fn(),
@@ -21,7 +17,6 @@ vi.mock("fs", () => ({
   existsSync: vi.fn().mockReturnValue(false),
   readFileSync: vi.fn().mockReturnValue("{}"),
   writeFileSync: vi.fn().mockImplementation((_path: string, content: string) => {
-    writeCount++;
     JSON.parse(content);
   }),
   mkdirSync: vi.fn(),
@@ -40,7 +35,6 @@ import { BuiltinToolsSettingsManager } from "../builtin-settings";
 describe("BuiltinToolsSettingsManager - webfetch category", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    writeCount = 0;
     BuiltinToolsSettingsManager.clearCache();
   });
 

@@ -381,11 +381,8 @@ export async function probeImsg(
       stdio: ["pipe", "pipe", "pipe"],
     });
 
-    let output = "";
-
-    child.stdout?.on("data", (chunk) => {
-      output += chunk.toString();
-    });
+    // Drain stdout so the child can exit and emit "close"; the version text is not needed.
+    child.stdout?.resume();
 
     child.on("error", (err) => {
       clearTimeout(timeout);

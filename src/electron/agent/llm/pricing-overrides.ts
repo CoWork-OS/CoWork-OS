@@ -58,6 +58,12 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
     },
   },
   // Retired Anthropic models (list prices at retirement).
+  "claude-sonnet-4-5": {
+    inputPer1M: 3.0,
+    outputPer1M: 15.0,
+    cachedInputPer1M: 0.3,
+    cacheWritePer1M: 3.75,
+  },
   "claude-sonnet-4": { inputPer1M: 3.0, outputPer1M: 15.0, cachedInputPer1M: 0.3 },
   "claude-3-5-sonnet": { inputPer1M: 3.0, outputPer1M: 15.0, cachedInputPer1M: 0.3 },
   "claude-3-5-haiku": { inputPer1M: 0.8, outputPer1M: 4.0, cachedInputPer1M: 0.08 },
@@ -80,6 +86,10 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
   o1: { inputPer1M: 15.0, outputPer1M: 60.0, cachedInputPer1M: 7.5 },
   // https://developers.openai.com/api/docs/models/o1-pro
   "o1-pro": { inputPer1M: 150.0, outputPer1M: 600.0 },
+  // https://developers.openai.com/api/docs/models/o3
+  o3: { inputPer1M: 2.0, outputPer1M: 8.0, cachedInputPer1M: 0.5 },
+  // https://developers.openai.com/api/docs/models/o3-pro
+  "o3-pro": { inputPer1M: 20.0, outputPer1M: 80.0 },
   // https://developers.openai.com/api/docs/models/o3-mini
   "o3-mini": { inputPer1M: 1.1, outputPer1M: 4.4, cachedInputPer1M: 0.55 },
   // https://developers.openai.com/api/docs/models/o4-mini

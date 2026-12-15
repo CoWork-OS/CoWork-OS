@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import {
   spreadsheetColumnLetter,
   type SpreadsheetPreview,
@@ -85,7 +86,7 @@ async function resolveWorkbookPathWithinWorkspace(
     : path.resolve(workspaceRealPath, filePath);
   const fileRealPath = await fs.realpath(candidatePath);
   const relative = path.relative(workspaceRealPath, fileRealPath);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (!relative || relativePathEscapes(relative)) {
     throw new Error("Spreadsheet workbook path must stay within the workspace");
   }
   return {

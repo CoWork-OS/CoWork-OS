@@ -31,6 +31,7 @@ import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import * as path from "path";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 
 const log = createLogger("CanvasTools");
 
@@ -778,7 +779,7 @@ export class CanvasTools {
         const absolute = path.join(result.targetDir, file);
         const relative = path.relative(path.resolve(this.workspace.path), absolute);
         this.daemon.logEvent(this.taskId, "file_created", {
-          path: relative && !relative.startsWith("..") ? relative : absolute,
+          path: relative && !relativePathEscapes(relative) ? relative : absolute,
           type: "canvas_export",
         });
       }

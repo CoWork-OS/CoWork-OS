@@ -214,6 +214,7 @@ import type {
   TurnChangesUndoResult,
 } from "../../shared/turn-changes";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { relativePathEscapes } from "../utils/path-containment";
 import {
   loadSessionRetentionSettings,
   saveSessionRetentionSettings,
@@ -20044,7 +20045,7 @@ export class AgentDaemon extends EventEmitter {
     const list = (paths: string[]) => {
       const shown = paths.slice(0, 40).map((filePath) => {
         const relative = workspacePath ? path.relative(workspacePath, filePath) : "";
-        return `- ${JSON.stringify(relative && !relative.startsWith("..") ? relative : filePath)}`;
+        return `- ${JSON.stringify(relative && !relativePathEscapes(relative) ? relative : filePath)}`;
       });
       return [
         ...shown,

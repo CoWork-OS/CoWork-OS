@@ -43,6 +43,7 @@ import {
 } from "./macos-toolchain-access";
 import { BoundedOutputBuffer } from "./bounded-output";
 import { createLogger } from "../../utils/logger";
+import { isPathInside } from "../../utils/path-containment";
 
 const log = createLogger("MacOSSandbox");
 
@@ -913,8 +914,7 @@ ${ownSockets}
   }
 
   private isPathWithin(parentPath: string, candidatePath: string): boolean {
-    const relative = path.relative(path.resolve(parentPath), path.resolve(candidatePath));
-    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    return isPathInside(path.resolve(parentPath), path.resolve(candidatePath));
   }
 
   private getRuntimeTempDirIfScoped(): string {

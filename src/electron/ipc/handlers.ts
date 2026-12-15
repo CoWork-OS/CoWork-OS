@@ -129,6 +129,7 @@ import { promises as dns } from "dns";
 import mime from "mime-types";
 import { z } from "zod";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { isPathInside, relativePathEscapes } from "../utils/path-containment";
 import { resolveImageOcrChars, runOcrFromImagePath, shouldRunImageOcr } from "./image-viewer-ocr";
 import { parseUsageInsightsDateRange } from "../../shared/usageInsightsDates";
 import { isResolvedPathInsideRoot, resolveRealPathWithinWorkspace } from "./viewer-path-security";
@@ -1453,7 +1454,7 @@ async function resolveWorkspaceContainedCwd(workspacePath: string, cwd?: string)
         : path.resolve(workspaceRealPath, cwd);
   const candidateRealPath = await fs.realpath(candidate);
   const relative = path.relative(workspaceRealPath, candidateRealPath);
-  if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) {
+  if (relativePathEscapes(relative)) {
     throw new Error("Terminal cwd must stay within the workspace.");
   }
   return candidateRealPath;
@@ -2242,9 +2243,7 @@ export async function setupIpcHandlers(
     const normalizedWorkspace = await resolveRegisteredWorkspaceRoot(workspacePath);
     if (!normalizedWorkspace) return false;
     const normalizedFile = path.resolve(normalizedWorkspace, filePath);
-    const relative = path.relative(normalizedWorkspace, normalizedFile);
-    // If relative path starts with '..' or is absolute, it's outside workspace
-    return !relative.startsWith("..") && !path.isAbsolute(relative);
+    return isPathInside(normalizedWorkspace, normalizedFile);
   };
 
   const normalizePotentialPath = (rawPath: string): string => {
@@ -11904,12 +11903,12 @@ export async function setupIpcHandlers(
         throw new AnswerDataError(`File not found: ${filePath}`);
       });
       const relative = path.relative(root, readPath);
-      if (relative.startsWith("..") || path.isAbsolute(relative) || hasHiddenSegment(relative)) {
+      if (relativePathEscapes(relative) || hasHiddenSegment(relative)) {
         throw new AnswerDataError("Data files must be in the workspace, outside hidden folders");
       }
       const userData = await fs.realpath(getUserDataDir()).catch(() => getUserDataDir());
       const fromUserData = path.relative(userData, readPath);
-      if (!fromUserData.startsWith("..") && !path.isAbsolute(fromUserData)) {
+      if (!relativePathEscapes(fromUserData)) {
         throw new AnswerDataError("CoWork's own data cannot be used as answer data");
       }
       if (evaluateWorkspaceFilesystemAccess(workspace, readPath, "read").decision !== "allow") {

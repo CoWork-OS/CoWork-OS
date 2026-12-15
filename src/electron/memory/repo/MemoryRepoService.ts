@@ -25,6 +25,7 @@ import type {
   MemoryRepoStatusReport,
 } from "../../../shared/memory-repo-types";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 import {
   screenMemoryText,
   workspaceMemoryPolicyDecision,
@@ -2331,7 +2332,7 @@ export class MemoryRepoService {
 
   private async hasSymlinkUnderRoot(absolute: string, includeLeaf: boolean): Promise<boolean> {
     const relative = path.relative(this.root, absolute);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return true;
+    if (!relative || relativePathEscapes(relative)) return true;
     const segments = relative.split(path.sep);
     let current = this.root;
     const rootStat = await fs.lstat(current).catch(() => null);

@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import * as path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 import { resolveDocumentOutputs } from "./skills/document";
 import { requestsMatchingOutputs } from "./executor-verification-repair-utils";
 
@@ -196,7 +197,7 @@ export class MatchingDocumentFormatsGuard {
     let value = String(filename || "").trim();
     if (this.workspacePath && path.isAbsolute(value)) {
       const relative = path.relative(this.workspacePath, value);
-      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) value = relative;
+      if (relative && !relativePathEscapes(relative)) value = relative;
     }
     return value
       .replace(/\\/g, "/")

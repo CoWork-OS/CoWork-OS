@@ -1,4 +1,5 @@
 import * as path from "path";
+import { relativePathEscapes } from "./path-containment";
 import * as fs from "fs/promises";
 
 const MAX_INLINE_ASSET_BYTES = 1024 * 1024;
@@ -58,7 +59,7 @@ function resolveAssetPath(rawUrl: string, baseDir: string, workspaceRoot?: strin
   const resolved = path.resolve(baseDir, assetUrl.startsWith("/") ? `.${assetUrl}` : assetUrl);
   if (!workspaceRoot) return resolved;
   const relative = path.relative(path.resolve(workspaceRoot), resolved);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  if (relativePathEscapes(relative)) return null;
   return resolved;
 }
 
@@ -92,7 +93,7 @@ async function readInlineableAsset(
       state.realpathFile(assetPath),
     ]);
     const relative = path.relative(realWorkspaceRoot, realAssetPath);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (relativePathEscapes(relative)) return null;
     readablePath = realAssetPath;
   }
   if (state.authorizeReadPath) {

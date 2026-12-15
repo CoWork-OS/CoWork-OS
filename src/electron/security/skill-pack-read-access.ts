@@ -25,6 +25,7 @@ import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
 import type { CustomSkill } from "../../shared/types";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { isPathInside } from "../utils/path-containment";
 
 /** One applied skill's read grant: its pack and that pack's canonical root at grant time. */
 export interface SkillPackReadGrant {
@@ -46,8 +47,7 @@ const accessScope = new AsyncLocalStorage<readonly SkillPackReadGrant[]>();
 
 /** Lexical containment of two absolute, already normalized paths. */
 function isWithin(parent: string, candidate: string): boolean {
-  const relative = nodePath.relative(parent, candidate);
-  return relative === "" || (!relative.startsWith("..") && !nodePath.isAbsolute(relative));
+  return isPathInside(parent, candidate);
 }
 
 /** Real path of an existing directory, or null. Kept local: access-profile-paths imports us. */

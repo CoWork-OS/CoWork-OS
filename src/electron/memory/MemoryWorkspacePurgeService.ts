@@ -27,6 +27,7 @@ import fs from "fs/promises";
 import fsSync from "fs";
 import path from "path";
 import { createLogger } from "../utils/logger";
+import { relativePathEscapes } from "../utils/path-containment";
 import { ChronicleObservationRepository } from "../chronicle/ChronicleObservationRepository";
 import { CuratedMemoryService } from "./CuratedMemoryService";
 import { stripCuratedKitBlocksOnce } from "./kit-block-strip";
@@ -115,7 +116,7 @@ function resolveConfinedDir(workspacePath: string, relativeDir: string): string 
   const dirReal = realpathOrNull(path.join(workspacePath, relativeDir));
   if (!workspaceReal || !dirReal || dirReal === workspaceReal) return null;
   const relative = path.relative(workspaceReal, dirReal);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  if (!relative || relativePathEscapes(relative)) return null;
   return dirReal;
 }
 

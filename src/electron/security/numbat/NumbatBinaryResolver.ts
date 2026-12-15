@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getUserDataDir } from "../../utils/user-data-dir";
+import { relativePathEscapes } from "../../utils/path-containment";
 
 interface NumbatTargetManifest {
   path: string;
@@ -192,7 +193,7 @@ export function resolveNumbatBinary(): ResolvedNumbatBinary {
   const manifestDir = fs.realpathSync(path.dirname(manifestPath));
   const bundledPath = path.resolve(manifestDir, target.path);
   const relativeTarget = path.relative(manifestDir, bundledPath);
-  if (!relativeTarget || relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) {
+  if (!relativeTarget || relativePathEscapes(relativeTarget)) {
     throw new Error("Pinned Numbat runtime must be contained in its trusted resource directory");
   }
   assertSafeBinary(bundledPath, target.sha256);

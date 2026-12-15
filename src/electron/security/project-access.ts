@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
+import { relativePathEscapes } from "../utils/path-containment";
 
 type ProjectAccessConfig = {
   allow: Set<string>;
@@ -20,7 +21,7 @@ export function getWorkspaceRelativePosixPath(
     const abs = path.resolve(absolutePath);
     const rel = path.relative(root, abs);
     if (!rel || rel === ".") return "";
-    if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    if (relativePathEscapes(rel)) return null;
     return rel.split(path.sep).join("/");
   } catch {
     return null;

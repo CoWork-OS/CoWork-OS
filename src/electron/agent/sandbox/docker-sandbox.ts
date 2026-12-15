@@ -11,6 +11,7 @@
 
 import { spawn, ChildProcess as _ChildProcess } from "child_process";
 import * as path from "path";
+import { relativePathEscapes } from "../../utils/path-containment";
 import * as fs from "fs";
 import * as os from "os";
 import { createHash } from "crypto";
@@ -697,7 +698,7 @@ export class DockerSandbox implements ISandbox {
     const candidate = resolveAccessControlledPath(workspacePath, rawCwd);
     const relative = path.relative(workspacePath, candidate);
     if (relative === "") return "/workspace";
-    if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
+    if (!relativePathEscapes(relative)) {
       return `/workspace/${relative.replace(/\\/g, "/")}`;
     }
 

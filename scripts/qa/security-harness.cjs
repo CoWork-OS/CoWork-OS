@@ -209,7 +209,10 @@ function readTextFile(filePath, rootDir = process.cwd()) {
 
 function isPathInside(rootDir, candidatePath) {
   const relative = path.relative(rootDir, candidatePath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  // Only a `..` segment or another root leaves; a child named `..env` stays inside.
+  const escapes =
+    relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  return !escapes;
 }
 
 function makeCandidate({ rule, file, lineNumber, lineText, riskReasons }) {

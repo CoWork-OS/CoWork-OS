@@ -9,6 +9,7 @@ import { isTempWorkspaceId } from "../../shared/types";
 import type { HostCapabilities } from "../../shared/host-api/contracts";
 import { WEB_API_VERSION, WEB_ARTIFACT_DOWNLOAD_PATH } from "../../shared/host-api/contracts";
 import { evaluateWorkspaceFilesystemAccess } from "../../electron/security/access-profile-paths";
+import { isPathInside } from "../../electron/utils/path-containment";
 import {
   WebApplicationError,
   type WebRequestContext,
@@ -969,8 +970,7 @@ function hashToken(handle: string): string {
 }
 
 function isWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, target);
 }
 
 function isSafeId(value: string): boolean {

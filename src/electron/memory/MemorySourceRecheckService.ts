@@ -6,6 +6,7 @@ import { redactSensitiveMarkdownContent } from "./markdown-index-sql";
 import { MemoryService } from "./MemoryService";
 import type { MemorySourceKind, MemorySourceRow } from "./memory-source-sql";
 import { confinedFilePath } from "../utils/confined-file";
+import { relativePathEscapes } from "../utils/path-containment";
 import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 
 /**
@@ -155,7 +156,7 @@ async function resolveInWorkspace(
     const realRoot = await fs.realpath(root);
     const real = await fs.realpath(path.resolve(root, file));
     const relative = path.relative(realRoot, real);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (!relative || relativePathEscapes(relative)) return null;
     return { absolute: real, key: toPosix(relative) };
   } catch {
     return null;

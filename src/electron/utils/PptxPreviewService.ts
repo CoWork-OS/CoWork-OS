@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
+import { relativePathEscapes } from "./path-containment";
 import { createHash } from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -490,9 +491,7 @@ for (let index = 0; index < slideCount; index += 1) {
 function isPathInside(targetPath: string, rootPath: string): boolean {
   const normalizedRoot = path.resolve(rootPath);
   const relative = path.relative(normalizedRoot, targetPath);
-  return (
-    relative === "" || (!!relative && !relative.startsWith("..") && !path.isAbsolute(relative))
-  );
+  return !relativePathEscapes(relative);
 }
 
 async function findConvertedPdf(tempDir: string, sourcePath: string): Promise<string | null> {

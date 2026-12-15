@@ -146,6 +146,9 @@ jobs:
       - name: Run TypeScript type check
         run: npm run type-check
 
+      - name: Check agent instructions
+        run: npm run check:agent-rules
+
   # npm test is skills:check, then the node:test suites, then vitest. The first two
   # are quick and need no native setup, so they run here; vitest runs in the
   # sharded test job below.

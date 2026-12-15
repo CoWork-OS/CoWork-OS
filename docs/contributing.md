@@ -53,16 +53,7 @@ Install [gitleaks](https://github.com/gitleaks/gitleaks#installing) so the pre-c
 1. Branch from `main` with a descriptive name, for example `fix/approval-card-timeout` or `docs/windows-install`.
 2. Keep the change focused. One fix or feature per PR; unrelated formatting changes make review harder.
 3. Add or update tests next to the code, in a `__tests__/` folder.
-4. Run the checks for what you touched. `npm run type-check` alone is not enough: the Electron build uses a stricter config.
-
-   ```bash
-   npm run build:electron   # main process
-   npm run build:react      # renderer
-   npm run type-check
-   npm run lint
-   npm run test             # runs skills:check first
-   ```
-
+4. Run `npm run verify` before you push. It runs CI's code checks in one command: formatting, lint, type-checks for every TypeScript config, the docs checks, the builds and the full test suite. For UI changes, also check the running app (`npm run dev`).
 5. Open the PR using the template. Link the issue, say how you tested it (untested, lightly tested, fully tested), and add screenshots for UI changes.
 6. Expect a first review within a few days. We may push small fixes to your branch to get it merged.
 
@@ -71,8 +62,8 @@ Install [gitleaks](https://github.com/gitleaks/gitleaks#installing) so the pre-c
 - TypeScript strict mode. No unused imports, no implicit `any`, no `console.log` (use the logger module).
 - Shared types live in `src/shared/types.ts`. IPC channel names come from constants in `src/shared/`, and main-process handlers validate every input from the renderer.
 - Credentials go through Electron `safeStorage`. Never write secrets to SQLite, logs or test fixtures.
-- File access on user-supplied paths goes through `checkProjectAccess` in `src/electron/security/project-access.ts`.
-- Format only the lines you changed (`npx oxfmt <file>` on new files); do not reformat whole existing files.
+- File access on user-supplied paths goes through `evaluateWorkspaceFilesystemAccess` in `src/electron/security/access-profile-paths.ts`.
+- Run `npm run fmt` to format `src/`; `npm run verify` fails on unformatted code there. Outside `src/`, do not reformat whole existing files.
 - UI changes should match the existing quiet, monochrome style. Sidebar notices go through `src/renderer/components/sidebar/SidebarNotices.tsx`.
 
 ## Commit messages

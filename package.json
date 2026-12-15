@@ -304,7 +304,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.11.0",
     "fast-check": "^4.11.0",
-    "langium": "4.4.2",
+    "langium": "4.5.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.47.0",
     "twilio": "^6.1.1",

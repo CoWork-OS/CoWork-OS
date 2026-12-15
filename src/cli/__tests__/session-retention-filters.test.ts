@@ -51,6 +51,18 @@ describe("buildSessionRetentionFilters", () => {
     expect(() => filters({ olderThan: "1d", [key]: value })).toThrow(`Invalid ${flag} value`);
   });
 
+  it.each([
+    ["maxTokens", "--max-tokens"],
+    ["minCost", "--min-cost"],
+    ["olderThan", "--older-than"],
+    ["before", "--before"],
+    ["title", "--title"],
+    ["cwdFilter", "--cwd-filter"],
+  ])("rejects %s given without a value instead of dropping it", (key, flag) => {
+    expect(() => filters({ olderThan: "1d", [key]: "" })).toThrow(`Missing value for ${flag}.`);
+    expect(() => filters({ olderThan: "1d", [key]: "  " })).toThrow(`Missing value for ${flag}.`);
+  });
+
   it("keeps valid token and cost bounds, including 0", () => {
     const result = filters({ minTokens: "0", maxTokens: "5000", minCost: "0.25", maxCost: "2" });
     expect(result).toMatchObject({ minTokens: 0, maxTokens: 5000, minCost: 0.25, maxCost: 2 });

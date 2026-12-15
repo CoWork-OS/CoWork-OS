@@ -1590,18 +1590,24 @@ export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetent
   const maxTokens = requireNonNegativeNumber("--max-tokens", args.maxTokens);
   const minCost = requireNonNegativeNumber("--min-cost", args.minCost);
   const maxCost = requireNonNegativeNumber("--max-cost", args.maxCost);
+  const title = requireFilterValue("--title", args.title);
+  const source = requireFilterValue("--source", args.source);
+  const cwd = requireFilterValue("--cwd-filter", args.cwdFilter);
+  const provider = requireFilterValue("--provider", args.providerType);
+  const model = requireFilterValue("--model", args.model);
+  const endReason = requireFilterValue("--end-reason", args.endReason);
   const hasExplicitWindowOrSelection = Boolean(
     args.all ||
     args.olderThan ||
     args.newerThan ||
     args.after ||
     args.before ||
-    args.title ||
-    args.source ||
-    args.cwdFilter ||
-    args.providerType ||
-    args.model ||
-    args.endReason ||
+    title ||
+    source ||
+    cwd ||
+    provider ||
+    model ||
+    endReason ||
     typeof minTokens === "number" ||
     typeof maxTokens === "number" ||
     typeof minCost === "number" ||
@@ -1620,12 +1626,12 @@ export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetent
     newerThanMs: requireDurationMs("--newer-than", args.newerThan),
     afterMs: requireTimestampMs("--after", args.after),
     beforeMs: requireTimestampMs("--before", args.before),
-    title: args.title,
-    source: args.source,
-    cwd: args.cwdFilter,
-    provider: args.providerType,
-    model: args.model,
-    endReason: args.endReason,
+    title,
+    source,
+    cwd,
+    provider,
+    model,
+    endReason,
     minTokens,
     maxTokens,
     minCost,
@@ -3365,8 +3371,9 @@ function sanitizeDays(raw: unknown): number | undefined {
 // Like the time flags: a token or cost bound the user typed but we cannot read must stop the
 // command, not drop the bound and widen what `sessions prune` deletes.
 function requireNonNegativeNumber(flag: string, raw: unknown): number | undefined {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
-  const value = Number(String(raw).trim());
+  const text = requireFilterValue(flag, raw);
+  if (text === undefined) return undefined;
+  const value = Number(text.trim());
   if (!Number.isFinite(value) || value < 0) {
     throw new Error(
       `Invalid ${flag} value "${String(raw)}". Use a number of 0 or more, such as 5000 or 0.5.`,
@@ -3397,10 +3404,19 @@ function parseDurationMs(raw: unknown): number | undefined {
   return Math.floor(value * multipliers[unit]);
 }
 
+// A prune filter typed without a value (a trailing `--max-tokens`, or `--title ""`) must stop
+// the command like an unreadable one: dropping it would widen what `sessions prune` deletes.
+function requireFilterValue(flag: string, raw: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const value = String(raw);
+  if (!value.trim()) throw new Error(`Missing value for ${flag}.`);
+  return value;
+}
+
 // A time flag the user typed but we cannot parse must stop the command. Dropping it would
 // widen what `sessions prune` deletes.
 function requireDurationMs(flag: string, raw: unknown): number | undefined {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
+  if (requireFilterValue(flag, raw) === undefined) return undefined;
   const ms = parseDurationMs(raw);
   if (ms === undefined) {
     throw new Error(
@@ -3411,7 +3427,7 @@ function requireDurationMs(flag: string, raw: unknown): number | undefined {
 }
 
 function requireTimestampMs(flag: string, raw: unknown): number | undefined {
-  if (raw === null || raw === undefined || String(raw).trim() === "") return undefined;
+  if (requireFilterValue(flag, raw) === undefined) return undefined;
   const ms = parseTimestampMs(raw);
   if (ms === undefined) {
     throw new Error(

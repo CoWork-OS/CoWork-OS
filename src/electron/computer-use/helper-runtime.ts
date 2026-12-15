@@ -143,9 +143,13 @@ export class HelperCommandError extends Error {
 /**
  * Live-session only: lets a background action proceed while the target app is frontmost,
  * provided the hardware has been idle at least this long and no button or modifier is held.
- * Input since the observation or a changed focus refuses the action before dispatch
- * (`stale_snapshot`); hardware input after dispatch begins makes the outcome unknown
- * (`reason: "user_input_overlap"`).
+ * Before dispatch, every live action is refused with `stale_snapshot` when the window moved
+ * or resized (`window_changed`) or the app's focused control or its value changed
+ * (`focus_changed`). Hardware input since the observation (`user_input_since_observe`) and a
+ * held button or modifier (`user_conflict`, `held_input`) refuse it only when that input could
+ * reach the target: it is frontmost now or was when observed, or the pointer is over its
+ * window. Input in another app does not stop a background target. On a frontmost target,
+ * hardware input after dispatch begins makes the outcome unknown (`user_input_overlap`).
  */
 export const LIVE_IDLE_MS_RANGE = { min: 300, max: 5000 } as const;
 /** Long edge of live-watch frames in pixels; frames are never upscaled. */

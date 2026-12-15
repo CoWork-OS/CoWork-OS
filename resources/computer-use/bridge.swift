@@ -1603,6 +1603,7 @@ final class BackgroundController {
         let observedAt: TimeInterval
         let focused: AXUIElement?
         let focusedValue: String?
+        let observedFrontmost: Bool
     }
     private var snapshots: [String: Snapshot] = [:]
     private let capture: (UInt32) throws -> [String: Any]
@@ -1686,10 +1687,10 @@ final class BackgroundController {
     // user_conflict would make the session useless. The exception applies only when the
     // request carries `liveIdleMs`, the hardware has been idle at least that long and no
     // mouse button or modifier is held. Every live request is also refused before dispatch
-    // if there was input since its observation or the focused control or its value changed
-    // (see ensureLiveReady). On a frontmost target, hardware input or a held button or
-    // modifier after dispatch begins makes the outcome unknown. Requests without
-    // `liveIdleMs` (every non-live caller) behave exactly as before.
+    // when input since its observation could have reached the target, or the window or
+    // the focused control changed (see ensureLiveReady). On a frontmost target, hardware
+    // input or a held button or modifier after dispatch begins makes the outcome unknown.
+    // Requests without `liveIdleMs` (every non-live caller) behave exactly as before.
     private func liveIdleSeconds(_ r: [String:Any]) throws -> TimeInterval? {
         guard let raw=r["liveIdleMs"] else { return nil }
         guard let n=raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
@@ -1707,6 +1708,35 @@ final class BackgroundController {
     private func heldInput() -> Bool {
         let held:CGEventFlags=[.maskShift,.maskControl,.maskAlternate,.maskCommand]
         return NSEvent.pressedMouseButtons != 0 || !CGEventSource.flagsState(.hidSystemState).intersection(held).isEmpty
+    }
+    /// The window's current WindowServer bounds in points, or nil when it no longer belongs to `pid`.
+    private func windowBounds(_ pid: pid_t, _ windowId: UInt32) -> CGRect? {
+        guard let rows=CGWindowListCopyWindowInfo(.optionIncludingWindow, windowId) as? [[String:Any]],
+              let row=rows.first(where:{($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowId}),
+              (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+              let raw=row[kCGWindowBounds as String] as? [String:Any] else { return nil }
+        return CGRect(dictionaryRepresentation:raw as CFDictionary)
+    }
+    /// The live path's pre-dispatch rule (see ensureLiveReady), kept free of system calls.
+    /// `foreground`: the target is frontmost now or was when observed, so any hardware input may
+    /// have reached it. A background target only receives pointer input (scroll, hover, clicks)
+    /// while the pointer is over its window, so input elsewhere does not invalidate its snapshot.
+    static func liveRefusal(foreground: Bool, inputSinceObserve: Bool, held: Bool, pointerOverWindow: Bool,
+                            frameChanged: Bool, focusChanged: Bool) -> (code: String, reason: String, message: String)? {
+        let reachable=foreground || pointerOverWindow
+        if frameChanged {
+            return ("stale_snapshot", "window_changed", "The window moved or resized since this observation. Observe again before acting")
+        }
+        if inputSinceObserve && reachable {
+            return ("stale_snapshot", "user_input_since_observe", "You used the keyboard or pointer on this app after the observation. Observe again before acting")
+        }
+        if held && reachable {
+            return ("user_conflict", "held_input", "A mouse button or modifier key is held. Background control waits until you let go")
+        }
+        if focusChanged {
+            return ("stale_snapshot", "focus_changed", "The focused control or its contents changed since this observation. Observe again before acting")
+        }
+        return nil
     }
     private func focusedElement(_ pid: pid_t) -> AXUIElement? {
         guard let f=attr(AXUIElementCreateApplication(pid),"AXFocusedUIElement"),CFGetTypeID(f)==AXUIElementGetTypeID() else { return nil }
@@ -1772,6 +1802,7 @@ final class BackgroundController {
     }
     private func observe(_ session:String,_ pid:pid_t,_ wid:UInt32,_ screenshot:Bool) throws -> [String:Any] {
         let observedAt=ProcessInfo.processInfo.systemUptime,focused=focusedElement(pid),focusedValue=focused.flatMap { value($0) }
+        let observedFrontmost=liveFrontmostApplication()?.processIdentifier == pid
         let (window,bounds)=try target(pid,wid)
         guard let app=NSRunningApplication(processIdentifier:pid) else { throw fail("App exited", "stale_target") }
         let snapshotId=UUID().uuidString
@@ -1799,7 +1830,7 @@ final class BackgroundController {
         walk(window,nil,0)
         snapshots=snapshots.filter { Date().timeIntervalSince($0.value.created)<60 && !($0.value.session==session && $0.value.pid==pid && $0.value.windowId==wid) }
         if snapshots.count>=32 { snapshots.removeAll() }
-        snapshots[snapshotId]=Snapshot(session:session,pid:pid,processStart:app.launchDate,windowId:wid,window:window,frame:bounds,created:Date(),elements:refs,fingerprints:fingerprints,observedAt:observedAt,focused:focused,focusedValue:focusedValue)
+        snapshots[snapshotId]=Snapshot(session:session,pid:pid,processStart:app.launchDate,windowId:wid,window:window,frame:bounds,created:Date(),elements:refs,fingerprints:fingerprints,observedAt:observedAt,focused:focused,focusedValue:focusedValue,observedFrontmost:observedFrontmost)
         var result:[String:Any] = ["snapshotId":snapshotId,"expiresInMs":60000,"pid":Int(pid),"bundleId":app.bundleIdentifier ?? "","windowId":Int(wid),"windowTitle":text(window,"AXTitle"),"elements":rows,"truncated":truncated,"background":true]
         if screenshot { result["capture"]=try capture(wid) }
         return result
@@ -1825,26 +1856,35 @@ final class BackgroundController {
         let liveSince:TimeInterval?=liveForeground ? dispatchStart : nil
         // Live path only (any request with liveIdleMs), immediately before the first event or AX call.
         // Nothing is dispatched yet, so each refusal is safe to retry after a fresh observation.
-        // Input since the observation means the user may have focused, scrolled or typed into what was
-        // observed; a changed focus or focused value also catches input that produces no hardware
-        // events, such as dictation, Voice Control or text inserted through Accessibility.
+        // The rule (liveRefusal), in order:
+        // - A background target that became frontmost: user_conflict.
+        // - The window moved, resized or went away since observation: stale_snapshot (window_changed).
+        // - Hardware input since observation: stale_snapshot (user_input_since_observe) when the
+        //   target is frontmost now or was when observed, since that input may have focused, scrolled
+        //   or typed into what was observed. For a background target only when the pointer is now
+        //   over its window, since input elsewhere cannot reach it.
+        // - A held mouse button or modifier: user_conflict (held_input), under the same condition.
+        // - The app's focused control or its value changed: stale_snapshot (focus_changed), in every
+        //   case. This also catches input without hardware events, such as dictation, Voice Control
+        //   or text inserted through Accessibility.
+        // An unknown pointer position or window frame counts as over the window or changed.
         func ensureLiveReady() throws {
             guard liveIdle != nil else { return }
-            guard hidIdleSeconds() >= ProcessInfo.processInfo.systemUptime-s.observedAt else {
-                throw BridgeFailure(message: "You used the keyboard or pointer after this observation. Observe again before acting", code: "stale_snapshot", reason: "user_input_since_observe")
-            }
-            guard !heldInput() else {
-                throw BridgeFailure(message: "A mouse button or modifier key is held. Background control waits until you let go", code: "user_conflict", reason: "held_input")
-            }
             guard liveForeground || liveFrontmostApplication()?.processIdentifier != pid else {
                 throw fail("You are using the target app. Background control pauses instead of sharing your typing", "user_conflict")
             }
+            let frameNow=windowBounds(pid,wid),pointer=CGEvent(source:nil)?.location
             let focusedNow=focusedElement(pid)
             var sameFocus=focusedNow == nil && s.focused == nil
             if let a=focusedNow,let b=s.focused { sameFocus=CFEqual(a,b) }
-            guard sameFocus,focusedNow.flatMap({ value($0) }) == s.focusedValue else {
-                throw BridgeFailure(message: "The focused control or its contents changed since this observation. Observe again before acting", code: "stale_snapshot", reason: "focus_changed")
-            }
+            let refusal=BackgroundController.liveRefusal(
+                foreground:liveForeground || s.observedFrontmost,
+                inputSinceObserve:hidIdleSeconds() < ProcessInfo.processInfo.systemUptime-s.observedAt,
+                held:heldInput(),
+                pointerOverWindow:frameNow.map { f in pointer.map { f.contains($0) } ?? true } ?? true,
+                frameChanged:frameNow.map { !sameFrame($0,s.frame) } ?? true,
+                focusChanged:!sameFocus || focusedNow.flatMap({ value($0) }) != s.focusedValue)
+            if let refusal { throw BridgeFailure(message: refusal.message, code: refusal.code, reason: refusal.reason) }
         }
         try ensureLiveReady()
         // Background path: the target must stay in the background while input is posted.

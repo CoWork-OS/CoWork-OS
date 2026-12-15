@@ -305,4 +305,36 @@ describe("background liveIdleMs option", () => {
     expect(failure.code).toBe("outcome_unknown");
     expect(failure.reason).toBe("user_input_overlap");
   });
+
+  it.each([
+    ["stale_snapshot", "user_input_since_observe"],
+    ["user_conflict", "held_input"],
+    ["stale_snapshot", "window_changed"],
+    ["stale_snapshot", "focus_changed"],
+  ])("surfaces the pre-dispatch refusal %s / %s", async (code, reason) => {
+    const { module, runtime } = await freshRuntime();
+    mocks.replies.push(() => ({
+      ok: false,
+      error: { code, reason, message: "Observe again before acting" },
+    }));
+    const failure = await runtime.background(request, { liveIdleMs: 800 }).catch((e) => e);
+    expect(failure).toBeInstanceOf(module.HelperCommandError);
+    expect(failure.code).toBe(code);
+    expect(failure.reason).toBe(reason);
+  });
+
+  it.each([["User-Input"], ["x".repeat(65)], [42]])(
+    "drops a malformed reason %#",
+    async (reason) => {
+      const { module, runtime } = await freshRuntime();
+      mocks.replies.push(() => ({
+        ok: false,
+        error: { code: "stale_snapshot", reason, message: "Observe again before acting" },
+      }));
+      const failure = await runtime.background(request, { liveIdleMs: 800 }).catch((e) => e);
+      expect(failure).toBeInstanceOf(module.HelperCommandError);
+      expect(failure.code).toBe("stale_snapshot");
+      expect(failure.reason).toBeUndefined();
+    },
+  );
 });

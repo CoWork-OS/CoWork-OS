@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentConfig } from "../../../../shared/types";
 import { USER_SPOKEN_TASK_PROMPT } from "../../../agent/task-prompt-provenance";
 import { LiveBudget } from "../../live-budget";
 import { LiveSessionStartError, classifyNativeAppFailure } from "../LiveSessionController";
+import { LiveFramePolicy } from "../frame-policy";
+import { LiveSpendMeter } from "../spend-meter";
 import { LiveTaskRegistry } from "../live-task-registry";
 import {
   SNAPSHOT_1,
@@ -96,12 +99,16 @@ describe("starting a live session", () => {
     expect(h.daemon.startTask).not.toHaveBeenCalled();
     expect(h.daemon.logEvent).toHaveBeenCalledWith("task-1", "task_created", expect.anything());
     expect(h.computer.acquire).toHaveBeenCalledWith("task-1");
-    expect(LiveTaskRegistry.get("task-1")).toMatchObject({
-      bundleId: TARGET.bundleId,
-      pid: TARGET.pid,
-      windowId: TARGET.windowId,
-      liveIdleMs: 800,
-    });
+    // Bound to the target window, and only through the registry the controller built.
+    const { capability } = vi.mocked(h.env.createToolExecutor).mock.calls[0]?.[0] ?? {};
+    expect(capability).toBeDefined();
+    expect(LiveTaskRegistry.liveIdleMsFor("task-1", TARGET.pid, TARGET.windowId, capability)).toBe(
+      800,
+    );
+    expect(
+      LiveTaskRegistry.liveIdleMsFor("task-1", TARGET.pid, TARGET.windowId, undefined),
+    ).toBeUndefined();
+    expect(LiveTaskRegistry.isLiveTarget("task-1", TARGET.bundleId, capability)).toBe(true);
     expect(h.env.startWatch).toHaveBeenCalledWith(
       expect.objectContaining({ pid: TARGET.pid, windowId: TARGET.windowId, maxEdge: 1280 }),
     );
@@ -171,6 +178,36 @@ describe("starting a live session", () => {
     expectReleased(h);
     expect(h.watch.stop).toHaveBeenCalled();
     expect(h.adapter.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses password managers, Keychain Access and System Settings as targets", async () => {
+    for (const [bundleId, text] of [
+      ["com.1password.1password", /password managers or Keychain Access/],
+      ["com.apple.keychainaccess", /password managers or Keychain Access/],
+      ["com.apple.systempreferences", /System Settings/],
+    ] as const) {
+      const h = harness({ frontmost: { bundleId, appName: "Sensitive" } });
+      await expect(h.controller.start()).rejects.toThrow(text);
+      expect(h.taskRepo.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it("finishes the record and releases everything even when a cleanup step throws", async () => {
+    const h = await started();
+    const close = vi.spyOn(LiveSpendMeter.prototype, "close").mockImplementation(() => {
+      throw new Error("ledger gone");
+    });
+    const dispose = vi.spyOn(LiveFramePolicy.prototype, "dispose").mockImplementation(() => {
+      throw new Error("frames gone");
+    });
+    h.cleanup.mockRejectedValueOnce(new Error("registry gone"));
+    await h.controller.stop("user_stop");
+    expect(close).toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalled();
+    expect(h.daemon.completeTask).toHaveBeenCalledWith("task-1", expect.any(String));
+    expectReleased(h);
+    close.mockRestore();
+    dispose.mockRestore();
   });
 
   it("says when another task has the computer, and releases what it took", async () => {
@@ -375,27 +412,66 @@ describe("model tools", () => {
     await h.controller.stop("user_stop");
   }, 15_000);
 
-  it("proposes tasks that start only from the pill's Start button", async () => {
+  it("suggests tasks on the session record, to be read and started in CoWork", async () => {
     const h = await started();
-    const result = await h.adapter.call("start_task", {
+    // The task must be written out, not a fragment.
+    expect(
+      await h.adapter.call("start_task", { title: "Draft report", prompt: "Write it" }),
+    ).toMatchObject({ ok: false, error: expect.stringMatching(/Write the task out/) });
+    const brief =
+      "Draft the quarterly report from the Notes file Q3, with a summary, three charts and a list of open questions.";
+    const result = await h.adapter.call("start_task", { title: "Draft report", prompt: brief });
+    expect(result).toMatchObject({ ok: true, status: "suggested" });
+    expect(h.env.proposeTask).toHaveBeenCalledWith("task-1", {
       title: "Draft report",
-      prompt: "Write it",
+      summary: expect.stringMatching(/live session in Notes/),
+      brief,
     });
-    expect(result).toMatchObject({ ok: true });
-    const draft = await h.pill.waitForPrompt("task_draft");
+    // Nothing is created or started from the pill: only the session's own record exists.
+    expect(h.taskRepo.create).toHaveBeenCalledTimes(1);
     expect(h.daemon.startTask).not.toHaveBeenCalled();
+    const draft = await h.pill.waitForPrompt("task_draft");
+    expect(draft).toMatchObject({ title: "Suggested task: Draft report" });
     h.pill.act({ type: "answer", promptId: draft.id, choice: "start" });
-    await until(() => h.daemon.startTask.mock.calls.length === 1);
-    expect(h.taskRepo.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        title: "Draft report",
-        prompt: "Write it",
-        ...USER_SPOKEN_TASK_PROMPT,
+    await until(() => vi.mocked(h.deps.openTaskInMainWindow!).mock.calls.length === 1);
+    expect(h.deps.openTaskInMainWindow).toHaveBeenCalledWith("task-1");
+
+    await h.adapter.call("start_task", { title: "Second", prompt: brief });
+    const second = await h.pill.waitForPrompt("task_draft");
+    h.pill.act({ type: "answer", promptId: second.id, choice: "dismiss" });
+    await until(() => vi.mocked(h.env.dismissTaskProposal).mock.calls.length === 1);
+    expect(h.env.dismissTaskProposal).toHaveBeenCalledWith("prop-2");
+    expect(h.daemon.startTask).not.toHaveBeenCalled();
+    await h.controller.stop("user_stop");
+  });
+
+  it("marks the session record as having read the app window, so suggestions inherit it", async () => {
+    const h = await started();
+    const created = h.taskRepo.create.mock.calls[0]?.[0] as { agentConfig?: AgentConfig };
+    expect(created.agentConfig).toMatchObject({
+      liveSession: true,
+      initialUntrustedSources: [
+        expect.objectContaining({
+          path: `app-window://${TARGET.bundleId}`,
+          trustLevel: "untrusted",
+        }),
+      ],
+    });
+    await h.controller.stop("user_stop");
+  });
+
+  it("passes a refused suggestion back to the model", async () => {
+    const h = await started();
+    vi.mocked(h.env.proposeTask).mockResolvedValueOnce({
+      ok: false,
+      error: "10 proposed tasks are already waiting on the user.",
+    });
+    expect(
+      await h.adapter.call("start_task", {
+        title: "More",
+        prompt: "x".repeat(100),
       }),
-    );
-    // Only the session's own task carries the recovery marker.
-    const drafted = h.taskRepo.create.mock.calls.at(-1)?.[0] as { agentConfig?: unknown };
-    expect(drafted.agentConfig).not.toMatchObject({ liveSession: true });
+    ).toMatchObject({ ok: false, error: expect.stringMatching(/already waiting/) });
     await h.controller.stop("user_stop");
   });
 
@@ -492,6 +568,57 @@ describe("confirmations", () => {
   });
 });
 
+describe("what the pill shows and the record keeps", () => {
+  it("shows what Return submits on the card and keeps typed text out of the record", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const enter = h.adapter.call("key", { name: "return" });
+    const card = await h.pill.waitForPrompt("confirm");
+    expect(card).toMatchObject({
+      title: "Press return",
+      detail: expect.stringContaining('It submits the focused textfield "Title": "old title".'),
+    });
+    h.pill.act({ type: "answer", promptId: card.id, choice: "do_it" });
+    expect(await enter).toMatchObject({ ok: true });
+
+    const typed = h.adapter.call("type_text", { text: "please delete my diary" });
+    const second = await h.pill.waitForPrompt("confirm");
+    // The card may show the text; the record never does.
+    expect(second.title).toContain("please delete my diary");
+    h.pill.act({ type: "answer", promptId: second.id, choice: "do_it" });
+    expect(await typed).toMatchObject({ ok: true });
+    expect(await h.adapter.call("type_text", { text: "private words" })).toMatchObject({
+      ok: true,
+    });
+    await h.controller.stop("user_stop");
+
+    expect(h.logs("live_confirmation").map((entry) => entry.description)).toEqual([
+      "Pressed a key",
+      "Typed 22 characters",
+    ]);
+    const summary = String(vi.mocked(h.daemon.completeTask).mock.calls[0]?.[1]);
+    expect(summary).toContain("Typed 13 characters");
+    const stored = JSON.stringify([h.daemon.logEvent.mock.calls, summary]);
+    for (const secret of ["diary", "private words", "old title", "return"])
+      expect(stored).not.toContain(secret);
+  });
+
+  it("never replaces a card on screen: a newer one waits until it is answered", async () => {
+    const h = await started();
+    await h.adapter.call("start_task", { title: "Report", prompt: "r".repeat(100) });
+    const draft = await h.pill.waitForPrompt("task_draft");
+    await h.adapter.call("observe", {});
+    const press = h.adapter.call("press", { token: "1.1" }); // Send: needs a confirmation
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(h.pill.last?.pending).toMatchObject({ id: draft.id, kind: "task_draft" });
+    h.pill.act({ type: "answer", promptId: draft.id, choice: "dismiss" });
+    const confirm = await h.pill.waitForPrompt("confirm");
+    h.pill.act({ type: "answer", promptId: confirm.id, choice: "do_it" });
+    expect(await press).toMatchObject({ ok: true });
+    await h.controller.stop("user_stop");
+  });
+});
+
 describe("approvals in the pill", () => {
   function approvalRequest(id = "req-1") {
     return {
@@ -514,10 +641,11 @@ describe("approvals in the pill", () => {
     const h = await started();
     let release!: () => void;
     h.executeNativeApp.mockImplementationOnce(async () => {
-      h.pending.push(approvalRequest());
+      const end = h.raiseApproval(approvalRequest());
       await new Promise<void>((resolve) => {
         release = resolve;
       });
+      end();
       return viewResult();
     });
     const call = h.adapter.call("observe", {});
@@ -550,11 +678,45 @@ describe("approvals in the pill", () => {
     await h.controller.stop("user_stop");
   });
 
+  it("shows only approvals its own native_app call is waiting on", async () => {
+    const h = await started();
+    // Raised on the task by something else (before, or without, a wait of the session's own).
+    h.pending.push(approvalRequest("foreign-1"));
+    let release!: () => void;
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      h.pending.push({ ...approvalRequest("foreign-2"), requestedAt: Date.now() });
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return viewResult();
+    });
+    const call = h.adapter.call("observe", {});
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(h.pill.states.some((state) => state.pending?.kind === "approval")).toBe(false);
+    release();
+    await call;
+
+    // Approvals older than the session's own wait are still not its own.
+    let shown: unknown;
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      const end = h.raiseApproval(approvalRequest("own-1"));
+      shown = await h.pill.waitForPrompt("approval");
+      end();
+      return viewResult();
+    });
+    await h.adapter.call("observe", {});
+    expect(shown).toMatchObject({ id: "own-1" });
+    const ids = h.pill.states.map((state) => state.pending?.id).filter(Boolean);
+    expect(ids).not.toContain("foreign-1");
+    expect(ids).not.toContain("foreign-2");
+    await h.controller.stop("user_stop");
+  });
+
   it("clears the pill when the main window answered", async () => {
     const h = await started();
     let release!: () => void;
     h.executeNativeApp.mockImplementationOnce(async () => {
-      h.pending.push(approvalRequest());
+      h.raiseApproval(approvalRequest());
       await new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -573,7 +735,7 @@ describe("approvals in the pill", () => {
   it("dismisses a pending approval when the session ends", async () => {
     const h = await started();
     h.executeNativeApp.mockImplementationOnce(async () => {
-      h.pending.push(approvalRequest());
+      h.raiseApproval(approvalRequest());
       await new Promise(() => {});
     });
     void h.adapter.call("observe", {});

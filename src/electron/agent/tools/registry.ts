@@ -248,6 +248,7 @@ import { ScrapingTools } from "./scraping-tools";
 import { DocumentTools } from "./document-tools";
 import { ComputerUseTools } from "./computer-use-tools";
 import { NativeAppTools, NATIVE_APP_TOOL } from "./native-app-tools";
+import type { LiveSessionCapability } from "../../live-session/controller/live-task-registry";
 import { ApprovedProofLabCase, PROOF_LAB_TOOL, PROOF_LAB_TOOL_NAME } from "./proof-lab-tools";
 import { AndroidPhoneTools, ANDROID_PHONE_TOOLS } from "./android-phone-tools";
 import { BatchImageTools } from "./batch-image-tools";
@@ -7860,6 +7861,14 @@ ${skillDescriptions}`;
 
     // Return as-is if not in MCP format
     return result;
+  }
+
+  /**
+   * Main process only: the live-session controller binds the registry it built for its task.
+   * Only this registry's native_app gets the session's idle allowance and live consent.
+   */
+  attachLiveSession(capability: LiveSessionCapability): void {
+    this.nativeAppTools.attachLiveSession(capability);
   }
 
   /**

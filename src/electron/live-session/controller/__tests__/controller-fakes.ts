@@ -24,7 +24,7 @@ import {
   type LiveControllerEnv,
   type LiveWatchHandle,
 } from "../LiveSessionController";
-import { LiveTaskRegistry } from "../live-task-registry";
+import { LiveTaskRegistry, type LiveSessionCapability } from "../live-task-registry";
 
 export const TARGET = { appName: "Notes", bundleId: "com.apple.Notes", pid: 4242, windowId: 77 };
 export const SNAPSHOT_1 = "11111111-1111-4111-8111-111111111111";
@@ -58,6 +58,7 @@ export function viewResult(snapshotId = SNAPSHOT_1, overrides: Record<string, un
       title: "Title",
       value: "old title",
       canSetValue: true,
+      focused: true,
       frame: { x: 110, y: 250, w: 200, h: 24 },
     },
     ...overrides,
@@ -211,6 +212,8 @@ export interface Harness {
   budgetPath: string;
   settings: LiveSessionSettings;
   pending: Array<Record<string, unknown>>;
+  /** As native_app does: waits on an approval the pill may mirror. Returns the end call. */
+  raiseApproval(request: Record<string, unknown>): () => void;
   logs(kind: string): Record<string, unknown>[];
 }
 
@@ -239,6 +242,7 @@ export function harness(
     ...options.settings,
   });
   const pending: Array<Record<string, unknown>> = [];
+  let capability: LiveSessionCapability | undefined;
   const events: Array<{ taskId: string; type: string; payload: Record<string, unknown> }> = [];
   const daemon = {
     logEvent: vi.fn((taskId: string, type: string, payload: Record<string, unknown>) => {
@@ -256,6 +260,7 @@ export function harness(
     startTask: vi.fn(async () => undefined),
   };
   let taskCount = 0;
+  let proposals = 0;
   const taskRepo = {
     create: vi.fn(async (task: Record<string, unknown>) => ({
       ...task,
@@ -323,11 +328,16 @@ export function harness(
     ),
     startWatch: vi.fn(async () => watch as unknown as LiveWatchHandle),
     createBudget: (filePath: string) => new LiveBudget(filePath),
-    createToolExecutor: vi.fn(async () => ({ executeNativeApp, cleanup })),
+    createToolExecutor: vi.fn(async (input: { capability: LiveSessionCapability }) => {
+      capability = input.capability;
+      return { executeNativeApp, cleanup };
+    }),
     computer,
     view,
     resizeJpeg: (jpeg: Buffer) => jpeg,
     taskAgentConfig: () => undefined,
+    proposeTask: vi.fn(async () => ({ ok: true as const, proposalId: `prop-${++proposals}` })),
+    dismissTaskProposal: vi.fn(async () => undefined),
     createAdapter: vi.fn(() => adapter),
     loadCredentials: vi.fn(async () => ({
       openai: "sk-test",
@@ -358,6 +368,7 @@ export function harness(
     loadSettings: () => settings,
     loadTypesafeApiKey: () => options.typesafeKey,
     createPill: () => pill,
+    openTaskInMainWindow: vi.fn(),
     userDataDir: join(budgetPath, ".."),
     isShortcutRegistered: () => true,
   } as unknown as LiveSessionHostDeps;
@@ -379,6 +390,12 @@ export function harness(
     budgetPath,
     settings,
     pending,
+    raiseApproval: (request) => {
+      if (!capability) throw new Error("No live tool registry yet.");
+      const end = capability.beginApprovalWait();
+      pending.push({ ...request, requestedAt: Date.now() });
+      return end;
+    },
     logs: (kind: string) =>
       events
         .filter((event) => event.type === "log" && event.payload.kind === kind)

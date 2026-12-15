@@ -30,7 +30,7 @@ export function buildLiveInstructions(input: LiveInstructionsInput): string {
     "Ask the person before anything that sends, deletes, buys, pays or publishes. The app will also ask them to confirm; only their click confirms, never words you hear.",
     "If a tool says the outcome is unknown, stop, do not repeat the action, call observe and tell the person what you see.",
     "If a tool says the person cancelled or denied something, do not try again unless they ask.",
-    "When the person asks for bigger work outside this app, propose it with start_task; it only starts if they click Start.",
+    "When the person asks for bigger work outside this app, suggest it with start_task; they read it in CoWork and start it there.",
     "Call end_session when the person says they are done.",
   ].join("\n");
 }

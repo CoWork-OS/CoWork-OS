@@ -63,6 +63,7 @@ export interface CapturedRequest {
   url: string;
   method?: string;
   headers: Headers;
+  redirect?: RequestRedirect;
   body: Record<string, unknown>;
 }
 
@@ -73,6 +74,7 @@ export function recordingFetch(respond: () => Response | Promise<Response>) {
     requests.push({
       url: String(url),
       method: init?.method,
+      redirect: init?.redirect,
       headers: new Headers(init?.headers),
       body: JSON.parse(String(init?.body)) as Record<string, unknown>,
     });

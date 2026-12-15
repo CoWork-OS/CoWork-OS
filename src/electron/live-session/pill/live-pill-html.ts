@@ -29,6 +29,9 @@ export const LIVE_PILL_PROMPT_HEIGHT = 232;
 /** Microphone audio is sent in chunks of about this long. */
 export const LIVE_PILL_MIC_CHUNK_MS = 40;
 
+/** A new prompt card's buttons stay inactive this long, so a stray click can't answer it. */
+export const LIVE_PROMPT_ARM_DELAY_MS = 600;
+
 /**
  * A streaming band-limited resampler (Blackman-windowed sinc, unit DC gain) from the
  * microphone's rate to the model's, producing PCM16. Downsampling low-passes below the new
@@ -223,6 +226,7 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
   const WORKLET_SOURCE = ${JSON.stringify(LIVE_PILL_MIC_WORKLET)};
   const CHUNK_MS = ${LIVE_PILL_MIC_CHUNK_MS};
   const CAPTION_CHARS = 110;
+  const ARM_DELAY_MS = ${LIVE_PROMPT_ARM_DELAY_MS};
   const byId = (id) => document.getElementById(id);
   const card = byId("card");
   const cardTitle = byId("card-title");
@@ -237,6 +241,7 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
   let port = null;
   let promptSeq = 0;
   let answered = false;
+  let armedAt = 0;
 
   function send(message, transfer) {
     if (!port) return;
@@ -258,7 +263,7 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
   for (const button of [primary, secondary]) {
     button.addEventListener("click", () => {
       const choice = button.dataset.choice;
-      if (!choice || !promptSeq || answered) return;
+      if (!choice || !promptSeq || answered || Date.now() < armedAt) return;
       answered = true;
       primary.disabled = true;
       secondary.disabled = true;
@@ -289,10 +294,19 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
     }
     document.body.dataset.prompt = String(prompt.kind);
     if (prompt.seq !== promptSeq) {
+      // A new card keeps its buttons inactive for a moment, so a click meant for what was
+      // there before can't answer it.
       promptSeq = prompt.seq;
       answered = false;
-      primary.disabled = false;
-      secondary.disabled = false;
+      primary.disabled = true;
+      secondary.disabled = true;
+      armedAt = Date.now() + ARM_DELAY_MS;
+      const seq = promptSeq;
+      setTimeout(() => {
+        if (promptSeq !== seq || answered) return;
+        primary.disabled = false;
+        secondary.disabled = false;
+      }, ARM_DELAY_MS);
     }
     cardTitle.textContent = String(prompt.title || "");
     cardDetail.textContent = String(prompt.detail || "");

@@ -19,7 +19,12 @@ import {
   LIVE_PILL_WIDTH,
 } from "../live-pill-html";
 import { LIVE_PILL_MAX_AUDIO_OUT_BYTES, LIVE_PILL_MAX_MIC_BYTES } from "../live-pill-protocol";
-import { LivePillWindow, microphoneStartError, type LivePillSurface } from "../live-pill-window";
+import {
+  LIVE_PROMPT_ANSWER_GUARD_MS,
+  LivePillWindow,
+  microphoneStartError,
+  type LivePillSurface,
+} from "../live-pill-window";
 
 /** Written as code points: a formatter would turn escapes into invisible characters. */
 const RLO = String.fromCharCode(0x202e);
@@ -71,16 +76,22 @@ function fakeHighlight(): LiveHighlightLike & {
 function setup(options: { micStartTimeoutMs?: number; microphone?: string } = {}) {
   const page = fakeSurface();
   const highlight = fakeHighlight();
+  const clock = { now: 1_000 };
   const pill = new LivePillWindow({
     createSurface: async () => page.surface,
     highlight,
     anchor: () => ({ centerX: 720, bottom: 836 }),
     preferredMicrophone: () => options.microphone,
     micStartTimeoutMs: options.micStartTimeoutMs,
+    now: () => clock.now,
   });
   const actions: LivePillAction[] = [];
   pill.onAction((action) => actions.push(action));
-  return { pill, page, highlight, actions };
+  /** Lets the answer guard pass, as a person reading the card would. */
+  const later = (ms = LIVE_PROMPT_ANSWER_GUARD_MS) => {
+    clock.now += ms;
+  };
+  return { pill, page, highlight, actions, later };
 }
 
 const STATE: LiveSessionViewState = {
@@ -146,9 +157,10 @@ describe("LivePillWindow", () => {
   });
 
   it("answers only the prompt on screen, once, with one of its own buttons", async () => {
-    const { pill, page, actions } = setup();
+    const { pill, page, actions, later } = setup();
     await pill.show();
     pill.setState(APPROVAL);
+    later();
     page.send({ type: "button", button: "do_it", seq: 1 });
     page.send({ type: "button", button: "allow", seq: 7 });
     page.send({ type: "button", button: "allow" });
@@ -165,9 +177,31 @@ describe("LivePillWindow", () => {
       ...STATE,
       pending: { id: "p-2", kind: "task_draft", title: "Make a chart", prompt: "Chart of A" },
     });
+    later();
     page.send({ type: "button", button: "start", seq: 1 });
     page.send({ type: "button", button: "start", seq: 2 });
     expect(actions.at(-1)).toEqual({ type: "answer", promptId: "p-2", choice: "start" });
+  });
+
+  it("refuses an answer that comes too soon after the card and sends the card again", async () => {
+    const { pill, page, actions, later } = setup();
+    await pill.show();
+    pill.setState(APPROVAL);
+    later(LIVE_PROMPT_ANSWER_GUARD_MS - 1);
+    page.send({ type: "button", button: "allow", seq: 1 });
+    expect(actions).toEqual([]);
+    // The page gets the same card under a new number, so it re-arms its buttons.
+    expect(page.posted().at(-1)).toMatchObject({
+      type: "view",
+      view: { prompt: { seq: 2, kind: "approval" } },
+    });
+    page.send({ type: "button", button: "allow", seq: 1 });
+    later(LIVE_PROMPT_ANSWER_GUARD_MS - 1);
+    page.send({ type: "button", button: "allow", seq: 2 });
+    expect(actions).toEqual([]);
+    later();
+    page.send({ type: "button", button: "allow", seq: 3 });
+    expect(actions).toEqual([{ type: "answer", promptId: "p-1", choice: "allow" }]);
   });
 
   it("accepts button ids only, never free text or task ids", async () => {

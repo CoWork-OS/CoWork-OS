@@ -58,7 +58,7 @@ export const LIVE_CHOICE_LABELS: Readonly<Record<LivePillChoice, string>> = {
   deny: "Deny",
   do_it: "Do it",
   cancel: "Cancel",
-  start: "Start",
+  start: "Open in CoWork",
   dismiss: "Dismiss",
 };
 
@@ -179,9 +179,10 @@ function money(value: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
-/** The spend line: "$0.12 of $2.00". */
-export function spendLabel(spendUsd: number, capUsd: number): string {
-  return `${money(spendUsd)} of ${money(capUsd)}`;
+/** The spend line: "$0.12 of $2.00", or "$0.12 of $2.00, not fully tracked". */
+export function spendLabel(spendUsd: number, capUsd: number, fullyTracked = true): string {
+  const line = `${money(spendUsd)} of ${money(capUsd)}`;
+  return fullyTracked ? line : `${line}, not fully tracked`;
 }
 
 const RUNNING_PHASES: ReadonlySet<LivePhase> = new Set([
@@ -202,7 +203,7 @@ export function toLivePillView(state: LiveSessionViewState, promptSeq: number): 
   const view: LivePillView = {
     phase,
     phaseLabel: LIVE_PHASE_LABELS[phase],
-    spend: spendLabel(state.spendUsd, state.capUsd),
+    spend: spendLabel(state.spendUsd, state.capUsd, state.spendFullyTracked !== false),
     running: RUNNING_PHASES.has(phase),
   };
   const target = pillText(state.target?.appName, TARGET_MAX);

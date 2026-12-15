@@ -19,7 +19,7 @@ The microphone menu under the checklist is the same one dictation and voice task
 
 ## Starting and ending a session
 
-1. Click into the app you want help with, so it is the app in front.
+1. Click into the app you want help with, so it is the app in front. Password managers, Keychain Access and System Settings can't be used: a session doesn't start there.
 2. Press **Control+Shift+L** (or the shortcut you chose). A pill at the bottom of the screen shows that CoWork is listening and which app it works in.
 3. Talk. CoWork replies out loud; start talking over it and it stops to listen.
 
@@ -33,7 +33,7 @@ A session ends when you:
 
 Escape is never taken from the app you are in: CoWork notices two presses without stopping them from reaching the app.
 
-Each session is recorded as a session in CoWork, named after the app, with what was said, every action and its result, approvals and the cost. No audio is stored.
+Each session is recorded as a session in CoWork, named after the app, with what was said, every action and its result, approvals and the cost. No audio is stored, and neither is anything CoWork typed: the record says "Typed 24 characters" or "Pressed a key", never the text or the keys. The record is closed when the session ends; you can't send it a follow-up, resume it or fork it. Start a new task instead.
 
 ## The pill
 
@@ -42,18 +42,22 @@ The pill shows:
 - what CoWork is doing: **Listening**, **Thinking**, **Speaking**, **Acting**, **Paused** or **Waiting for you**;
 - the app it works in;
 - the latest thing said, by you or by CoWork;
-- what the session has cost so far, against its cap;
+- what the session has cost so far, against its cap, and **not fully tracked** when some of it couldn't be counted (a quick check or `look` on a model without a known price);
 - **Stop**, and the reminder **Esc twice to stop**.
 
 Questions for you appear as a card above the pill, answered only with a click:
 
 | Card | Buttons |
 | --- | --- |
-| CoWork needs your permission, for example to work in another app | **Allow for this session** / **Deny** |
+| CoWork needs your permission for an action it is taking in this session, for example in another app | **Allow for this session** / **Deny** |
 | An action that is hard to undo, such as sending, deleting, buying or posting | **Do it** / **Cancel** |
-| CoWork suggests a separate piece of work for later | **Start** / **Dismiss** |
+| CoWork suggests a separate piece of work for later | **Open in CoWork** / **Dismiss** |
 
-Speech never answers these cards, so nothing said in the room (or by the app) can approve an action. **Always allow** for an app is offered only in the main CoWork window. Before an action, and while a **Do it** card waits, a ring on screen shows the element CoWork means.
+Speech never answers these cards, so nothing said in the room (or by the app) can approve an action. **Always allow** for an app is offered only in the main CoWork window. Before an action, and while a **Do it** card waits, a ring on screen shows the element CoWork means. A **Do it** card for Return shows what it would submit: the focused field and its text, on the card only.
+
+The pill shows only approvals for the session's own actions; anything else waiting on you stays in the main window. One card shows at a time, and a newer one waits until you answer or dismiss the one on screen. A new card's buttons stay inactive for a moment after it appears, so a click meant for something else can't answer it.
+
+A suggested task is never started from the pill. **Open in CoWork** opens the session's record, where the suggestion shows in full as a **Suggested task** card; read it and start it there. The started task runs with your usual access limits, without the extra tools a task you typed yourself may get, and it is marked as coming from content CoWork read on screen.
 
 The pill and the ring never take focus: the app you are in keeps the keyboard.
 
@@ -87,7 +91,7 @@ You can set the model id and voice for each provider; empty means the provider's
 | Gemini | The same, to Google |
 | Any CoWork model | The same, to the model you pick |
 
-Quick checks can only make CoWork more careful, for example by asking you before an action. They never allow anything on their own.
+Quick checks can only make CoWork more careful, for example by asking you before an action. They never allow anything on their own: an action CoWork's own rules ask about is always asked about, whatever the quick check says, and a quick check that fails leaves the decision to those rules.
 
 The TypeSafe key is stored encrypted on this Mac and is never shown again; a vault reference (`op://`, `bws://` or `bw://`) works too. The OpenRouter route uses your OpenRouter key from **Settings > AI Models**.
 
@@ -103,7 +107,9 @@ The TypeSafe key is stored encrypted on this Mac and is never shown again; a vau
 | End after this many quiet seconds | 120 | 30 to 900 |
 | Wait for your keyboard and mouse to be still for | 800 ms | 300 to 5000 ms |
 
-Before the model may answer, CoWork sets aside the most that answer could cost and settles it with the usage the provider reports. If a provider reports nothing, the amount set aside stays charged. A session ends when it reaches its cap, and no new session starts once spending in all reaches its cap. A model without a current reviewed price can't start a session, so spending is never uncapped.
+Before the model may answer, CoWork sets aside the most that answer could cost and settles it with the usage the provider reports. If a provider reports nothing, the amount set aside stays charged. An answer the provider gives after the cap was reached is still recorded. A session ends when it reaches its cap, and no new session starts once spending in all reaches its cap. A model without a current reviewed price can't start a session, so spending is never uncapped.
+
+Quick checks on a model count toward the session too, priced with CoWork's own model prices: each sets aside the most it could cost and is settled with the usage reported; one that reports none stays charged in full. A quick check on a model CoWork has no price for (TypeSafe's own route always) still runs, and the pill then says spend is **not fully tracked**.
 
 ## What CoWork may do in a session
 
@@ -112,6 +118,8 @@ A live session uses the same rules as any other CoWork session:
 - Every action goes through the background app tool and its checks, including your access profile, approvals and always-allowed apps.
 - Working in an app for the first time asks for your permission, unless the app is always allowed.
 - Secure text fields, controls that changed since CoWork last looked, and an outcome CoWork can't confirm are refused; it looks again instead of repeating an action.
+- CoWork asks before sending, deleting, buying, posting and similar actions, before pressing a control with no label or a row or container, and before Return, Command-Return, Command-Delete, Command-Shift-D (sends mail) and Command-Q (quits the app).
+- In terminals and code editors, every action but scrolling is asked about, since typing there can run commands.
 - Other tools, such as the shell or files, aren't available in a live session.
 
 ## Settings reference
@@ -132,4 +140,7 @@ All of these are under **Settings > Voice Mode > Live session** and are saved en
 - `src/electron/live-session/settings/`: the encrypted `live-session` settings category. Numbers are clamped to `LIVE_SESSION_LIMITS` and unknown ids fall back to the defaults. The TypeSafe key never reaches the renderer (`hasTypesafeApiKey` only).
 - `src/electron/live-session/live-session-shortcut.ts`: the global shortcut, registered from `TrayManager` only while Live session is on. Dictation, voice tasks and live sessions don't run at once.
 - `src/electron/ipc/live-session-handlers.ts`: `liveSession:*` IPC for the settings screen, from the main window only, with zod validation and rate limits. Starting takes no arguments: the session works in the app in front.
-- Background control: the helper's `liveIdleMs` allowance; see [Background app control](local-background-app-control.md#live-session-allowance).
+- Background control: the helper's `liveIdleMs` allowance; see [Background app control](local-background-app-control.md#live-session-allowance). The allowance is bound to the session's own tool registry, not to its task id: `LiveTaskRegistry.register` returns an unforgeable `LiveSessionCapability` that the controller attaches to its own `ToolRegistry` (`attachLiveSession`), and `liveIdleMsFor` requires it along with the exact process and window. A registry the daemon builds for the same task id gets no allowance. Approvals raised while the controller's own `native_app` call waits are marked on the capability, and only those reach the pill.
+- `controller/risk-rules.ts`: deterministic confirmation rules (labels, keys, typed text, app categories from `computer-use/always-allowed-apps.ts`) and the record-only action descriptions. A flagged action is always confirmed; a quick check may only add a confirmation.
+- The session's task carries `agentConfig.liveSession`: startup recovery closes it, and the daemon refuses `startTask`, `sendMessage`, `resumeTask`, forks, durable-wait resumes and watchdog recovery or requeueing for it. It also carries an untrusted `app-window://<bundle id>` source in `initialUntrustedSources`, which suggested tasks (`TaskProposalService`) inherit.
+- Decider requests refuse redirects (`redirect: "error"`). Gemini Live keeps the key in the `key` query parameter, the only form its WebSocket guide documents; the socket refuses redirects and never logs its URL.

@@ -5,9 +5,12 @@
  *   it is released when responses are held, else when it starts) and reconciled once with
  *   the reported usage; missing usage keeps the hold.
  * - Minute-priced models: connected time is charged as it passes.
- * - Voice pipeline and `look`: each model call reserves its own bounded hold and is
- *   reconciled with that call's usage. An unpriced model is not tracked: the session then
- *   relies on the minutes cap.
+ * - Voice pipeline, `look` and quick checks: each model call reserves its own bounded hold
+ *   and is reconciled with that call's usage; a call that reports no usage is charged its
+ *   whole hold. A call to an unpriced model can't be counted: the pill then says spend isn't
+ *   fully tracked, and the session relies on the minutes cap for it.
+ * - A response whose hold was refused at a limit is still recorded when it finishes: the
+ *   provider ran it, so its usage (or its hold) is charged even past the cap.
  * - Every provider counts connected time toward the session minutes cap.
  * Any failure to admit spend ends the session (onLimit); nothing is admitted on error.
  */
@@ -17,7 +20,13 @@ import type { LiveUsage } from "../adapters/types";
 
 export type LiveBudgetLike = Pick<
   LiveBudget,
-  "configure" | "openSession" | "reserve" | "reconcile" | "chargeMinutes" | "status"
+  | "configure"
+  | "openSession"
+  | "reserve"
+  | "reconcile"
+  | "recordUnheld"
+  | "chargeMinutes"
+  | "status"
 >;
 
 /**
@@ -136,6 +145,8 @@ export class LiveSpendMeter {
   private lastTick: number;
   private spend = 0;
   private stopped = false;
+  /** A call went to a model without a price, so its spend is missing from the total. */
+  private unpricedCalls = false;
 
   constructor(
     private readonly options: {
@@ -165,6 +176,18 @@ export class LiveSpendMeter {
   /** False when this session's spend can't be counted (unpriced model). */
   get tracked(): boolean {
     return this.options.mode !== "untracked";
+  }
+
+  /** False when any of the session's spend couldn't be counted (an unpriced model ran). */
+  get fullyTracked(): boolean {
+    return this.tracked && !this.unpricedCalls;
+  }
+
+  /** Notes a model call that can't be priced; the pill then says spend isn't fully tracked. */
+  markUnpricedCall(): void {
+    if (this.unpricedCalls) return;
+    this.unpricedCalls = true;
+    this.options.onChange?.(this.spend);
   }
 
   get mode(): LiveSpendMode {
@@ -248,11 +271,21 @@ export class LiveSpendMeter {
     if (!key || !this.options.row) return;
     this.responses.delete(responseId);
     const row = this.options.row;
+    const holdMicros = this.responseHoldMicros ?? 0;
     void this.track(
       key.then(async (reserved) => {
-        if (!reserved) return;
         try {
-          await this.options.budget.reconcile(this.options.sessionId, reserved, usage, row);
+          if (reserved)
+            await this.options.budget.reconcile(this.options.sessionId, reserved, usage, row);
+          // The hold was refused, but the provider ran the response: record what it cost.
+          else
+            await this.options.budget.recordUnheld(
+              this.options.sessionId,
+              this.nextKey("u"),
+              usage,
+              row,
+              holdMicros,
+            );
           await this.refresh();
         } catch (error) {
           this.fail(error);
@@ -262,9 +295,11 @@ export class LiveSpendMeter {
   }
 
   /**
-   * Runs one metered model call (voice pipeline, look). With a paid row, a bounded hold is
-   * reserved first and reconciled with the call's usage. A call that fails or is aborted is
-   * charged its whole input bound plus the maximum output, never refunded to zero.
+   * Runs one metered model call (voice pipeline, look, quick checks). With a paid row, a
+   * bounded hold is reserved first and reconciled with the call's usage. A call that fails,
+   * is aborted or reports no usage is charged its whole input bound plus the maximum output,
+   * never refunded to zero. Without a row (no known price) the call runs and is noted as
+   * unpriced; a free row (local model) costs nothing.
    */
   async meteredCall<T>(
     row: LivePriceRow | undefined,
@@ -272,6 +307,7 @@ export class LiveSpendMeter {
     run: () => Promise<{ value: T; usage?: LiveCallUsage }>,
   ): Promise<T> {
     if (this.stopped) throw new Error("The live session is ending.");
+    if (!row) this.markUnpricedCall();
     if (!isPaidTokenRow(row)) return (await run()).value;
     const hold = worstCaseResponseMicros(row, bounds.maxInputTokens, bounds.maxOutputTokens);
     const key = await this.track(this.reserve("c", hold));

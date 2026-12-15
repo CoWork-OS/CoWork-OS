@@ -14,7 +14,10 @@ import { ComputerUseSessionManager } from "../../computer-use/session-manager";
 import { ComputerViewService } from "../../computer-use/computer-view-service";
 import { getDefaultRuntimeToolMetadata } from "./runtime-tool-definition";
 import { requireNativeDesktopSession } from "../../applications/native-desktop-session";
-import { LiveTaskRegistry } from "../../live-session/controller/live-task-registry";
+import {
+  LiveTaskRegistry,
+  type LiveSessionCapability,
+} from "../../live-session/controller/live-task-registry";
 
 const positive = z.number().int().positive();
 const target = { pid: positive, windowId: positive };
@@ -164,12 +167,19 @@ export class NativeAppTools {
   private readonly session = randomUUID();
   private readonly appConsents = new Map<string, string>();
   private uncertain = false;
+  /** Set only by the live-session controller on its own registry (see LiveTaskRegistry). */
+  private liveCapability: LiveSessionCapability | undefined;
   constructor(
     private files: FileTools,
     private daemon: AgentDaemon,
     private taskId: string,
     private runtime = ComputerUseHelperRuntime.getInstance(),
   ) {}
+
+  /** Main process only: binds this instance to the live session that owns its task. */
+  attachLiveSession(capability: LiveSessionCapability): void {
+    this.liveCapability = capability;
+  }
 
   private hasUnknownAttempt(): boolean {
     if (this.uncertain) return true;
@@ -255,9 +265,10 @@ export class NativeAppTools {
     // The app's name, when it is running, for the approval ("Always allow TextEdit").
     const appName = apps.find((app) => app.bundleId === bundleId)?.appName;
     // A live session may act in its target app while that app is in front (see
-    // LiveTaskRegistry), so its consent must not promise background-only control.
-    // Every other task, and any other app, keeps the background-only wording.
-    const liveConsent = LiveTaskRegistry.get(this.taskId)?.bundleId === bundleId;
+    // LiveTaskRegistry), so its consent must not promise background-only control. Only the
+    // controller's own instance asks it; every other task, registry and app keeps the
+    // background-only wording.
+    const liveConsent = LiveTaskRegistry.isLiveTarget(this.taskId, bundleId, this.liveCapability);
     const details = {
       tool: "native_app",
       kind: "native_background_app",
@@ -277,14 +288,21 @@ export class NativeAppTools {
     assertPrivateCaptureAllowed();
     if (!authority || this.appConsents.get(bundleId) !== authority) {
       this.appConsents.delete(bundleId);
-      const approved = await this.daemon.requestApproval(
-        this.taskId,
-        "computer_use",
-        liveConsent
-          ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it`
-          : `Control ${bundleId} in the background for this task`,
-        details,
-      );
+      // The live session's pill mirrors only approvals its own calls are waiting on.
+      const endLiveWait = liveConsent ? this.liveCapability?.beginApprovalWait() : undefined;
+      let approved: boolean;
+      try {
+        approved = await this.daemon.requestApproval(
+          this.taskId,
+          "computer_use",
+          liveConsent
+            ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it`
+            : `Control ${bundleId} in the background for this task`,
+          details,
+        );
+      } finally {
+        endLiveWait?.();
+      }
       assertPrivateCaptureAllowed();
       if (!approved) throw new Error("Local background app control was denied");
       const current =
@@ -341,15 +359,16 @@ export class NativeAppTools {
       dispatched = !readOnly;
       // Live sessions only: an action on the one window the session watches may dispatch
       // while that app is in front, after the person's input has been idle this long
-      // (LiveTaskRegistry). It is a typed option, never part of the tool input, and any
-      // other task, pid or window gets none, so regular tasks keep refusing with
-      // user_conflict whenever their target app is in front.
+      // (LiveTaskRegistry). It is a typed option, never part of the tool input, and only the
+      // controller's own instance gets it: any other task, registry, pid or window gets none,
+      // so regular tasks keep refusing with user_conflict whenever their target app is in front.
       const liveIdleMs = readOnly
         ? undefined
         : LiveTaskRegistry.liveIdleMsFor(
             this.taskId,
             "pid" in input ? input.pid : undefined,
             "windowId" in input ? input.windowId : undefined,
+            this.liveCapability,
           );
       const request = { ...input, session: this.session, attemptId };
       let result =

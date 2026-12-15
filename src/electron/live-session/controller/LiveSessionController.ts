@@ -23,7 +23,7 @@ import type {
   LiveSessionViewState,
 } from "../../../shared/live-session";
 import type { InputRequest } from "../../../shared/types";
-import type { AgentConfig } from "../../../shared/types";
+import type { AgentConfig, SensitiveSourceRef } from "../../../shared/types";
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   findAssistantApprovalOptionLabel,
@@ -44,7 +44,7 @@ import {
   type JpegResizer,
 } from "./frame-policy";
 import { buildLiveInstructions } from "./instructions";
-import { LiveTaskRegistry } from "./live-task-registry";
+import { LiveTaskRegistry, type LiveSessionCapability } from "./live-task-registry";
 import {
   LiveView,
   buildLiveToolSpecs,
@@ -71,6 +71,9 @@ import {
   assessLiveActionRisk,
   decideLiveConfirmation,
   describeLiveAction,
+  describeSubmission,
+  recordLiveAction,
+  refusedLiveTarget,
   type LiveActionKind,
   type LiveRiskInput,
 } from "./risk-rules";
@@ -134,7 +137,12 @@ export interface LiveControllerEnv extends LiveWiringServices {
     minIntervalMs: number;
   }): Promise<LiveWatchHandle>;
   createBudget(filePath: string): LiveBudgetLike;
-  createToolExecutor(input: { taskId: string; workspaceId: string }): Promise<LiveToolExecutor>;
+  /** A tool registry of the controller's own, bound to the session's capability. */
+  createToolExecutor(input: {
+    taskId: string;
+    workspaceId: string;
+    capability: LiveSessionCapability;
+  }): Promise<LiveToolExecutor>;
   computer: {
     /** Takes the computer for this task; throws when another task has it. */
     acquire(taskId: string): void;
@@ -146,11 +154,41 @@ export interface LiveControllerEnv extends LiveWiringServices {
   };
   resizeJpeg: JpegResizer;
   taskAgentConfig(): AgentConfig | undefined;
+  /**
+   * Suggests a task on the session's task record, as a Suggested task card the person reads
+   * in full and starts in CoWork. The started task gets no prompt provenance and inherits the
+   * record's access limits and untrusted-content marks.
+   */
+  proposeTask(
+    taskId: string,
+    input: { title: string; summary: string; brief: string },
+  ): Promise<{ ok: true; proposalId: string } | { ok: false; error: string }>;
+  dismissTaskProposal(proposalId: string): Promise<void>;
   createAdapter(
     plan: LiveRealtimePlan,
     credentials: LiveCredentials,
     meter: LiveSpendMeter,
   ): LiveModelAdapter;
+}
+
+/**
+ * The agent config of a session's task record: marked live (startup recovery closes it, the
+ * daemon refuses follow-ups) and marked as having read the app's window, which is untrusted
+ * content, so anything derived from the record (a suggested task) starts with that mark.
+ */
+export function liveTaskAgentConfig(base: AgentConfig | undefined, bundleId: string): AgentConfig {
+  const window: SensitiveSourceRef = {
+    path: `app-window://${bundleId}`,
+    sourceKind: "unknown",
+    trustLevel: "untrusted",
+    sourceLabel: "app window",
+    metadata: { tool: "live_session" },
+  };
+  return {
+    ...base,
+    liveSession: true,
+    initialUntrustedSources: [window, ...(base?.initialUntrustedSources ?? [])],
+  };
 }
 
 // ---- Errors ----
@@ -328,6 +366,7 @@ class LiveSession {
   private registered = false;
   private computerHeld = false;
   private connected = false;
+  private capability?: LiveSessionCapability;
   private adapterClosed = false;
   private beginPromise?: Promise<void>;
   private holdResponses = false;
@@ -350,6 +389,7 @@ class LiveSession {
   private lastAgentLine?: string;
   private readonly actionsDone: string[] = [];
   private prompts: PromptEntry[] = [];
+  private shownPromptId?: string;
   private toolChain: Promise<unknown> = Promise.resolve();
   private turnChain: Promise<unknown> = Promise.resolve();
   private inFlightTool?: Promise<unknown>;
@@ -437,6 +477,7 @@ class LiveSession {
       ...(this.caption ? { caption: this.caption } : {}),
       spendUsd: this.meter.spendUsd,
       capUsd: this.setup.settings.sessionCapUsd,
+      spendFullyTracked: this.meter.fullyTracked,
       ...(pending ? { pending } : {}),
       ...(this.message ? { message: this.message } : {}),
     };
@@ -499,8 +540,10 @@ class LiveSession {
       // Owned by this controller and never queued: no executor picks it up.
       status: "executing",
       source: "manual",
-      // The marker tells startup recovery to close this task, never resume it.
-      agentConfig: { ...this.env.taskAgentConfig(), liveSession: true },
+      // The marker tells startup recovery to close this task, never resume it, and the
+      // daemon to refuse follow-ups. The session reads the app's window, which is untrusted
+      // content: a task suggested from it inherits that mark.
+      agentConfig: liveTaskAgentConfig(this.env.taskAgentConfig(), target.bundleId),
       ...USER_SPOKEN_TASK_PROMPT,
     });
     this.taskId = task.id;
@@ -517,7 +560,7 @@ class LiveSession {
     }
     this.computerHeld = true;
 
-    LiveTaskRegistry.register({
+    this.capability = LiveTaskRegistry.register({
       taskId: task.id,
       bundleId: target.bundleId,
       pid: target.pid,
@@ -526,7 +569,11 @@ class LiveSession {
     });
     this.registered = true;
 
-    this.executor = await this.env.createToolExecutor({ taskId: task.id, workspaceId });
+    this.executor = await this.env.createToolExecutor({
+      taskId: task.id,
+      workspaceId,
+      capability: this.capability,
+    });
     this.checkNotEnding();
 
     this.pill = this.deps.createPill();
@@ -737,10 +784,19 @@ class LiveSession {
 
   // ---- Prompts in the pill ----
 
+  /**
+   * The prompt on screen. A new prompt never replaces one already shown: it waits until that
+   * one is answered or dismissed, then the most important waiting one shows (oldest first).
+   */
   private currentPrompt(): PromptEntry | undefined {
+    const shown = this.shownPromptId
+      ? this.prompts.find((entry) => entry.prompt.id === this.shownPromptId)
+      : undefined;
+    if (shown) return shown;
     let best: PromptEntry | undefined;
     for (const entry of this.prompts)
       if (!best || PROMPT_ORDER[entry.prompt.kind] < PROMPT_ORDER[best.prompt.kind]) best = entry;
+    this.shownPromptId = best?.prompt.id;
     return best;
   }
 
@@ -1095,6 +1151,7 @@ class LiveSession {
     call: Extract<LiveToolCall, { name: LiveActionKind }>,
     row: LiveAxRow | undefined,
   ): LiveRiskInput {
+    const focused = this.view.focusedRow();
     return {
       action: call.name,
       ...(row ? { element: row } : {}),
@@ -1106,6 +1163,7 @@ class LiveSession {
       bundleId: this.target.bundleId,
       windowTitle: this.view.windowTitle,
       fieldLabels: this.view.fieldLabels(),
+      ...(focused ? { focused } : {}),
     };
   }
 
@@ -1126,12 +1184,16 @@ class LiveSession {
 
     const risk = this.riskInput(call, resolved.row);
     const assessment = assessLiveActionRisk(risk);
+    // The description and submission may quote typed text: shown on the card and given to the
+    // quick check, never stored. The record keeps the action kind and text length only.
     const description = describeLiveAction(risk);
+    const submission = describeSubmission(risk);
+    const record = recordLiveAction(risk);
     const decision = await decideLiveConfirmation({
       assessment,
       decider: this.decider,
       stateText: clampDecisionText(
-        `${this.recentSpeech()}\nApp: ${this.target.appName}; window: ${this.view.windowTitle}\nPending action: ${description}`,
+        `${this.recentSpeech()}\nApp: ${this.target.appName}; window: ${this.view.windowTitle}\nPending action: ${description}${submission ? ` ${submission}` : ""}`,
       ),
       image: prepareDecisionImage(this.frames.latest(), this.decider, this.env.resizeJpeg),
       timeoutMs: RISK_TIMEOUT_MS,
@@ -1148,13 +1210,17 @@ class LiveSession {
         id: promptId,
         kind: "confirm",
         title: clip(description, 160),
-        detail: clip(decision.reasons.join(" ") || "Please confirm this action.", 400),
+        detail: clip(
+          [submission, ...decision.reasons].filter(Boolean).join(" ") ||
+            "Please confirm this action.",
+          400,
+        ),
       });
       this.pill?.showHighlight(null);
       this.audit({
         kind: "live_confirmation",
         action: call.name,
-        description: clip(description, 300),
+        description: record,
         reasons: decision.reasons.slice(0, 6),
         escalatedByQuickCheck: decision.escalated,
         answer,
@@ -1191,7 +1257,7 @@ class LiveSession {
         this.watch?.keyframe();
         await this.frames.waitForFrame(readStarted, POST_ACTION_FRAME_WAIT_MS);
         timing.readbackMs = this.env.now() - readStarted;
-        this.actionsDone.push(clip(description, 120));
+        this.actionsDone.push(record);
         this.audit({ kind: "live_action_timing", action: call.name, ok: true, ...timing });
         return { ok: true, done: clip(description, 200), ...this.view.summary() };
       } catch (error) {
@@ -1310,8 +1376,16 @@ class LiveSession {
     for (const entry of this.prompts)
       if (entry.prompt.kind === "approval" && !pendingIds.has(entry.prompt.id))
         this.removePrompt(entry.prompt.id, "ended");
-    const approval = requests.find((request) =>
-      request.questions?.some((question) => question.id === ASSISTANT_APPROVAL_QUESTION_ID),
+    // Only an approval the controller's own native_app call is waiting on right now, raised
+    // after that wait began. Anything else on the task stays in the main window.
+    const since = this.capability?.approvalWaitSince();
+    if (since === undefined) return;
+    const approval = requests.find(
+      (request) =>
+        request.taskId === taskId &&
+        typeof request.requestedAt === "number" &&
+        request.requestedAt >= since &&
+        request.questions?.some((question) => question.id === ASSISTANT_APPROVAL_QUESTION_ID),
     );
     if (!approval || this.prompts.some((entry) => entry.prompt.id === approval.id)) return;
     const question = approval.questions.find((item) => item.id === ASSISTANT_APPROVAL_QUESTION_ID);
@@ -1427,43 +1501,42 @@ class LiveSession {
     }
   }
 
-  private proposeTask(title: string, prompt: string): ToolResult {
-    for (const entry of this.prompts)
-      if (entry.prompt.kind === "task_draft") this.removePrompt(entry.prompt.id, "dismiss");
-    const id = `draft-${this.env.randomId()}`;
-    const cleanTitle = clip(title, 120);
-    const cleanPrompt = prompt.trim().slice(0, 4000);
-    void this.showPrompt({ id, kind: "task_draft", title: cleanTitle, prompt: cleanPrompt }).then(
-      (choice) => {
-        if (choice === "start") void this.startDraftTask(cleanTitle, cleanPrompt);
-      },
-    );
+  /**
+   * start_task: the model's words become a Suggested task on the session's record, never a
+   * task of the person's. The pill only offers to open CoWork, where the whole prompt shows on
+   * the suggestion card and the person starts it (or not).
+   */
+  private async proposeTask(title: string, prompt: string): Promise<ToolResult> {
+    const taskId = this.taskId;
+    if (!taskId) return { ok: false, error: "The session is not ready." };
+    const summary = `Suggested in a live session in ${clip(this.target.appName, 60)}. Read it before starting it.`;
+    let proposed: Awaited<ReturnType<LiveControllerEnv["proposeTask"]>>;
+    try {
+      proposed = await this.env.proposeTask(taskId, { title, summary, brief: prompt });
+    } catch (error) {
+      log.warn("Suggesting the task failed", errorText(error));
+      return { ok: false, error: "The task could not be suggested." };
+    }
+    if (!proposed.ok) return { ok: false, error: proposed.error };
+    const { proposalId } = proposed;
+    this.audit({ kind: "live_task_suggested", proposalId });
+    void this.showPrompt({
+      id: `draft-${proposalId}`,
+      kind: "task_draft",
+      title: `Suggested task: ${clip(title, 80)}`,
+      prompt: "Open it in CoWork to read all of it and start it there.",
+    }).then((choice) => {
+      if (choice === "start") this.deps.openTaskInMainWindow?.(taskId);
+      else if (choice === "dismiss")
+        void this.env.dismissTaskProposal(proposalId).catch((error) => {
+          log.warn("Dismissing the suggested task failed", errorText(error));
+        });
+    });
     return {
       ok: true,
-      status: "shown",
-      note: "The person sees the draft; it starts only if they click Start.",
+      status: "suggested",
+      note: "The person reads the whole task in CoWork and starts it there if they want it.",
     };
-  }
-
-  private async startDraftTask(title: string, prompt: string): Promise<void> {
-    try {
-      const task = await this.deps.taskRepo.create({
-        title,
-        prompt,
-        workspaceId: await this.deps.resolveWorkspaceId(),
-        status: "queued",
-        source: "manual",
-        agentConfig: this.env.taskAgentConfig(),
-        ...USER_SPOKEN_TASK_PROMPT,
-      });
-      await this.deps.daemon.startTask(task);
-      this.audit({ kind: "live_task_started", taskId: task.id });
-      this.deps.openTaskInMainWindow?.(task.id);
-    } catch (error) {
-      log.warn("Starting the drafted task failed", errorText(error));
-      this.message = "Couldn't start that task.";
-      this.render();
-    }
   }
 
   // ---- End ----
@@ -1552,14 +1625,15 @@ class LiveSession {
     if (taskId) await this.step("view", () => this.env.view.release(taskId));
     await this.step("tools", () => this.executor?.cleanup());
     await this.step("budget", () => this.meter.settle());
-    this.meter.close();
-    this.frames.dispose();
+    await this.step("meter", () => this.meter.close());
+    await this.step("frames", () => this.frames.dispose());
 
     if (taskId) {
       this.audit({
         kind: "live_cost",
         spendUsd: this.meter.spendUsd,
         spendTracked: this.meter.tracked,
+        spendFullyTracked: this.meter.fullyTracked,
       });
       this.audit({ kind: "live_session_ended", reason, actions: this.actionsDone.length });
       await this.step("task", async () => {
@@ -1567,7 +1641,7 @@ class LiveSession {
         // completeTask leaves paused tasks alone, so the status is set back first.
         daemon.updateTaskStatus(taskId, "executing");
         if (reason === "error") daemon.failTask(taskId, plain);
-        else daemon.completeTask(taskId, this.summary(plain));
+        else await daemon.completeTask(taskId, this.summary(plain));
       });
     }
 
@@ -1795,6 +1869,8 @@ export class LiveSessionController implements LiveSessionHost {
       );
     if (!bundleId)
       throw new LiveSessionStartError("target", "CoWork can't work in this app. Try another app.");
+    const refused = refusedLiveTarget(bundleId);
+    if (refused) throw new LiveSessionStartError("target", refused);
     if (!front.windowId)
       throw new LiveSessionStartError(
         "target",

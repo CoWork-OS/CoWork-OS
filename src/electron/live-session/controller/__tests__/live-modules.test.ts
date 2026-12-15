@@ -21,8 +21,20 @@ import {
   describeNativeAppError,
   parseLiveToolCall,
 } from "../live-tools";
-import { chatPriceRow, clampDecisionText, planRealtime } from "../provider-wiring";
-import { assessLiveActionRisk, decideLiveConfirmation } from "../risk-rules";
+import {
+  buildDecider,
+  chatPriceRow,
+  clampDecisionText,
+  deciderCallBounds,
+  planRealtime,
+} from "../provider-wiring";
+import {
+  assessLiveActionRisk,
+  decideLiveConfirmation,
+  describeSubmission,
+  recordLiveAction,
+  refusedLiveTarget,
+} from "../risk-rules";
 import { LiveSpendMeter, chooseHoldContext, timeOnlyRow } from "../spend-meter";
 
 function frame(width = 1000, height = 500): LiveWatchFrame {
@@ -174,7 +186,7 @@ describe("risk rules", () => {
     expect(assessLiveActionRisk({ action: "type_text", text: "hello world" }).risky).toBe(false);
   });
 
-  it("lets a decider only escalate", async () => {
+  it("confirms what the rules flag, whatever the decider says; the decider may only add", async () => {
     const decider = (pYes: number | Error) => ({
       id: "structured" as const,
       supportsImages: false,
@@ -186,14 +198,119 @@ describe("risk rules", () => {
     const risky = assessLiveActionRisk({ action: "press", element: { title: "Send" } });
     const plain = assessLiveActionRisk({ action: "press", element: { title: "Bold" } });
     const hint = assessLiveActionRisk({ action: "key", key: { name: "return", modifiers: [] } });
-    const ask = (assessment: typeof plain, pYes: number | Error) =>
-      decideLiveConfirmation({ assessment, decider: decider(pYes) as never, stateText: "x" });
-    expect((await ask(risky, 0)).confirm).toBe(true);
-    expect((await ask(plain, 0.9)).confirm).toBe(true);
-    expect((await ask(plain, 0.1)).confirm).toBe(false);
-    expect((await ask(plain, new Error("down"))).confirm).toBe(false);
-    expect((await ask(hint, new Error("down"))).confirm).toBe(true);
+    const ask = async (assessment: typeof plain, pYes: number | Error) => {
+      const quick = decider(pYes);
+      const decision = await decideLiveConfirmation({
+        assessment,
+        decider: quick as never,
+        stateText: "x",
+      });
+      return { decision, asked: quick.ask.mock.calls.length > 0 };
+    };
+    // Rules flag it (clearly or as a hint): confirmed, and a "safe" answer can't undo that.
+    expect(await ask(risky, 0)).toMatchObject({ decision: { confirm: true }, asked: false });
+    expect(await ask(hint, 0)).toMatchObject({ decision: { confirm: true }, asked: false });
+    // Rules let it through: the decider may add a confirmation.
+    expect(await ask(plain, 0.9)).toMatchObject({
+      decision: { confirm: true, escalated: true },
+      asked: true,
+    });
+    expect((await ask(plain, 0.1)).decision.confirm).toBe(false);
+    // A failed check leaves the rules' decision.
+    expect((await ask(plain, new Error("down"))).decision.confirm).toBe(false);
+    expect((await ask(hint, new Error("down"))).decision.confirm).toBe(true);
     expect((await decideLiveConfirmation({ assessment: hint, stateText: "x" })).confirm).toBe(true);
+    expect((await decideLiveConfirmation({ assessment: plain, stateText: "x" })).confirm).toBe(
+      false,
+    );
+  });
+
+  it("asks about unlabeled targets, rows and containers", () => {
+    expect(assessLiveActionRisk({ action: "press" }).looksRisky).toBe(true);
+    expect(assessLiveActionRisk({ action: "click" }).looksRisky).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "press", element: { role: "AXButton" } }).looksRisky,
+    ).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "click", element: { role: "AXRow", title: "Invoice 42" } })
+        .looksRisky,
+    ).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "press", element: { role: "AXGroup", title: "Toolbar" } })
+        .looksRisky,
+    ).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "press", element: { role: "AXButton", title: "Bold" } })
+        .looksRisky,
+    ).toBe(false);
+  });
+
+  it("flags send-mail and quit shortcuts", () => {
+    expect(
+      assessLiveActionRisk({ action: "key", key: { name: "d", modifiers: ["command", "shift"] } })
+        .risky,
+    ).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "key", key: { name: "q", modifiers: ["command"] } }).risky,
+    ).toBe(true);
+    expect(
+      assessLiveActionRisk({ action: "key", key: { name: "q", modifiers: [] } }).looksRisky,
+    ).toBe(false);
+  });
+
+  it("confirms every action but scrolling in apps that run commands", () => {
+    for (const bundleId of ["com.apple.Terminal", "com.microsoft.VSCode", "com.jetbrains.goland"]) {
+      for (const input of [
+        { action: "type_text" as const, text: "ls" },
+        { action: "key" as const, key: { name: "a", modifiers: [] } },
+        { action: "press" as const, element: { role: "AXButton", title: "Bold" } },
+      ])
+        expect(assessLiveActionRisk({ ...input, bundleId }).risky).toBe(true);
+      expect(assessLiveActionRisk({ action: "scroll", bundleId }).looksRisky).toBe(false);
+    }
+  });
+
+  it("refuses password managers, Keychain Access and System Settings as targets", () => {
+    for (const bundleId of [
+      "com.1password.1password",
+      "com.apple.keychainaccess",
+      "com.apple.Passwords",
+      "com.apple.systempreferences",
+      "com.apple.Settings",
+    ])
+      expect(refusedLiveTarget(bundleId)).toMatch(/Live sessions don't work in/);
+    expect(refusedLiveTarget("com.apple.Notes")).toBeUndefined();
+    expect(refusedLiveTarget("com.apple.Terminal")).toBeUndefined();
+  });
+
+  it("shows what Return submits on the card, and records only the kind and length", () => {
+    const enter = {
+      action: "key" as const,
+      key: { name: "return", modifiers: [] },
+      focused: { role: "AXTextField", title: "To", value: "boss@example.com" },
+    };
+    expect(describeSubmission(enter)).toBe(
+      'It submits the focused textfield "To": "boss@example.com".',
+    );
+    expect(
+      describeSubmission({ ...enter, focused: { role: "AXSecureTextField", secure: true } }),
+    ).toMatch(/hidden text/);
+    expect(describeSubmission({ ...enter, focused: undefined })).toMatch(/couldn't read/);
+    expect(describeSubmission({ action: "key", key: { name: "a", modifiers: [] } })).toBe(
+      undefined,
+    );
+    expect(recordLiveAction({ action: "type_text", text: "my secret plan" })).toBe(
+      "Typed 14 characters",
+    );
+    expect(recordLiveAction({ action: "set_text", text: "x" })).toBe(
+      "Set a field's text (1 character)",
+    );
+    expect(recordLiveAction({ action: "key", key: { name: "q", modifiers: ["command"] } })).toBe(
+      "Pressed a key",
+    );
+    expect(
+      recordLiveAction({ action: "press", element: { role: "AXButton", title: "Send to Bob" } }),
+    ).toBe("Pressed a button");
   });
 });
 
@@ -335,6 +452,172 @@ describe("spending", () => {
     await meter.open();
     expect(await meter.reserveHeldTurn()).toBe(false);
     expect(onLimit).toHaveBeenCalledWith("Reached this session's spending cap.");
+  });
+});
+
+describe("spending that has no hold or no price", () => {
+  const row = (() => {
+    const price = priceFor("openai", "gpt-realtime-2.1", Date.parse("2026-12-15T00:00:00Z"));
+    if (!price.ok) throw new Error("fixture price missing");
+    return price.row;
+  })();
+  const usage = {
+    inputTextTokens: 1000,
+    inputAudioTokens: 0,
+    inputImageTokens: 0,
+    cachedInputTokens: 0,
+    outputTextTokens: 100,
+    outputAudioTokens: 0,
+  };
+
+  it("records a response the provider ran after its hold was refused", async () => {
+    const budget = new LiveBudget(join(mkdtempSync(join(tmpdir(), "live-meter-")), "b.json"));
+    await budget.configure({ lifetimeCapUsd: 5, sessionCapUsd: 0.1, sessionMinutesCap: 10 });
+    const onLimit = vi.fn();
+    const meter = new LiveSpendMeter({
+      budget,
+      sessionId: "s3",
+      mode: "tokens",
+      row,
+      timeRow: row,
+      onLimit,
+    });
+    meter.setResponseHold(200_000);
+    await meter.open();
+    expect(await meter.reserveHeldTurn()).toBe(false);
+    // The provider started a response anyway; its usage is charged past the cap.
+    meter.responseStarted("resp-1");
+    meter.responseDone("resp-1", usage);
+    await meter.settle();
+    // 1000 text in at $4/M + 100 text out at $24/M = $0.0064.
+    expect((await budget.status("s3")).session?.accountedUsd).toBeCloseTo(0.0064, 6);
+    expect(onLimit).toHaveBeenCalledTimes(1);
+  });
+
+  it("charges the whole hold for an unheld response that reports no usage", async () => {
+    const budget = new LiveBudget(join(mkdtempSync(join(tmpdir(), "live-meter-")), "b.json"));
+    await budget.configure({ lifetimeCapUsd: 5, sessionCapUsd: 0.1, sessionMinutesCap: 10 });
+    const meter = new LiveSpendMeter({
+      budget,
+      sessionId: "s4",
+      mode: "tokens",
+      row,
+      timeRow: row,
+      onLimit: vi.fn(),
+    });
+    meter.setResponseHold(200_000);
+    await meter.open();
+    meter.responseStarted("resp-1");
+    meter.responseDone("resp-1", undefined);
+    await meter.settle();
+    expect((await budget.status("s4")).session?.accountedUsd).toBeCloseTo(0.2, 6);
+  });
+
+  it("says spend isn't fully tracked once a model without a price is called", async () => {
+    const budget = new LiveBudget(join(mkdtempSync(join(tmpdir(), "live-meter-")), "b.json"));
+    await budget.configure({ lifetimeCapUsd: 5, sessionCapUsd: 1, sessionMinutesCap: 10 });
+    const onChange = vi.fn();
+    const meter = new LiveSpendMeter({
+      budget,
+      sessionId: "s5",
+      mode: "tokens",
+      row,
+      timeRow: row,
+      onLimit: vi.fn(),
+      onChange,
+    });
+    await meter.open();
+    const free = chatPriceRow(
+      { providerType: "p", modelId: "m" },
+      { inputPer1M: 0, outputPer1M: 0 },
+    );
+    await meter.meteredCall(free, { maxInputTokens: 10, maxOutputTokens: 10 }, async () => ({
+      value: 1,
+    }));
+    expect(meter.fullyTracked).toBe(true);
+    await meter.meteredCall(undefined, { maxInputTokens: 10, maxOutputTokens: 10 }, async () => ({
+      value: 1,
+    }));
+    expect(meter.fullyTracked).toBe(false);
+    expect(meter.tracked).toBe(true);
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it("meters networked quick checks against the session, or flags them when unpriced", async () => {
+    const settings = {
+      ...DEFAULT_LIVE_SESSION_SETTINGS,
+      enabled: true,
+      decider: { id: "gemini" as const },
+    };
+    const services = {
+      resolveChatModel: () => undefined,
+      chat: vi.fn(),
+      priceModel: vi.fn(() =>
+        chatPriceRow({ providerType: "gemini", modelId: "m" }, { inputPer1M: 1, outputPer1M: 2 }),
+      ),
+    };
+    const meter = {
+      meteredCall: vi.fn(
+        async (
+          _row: unknown,
+          _bounds: unknown,
+          run: () => Promise<{ value: unknown; usage?: unknown }>,
+        ) => (await run()).value,
+      ),
+    };
+    const decider = buildDecider(settings, { gemini: "k" }, services, meter as never);
+    expect(decider?.id).toBe("gemini");
+    expect(services.priceModel).toHaveBeenCalledWith("gemini", decider?.model);
+    const reply = {
+      candidates: [
+        {
+          content: { parts: [{ text: JSON.stringify({ answers: [{ id: "q", pYes: 0.2 }] }) }] },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 5 },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(reply), { status: 200 })),
+    );
+    try {
+      await decider
+        ?.ask({ text: "state" }, [{ id: "q", kind: "yesno", question: "Risky?" }])
+        .catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(meter.meteredCall).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "CoWork model prices" }),
+      { maxInputTokens: expect.any(Number), maxOutputTokens: 32_768 },
+      expect.any(Function),
+    );
+
+    // The direct TypeSafe route has no CoWork price: calls run unpriced (the meter flags them).
+    const direct = buildDecider(
+      { ...settings, decider: { id: "typesafe-jev", jevRoute: "typesafe" } },
+      { typesafe: "k" },
+      services,
+      meter as never,
+    );
+    expect(direct?.id).toBe("typesafe-jev");
+    meter.meteredCall.mockClear();
+    await direct
+      ?.ask({ text: "state" }, [{ id: "q", kind: "yesno", question: "Risky?" }], {
+        timeoutMs: 1,
+      })
+      .catch(() => undefined);
+    expect(meter.meteredCall.mock.calls[0]?.[0]).toBeUndefined();
+  });
+
+  it("bounds a quick check by its state, questions and image", () => {
+    const small = deciderCallBounds({ text: "x" }, []);
+    const big = deciderCallBounds(
+      { text: "x".repeat(8000), image: { jpeg: Buffer.alloc(1), width: 2000, height: 1000 } },
+      [{ id: "q", kind: "yesno", question: "Risky?" }],
+    );
+    expect(big.maxInputTokens - small.maxInputTokens).toBeGreaterThanOrEqual(8000 + 4000);
   });
 });
 

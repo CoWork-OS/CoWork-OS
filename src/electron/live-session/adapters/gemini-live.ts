@@ -318,7 +318,10 @@ export class GeminiLiveAdapter extends SocketLiveAdapter {
     this.hold = config.holdResponses === true;
     if (this.hold) this.vad = new EnergyVad({ sampleRate: GEMINI_INPUT_SAMPLE_RATE });
     for (const tool of config.tools) this.toolNames.add(tool.name);
-    // Gemini Live only documents the key as a query parameter; never log this URL.
+    // The key stays in the `key` query parameter: the Live API's WebSocket guide
+    // (aistudio.google.com/docs/live-api/get-started-websocket, checked 2026-12-15) documents
+    // only that, and no `x-goog-api-key` header on the upgrade. The socket never logs its URL
+    // and refuses redirects, so the key goes only to the endpoint above.
     return { url: geminiLiveUrl(this.deps.apiKey, this.deps.endpoint), headers: {} };
   }
 

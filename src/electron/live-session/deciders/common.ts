@@ -510,6 +510,8 @@ export async function postDecisionJson(params: PostDecisionJsonParams): Promise<
       headers: params.headers,
       body: JSON.stringify(params.body),
       signal: params.signal,
+      // The request carries an API key: never let a redirect send it somewhere else.
+      redirect: "error",
     });
   } catch (error) {
     if (params.signal.aborted) throw error;

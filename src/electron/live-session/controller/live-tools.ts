@@ -10,6 +10,7 @@
  */
 import { z } from "zod";
 import type { LiveToolSpec } from "../adapters/types";
+import { TASK_PROPOSAL_LIMITS } from "../../../shared/task-proposals";
 
 export const LIVE_TOOL_NAMES = [
   "observe",
@@ -116,8 +117,15 @@ export const LIVE_TOOL_ARGS = {
   look: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
   start_task: z
     .object({
-      title: z.string().trim().min(1).max(120),
-      prompt: z.string().trim().min(1).max(4000),
+      title: z.string().trim().min(1).max(TASK_PROPOSAL_LIMITS.titleMaxChars),
+      prompt: z
+        .string()
+        .trim()
+        .min(
+          TASK_PROPOSAL_LIMITS.briefMinChars,
+          "Write the task out: what to do, where, and what done looks like.",
+        )
+        .max(4000),
     })
     .strict(),
   end_session: z.object({}).strict(),
@@ -234,10 +242,14 @@ export function buildLiveToolSpecs(options: {
   specs.push(
     spec(
       "start_task",
-      "Propose a separate CoWork task for bigger work. The person sees a draft and starts it with a click.",
+      "Suggest a separate CoWork task for bigger work. The person reads it in CoWork and starts it there if they want it.",
       {
-        title: { type: "string", description: "Short title" },
-        prompt: { type: "string", description: "What the task should do" },
+        title: { type: "string", description: "Short title, at most 60 characters" },
+        prompt: {
+          type: "string",
+          description:
+            "The task written out (at least 80 characters): what to do, where, and what done looks like",
+        },
       },
       ["title", "prompt"],
     ),
@@ -259,6 +271,8 @@ const AxRow = z
     enabled: z.boolean().optional(),
     secure: z.boolean().optional(),
     canSetValue: z.boolean().optional(),
+    /** The app's focused element when the window was read. */
+    focused: z.boolean().optional(),
     frame: z
       .object({
         x: z.number().finite(),
@@ -415,6 +429,12 @@ export class LiveView {
     );
   }
 
+  /** The element that had the app's focus when the window was read, if it was listed. */
+  focusedRow(): LiveAxRow | undefined {
+    for (const row of this.entries.values()) if (row.focused === true) return row;
+    return undefined;
+  }
+
   /** Labels of text-entry elements, for telling a message composer. */
   fieldLabels(): string[] {
     const labels: string[] = [];
@@ -444,6 +464,7 @@ export class LiveView {
         row.enabled === false ? "disabled" : "",
         row.secure ? "secure" : "",
         row.canSetValue ? "editable" : "",
+        row.focused === true ? "focused" : "",
       ].filter(Boolean);
       let line = `${id} ${role.replace(/^AX/, "").toLowerCase() || "element"}`;
       if (label) line += ` "${label}"`;

@@ -1,11 +1,14 @@
 /**
  * The tasks that back a running live session, kept in main-process memory only.
  *
- * The entry binds a task to the ONE window the session watches. `native_app` reads it to
- * decide whether an action may use the live-session idle allowance (acting while the
- * target app is in front, once the person's keyboard and mouse have been still): only an
- * action on exactly this pid and window id gets it. Nothing here is persisted, sent over
- * IPC or exposed to the renderer, so no renderer or model input can register a task.
+ * The entry binds a task to the ONE window the session watches, and to the capability object
+ * `register` returns. `native_app` reads it to decide whether an action may use the
+ * live-session idle allowance (acting while the target app is in front, once the person's
+ * keyboard and mouse have been still): only the controller's own tools, which hold that
+ * object, acting on exactly this pid and window id get it. Any other tool registry for the
+ * same task id, such as one the daemon builds for a follow-up, gets nothing. Nothing here is
+ * persisted, sent over IPC or exposed to the renderer, so no renderer or model input can
+ * register a task or obtain the capability.
  */
 import { LIVE_SESSION_LIMITS } from "../../../shared/live-session";
 
@@ -18,13 +21,53 @@ export interface LiveTaskTarget {
   liveIdleMs: number;
 }
 
-const entries = new Map<string, Readonly<LiveTaskTarget>>();
+/**
+ * Proof that a tool registry belongs to the live session's controller. Its identity is the
+ * proof: it is created here, handed only to the controller, and never serialized. It also
+ * tells the controller when its own `native_app` call is waiting on an approval, so the pill
+ * mirrors only those approvals.
+ */
+export class LiveSessionCapability {
+  private waits = 0;
+  private since: number | undefined;
+
+  /** Use LiveTaskRegistry.register. */
+  constructor(private readonly brand: symbol) {
+    if (brand !== CAPABILITY_BRAND) throw new Error("Use LiveTaskRegistry.register.");
+  }
+
+  /** Called by native_app around its approval request; returns the matching end call. */
+  beginApprovalWait(now = Date.now()): () => void {
+    if (this.waits === 0) this.since = now;
+    this.waits += 1;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      this.waits = Math.max(0, this.waits - 1);
+      if (this.waits === 0) this.since = undefined;
+    };
+  }
+
+  /** When the controller's own native_app call started waiting on an approval, if it is. */
+  approvalWaitSince(): number | undefined {
+    return this.since;
+  }
+}
+
+const CAPABILITY_BRAND = Symbol("live-session-capability");
+
+interface Entry extends Readonly<LiveTaskTarget> {
+  readonly capability: LiveSessionCapability;
+}
+
+const entries = new Map<string, Entry>();
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
-function validate(target: LiveTaskTarget): Readonly<LiveTaskTarget> {
+function validate(target: LiveTaskTarget): LiveTaskTarget {
   const { min, max } = LIVE_SESSION_LIMITS.liveIdleMs;
   if (typeof target.taskId !== "string" || !target.taskId)
     throw new RangeError("A live task needs a task id.");
@@ -34,44 +77,57 @@ function validate(target: LiveTaskTarget): Readonly<LiveTaskTarget> {
     throw new RangeError("A live task needs the target's pid and window id.");
   if (!Number.isInteger(target.liveIdleMs) || target.liveIdleMs < min || target.liveIdleMs > max)
     throw new RangeError(`liveIdleMs must be an integer from ${min} to ${max}.`);
-  return Object.freeze({ ...target });
+  const { taskId, bundleId, pid, windowId, liveIdleMs } = target;
+  return { taskId, bundleId, pid, windowId, liveIdleMs };
+}
+
+function entryFor(
+  taskId: string,
+  capability: LiveSessionCapability | undefined,
+): Entry | undefined {
+  const entry = entries.get(taskId);
+  return entry && capability !== undefined && entry.capability === capability ? entry : undefined;
 }
 
 export const LiveTaskRegistry = {
-  register(target: LiveTaskTarget): void {
-    const entry = validate(target);
-    if (entries.has(entry.taskId)) throw new Error("This task already backs a live session.");
-    entries.set(entry.taskId, entry);
-  },
-
-  /**
-   * Moves the binding to another window. Only for a target the person already approved and
-   * whose new window watch is running; until then the old binding (or none) applies.
-   */
-  rebind(target: LiveTaskTarget): void {
-    const entry = validate(target);
-    if (!entries.has(entry.taskId)) throw new Error("This task does not back a live session.");
-    entries.set(entry.taskId, entry);
+  /** Binds the task to one window; the returned capability goes only to the controller. */
+  register(target: LiveTaskTarget): LiveSessionCapability {
+    const checked = validate(target);
+    if (entries.has(checked.taskId)) throw new Error("This task already backs a live session.");
+    const capability = new LiveSessionCapability(CAPABILITY_BRAND);
+    entries.set(checked.taskId, Object.freeze({ ...checked, capability }));
+    return capability;
   },
 
   unregister(taskId: string): void {
     entries.delete(taskId);
   },
 
-  get(taskId: string): Readonly<LiveTaskTarget> | undefined {
-    return entries.get(taskId);
-  },
-
   has(taskId: string): boolean {
     return entries.has(taskId);
   },
 
+  /** Whether native_app should ask the live-session consent for this app. */
+  isLiveTarget(
+    taskId: string,
+    bundleId: string,
+    capability: LiveSessionCapability | undefined,
+  ): boolean {
+    return entryFor(taskId, capability)?.bundleId === bundleId;
+  },
+
   /**
-   * The idle allowance for one action, or undefined. Only the registered task acting on the
-   * exact watched pid and window gets it; any other window, even of the same app, does not.
+   * The idle allowance for one action, or undefined. Only the holder of the task's capability
+   * acting on the exact watched pid and window gets it; any other window, even of the same
+   * app, and any other registry for the task do not.
    */
-  liveIdleMsFor(taskId: string, pid: unknown, windowId: unknown): number | undefined {
-    const entry = entries.get(taskId);
+  liveIdleMsFor(
+    taskId: string,
+    pid: unknown,
+    windowId: unknown,
+    capability: LiveSessionCapability | undefined,
+  ): number | undefined {
+    const entry = entryFor(taskId, capability);
     if (!entry || pid !== entry.pid || windowId !== entry.windowId) return undefined;
     return entry.liveIdleMs;
   },

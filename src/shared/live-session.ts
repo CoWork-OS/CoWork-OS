@@ -97,7 +97,7 @@ export type LivePendingPrompt =
   | { id: string; kind: "approval"; title: string; detail: string }
   /** A risky action waits for Do it / Cancel. Speech never answers it. */
   | { id: string; kind: "confirm"; title: string; detail: string }
-  /** A proposed task: Start / Dismiss. */
+  /** A suggested task: Open in CoWork (where it is read in full and started) / Dismiss. */
   | { id: string; kind: "task_draft"; title: string; prompt: string };
 
 export type LivePillChoice = "allow" | "deny" | "do_it" | "cancel" | "start" | "dismiss";
@@ -114,6 +114,8 @@ export interface LiveSessionViewState {
   caption?: { role: "user" | "agent"; text: string };
   spendUsd: number;
   capUsd: number;
+  /** False when some of the session's spend couldn't be counted (a model without a price). */
+  spendFullyTracked?: boolean;
   pending?: LivePendingPrompt;
   /** Plain-language status or error. */
   message?: string;

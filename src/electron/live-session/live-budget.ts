@@ -438,6 +438,45 @@ export class LiveBudget {
   }
 
   /**
+   * Record a response that ran without a hold (its hold was refused at a limit, but the
+   * provider produced it anyway). The money is already spent, so it is charged even past the
+   * caps, like connected time. Missing or malformed usage charges `fallbackMicros`, the hold
+   * the response should have had. Exactly once per key; returns the charged micros, or
+   * undefined when the key was already recorded.
+   */
+  async recordUnheld(
+    sessionId: string,
+    responseKey: string,
+    usage: LiveUsage | undefined,
+    row: LivePriceRow,
+    fallbackMicros: number,
+  ): Promise<number | undefined> {
+    const id = checkKey(sessionId, "sessionId");
+    const key = checkKey(responseKey, "responseKey");
+    if (!row?.perMillion)
+      throw new LiveBudgetError("invalid_argument", "Recording usage needs a token-priced row");
+    if (
+      !Number.isSafeInteger(fallbackMicros) ||
+      fallbackMicros < 0 ||
+      fallbackMicros > MAX_CAP_MICROS
+    )
+      throw new LiveBudgetError(
+        "invalid_argument",
+        "fallbackMicros must be a non-negative integer",
+      );
+    const parsed = UsageSchema.safeParse(usage);
+    const cost = parsed.success ? usageCostMicros(parsed.data, row) : fallbackMicros;
+    return this.transaction((state) => {
+      if (!state) throw new LiveBudgetError("not_configured", "Configure the Live budget first");
+      const session = Object.hasOwn(state.sessions, id) ? state.sessions[id] : undefined;
+      if (!session) throw new LiveBudgetError("unknown_session", "Unknown Live session");
+      if (Object.hasOwn(session.entries, key)) return { result: undefined };
+      session.entries[key] = { reserved: cost, charged: cost, settled: true };
+      return { result: cost, state };
+    });
+  }
+
+  /**
    * Record connected time. Minute-priced rows are charged for it (rounded up to
    * the micro-USD); token-priced rows only count toward the session time cap.
    * Time already spent is always recorded, even past a cap. Returns how much

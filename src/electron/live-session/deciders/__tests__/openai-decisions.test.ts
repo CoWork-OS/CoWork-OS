@@ -86,6 +86,8 @@ describe("OpenAIDecisionsDecider request", () => {
     const [request] = requests;
     expect(request.url).toBe("https://api.openai.com/v1/decisions");
     expect(request.method).toBe("POST");
+    // The key never follows a redirect.
+    expect(request.redirect).toBe("error");
     expect(request.headers.get("authorization")).toBe(`Bearer ${TEST_API_KEY}`);
     expect(request.headers.get("content-type")).toBe("application/json");
     expect(request.body.model).toBe("gpt-6-luna");

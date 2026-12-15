@@ -177,6 +177,7 @@ describe("pill protocol", () => {
     expect(pillText(42, 10)).toBe("");
     expect(spendLabel(0.004, 2)).toBe("<$0.01 of $2.00");
     expect(spendLabel(Number.NaN, 2)).toBe("$0.00 of $2.00");
+    expect(spendLabel(0.5, 2, false)).toBe("$0.50 of $2.00, not fully tracked");
   });
 
   it("turns a state into a view with the prompt's two buttons", () => {
@@ -194,6 +195,10 @@ describe("pill protocol", () => {
     expect(view.prompt?.seq).toBe(3);
     expect(view.prompt?.buttons.map((button) => button.id)).toEqual(["do_it", "cancel"]);
     expect(toLivePillView({ ...state, phase: "ended", pending: undefined }, 0).running).toBe(false);
+    expect(view.spend).toBe("$1.00 of $2.00");
+    expect(toLivePillView({ ...state, spendFullyTracked: false }, 3).spend).toMatch(
+      /not fully tracked/,
+    );
   });
 });
 

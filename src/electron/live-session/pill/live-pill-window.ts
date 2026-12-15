@@ -56,6 +56,11 @@ const BOTTOM_MARGIN = 64;
 const DEFAULT_MIC_START_TIMEOUT_MS = 20_000;
 /** Replies remembered for played-time reports. */
 const KNOWN_ITEMS_MAX = 64;
+/**
+ * An answer this soon after main sent a card is refused: it was meant for whatever was there
+ * before (a double click). The page keeps a new card's buttons inactive a little longer.
+ */
+export const LIVE_PROMPT_ANSWER_GUARD_MS = 500;
 
 export interface LivePillPort {
   postMessage(message: LivePillCommand): void;
@@ -89,6 +94,7 @@ export interface LivePillWindowOptions {
   createSurface?: () => Promise<LivePillSurface | null>;
   anchor?: () => LivePillAnchor;
   micStartTimeoutMs?: number;
+  now?: () => number;
 }
 
 interface PromptState {
@@ -96,6 +102,8 @@ interface PromptState {
   kind: LivePendingPrompt["kind"];
   seq: number;
   answered: boolean;
+  /** When main first sent this card to the page. */
+  sentAt?: number;
 }
 
 interface MicRequest {
@@ -304,7 +312,7 @@ export class LivePillWindow implements LivePillBridge {
     this.anchor = (this.options.anchor ?? anchorAtPointer)();
     this.height = this.view?.prompt ? LIVE_PILL_PROMPT_HEIGHT : LIVE_PILL_COMPACT_HEIGHT;
     surface.setBounds(this.bounds());
-    if (this.view) surface.port.postMessage({ type: "view", view: this.view });
+    if (this.view) this.postView(surface, this.view);
     if (!surface.isVisible()) surface.showInactive();
   }
 
@@ -339,7 +347,7 @@ export class LivePillWindow implements LivePillBridge {
     this.view = view;
     const surface = this.surface;
     if (!surface) return;
-    surface.port.postMessage({ type: "view", view });
+    this.postView(surface, view);
     const height = view.prompt ? LIVE_PILL_PROMPT_HEIGHT : LIVE_PILL_COMPACT_HEIGHT;
     if (height !== this.height && this.anchor) {
       this.height = height;
@@ -457,6 +465,16 @@ export class LivePillWindow implements LivePillBridge {
       width: LIVE_PILL_WIDTH,
       height: this.height,
     };
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  private postView(surface: LivePillSurface, view: LivePillView): void {
+    surface.port.postMessage({ type: "view", view });
+    if (view.prompt && this.prompt && this.prompt.sentAt === undefined)
+      this.prompt.sentAt = this.now();
   }
 
   /** A new prompt (by id) gets a new sequence number; the same one keeps its number. */
@@ -579,6 +597,18 @@ export class LivePillWindow implements LivePillBridge {
     // Only the prompt on screen, only once, and only with one of its own two answers.
     if (!prompt || prompt.answered || seq !== prompt.seq) return;
     if (!(LIVE_PROMPT_CHOICES[prompt.kind] as readonly string[]).includes(button)) return;
+    if (prompt.sentAt === undefined || this.now() - prompt.sentAt < LIVE_PROMPT_ANSWER_GUARD_MS) {
+      // Too soon to be an answer to this card. Send it again as a new card, so the page
+      // re-arms its buttons instead of waiting on an answer main refused.
+      prompt.seq = ++this.promptSeq;
+      prompt.sentAt = undefined;
+      const surface = this.surface;
+      if (surface && this.view?.prompt) {
+        this.view = { ...this.view, prompt: { ...this.view.prompt, seq: prompt.seq } };
+        this.postView(surface, this.view);
+      }
+      return;
+    }
     prompt.answered = true;
     notify(this.actionListeners, { type: "answer", promptId: prompt.id, choice: button });
   }

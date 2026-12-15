@@ -2,11 +2,16 @@
  * Which live-session actions need the person's click on "Do it" before they run.
  *
  * Deterministic rules decide first, from the target element's accessibility role, title,
- * description and identifier, the key combination and the typed text. A decision model
- * may then only ESCALATE: a "risky" answer adds a confirmation; a "safe" answer never
- * removes one. When the rules see a hint but no clear match ("looks risky"), a failed,
- * refused or unknown decider answer also confirms, because the stricter path wins.
+ * description and identifier, the key combination, the typed text and the kind of app. When
+ * they ask for a confirmation (`looksRisky`, which includes every clear `risky` match), the
+ * person always confirms, whatever a decision model would say. A decision model is asked only
+ * about actions the rules let through, and may only ADD a confirmation; a failed, refused or
+ * unknown answer leaves the rules' decision as it is.
  */
+import {
+  sensitiveAppCategory,
+  type SensitiveAppCategory,
+} from "../../computer-use/always-allowed-apps";
 import {
   LIVE_DECISION_QUESTIONS,
   findRiskyActions,
@@ -22,6 +27,7 @@ export interface LiveRiskElement {
   description?: string;
   identifier?: string;
   value?: string;
+  secure?: boolean;
 }
 
 export interface LiveRiskInput {
@@ -36,12 +42,14 @@ export interface LiveRiskInput {
   windowTitle?: string;
   /** Labels of the text fields in the current view, to tell a message composer. */
   fieldLabels?: readonly string[];
+  /** The element that had the app's focus when the window was last read. */
+  focused?: LiveRiskElement;
 }
 
 export interface LiveRiskAssessment {
-  /** A rule matched: the action needs a confirmation whatever the decider says. */
+  /** A rule matched clearly. */
   risky: boolean;
-  /** A weaker hint: a failed or unknown decider answer confirms too. */
+  /** The rules ask for a confirmation: a clear match or a hint. Always confirmed. */
   looksRisky: boolean;
   reasons: string[];
 }
@@ -74,6 +82,44 @@ const COMPOSE_HINT =
 const RETURN_KEYS = new Set(["return", "enter"]);
 const DELETE_KEYS = new Set(["delete", "forward_delete"]);
 
+/**
+ * Roles that group other elements: pressing or clicking one acts on whatever row or item it
+ * holds, which its own label rarely says (a mail row, a file in a list).
+ */
+const CONTAINER_ROLES = new Set([
+  "AXRow",
+  "AXCell",
+  "AXOutlineRow",
+  "AXGroup",
+  "AXList",
+  "AXTable",
+  "AXOutline",
+  "AXGrid",
+  "AXColumn",
+  "AXBrowser",
+  "AXScrollArea",
+  "AXSplitGroup",
+  "AXLayoutArea",
+  "AXLayoutItem",
+  "AXWebArea",
+]);
+
+/** Apps a live session never acts in: what they hold or change is too sensitive. */
+const REFUSED_CATEGORIES = new Set<SensitiveAppCategory>(["passwords", "system"]);
+
+/**
+ * Plain reason a live session must not target this app, or undefined. Password managers,
+ * Keychain Access and System Settings (and the other system apps listed with them) are
+ * refused outright.
+ */
+export function refusedLiveTarget(bundleId: string): string | undefined {
+  const category = sensitiveAppCategory(bundleId);
+  if (category === undefined || !REFUSED_CATEGORIES.has(category)) return undefined;
+  return category === "passwords"
+    ? "Live sessions don't work in password managers or Keychain Access. Switch to another app and try again."
+    : "Live sessions don't work in System Settings or other system apps. Switch to another app and try again.";
+}
+
 function elementText(element: LiveRiskElement | undefined): string {
   if (!element) return "";
   return [element.title, element.description, element.identifier]
@@ -87,11 +133,23 @@ function isMessagingContext(input: LiveRiskInput): boolean {
   return (input.fieldLabels ?? []).some((label) => COMPOSE_HINT.test(label));
 }
 
+function modifierSet(key: LiveRiskInput["key"]): Set<string> {
+  return new Set((key?.modifiers ?? []).map((modifier) => modifier.toLowerCase()));
+}
+
 /** Deterministic rules. Never asks a model. */
 export function assessLiveActionRisk(input: LiveRiskInput): LiveRiskAssessment {
   const reasons: string[] = [];
   let risky = false;
   let looksRisky = false;
+
+  // Apps that run commands: every action but scrolling is confirmed.
+  if (input.bundleId && sensitiveAppCategory(input.bundleId) === "commands") {
+    if (input.action !== "scroll") {
+      risky = true;
+      reasons.push("This app can run commands, so every action is confirmed.");
+    }
+  }
 
   const label = elementText(input.element);
   if (input.action === "press" || input.action === "click" || input.action === "set_text") {
@@ -101,20 +159,32 @@ export function assessLiveActionRisk(input: LiveRiskInput): LiveRiskAssessment {
       reasons.push(`The target is labelled for ${rules.join(", ").replace(/_/g, " ")}.`);
     }
   }
-  if (input.action === "click" && !input.element) {
-    looksRisky = true;
-    reasons.push("The click target has no readable label.");
+  if (input.action === "press" || input.action === "click") {
+    if (!label) {
+      looksRisky = true;
+      reasons.push("The target has no readable label.");
+    } else if (input.element?.role && CONTAINER_ROLES.has(input.element.role)) {
+      looksRisky = true;
+      reasons.push("The target is a row or container, so what it does isn't labelled.");
+    }
   }
 
   if (input.action === "key" && input.key) {
     const name = input.key.name.toLowerCase();
-    const modifiers = new Set(input.key.modifiers.map((modifier) => modifier.toLowerCase()));
-    if (modifiers.has("command") && RETURN_KEYS.has(name)) {
+    const modifiers = modifierSet(input.key);
+    const command = modifiers.has("command");
+    if (command && RETURN_KEYS.has(name)) {
       risky = true;
       reasons.push("Command-Return usually sends or submits.");
-    } else if (modifiers.has("command") && DELETE_KEYS.has(name)) {
+    } else if (command && DELETE_KEYS.has(name)) {
       risky = true;
       reasons.push("Command-Delete usually deletes.");
+    } else if (command && modifiers.has("shift") && name === "d") {
+      risky = true;
+      reasons.push("Command-Shift-D sends mail.");
+    } else if (command && name === "q") {
+      risky = true;
+      reasons.push("Command-Q quits the app.");
     } else if (RETURN_KEYS.has(name)) {
       if (isMessagingContext(input)) {
         risky = true;
@@ -123,7 +193,7 @@ export function assessLiveActionRisk(input: LiveRiskInput): LiveRiskAssessment {
         looksRisky = true;
         reasons.push("Return can submit a form.");
       }
-    } else if (modifiers.has("command") && (name === "w" || name === "d")) {
+    } else if (command && (name === "w" || name === "d")) {
       looksRisky = true;
       reasons.push("This shortcut can close or discard.");
     }
@@ -152,11 +222,35 @@ export function assessLiveActionRisk(input: LiveRiskInput): LiveRiskAssessment {
   return { risky, looksRisky: looksRisky || risky, reasons };
 }
 
-/** One line describing the pending action, for the confirmation card and the decider. */
+function roleName(element: LiveRiskElement | undefined): string {
+  return element?.role ? element.role.replace(/^AX/, "").toLowerCase() : "";
+}
+
+/**
+ * What a Return key would submit: the focused field and its text, truncated. For the
+ * confirmation card and the decider only; never stored.
+ */
+export function describeSubmission(input: LiveRiskInput): string | undefined {
+  if (input.action !== "key" || !RETURN_KEYS.has((input.key?.name ?? "").toLowerCase()))
+    return undefined;
+  const field = input.focused;
+  if (!field) return "It submits whatever has the focus, which CoWork couldn't read.";
+  const label = elementText(field).slice(0, 60);
+  const role = roleName(field) || "element";
+  const text = field.secure ? "" : (field.value ?? "").replace(/\s+/g, " ").trim();
+  const shown = text.length > 160 ? `${text.slice(0, 159)}…` : text;
+  const content = field.secure ? " (hidden text)" : shown ? `: "${shown}"` : " (empty)";
+  return `It submits the focused ${role}${label ? ` "${label}"` : ""}${content}.`;
+}
+
+/**
+ * One line describing the pending action, for the confirmation card and the decider. It may
+ * quote typed text: never store it (see recordLiveAction).
+ */
 export function describeLiveAction(input: LiveRiskInput): string {
   const label = elementText(input.element).slice(0, 120);
   const target = label ? ` "${label}"` : "";
-  const role = input.element?.role ? ` ${input.element.role.replace(/^AX/, "").toLowerCase()}` : "";
+  const role = roleName(input.element) ? ` ${roleName(input.element)}` : "";
   switch (input.action) {
     case "press":
       return `Press the${role || " element"}${target}`;
@@ -175,6 +269,30 @@ export function describeLiveAction(input: LiveRiskInput): string {
   }
 }
 
+/**
+ * What the task record keeps about an action: its kind, and for text only its length. Never
+ * the typed text, key names or element labels.
+ */
+export function recordLiveAction(input: LiveRiskInput): string {
+  const role = roleName(input.element);
+  const length = (input.text ?? "").length;
+  const characters = `${length} character${length === 1 ? "" : "s"}`;
+  switch (input.action) {
+    case "press":
+      return `Pressed ${role ? `a ${role}` : "an element"}`;
+    case "click":
+      return "Clicked in the window";
+    case "set_text":
+      return `Set a field's text (${characters})`;
+    case "type_text":
+      return `Typed ${characters}`;
+    case "key":
+      return "Pressed a key";
+    case "scroll":
+      return "Scrolled";
+  }
+}
+
 export type LiveRiskDecision =
   | { confirm: false; decideMs: number; escalated: false }
   | { confirm: true; decideMs: number; escalated: boolean; reasons: string[] };
@@ -182,8 +300,9 @@ export type LiveRiskDecision =
 const RISKY_THRESHOLD = 0.5;
 
 /**
- * Rules first, then the decider, which may only add a confirmation. A refused, failed or
- * unknown answer confirms only when the rules saw a hint (looksRisky).
+ * Rules first: when they ask for a confirmation, the person confirms and no model is asked.
+ * Otherwise the decider may add one (p_yes at or above the threshold). A refused, failed or
+ * unknown answer adds nothing: the rules already let the action through.
  */
 export async function decideLiveConfirmation(input: {
   assessment: LiveRiskAssessment;
@@ -197,13 +316,9 @@ export async function decideLiveConfirmation(input: {
   const now = input.now ?? Date.now;
   const started = now();
   const { assessment } = input;
-  if (assessment.risky)
+  if (assessment.looksRisky)
     return { confirm: true, decideMs: 0, escalated: false, reasons: assessment.reasons };
-  if (!input.decider) {
-    return assessment.looksRisky
-      ? { confirm: true, decideMs: 0, escalated: false, reasons: assessment.reasons }
-      : { confirm: false, decideMs: 0, escalated: false };
-  }
+  if (!input.decider) return { confirm: false, decideMs: 0, escalated: false };
   let pYes: number | undefined;
   try {
     const result = await input.decider.ask(
@@ -228,25 +343,12 @@ export async function decideLiveConfirmation(input: {
     pYes = undefined;
   }
   const decideMs = Math.max(0, now() - started);
-  if (pYes === undefined) {
-    // Unknown: the stricter path only when the rules already saw a hint.
-    return assessment.looksRisky
-      ? {
-          confirm: true,
-          decideMs,
-          escalated: false,
-          reasons: [...assessment.reasons, "The quick check could not answer."],
-        }
-      : { confirm: false, decideMs, escalated: false };
-  }
-  if (pYes >= RISKY_THRESHOLD)
+  if (pYes !== undefined && pYes >= RISKY_THRESHOLD)
     return {
       confirm: true,
       decideMs,
       escalated: true,
-      reasons: [...assessment.reasons, "The quick check rated this action risky."],
+      reasons: ["The quick check rated this action risky."],
     };
-  // A "safe" answer never removes a confirmation the rules asked for; looksRisky alone
-  // is a hint, and the decider's answer settles it.
   return { confirm: false, decideMs, escalated: false };
 }

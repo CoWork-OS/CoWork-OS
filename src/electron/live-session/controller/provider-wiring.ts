@@ -23,6 +23,8 @@ import {
   MAX_DECISION_STATE_TEXT_CHARS,
   createDecider,
   type Decider,
+  type DecisionQuestion,
+  type DecisionState,
   type StructuredCompleteFn,
 } from "../deciders";
 import { priceFor, type LivePriceRow } from "../live-pricing";
@@ -86,6 +88,11 @@ export interface LiveWiringServices {
   resolveSecret(value: string | undefined): Promise<string | undefined>;
   /** The chosen CoWork chat model, or the app's own model when ref is undefined. */
   resolveChatModel(ref: LiveModelRef | undefined): LiveChatModel | undefined;
+  /**
+   * CoWork's price for a model as a token row; undefined when it has no known price. Quick
+   * checks on models without one are not counted, and the pill says so.
+   */
+  priceModel?(providerType: string, modelId: string): LivePriceRow | undefined;
   chat: LiveChatCall;
   /** Voice settings: speech-to-text and text-to-speech of the voice pipeline. */
   voice: {
@@ -438,30 +445,104 @@ export function deciderReadiness(
  * The decider for quick checks, or undefined for offline rules (which add nothing to the
  * controller's own rules) or when its credential is missing (rules only).
  */
+/** Input tokens a quick check may add to its state, questions and image (guard, wrapping). */
+const DECIDER_OVERHEAD_TOKENS = 4000;
+/**
+ * Output tokens a quick check is held for. Decision APIs return probabilities and structured
+ * replies are short; the margin covers a model's thinking tokens, which are billed as output.
+ */
+const DECIDER_MAX_OUTPUT_TOKENS = 32_768;
+
+/** The most a quick check can cost, in tokens: what its hold is reserved for. */
+export function deciderCallBounds(
+  state: DecisionState,
+  questions: DecisionQuestion[],
+): LiveCallBounds {
+  return {
+    maxInputTokens:
+      DECIDER_OVERHEAD_TOKENS +
+      bytes(state.text) +
+      bytes(questions) +
+      (state.image ? imageTokenBound(state.image.width, state.image.height) : 0),
+    maxOutputTokens: DECIDER_MAX_OUTPUT_TOKENS,
+  };
+}
+
+/**
+ * A networked decider whose calls are metered against the session: a hold for the call's
+ * bounds, settled with the usage the provider reports (or kept whole when it reports none).
+ * Without a price row the calls still run, and the pill says spend isn't fully tracked.
+ */
+function meteredDecider(
+  decider: Decider,
+  row: LivePriceRow | undefined,
+  meter: Pick<LiveSpendMeter, "meteredCall"> | undefined,
+): Decider {
+  if (!meter) return decider;
+  return {
+    id: decider.id,
+    supportsImages: decider.supportsImages,
+    ...(decider.model ? { model: decider.model } : {}),
+    ...(decider.imageLimits ? { imageLimits: decider.imageLimits } : {}),
+    ask: (state, questions, opts) =>
+      meter.meteredCall(row, deciderCallBounds(state, questions), async () => {
+        const result = await decider.ask(state, questions, opts);
+        return {
+          value: result,
+          ...(result.usage
+            ? {
+                usage: {
+                  inputTokens: result.usage.inputTokens,
+                  outputTokens: result.usage.outputTokens,
+                },
+              }
+            : {}),
+        };
+      }),
+  };
+}
+
 export function buildDecider(
   settings: LiveSessionSettings,
   credentials: LiveCredentials,
-  services: Pick<LiveWiringServices, "resolveChatModel" | "chat">,
+  services: Pick<LiveWiringServices, "resolveChatModel" | "chat" | "priceModel">,
   meter?: Pick<LiveSpendMeter, "meteredCall">,
 ): Decider | undefined {
   const choice = settings.decider;
   const model = choice.model?.trim() || undefined;
+  const metered = (decider: Decider, providerType: string | undefined) =>
+    meteredDecider(
+      decider,
+      providerType && decider.model
+        ? services.priceModel?.(providerType, decider.model)
+        : undefined,
+      meter,
+    );
   try {
     switch (choice.id) {
       case "local":
         return undefined;
       case "openai-decisions":
         return credentials.openai
-          ? createDecider("openai-decisions", { apiKey: credentials.openai, model })
+          ? metered(
+              createDecider("openai-decisions", { apiKey: credentials.openai, model }),
+              "openai",
+            )
           : undefined;
       case "typesafe-jev": {
         const route = choice.jevRoute ?? "typesafe";
         const apiKey = route === "openrouter" ? credentials.openrouter : credentials.typesafe;
-        return apiKey ? createDecider("typesafe-jev", { apiKey, route, model }) : undefined;
+        // CoWork has prices for OpenRouter models only; the direct route is never priced.
+        return apiKey
+          ? metered(
+              createDecider("typesafe-jev", { apiKey, route, model }),
+              route === "openrouter" ? "openrouter" : undefined,
+            )
+          : undefined;
       }
       case "gemini":
         return credentials.gemini
-          ? createDecider("gemini", { apiKey: credentials.gemini, model })
+          ? metered(createDecider("gemini", { apiKey: credentials.gemini, model }), "gemini")
           : undefined;
       case "structured": {
         const chatModel = services.resolveChatModel(choice.structuredModel);

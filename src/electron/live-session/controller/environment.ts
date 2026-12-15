@@ -10,6 +10,7 @@ import type { LLMMessage, LLMTool, LLMToolResult } from "../../agent/llm/types";
 import type { WorkspaceRepository } from "../../database/repository-facades";
 import type { LiveModelRef } from "../../../shared/live-session";
 import { LiveBudget } from "../live-budget";
+import type { LivePriceRow } from "../live-pricing";
 import { LiveWatchClient } from "../live-watch";
 import type { LiveControllerEnv, LiveToolExecutor } from "./LiveSessionController";
 import {
@@ -67,6 +68,16 @@ async function loadCredentials(): Promise<LiveCredentials> {
     ...(gemini ? { gemini } : {}),
     ...(openrouter ? { openrouter } : {}),
   };
+}
+
+function priceModel(providerType: string, modelId: string): LivePriceRow | undefined {
+  try {
+    // oxlint-disable-next-line typescript/no-require-imports
+    const { getModelPricing } = require("../../agent/llm/pricing");
+    return chatPriceRow({ providerType, modelId }, getModelPricing(modelId, providerType));
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveChatModel(ref: LiveModelRef | undefined): LiveChatModel | undefined {
@@ -239,6 +250,7 @@ export function createLiveControllerEnv(deps: {
     loadCredentials,
     resolveSecret,
     resolveChatModel,
+    priceModel,
     chat,
     voice: voiceServices(),
     now: Date.now,
@@ -285,18 +297,32 @@ export function createLiveControllerEnv(deps: {
 
     createBudget: (filePath) => new LiveBudget(filePath),
 
-    createToolExecutor: async ({ taskId, workspaceId }): Promise<LiveToolExecutor> => {
+    createToolExecutor: async ({ taskId, workspaceId, capability }): Promise<LiveToolExecutor> => {
       const workspace = await deps.workspaceRepo.findById(workspaceId);
       if (!workspace) throw new Error("The workspace for this session is missing.");
       const { ToolRegistry } = await import("../../agent/tools/registry");
-      // One registry for the whole session: native_app keeps its snapshots per instance.
+      // One registry for the whole session: native_app keeps its snapshots per instance, and
+      // only this registry carries the session's capability (idle allowance, live consent).
       const registry = new ToolRegistry(workspace, deps.daemon, taskId);
+      registry.attachLiveSession(capability);
       return {
         executeNativeApp: (input) => registry.executeTool("native_app", input),
         cleanup: async () => {
           await registry.cleanup();
         },
       };
+    },
+
+    proposeTask: async (taskId, input) => {
+      const { TaskProposalService } = await import("../../task-proposals/TaskProposalService");
+      const result = await new TaskProposalService(deps.daemon).propose(taskId, input, {
+        proposalsThisTurn: 0,
+      });
+      return result.ok ? { ok: true, proposalId: result.proposal.id } : result;
+    },
+    dismissTaskProposal: async (proposalId) => {
+      const { TaskProposalService } = await import("../../task-proposals/TaskProposalService");
+      await new TaskProposalService(deps.daemon).dismiss(proposalId);
     },
 
     computer: {

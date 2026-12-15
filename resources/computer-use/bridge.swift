@@ -1813,6 +1813,7 @@ final class BackgroundController {
             let isSecure=secure(e)
             var row:[String:Any] = ["token":token,"role":text(e,"AXRole"),"title":String(text(e,"AXTitle").prefix(512)),"description":String(text(e,"AXDescription").prefix(512)),"identifier":String(text(e,"AXIdentifier").prefix(512)),"enabled":(attr(e,"AXEnabled") as? Bool) ?? true,"secure":isSecure]
             if let parent { row["parent"]=parent }
+            if let focused, CFEqual(e,focused) { row["focused"]=true }
             if let f=frame(e) { row["frame"]=["x":f.minX,"y":f.minY,"w":f.width,"h":f.height] }
             var settable=DarwinBoolean(false)
             row["canSetValue"] = !isSecure && AXUIElementIsAttributeSettable(e,"AXValue" as CFString,&settable) == .success && settable.boolValue

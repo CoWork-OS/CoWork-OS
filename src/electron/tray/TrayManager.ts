@@ -55,6 +55,11 @@ import {
   VOICE_TASK_WORKING_STATUSES,
 } from "../voice-tasks/voice-task-sessions";
 import type { VoiceTaskTarget } from "../voice-tasks/voice-task-controller";
+import { LiveSessionShortcut } from "../live-session/live-session-shortcut";
+import { LiveSessionSettingsManager } from "../live-session/settings/live-session-settings-manager";
+import type { LiveSessionHost } from "../live-session/host";
+import type { LiveSessionStatus } from "../../shared/live-session";
+import type { LiveShortcutStatus } from "../../shared/live-session-ipc";
 import { getUpdatePrompt } from "../updater";
 import {
   TEMP_WORKSPACE_NAME,
@@ -245,17 +250,26 @@ export class TrayManager {
     () => this.mainWindow,
     () => this.showMainWindow(),
   );
-  // The two voice shortcuts share the microphone, the pill's place and Escape: one at a time.
+  // The voice shortcuts share the microphone and the pill's place (dictation and voice tasks
+  // also Escape): one at a time. A running live session blocks the other two, and they block it.
   private readonly dictation: DictationShortcut = new DictationShortcut(
-    (): boolean => this.voiceTasks.busy,
+    (): boolean => this.voiceTasks.busy || this.liveSessionActive(),
   );
   private readonly voiceTasks: VoiceTaskShortcut = new VoiceTaskShortcut({
-    otherBusy: (): boolean => this.dictation.busy,
+    otherBusy: (): boolean => this.dictation.busy || this.liveSessionActive(),
     listTargets: () => this.listVoiceTaskTargets(),
     startTask: (text) => this.startVoiceTask(text),
     steerTask: (taskId, text) => this.steerVoiceTask(taskId, text),
     openTask: (taskId) => this.openTaskInMainWindow(taskId),
   });
+  private readonly liveShortcut = new LiveSessionShortcut({
+    toggle: () => void this.toggleLiveSession(),
+    otherBusy: () => this.dictation.busy || this.voiceTasks.busy,
+    isActive: () => this.liveSessionActive(),
+  });
+  /** Made on first use (shortcut, Settings); resolves null when this build can't run sessions. */
+  private liveSessionHost: Promise<LiveSessionHost | null> | null = null;
+  private liveSessionHostReady: LiveSessionHost | null = null;
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
   private activeTaskCount: number = 0;
@@ -363,6 +377,8 @@ export class TrayManager {
     this.dictation.apply(this.settings.dictationShortcut);
     // Control+Shift+Return starts or steers a session by voice (macOS, when turned on).
     this.voiceTasks.apply(this.settings.voiceTaskShortcut);
+    // Control+Shift+L (or the chosen shortcut) starts or ends a live session (macOS, when on).
+    this.liveShortcut.apply(LiveSessionSettingsManager.loadSettings());
     // Save meetings left by a run that quit or crashed while recording, once things settle.
     const recovery = setTimeout(() => {
       // Through the recorder, which never treats the recording under way as left over.
@@ -723,6 +739,114 @@ export class TrayManager {
       messageId: randomUUID(),
       returnOnAccepted: true,
     });
+  }
+
+  // ---- Live session ----
+
+  private liveSessionActive(): boolean {
+    return this.liveSessionHostReady?.isActive() ?? false;
+  }
+
+  /**
+   * The live session host, made once on first use. Loaded lazily so startup doesn't load the
+   * live session code; a build that can't run sessions logs once and resolves null.
+   */
+  getLiveSessionHost(): Promise<LiveSessionHost | null> {
+    if (this.liveSessionHost) return this.liveSessionHost;
+    if (this.shuttingDown) return Promise.resolve(null);
+    const daemon = this.agentDaemon;
+    const taskRepo = this.taskRepo;
+    const workspaceRepo = this.workspaceRepo;
+    if (!daemon || !taskRepo || !workspaceRepo) return Promise.resolve(null);
+    this.liveSessionHost = (async () => {
+      try {
+        const [{ createLiveSessionHost }, { LivePillWindow }] = await Promise.all([
+          import("../live-session"),
+          import("../live-session/pill/live-pill-window"),
+        ]);
+        const host = createLiveSessionHost({
+          daemon,
+          taskRepo,
+          workspaceRepo,
+          resolveWorkspaceId: () => this.defaultTaskWorkspaceId(),
+          loadSettings: () => LiveSessionSettingsManager.loadSettings(),
+          loadTypesafeApiKey: () => LiveSessionSettingsManager.loadTypesafeApiKey(),
+          createPill: () => new LivePillWindow({ preferredMicrophone }),
+          userDataDir: getUserDataDir(),
+          isShortcutRegistered: () => this.liveShortcut.registered,
+          openTaskInMainWindow: (taskId) => this.openTaskInMainWindow(taskId),
+        });
+        host.onStatus((status) => this.sendLiveSessionStatus(status));
+        this.liveSessionHostReady = host;
+        return host;
+      } catch (error) {
+        trayLogger.warn("Live session isn't available:", error);
+        return null;
+      }
+    })();
+    return this.liveSessionHost;
+  }
+
+  async getLiveSessionStatus(): Promise<LiveSessionStatus> {
+    return (await this.getLiveSessionHost())?.status() ?? { active: false };
+  }
+
+  getLiveSessionShortcutStatus(): LiveShortcutStatus {
+    return this.liveShortcut.status();
+  }
+
+  /** After Settings saved: register the shortcut again, and end a session turned off. */
+  async applyLiveSessionSettings(): Promise<LiveShortcutStatus> {
+    const settings = LiveSessionSettingsManager.loadSettings();
+    const status = this.liveShortcut.apply(settings);
+    const host = this.liveSessionHostReady;
+    if (!settings.enabled && host?.isActive()) {
+      await host.stop("user_stop").catch((error: unknown) => {
+        trayLogger.warn("Could not end the live session:", error);
+      });
+    }
+    return status;
+  }
+
+  private async toggleLiveSession(): Promise<void> {
+    const host = await this.getLiveSessionHost();
+    if (!host) {
+      this.showNotification("Live session", "Live session isn't available in this build.");
+      return;
+    }
+    try {
+      await host.toggle();
+    } catch (error) {
+      trayLogger.warn("Live session shortcut failed:", error);
+      const message = error instanceof Error && error.message ? error.message : String(error);
+      this.showNotification("Live session", message);
+    }
+  }
+
+  private sendLiveSessionStatus(status: LiveSessionStatus): void {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, status);
+  }
+
+  /** Ends a running session (its task is completed) and releases the shortcut; at most 5 s. */
+  private async disposeLiveSession(): Promise<void> {
+    this.liveShortcut.dispose();
+    const pending = this.liveSessionHost;
+    this.liveSessionHost = null;
+    this.liveSessionHostReady = null;
+    const host = pending ? await pending : null;
+    if (!host) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      host.dispose().catch((error: unknown) => {
+        trayLogger.warn("Could not end the live session at quit:", error);
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 5_000);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
   }
 
   // ---- Meeting recorder ----
@@ -1385,9 +1509,10 @@ export class TrayManager {
   }
 
   /**
-   * Destroy the tray
+   * Destroy the tray. Resolves once a running live session has ended (bounded), so its task is
+   * completed while storage is still open.
    */
-  destroy(): void {
+  destroy(): Promise<void> {
     this.shuttingDown = true;
     if (this.statusUpdateTimer) {
       clearInterval(this.statusUpdateTimer);
@@ -1411,6 +1536,7 @@ export class TrayManager {
       this.quickInputWindow = null;
     }
     this.destroyTray();
+    return this.disposeLiveSession();
   }
 
   /**

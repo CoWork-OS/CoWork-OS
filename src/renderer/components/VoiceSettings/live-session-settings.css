@@ -1,0 +1,105 @@
+/* Settings > Voice > Live session. */
+.live-session-settings .live-session-body {
+  margin-top: 14px;
+}
+
+.live-session-settings h4 {
+  margin: 6px 0 10px;
+}
+
+.live-session-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 12px;
+}
+
+.live-session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-session-row .settings-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-session-row .button-secondary {
+  flex: none;
+}
+
+.live-session-field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin-bottom: 6px;
+}
+
+.live-session-model-picker {
+  display: flex;
+  gap: 8px;
+}
+
+.live-session-model-picker .settings-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-session-shortcut {
+  min-width: 120px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}
+
+.live-session-shortcut.is-recording {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 20%, transparent);
+  color: var(--color-text-secondary);
+}
+
+.live-session-shortcut:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.live-session-inline-hint {
+  display: block;
+  margin-top: 2px;
+}
+
+.live-session-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.live-session-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success, #32d74b);
+}
+
+.live-session-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-primary);
+}

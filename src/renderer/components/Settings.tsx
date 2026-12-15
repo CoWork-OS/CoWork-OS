@@ -1095,7 +1095,11 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       ],
     },
   ],
-  voice: [{ terms: ["voice", "voice mode", "speech", "microphone", "audio"] }],
+  voice: [
+    {
+      terms: ["voice", "voice mode", "speech", "microphone", "audio", "live session", "realtime"],
+    },
+  ],
   aimodels: [
     {
       terms: [

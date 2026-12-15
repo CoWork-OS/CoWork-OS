@@ -95,6 +95,17 @@ To steer a session that is already working, click the **To:** chip while the pil
 - If speech-to-text fails, the recording is kept in memory for 15 seconds and the pill offers **Try again**. If the session couldn't be started or the message couldn't be sent, the written-down words are kept for **Try again** instead, so you don't have to say them again.
 - Dictation and voice tasks share the microphone and the pill, so one waits while the other is under way. A checklist under the setting shows whether the provider, the microphone and the shortcut are ready. If another app already uses Control+Shift+Return, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
 
+## Talking to CoWork while it works in an app (macOS)
+
+Turn on **Settings > Voice Mode > Live session**. Then, in the app you want help with, press **Control+Shift+L** and talk: CoWork answers out loud and works in that app while you watch. Press **Control+Shift+L** again, click **Stop** on the pill, or press **Esc twice** to end.
+
+- You can change the shortcut in the same place. Escape, Control+Option+Space (macOS switches input sources with it) and CoWork's other voice and Quick task shortcuts can't be used.
+- Escape is never taken from the app you are in; CoWork only notices two presses within a second.
+- Dictation, voice tasks and live sessions share the microphone and the pill, so one waits while another is under way. A running live session can always be ended with its shortcut.
+- If another app already uses the shortcut, CoWork can't register it, and the checklist under the setting says so. Windows and Linux don't have it.
+
+See [Live session](live-session.md).
+
 ## Sending while the agent works
 
 While the agent is working, a message you send can go three ways ([watch it (28 s)](https://coworkosapp.com/clips/steer-while-it-works.mp4)):

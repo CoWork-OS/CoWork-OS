@@ -9111,6 +9111,22 @@ export const IPC_CHANNELS = {
   // Main -> renderer: the window-capture shortcut grabbed the window in front.
   WINDOW_CAPTURE_RESULT: "window-capture:result",
 
+  // Live session (talk to CoWork while it works in one app). Settings, readiness and
+  // start/stop from the main window only; the TypeSafe key is write-only.
+  LIVE_SESSION_GET_SETTINGS: "liveSession:getSettings",
+  LIVE_SESSION_SAVE_SETTINGS: "liveSession:saveSettings",
+  LIVE_SESSION_SET_TYPESAFE_KEY: "liveSession:setTypesafeKey",
+  LIVE_SESSION_CLEAR_TYPESAFE_KEY: "liveSession:clearTypesafeKey",
+  LIVE_SESSION_GET_READINESS: "liveSession:getReadiness",
+  LIVE_SESSION_GET_OPTIONS: "liveSession:getOptions",
+  LIVE_SESSION_START: "liveSession:start",
+  LIVE_SESSION_STOP: "liveSession:stop",
+  LIVE_SESSION_STATUS: "liveSession:status",
+  // Main -> renderer: a live session started, changed phase or ended.
+  LIVE_SESSION_STATUS_CHANGED: "liveSession:statusChanged",
+  // Main -> live pill preload: carries the pill page's one MessagePort.
+  LIVE_PILL_PORT: "liveSession:pillPort",
+
   // Cron (Scheduled Tasks)
   CRON_GET_STATUS: "cron:getStatus",
   CRON_PREVIEW_SCHEDULE: "cron:previewSchedule",

@@ -7503,7 +7503,16 @@ describe("TaskExecutor step loop control", () => {
     expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
   });
 
-  it.each(["valid", "stale", "replaced", "digest mismatch", "other case", "other path"])(
+  const nativeWriteKinds = [
+    "valid",
+    "coarse clock",
+    "stale",
+    "replaced",
+    "digest mismatch",
+    "other case",
+    "other path",
+  ];
+  it.each(nativeWriteKinds)(
     "checks the initial native write and the exact bytes at finalization (%s)",
     async (kind) => {
       const filename =
@@ -7513,6 +7522,7 @@ describe("TaskExecutor step loop control", () => {
             ? "unrelated.txt"
             : "result.txt";
       const request = "Create result.txt with the answer.";
+      let beforeStep = 0;
       const executor: Any = createCodeStepExecutor(
         [
           toolUseResponse("write_file", { path: filename, content: "42" }),
@@ -7523,8 +7533,14 @@ describe("TaskExecutor step loop control", () => {
             const target = path.join(executor.workspace.path, filename);
             fs.writeFileSync(target, "42");
             if (kind === "stale") {
-              const stale = new Date(Date.now() - 150);
+              // Older than the tool call however long the step took to reach it.
+              const stale = new Date(beforeStep - 150);
               fs.utimesSync(target, stale, stale);
+            }
+            if (kind === "coarse clock") {
+              // Linux stamps a fresh write from its coarse clock, up to a tick behind Date.now().
+              const tick = new Date(Date.now() - 10);
+              fs.utimesSync(target, tick, tick);
             }
             return {
               success: true,
@@ -7536,12 +7552,14 @@ describe("TaskExecutor step loop control", () => {
       );
       executor.task.prompt = request;
       executor.beginNativeOutputCheck(request);
+      beforeStep = Date.now();
       await executor.executeStep({ id: "save", description: request, status: "pending" });
       expect(executor.toolRegistry.executeTool).toHaveBeenCalledOnce();
       if (kind === "replaced") fs.writeFileSync(path.join(executor.workspace.path, filename), "12");
       const result = executor.checkNativeOutput("I saved the answer.", "ok");
-      expect(result.terminalStatus).toBe(kind === "valid" ? "ok" : "partial_success");
-      if (kind !== "valid") expect(result.summary).toContain("result.txt");
+      const accepted = kind === "valid" || kind === "coarse clock";
+      expect(result.terminalStatus).toBe(accepted ? "ok" : "partial_success");
+      if (!accepted) expect(result.summary).toContain("result.txt");
     },
   );
 

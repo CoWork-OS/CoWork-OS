@@ -3,6 +3,7 @@ import { projectFilePathSchema } from "../../../shared/project-delivery";
 import type { Workspace } from "../../../shared/types";
 import { assertProjectFileContents, readProjectFile } from "../../projects/project-delivery";
 import { WorkspaceArtifactEvidenceInspector } from "../../sessions/WorkspaceArtifactEvidenceInspector";
+import { modifiedSince } from "../../utils/file-freshness";
 import { hasMp4Header, MAX_VIDEO_BYTES } from "../skills/video-file";
 import type { ArtifactReviewSession } from "../artifact-review/session";
 import {
@@ -85,13 +86,12 @@ export class TurnOutputEvidence {
         const media = videoInspector.inspectWithHeader(this.workspace, parsed.data);
         if (media.status !== "present" || !media.header || !hasMp4Header(media.header, media.size))
           return undefined;
-        if (since !== undefined && !(Math.ceil(media.modifiedAtMs ?? 0) >= since)) return undefined;
+        if (since !== undefined && !modifiedSince(media.modifiedAtMs, since)) return undefined;
         return media.sha256;
       }
       const spec = { version: 1, kind: "file", path: parsed.data } as const;
       const snapshot = readProjectFile(this.workspace, spec);
-      if (since !== undefined && !(Math.ceil(snapshot.modifiedAtMs ?? 0) >= since))
-        return undefined;
+      if (since !== undefined && !modifiedSince(snapshot.modifiedAtMs, since)) return undefined;
       assertProjectFileContents(snapshot.bytes, spec);
       return snapshot.sha256;
     } catch {

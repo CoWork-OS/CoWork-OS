@@ -452,7 +452,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     ],
     apiKeyLabel: "Atlas Cloud API Key",
     apiKeyPlaceholder: "sk-...",
-    apiKeyUrl: "https://console.atlascloud.ai/api-keys",
+    apiKeyUrl: "https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=CoWork-OS",
     description: "OpenAI-compatible Atlas Cloud endpoint for open-weight and hosted models.",
   },
   {

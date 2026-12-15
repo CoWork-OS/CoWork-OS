@@ -2243,8 +2243,12 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 	// Frame-queue state: the byte budget and the newest frame waiting for it.
 	private var frameTokens = LiveWatch.frameBytesPerSecond
 	private var tokensRefilledAt = ProcessInfo.processInfo.systemUptime
-	private var deferredFrame: (jpeg: Data, width: Int, height: Int, ts: Int)?
+	private var deferredFrame: (jpeg: Data, width: Int, height: Int, ts: Int, requested: Bool)?
 	private var deferredScheduled = false
+	// The last frame sent: the stream repeats unchanged pictures for a while after it starts,
+	// and an identical picture of a window that hasn't moved is not sent again.
+	private var lastSentJpeg: Data?
+	private var lastSentBounds: CGRect?
 	// Main-thread state.
 	private var maxEdge: Int
 	private var minIntervalMs: Int
@@ -2444,13 +2448,16 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 	}
 
 	/// Runs on the frame queue. The frame is held in memory only until stdout takes it.
-	private func emit(_ image: CGImage) {
+	/// `requested` marks a keyframe the caller asked for, which is sent even when unchanged.
+	private func emit(_ image: CGImage, requested: Bool = false) {
 		guard let jpeg = LiveWatch.jpeg(image) else { return }
 		guard jpeg.count <= LiveWatch.maxJpegBytes else {
 			nonFatal("frame_too_large", "A frame exceeded the size limit and was dropped")
 			return
 		}
-		deferredFrame = (jpeg, image.width, image.height, LiveWatch.nowMs())
+		// A requested keyframe is never replaced by a stream frame waiting with it.
+		let keepRequest = requested || (deferredFrame?.requested ?? false)
+		deferredFrame = (jpeg, image.width, image.height, LiveWatch.nowMs(), keepRequest)
 		sendDeferredFrame()
 	}
 
@@ -2459,6 +2466,14 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 	/// intermediate frames are lost and the latest state always arrives.
 	private func sendDeferredFrame() {
 		guard let frame = deferredFrame else { return }
+		guard let bounds = currentBounds() else {
+			deferredFrame = nil
+			return
+		}
+		if !frame.requested, frame.jpeg == lastSentJpeg, bounds == lastSentBounds {
+			deferredFrame = nil
+			return
+		}
 		let now = ProcessInfo.processInfo.systemUptime
 		frameTokens = min(
 			LiveWatch.frameBytesPerSecond, frameTokens + (now - tokensRefilledAt) * LiveWatch.frameBytesPerSecond)
@@ -2476,7 +2491,8 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 		}
 		frameTokens -= cost
 		deferredFrame = nil
-		guard let bounds = currentBounds() else { return }
+		lastSentJpeg = frame.jpeg
+		lastSentBounds = bounds
 		output.sendFrame([
 			"type": "frame",
 			"jpeg": frame.jpeg.base64EncodedString(),
@@ -2495,7 +2511,7 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 		Task {
 			do {
 				let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-				self.frameQueue.async { autoreleasepool { self.emit(image) } }
+				self.frameQueue.async { autoreleasepool { self.emit(image, requested: true) } }
 			} catch {
 				self.nonFatal("keyframe_failed", LiveWatch.describe(error))
 			}

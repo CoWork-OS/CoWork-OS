@@ -566,7 +566,9 @@ export class LivePillWindow implements LivePillBridge {
     if (!message) {
       this.dropped += 1;
       if (this.dropped === 1 || this.dropped % 100 === 0) {
-        logger.warn(`Dropped ${this.dropped} message(s) from the live pill that weren't valid.`);
+        logger.warn(
+          `Dropped ${this.dropped} message(s) from the live pill that weren't valid (last: ${describePillMessageShape(raw)}).`,
+        );
       }
       return;
     }
@@ -612,4 +614,19 @@ export class LivePillWindow implements LivePillBridge {
     prompt.answered = true;
     notify(this.actionListeners, { type: "answer", promptId: prompt.id, choice: button });
   }
+}
+
+/** The shape of a page message for a log line: its type and the kind and size of its data. */
+function describePillMessageShape(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return typeof raw;
+  const record = raw as Record<string, unknown>;
+  const type = typeof record.type === "string" ? record.type.slice(0, 24) : "?";
+  const data = record.data;
+  if (data === undefined) return `type=${type}`;
+  const tag = Object.prototype.toString.call(data).slice(8, -1);
+  const bytes =
+    data && typeof (data as { byteLength?: unknown }).byteLength === "number"
+      ? (data as { byteLength: number }).byteLength
+      : "?";
+  return `type=${type} data=${tag} bytes=${bytes}`;
 }

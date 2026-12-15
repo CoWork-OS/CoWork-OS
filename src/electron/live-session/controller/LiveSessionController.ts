@@ -1050,6 +1050,12 @@ class LiveSession {
     } finally {
       this.inFlightTool = undefined;
     }
+    // Name and outcome only: tool output can carry screen text, which stays out of logs.
+    log.info(
+      `Live tool ${parsed.ok ? parsed.call.name : clip(name, 40)}: ${
+        result.ok ? "ok" : `failed (${clip(String(result.error ?? ""), 160)})`
+      }`,
+    );
     if (this.ended || this.endingPromise || !this.adapter) return;
     // The response that continues after the result reserves its hold when it starts: the
     // adapter may answer several results with one response.
@@ -1679,6 +1685,7 @@ function watchErrorMessage(code: string | undefined, message: string | undefined
 function watchStartError(error: unknown): LiveSessionStartError {
   if (error instanceof LiveSessionStartError) return error;
   const text = errorText(error);
+  log.warn("The window watch did not start", clip(text, 300));
   const code = /\(([a-z0-9_]+)\)/.exec(text)?.[1];
   return new LiveSessionStartError("target", watchErrorMessage(code, text));
 }
@@ -1855,7 +1862,8 @@ export class LiveSessionController implements LiveSessionHost {
     let front: LiveFrontmostApp;
     try {
       front = await this.env.getFrontmost();
-    } catch {
+    } catch (error) {
+      log.warn("Reading the app in front failed", errorText(error));
       throw new LiveSessionStartError(
         "target",
         "Bring the app you want to work in to the front, then start the live session.",

@@ -287,7 +287,10 @@ export function createLiveControllerEnv(deps: {
 
     getFrontmost: async () => {
       const { ComputerUseHelperRuntime } = await import("../../computer-use/helper-runtime");
-      return ComputerUseHelperRuntime.getInstance().getFrontmost();
+      const runtime = ComputerUseHelperRuntime.getInstance();
+      // The helper is built on first use (a fresh profile has none), as native_app does.
+      await runtime.ensureReadyWithInteractivePermissions();
+      return runtime.getFrontmost();
     },
     listWindows: async (pid) => {
       const { ComputerUseHelperRuntime } = await import("../../computer-use/helper-runtime");

@@ -344,7 +344,8 @@ ${OPEN_PREFERRED_MICROPHONE_SCRIPT}
       }
     }
     state.length -= count;
-    send({ type: "mic", data: chunk.buffer }, [chunk.buffer]);
+    // Copied, not transferred: an ArrayBuffer in the transfer list reaches main as null.
+    send({ type: "mic", data: chunk.buffer });
   }
 
   function take(state, samples) {

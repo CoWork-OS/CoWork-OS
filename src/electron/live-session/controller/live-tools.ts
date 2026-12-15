@@ -1,0 +1,546 @@
+/**
+ * The compact tools a live session's realtime model can call, and how each maps onto one
+ * `native_app` request. The model can reach `native_app` only through these: it never
+ * sees snapshot ids, pids, window ids or element UUIDs. Every request still runs through
+ * ToolRegistry.executeTool("native_app", ...), so the tool policy, approvals and journal
+ * apply exactly as for a task.
+ *
+ * Element ids shown to the model are "<view>.<n>": the view number changes with every
+ * observation, so an id from an older view is refused instead of hitting another element.
+ */
+import { z } from "zod";
+import type { LiveToolSpec } from "../adapters/types";
+
+export const LIVE_TOOL_NAMES = [
+  "observe",
+  "press",
+  "set_text",
+  "type_text",
+  "key",
+  "click",
+  "scroll",
+  "look",
+  "start_task",
+  "end_session",
+] as const;
+export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
+
+/** macOS virtual key codes for the key names the model may use. */
+export const LIVE_KEY_CODES: Readonly<Record<string, number>> = Object.freeze({
+  return: 36,
+  enter: 76,
+  tab: 48,
+  space: 49,
+  delete: 51,
+  forward_delete: 117,
+  escape: 53,
+  left: 123,
+  right: 124,
+  down: 125,
+  up: 126,
+  home: 115,
+  end: 119,
+  page_up: 116,
+  page_down: 121,
+  a: 0,
+  b: 11,
+  c: 8,
+  d: 2,
+  e: 14,
+  f: 3,
+  g: 5,
+  h: 4,
+  i: 34,
+  j: 38,
+  k: 40,
+  l: 37,
+  m: 46,
+  n: 45,
+  o: 31,
+  p: 35,
+  q: 12,
+  r: 15,
+  s: 1,
+  t: 17,
+  u: 32,
+  v: 9,
+  w: 13,
+  x: 7,
+  y: 16,
+  z: 6,
+  "0": 29,
+  "1": 18,
+  "2": 19,
+  "3": 20,
+  "4": 21,
+  "5": 23,
+  "6": 22,
+  "7": 26,
+  "8": 28,
+  "9": 25,
+  minus: 27,
+  equal: 24,
+  comma: 43,
+  period: 47,
+  slash: 44,
+});
+
+const KEY_NAMES = Object.keys(LIVE_KEY_CODES) as [string, ...string[]];
+const MODIFIERS = ["command", "shift", "control", "option"] as const;
+const ElementId = z
+  .string()
+  .trim()
+  .regex(/^\d{1,6}\.\d{1,4}$/, "Use an element id like 3.7 from the latest view");
+const Coordinate = z.number().finite().min(0).max(100_000);
+
+export const LIVE_TOOL_ARGS = {
+  observe: z.object({}).strict(),
+  press: z.object({ token: ElementId }).strict(),
+  set_text: z.object({ token: ElementId, text: z.string().max(10_000) }).strict(),
+  type_text: z.object({ text: z.string().min(1).max(2000) }).strict(),
+  key: z
+    .object({
+      name: z.enum(KEY_NAMES),
+      modifiers: z.array(z.enum(MODIFIERS)).max(4).optional(),
+    })
+    .strict(),
+  click: z.object({ x: Coordinate, y: Coordinate, double: z.boolean().optional() }).strict(),
+  scroll: z
+    .object({
+      x: Coordinate,
+      y: Coordinate,
+      dx: z.number().int().min(-50).max(50),
+      dy: z.number().int().min(-50).max(50),
+    })
+    .strict(),
+  look: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
+  start_task: z
+    .object({
+      title: z.string().trim().min(1).max(120),
+      prompt: z.string().trim().min(1).max(4000),
+    })
+    .strict(),
+  end_session: z.object({}).strict(),
+} as const satisfies Record<LiveToolName, z.ZodType>;
+
+export type LiveToolCall = {
+  [K in LiveToolName]: { name: K; args: z.infer<(typeof LIVE_TOOL_ARGS)[K]> };
+}[LiveToolName];
+
+/** Validates a model tool call. Unknown tools and bad arguments are refused here. */
+export function parseLiveToolCall(
+  name: string,
+  args: unknown,
+  offered: ReadonlySet<string>,
+): { ok: true; call: LiveToolCall } | { ok: false; error: string } {
+  if (!(LIVE_TOOL_NAMES as readonly string[]).includes(name) || !offered.has(name))
+    return { ok: false, error: "That tool is not available in this session." };
+  const schema = LIVE_TOOL_ARGS[name as LiveToolName];
+  const parsed = schema.safeParse(args ?? {});
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+    return {
+      ok: false,
+      error: `Invalid arguments. ${where}${issue?.message ?? "check the tool's parameters"}`.slice(
+        0,
+        300,
+      ),
+    };
+  }
+  return { ok: true, call: { name, args: parsed.data } as LiveToolCall };
+}
+
+function spec(
+  name: LiveToolName,
+  description: string,
+  properties: Record<string, unknown> = {},
+  required: string[] = [],
+): LiveToolSpec {
+  return {
+    name,
+    description,
+    parameters: { type: "object", properties, required, additionalProperties: false },
+  };
+}
+
+const TOKEN_PARAM = {
+  token: { type: "string", description: "Element id from the latest view, like 3.7" },
+};
+
+/** The tools offered to the model. `look` only when it cannot see frames itself. */
+export function buildLiveToolSpecs(options: {
+  imageInput: "stream" | "items" | "none";
+}): LiveToolSpec[] {
+  const point = {
+    x: { type: "number", description: "Pixels from the left of the latest frame" },
+    y: { type: "number", description: "Pixels from the top of the latest frame" },
+  };
+  const specs: LiveToolSpec[] = [
+    spec(
+      "observe",
+      "Read the app window now: its elements with ids to act on. Call before acting and whenever you are unsure what is on screen.",
+    ),
+    spec("press", "Press a button, link, menu item, checkbox or tab by element id.", TOKEN_PARAM, [
+      "token",
+    ]),
+    spec(
+      "set_text",
+      "Replace the whole text of an editable field by element id.",
+      { ...TOKEN_PARAM, text: { type: "string", description: "The new full text" } },
+      ["token", "text"],
+    ),
+    spec(
+      "type_text",
+      "Type text into the focused field, as if typed on the keyboard.",
+      { text: { type: "string", description: "Text to type" } },
+      ["text"],
+    ),
+    spec(
+      "key",
+      "Press one key, optionally with modifiers, in the app.",
+      {
+        name: { type: "string", enum: KEY_NAMES, description: "Key name" },
+        modifiers: { type: "array", items: { type: "string", enum: [...MODIFIERS] } },
+      },
+      ["name"],
+    ),
+    spec(
+      "click",
+      "Click a point of the window when no element id fits. Coordinates are pixels of the latest frame.",
+      { ...point, double: { type: "boolean", description: "Double-click" } },
+      ["x", "y"],
+    ),
+    spec(
+      "scroll",
+      "Scroll at a point of the window. dy > 0 scrolls down, dx > 0 scrolls right, in lines.",
+      {
+        ...point,
+        dx: { type: "integer", description: "Horizontal lines" },
+        dy: { type: "integer", description: "Vertical lines" },
+      },
+      ["x", "y", "dx", "dy"],
+    ),
+  ];
+  if (options.imageInput === "none")
+    specs.push(
+      spec(
+        "look",
+        "Ask what the window currently shows, when you need to see it.",
+        { question: { type: "string", description: "What to look for" } },
+        ["question"],
+      ),
+    );
+  specs.push(
+    spec(
+      "start_task",
+      "Propose a separate CoWork task for bigger work. The person sees a draft and starts it with a click.",
+      {
+        title: { type: "string", description: "Short title" },
+        prompt: { type: "string", description: "What the task should do" },
+      },
+      ["title", "prompt"],
+    ),
+    spec("end_session", "End this live session when the person is done."),
+  );
+  return specs;
+}
+
+// ---- The current view of the window ----
+
+const AxRow = z
+  .object({
+    token: z.string().min(1).max(64),
+    role: z.string().max(128).optional(),
+    title: z.string().max(4000).optional(),
+    description: z.string().max(4000).optional(),
+    identifier: z.string().max(4000).optional(),
+    value: z.string().max(20_000).optional(),
+    enabled: z.boolean().optional(),
+    secure: z.boolean().optional(),
+    canSetValue: z.boolean().optional(),
+    frame: z
+      .object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        w: z.number().finite(),
+        h: z.number().finite(),
+      })
+      .optional(),
+  })
+  .passthrough();
+export type LiveAxRow = z.infer<typeof AxRow>;
+
+const ViewResult = z
+  .object({
+    snapshotId: z.string().uuid(),
+    pid: z.number().int().positive().optional(),
+    windowId: z.number().int().positive().optional(),
+    windowTitle: z.string().max(4000).optional(),
+    elements: z.array(z.unknown()).max(2000),
+    truncated: z.boolean().optional(),
+  })
+  .passthrough();
+
+/** Roles worth listing even without a label. */
+const INTERACTIVE_ROLES = new Set([
+  "AXButton",
+  "AXTextField",
+  "AXTextArea",
+  "AXSearchField",
+  "AXComboBox",
+  "AXCheckBox",
+  "AXRadioButton",
+  "AXPopUpButton",
+  "AXMenuButton",
+  "AXMenuItem",
+  "AXLink",
+  "AXSlider",
+  "AXTab",
+  "AXIncrementor",
+  "AXDisclosureTriangle",
+  "AXCell",
+]);
+export const MAX_LISTED_ELEMENTS = 80;
+const LABEL_CHARS = 80;
+const VALUE_CHARS = 120;
+
+function clean(text: string | undefined, max: number): string {
+  if (!text) return "";
+  const flat = text
+    .replace(/\p{Cc}+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+export interface LiveViewEntry {
+  id: string;
+  row: LiveAxRow;
+}
+
+export type LiveElementLookup = { ok: true; row: LiveAxRow } | { ok: false; error: string };
+
+/** The latest observed view: snapshot id (kept internal) and element ids for the model. */
+export class LiveView {
+  private generation = 0;
+  private snapshotId?: string;
+  private takenAt = 0;
+  private windowTitleText = "";
+  private truncated = false;
+  private entries = new Map<string, LiveAxRow>();
+  private order: string[] = [];
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  get current(): { snapshotId: string; takenAt: number; view: number } | undefined {
+    return this.snapshotId
+      ? { snapshotId: this.snapshotId, takenAt: this.takenAt, view: this.generation }
+      : undefined;
+  }
+
+  get windowTitle(): string {
+    return this.windowTitleText;
+  }
+
+  /** Forgets the snapshot (consumed by an action whose readback failed). */
+  invalidate(): void {
+    this.snapshotId = undefined;
+  }
+
+  /** Takes a native_app observe (or post-action) result. Returns false when it has none. */
+  apply(result: unknown): boolean {
+    const parsed = ViewResult.safeParse(result);
+    if (!parsed.success) {
+      this.snapshotId = undefined;
+      return false;
+    }
+    this.generation += 1;
+    this.snapshotId = parsed.data.snapshotId;
+    this.takenAt = this.now();
+    this.windowTitleText = clean(parsed.data.windowTitle, 200);
+    this.truncated = parsed.data.truncated === true;
+    this.entries = new Map();
+    this.order = [];
+    let n = 0;
+    for (const raw of parsed.data.elements) {
+      const row = AxRow.safeParse(raw);
+      if (!row.success) continue;
+      n += 1;
+      const id = `${this.generation}.${n}`;
+      this.entries.set(id, row.data);
+      this.order.push(id);
+    }
+    return true;
+  }
+
+  lookup(id: string): LiveElementLookup {
+    const [view] = id.split(".");
+    if (Number(view) !== this.generation || !this.snapshotId)
+      return {
+        ok: false,
+        error: "That element id is from an older view. Use ids from the latest result.",
+      };
+    const row = this.entries.get(id);
+    if (!row) return { ok: false, error: "No element has that id in the latest view." };
+    return { ok: true, row };
+  }
+
+  /** The smallest listed element whose frame contains this screen point. */
+  rowAtScreenPoint(x: number, y: number): LiveAxRow | undefined {
+    let best: LiveAxRow | undefined;
+    let bestArea = Number.POSITIVE_INFINITY;
+    for (const row of this.entries.values()) {
+      const f = row.frame;
+      if (!f || f.w <= 0 || f.h <= 0) continue;
+      if (x < f.x || y < f.y || x >= f.x + f.w || y >= f.y + f.h) continue;
+      const area = f.w * f.h;
+      if (area < bestArea) {
+        best = row;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  /** Rows with the same role, title, description and identifier as this one. */
+  matching(row: LiveAxRow): LiveAxRow[] {
+    const same = (a?: string, b?: string) => (a ?? "") === (b ?? "");
+    return [...this.entries.values()].filter(
+      (candidate) =>
+        same(candidate.role, row.role) &&
+        same(candidate.title, row.title) &&
+        same(candidate.description, row.description) &&
+        same(candidate.identifier, row.identifier),
+    );
+  }
+
+  /** Labels of text-entry elements, for telling a message composer. */
+  fieldLabels(): string[] {
+    const labels: string[] = [];
+    for (const row of this.entries.values()) {
+      if (!row.role || !/Text|Search|Combo/.test(row.role)) continue;
+      const label = [row.title, row.description, row.identifier].filter(Boolean).join(" ");
+      if (label) labels.push(label.slice(0, 200));
+    }
+    return labels.slice(0, 40);
+  }
+
+  /** Compact element lines for the model: "3.7 button "Send"" and so on. */
+  summary(): { view: number; window: string; elements: string[]; more: number } {
+    const lines: string[] = [];
+    let skipped = 0;
+    for (const id of this.order) {
+      const row = this.entries.get(id) as LiveAxRow;
+      const role = row.role ?? "";
+      const label = clean(row.title || row.description || row.identifier, LABEL_CHARS);
+      const value = row.secure ? "" : clean(row.value, VALUE_CHARS);
+      if (!label && !value && !INTERACTIVE_ROLES.has(role)) continue;
+      if (lines.length >= MAX_LISTED_ELEMENTS) {
+        skipped += 1;
+        continue;
+      }
+      const flags = [
+        row.enabled === false ? "disabled" : "",
+        row.secure ? "secure" : "",
+        row.canSetValue ? "editable" : "",
+      ].filter(Boolean);
+      let line = `${id} ${role.replace(/^AX/, "").toLowerCase() || "element"}`;
+      if (label) line += ` "${label}"`;
+      if (value) line += ` = "${value}"`;
+      if (flags.length) line += ` (${flags.join(", ")})`;
+      lines.push(line);
+    }
+    return {
+      view: this.generation,
+      window: this.windowTitleText,
+      elements: lines,
+      more: skipped + (this.truncated ? 1 : 0),
+    };
+  }
+}
+
+// ---- native_app requests ----
+
+export interface LiveTarget {
+  pid: number;
+  windowId: number;
+}
+
+export type NativeAppRequest = Record<string, unknown> & { action: string };
+
+/** The native_app request for a mutating call, given the current snapshot. */
+export function buildNativeAppAction(
+  call: Extract<
+    LiveToolCall,
+    { name: "press" | "set_text" | "type_text" | "key" | "click" | "scroll" }
+  >,
+  target: LiveTarget,
+  snapshotId: string,
+  resolved: { row?: LiveAxRow; point?: { x: number; y: number } },
+): NativeAppRequest {
+  const base = { pid: target.pid, windowId: target.windowId, snapshotId };
+  switch (call.name) {
+    case "press":
+      return { action: "press", ...base, token: resolved.row?.token };
+    case "set_text":
+      return {
+        action: "set_value",
+        ...base,
+        token: resolved.row?.token,
+        expectedValue: resolved.row?.value ?? "",
+        value: call.args.text,
+      };
+    case "type_text":
+      return { action: "type_text", ...base, text: call.args.text };
+    case "key":
+      return {
+        action: "keypress",
+        ...base,
+        keyCode: LIVE_KEY_CODES[call.args.name],
+        ...(call.args.modifiers?.length ? { modifiers: [...new Set(call.args.modifiers)] } : {}),
+      };
+    case "click":
+      return {
+        action: call.args.double ? "double_click" : "click",
+        ...base,
+        x: resolved.point?.x,
+        y: resolved.point?.y,
+      };
+    case "scroll":
+      return {
+        action: "scroll",
+        ...base,
+        x: resolved.point?.x,
+        y: resolved.point?.y,
+        // Quartz wheel deltas are positive toward the top and left; the model's dx/dy are
+        // positive toward the bottom and right.
+        scrollX: -call.args.dx,
+        scrollY: -call.args.dy,
+      };
+  }
+}
+
+export interface LiveToolError {
+  message: string;
+  outcomeUnknown: boolean;
+}
+
+/** Turns a native_app failure (policy denial included) into a short message for the model. */
+export function describeNativeAppError(error: unknown): LiveToolError {
+  const raw =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "Action failed";
+  const code =
+    error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : "";
+  const outcomeUnknown = code === "outcome_unknown" || /outcome[_ ]unknown/i.test(raw);
+  const message = clean(raw, 300) || "Action failed";
+  if (outcomeUnknown)
+    return {
+      outcomeUnknown,
+      message:
+        "The outcome is unknown. Stop: do not repeat or work around this action. Call observe and tell the person what you see.",
+    };
+  return { outcomeUnknown, message };
+}

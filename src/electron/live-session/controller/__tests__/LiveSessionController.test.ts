@@ -1,0 +1,841 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { USER_SPOKEN_TASK_PROMPT } from "../../../agent/task-prompt-provenance";
+import { LiveBudget } from "../../live-budget";
+import { LiveSessionStartError, classifyNativeAppFailure } from "../LiveSessionController";
+import { LiveTaskRegistry } from "../live-task-registry";
+import {
+  SNAPSHOT_1,
+  SNAPSHOT_2,
+  SNAPSHOT_3,
+  TARGET,
+  TOKEN_BOLD,
+  TOKEN_FIELD,
+  TOKEN_OTHER,
+  TOKEN_SEND,
+  deciderReply,
+  expectReleased,
+  harness,
+  started,
+  until,
+  viewResult,
+} from "./controller-fakes";
+
+function helperError(code: string, reason?: string, message = `${code} failure`) {
+  return Object.assign(new Error(message), { code, ...(reason ? { reason } : {}) });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  LiveTaskRegistry.clearForTesting();
+});
+
+describe("starting a live session", () => {
+  const refusals: Array<[string, Parameters<typeof harness>[0], RegExp]> = [
+    ["turned off", { settings: { enabled: false } }, /Turn them on in Settings/],
+    ["not macOS", { platform: "linux" }, /only available on macOS/],
+    ["no microphone", { permissions: { microphone: "denied" } }, /microphone/i],
+    ["no screen recording", { permissions: { screenRecording: false } }, /Screen Recording/],
+    ["no accessibility", { permissions: { accessibility: false } }, /Accessibility/],
+    ["no realtime key", { credentials: { openai: "" } }, /OpenAI API key/],
+    [
+      "unpriced model",
+      { settings: { realtime: { provider: "openai", model: "gpt-unknown-live" } } },
+      /no reviewed price/,
+    ],
+    ["CoWork in front (pid)", { frontmost: { pid: 1 } }, /can't run a live session on itself/],
+    [
+      "CoWork in front (bundle id)",
+      { frontmost: { bundleId: "com.github.Electron" } },
+      /can't run a live session on itself/,
+    ],
+    [
+      "window off screen",
+      {
+        windows: [
+          {
+            windowId: TARGET.windowId,
+            title: "x",
+            framePoints: { x: 0, y: 0, w: 1, h: 1 },
+            isMinimized: false,
+            isOnscreen: false,
+          },
+        ],
+      },
+      /Bring the window onto this screen and try again/,
+    ],
+  ];
+
+  it.each(refusals)("refuses plainly when %s, holding nothing", async (_name, options, message) => {
+    const h = harness(options);
+    const error = await h.controller.start().catch((caught) => caught);
+    expect(error).toBeInstanceOf(LiveSessionStartError);
+    expect(error.message).toMatch(message);
+    expect(h.taskRepo.create).not.toHaveBeenCalled();
+    expect(h.computer.acquire).not.toHaveBeenCalled();
+    expect(h.controller.isActive()).toBe(false);
+  });
+
+  it("asks for the microphone once when it was never decided", async () => {
+    const h = harness({ permissions: { microphone: "not-determined" } });
+    await expect(h.controller.start()).rejects.toThrow(/microphone/i);
+    expect(h.env.askMicrophone).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates a spoken task it owns, binds the one watched window and connects", async () => {
+    const h = await started();
+    const task = h.taskRepo.create.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(task).toMatchObject({
+      title: "Live · Notes",
+      status: "executing",
+      source: "manual",
+      workspaceId: "ws-1",
+      ...USER_SPOKEN_TASK_PROMPT,
+    });
+    expect(String(task.prompt)).not.toMatch(/hello/);
+    expect(h.daemon.startTask).not.toHaveBeenCalled();
+    expect(h.daemon.logEvent).toHaveBeenCalledWith("task-1", "task_created", expect.anything());
+    expect(h.computer.acquire).toHaveBeenCalledWith("task-1");
+    expect(LiveTaskRegistry.get("task-1")).toMatchObject({
+      bundleId: TARGET.bundleId,
+      pid: TARGET.pid,
+      windowId: TARGET.windowId,
+      liveIdleMs: 800,
+    });
+    expect(h.env.startWatch).toHaveBeenCalledWith(
+      expect.objectContaining({ pid: TARGET.pid, windowId: TARGET.windowId, maxEdge: 1280 }),
+    );
+    expect(h.adapter.config).toMatchObject({ model: "gpt-realtime-2.1", holdResponses: true });
+    expect(h.adapter.config?.tools.map((tool) => tool.name)).toEqual([
+      "observe",
+      "press",
+      "set_text",
+      "type_text",
+      "key",
+      "click",
+      "scroll",
+      "start_task",
+      "end_session",
+    ]);
+    expect(h.pill.startMic).toHaveBeenCalledWith(24_000);
+    expect(h.controller.status()).toMatchObject({
+      active: true,
+      taskId: "task-1",
+      phase: "listening",
+    });
+    await h.controller.stop("user_stop");
+  });
+
+  it("watches Gemini windows at 768 px and offers look only without image input", async () => {
+    const gemini = await started({ provider: "gemini" });
+    expect(gemini.env.startWatch).toHaveBeenCalledWith(expect.objectContaining({ maxEdge: 768 }));
+    expect(gemini.adapter.config?.tools.some((tool) => tool.name === "look")).toBe(false);
+    await gemini.controller.stop("user_stop");
+    const xai = await started({ provider: "xai" });
+    expect(xai.adapter.config?.tools.some((tool) => tool.name === "look")).toBe(true);
+    await xai.controller.stop("user_stop");
+  });
+
+  it("refuses a second session and toggles the running one off", async () => {
+    const h = await started();
+    await expect(h.controller.start()).rejects.toThrow(/already running/);
+    await h.controller.toggle();
+    expect(h.controller.isActive()).toBe(false);
+    expectReleased(h);
+  });
+
+  it("releases everything when the voice connection fails while starting", async () => {
+    const h = harness();
+    h.adapter.connect.mockRejectedValueOnce(new Error("socket refused"));
+    await expect(h.controller.start()).rejects.toThrow(
+      "The live session couldn't start. Try again.",
+    );
+    expectReleased(h);
+    expect(h.daemon.failTask).toHaveBeenCalledWith("task-1", expect.any(String));
+  });
+
+  it("releases everything when stopped while the voice connection is still opening", async () => {
+    const h = harness();
+    let finishConnect!: () => void;
+    h.adapter.connect.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishConnect = resolve;
+        }),
+    );
+    h.adapter.close.mockImplementation(() => finishConnect());
+    const starting = h.controller.start().catch((error) => error);
+    await until(() => h.adapter.connect.mock.calls.length === 1);
+    await h.controller.toggle();
+    expect(await starting).toBeInstanceOf(LiveSessionStartError);
+    expectReleased(h);
+    expect(h.watch.stop).toHaveBeenCalled();
+    expect(h.adapter.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when another task has the computer, and releases what it took", async () => {
+    const h = harness();
+    h.computer.acquire.mockImplementation(() => {
+      throw new Error("Computer use is already active for another task.");
+    });
+    await expect(h.controller.start()).rejects.toThrow(/Another task is using the computer/);
+    expect(LiveTaskRegistry.has("task-1")).toBe(false);
+    expect(h.computer.release).not.toHaveBeenCalled();
+    expect(h.controller.isActive()).toBe(false);
+  });
+
+  it("turns an off-screen watch refusal into a plain message", async () => {
+    const h = harness();
+    h.watch.waitUntilReady.mockRejectedValueOnce(
+      new Error("Live window watch failed (window_not_onscreen): The window is not on screen"),
+    );
+    await expect(h.controller.start()).rejects.toThrow(
+      "Bring the window onto this screen and try again.",
+    );
+    expectReleased(h, "task-1", { connected: false });
+    expect(h.env.createAdapter).not.toHaveBeenCalled();
+  });
+});
+
+describe("model tools", () => {
+  it("map onto native_app through the task's tool registry", async () => {
+    const h = await started();
+    const observed = await h.adapter.call("observe", {});
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith({
+      action: "observe",
+      pid: TARGET.pid,
+      windowId: TARGET.windowId,
+      screenshot: false,
+    });
+    expect(observed).toMatchObject({ ok: true, view: 1 });
+    expect(observed.elements).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^1\.2 button "Bold"$/)]),
+    );
+    expect(JSON.stringify(observed)).not.toContain(SNAPSHOT_1);
+    expect(JSON.stringify(observed)).not.toContain(TOKEN_BOLD);
+
+    const pressed = await h.adapter.call("press", { token: "1.2" });
+    expect(pressed).toMatchObject({ ok: true });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith({
+      action: "press",
+      pid: TARGET.pid,
+      windowId: TARGET.windowId,
+      snapshotId: SNAPSHOT_1,
+      token: TOKEN_BOLD,
+    });
+
+    // The post-action view is view 2; set_text uses the observed value.
+    await h.adapter.call("set_text", { token: "2.3", text: "new title" });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: "set_value",
+        snapshotId: SNAPSHOT_2,
+        token: TOKEN_FIELD,
+        expectedValue: "old title",
+        value: "new title",
+      }),
+    );
+
+    await h.adapter.call("key", { name: "b", modifiers: ["command"] });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "keypress", keyCode: 11, modifiers: ["command"] }),
+    );
+
+    await h.adapter.call("type_text", { text: "hello" });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "type_text", text: "hello" }),
+    );
+
+    // Frame pixels (1000x500) map to window points (500x250).
+    await h.adapter.call("click", { x: 300, y: 120 });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "click", x: 150, y: 60 }),
+    );
+
+    await h.adapter.call("scroll", { x: 10, y: 10, dx: 0, dy: 3 });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "scroll", x: 5, y: 5, scrollX: -0, scrollY: -3 }),
+    );
+    expect(h.logs("live_action_timing").length).toBeGreaterThanOrEqual(6);
+    expect(h.logs("live_action_timing")[0]).toEqual(
+      expect.objectContaining({
+        observeMs: expect.any(Number),
+        decideMs: expect.any(Number),
+        dispatchMs: expect.any(Number),
+        readbackMs: expect.any(Number),
+      }),
+    );
+    await h.controller.stop("user_stop");
+  });
+
+  it("refuses bad arguments, unknown tools and stale ids without calling native_app", async () => {
+    const h = await started();
+    expect(await h.adapter.call("press", { token: "nope" })).toMatchObject({ ok: false });
+    expect(await h.adapter.call("shell", { command: "ls" })).toMatchObject({ ok: false });
+    expect(await h.adapter.call("look", { question: "what?" })).toMatchObject({ ok: false });
+    expect(await h.adapter.call("click", { x: 5000, y: 1 })).toMatchObject({ ok: false });
+    expect(h.executeNativeApp).toHaveBeenCalledTimes(1); // the click looked first, then refused
+    await h.adapter.call("observe", {});
+    expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/older view/),
+    });
+    await h.controller.stop("user_stop");
+  });
+
+  it("surfaces a policy denial to the model", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockRejectedValueOnce(new Error("Tool native_app is blocked by policy"));
+    expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/blocked by policy/),
+    });
+    await h.controller.stop("user_stop");
+  });
+
+  it("stops on outcome_unknown and never replays", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockRejectedValueOnce(helperError("outcome_unknown"));
+    const result = await h.adapter.call("press", { token: "1.2" });
+    expect(result).toMatchObject({ ok: false, outcomeUnknown: true });
+    expect(String(result.error)).toMatch(/do not repeat/);
+    expect(
+      h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press"),
+    ).toHaveLength(1);
+    await h.controller.stop("user_stop");
+  });
+
+  it("looks again once and retries when the same element is still there", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp
+      .mockRejectedValueOnce(helperError("stale_snapshot", "user_input_since_observe"))
+      .mockResolvedValueOnce(viewResult(SNAPSHOT_3)); // the second look
+    const result = await h.adapter.call("press", { token: "1.2" });
+    expect(result).toMatchObject({ ok: true });
+    const presses = h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press");
+    expect(presses).toHaveLength(2);
+    expect(presses[1]?.[0]).toMatchObject({ snapshotId: SNAPSHOT_3, token: TOKEN_BOLD });
+    await h.controller.stop("user_stop");
+  });
+
+  it("does not retry when the element changed, and returns the fresh view", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const changed = viewResult(SNAPSHOT_3);
+    changed.elements = [
+      {
+        token: TOKEN_OTHER,
+        role: "AXButton",
+        title: "Italic",
+        frame: { x: 160, y: 210, w: 40, h: 20 },
+      },
+    ];
+    h.executeNativeApp
+      .mockRejectedValueOnce(helperError("stale_snapshot", "focus_changed"))
+      .mockResolvedValueOnce(changed);
+    const result = await h.adapter.call("press", { token: "1.2" });
+    expect(result).toMatchObject({ ok: false, changed: true, view: 2 });
+    expect(String(result.error)).toMatch(/window changed/);
+    expect(
+      h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press"),
+    ).toHaveLength(1);
+    await h.controller.stop("user_stop");
+  });
+
+  it("never retries typing after the window changed", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockRejectedValueOnce(helperError("stale_snapshot", "focus_changed"));
+    const result = await h.adapter.call("type_text", { text: "hi" });
+    expect(result).toMatchObject({ ok: false, changed: true });
+    expect(
+      h.executeNativeApp.mock.calls.filter(([input]) => input.action === "type_text"),
+    ).toHaveLength(1);
+    await h.controller.stop("user_stop");
+  });
+
+  it("waits out held input, then gives up after a few tries", async () => {
+    const h = await started({ settings: { liveIdleMs: 300 } });
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockRejectedValueOnce(helperError("user_conflict", "held_input"));
+    expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({ ok: true });
+    expect(h.pill.states.some((state) => state.phase === "paused")).toBe(true);
+
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockRejectedValue(helperError("user_conflict", "held_input"));
+    const result = await h.adapter.call("press", { token: "3.2" });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/using the app/) });
+    expect(h.executeNativeApp.mock.calls.filter(([input]) => input.action === "press").length).toBe(
+      2 + 4,
+    );
+    h.executeNativeApp.mockReset();
+    await h.controller.stop("user_stop");
+  }, 15_000);
+
+  it("proposes tasks that start only from the pill's Start button", async () => {
+    const h = await started();
+    const result = await h.adapter.call("start_task", {
+      title: "Draft report",
+      prompt: "Write it",
+    });
+    expect(result).toMatchObject({ ok: true });
+    const draft = await h.pill.waitForPrompt("task_draft");
+    expect(h.daemon.startTask).not.toHaveBeenCalled();
+    h.pill.act({ type: "answer", promptId: draft.id, choice: "start" });
+    await until(() => h.daemon.startTask.mock.calls.length === 1);
+    expect(h.taskRepo.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: "Draft report",
+        prompt: "Write it",
+        ...USER_SPOKEN_TASK_PROMPT,
+      }),
+    );
+    await h.controller.stop("user_stop");
+  });
+
+  it("answers look from the latest frame with a vision chat model, or says it can't", async () => {
+    const h = await started({ provider: "xai" });
+    h.chat.mockResolvedValueOnce({ text: "A note titled Groceries.", toolCalls: [] });
+    expect(await h.adapter.call("look", { question: "What is open?" })).toMatchObject({
+      ok: true,
+      seen: "A note titled Groceries.",
+    });
+    const request = h.chat.mock.calls[0]?.[0] as { messages: Array<{ content: unknown }> };
+    expect(JSON.stringify(request.messages)).toContain("jpegBase64");
+    await h.controller.stop("user_stop");
+
+    const blind = await started({ provider: "xai", chatModel: { supportsImages: false } });
+    expect(await blind.adapter.call("look", { question: "What is open?" })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/can't look/),
+    });
+    await blind.controller.stop("user_stop");
+  });
+});
+
+describe("confirmations", () => {
+  it("rings the element and needs Do it for a risky press; Cancel stops it", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const pending = h.adapter.call("press", { token: "1.1" }); // Send
+    const prompt = await h.pill.waitForPrompt("confirm");
+    expect(h.pill.showHighlight).toHaveBeenCalledWith({ x: 107, y: 207, width: 46, height: 26 });
+    expect(h.controller.status().phase).toBe("waiting");
+    // Speech does not confirm; a wrong button is ignored.
+    h.adapter.emit({
+      type: "transcript",
+      role: "user",
+      text: "yes do it",
+      final: true,
+      itemId: "u1",
+    });
+    h.pill.act({ type: "answer", promptId: prompt.id, choice: "allow" });
+    expect(h.executeNativeApp.mock.calls.some(([input]) => input.action === "press")).toBe(false);
+    h.pill.act({ type: "answer", promptId: prompt.id, choice: "cancel" });
+    expect(await pending).toMatchObject({ ok: false, cancelled: true });
+    expect(h.executeNativeApp.mock.calls.some(([input]) => input.action === "press")).toBe(false);
+    expect(h.logs("live_confirmation")[0]).toMatchObject({ answer: "cancel" });
+
+    await h.adapter.call("observe", {});
+    const again = h.adapter.call("press", { token: "2.1" });
+    const second = await h.pill.waitForPrompt("confirm");
+    h.pill.act({ type: "answer", promptId: second.id, choice: "do_it" });
+    expect(await again).toMatchObject({ ok: true });
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "press", token: TOKEN_SEND }),
+    );
+    await h.controller.stop("user_stop");
+  });
+
+  it("lets the quick check add a confirmation but never remove one", async () => {
+    const h = await started({
+      settings: {
+        decider: { id: "structured", structuredModel: { providerType: "test", modelKey: "m" } },
+      },
+    });
+    h.chat.mockImplementation(deciderReply({ action_risky: 0.95 }));
+    await h.adapter.call("observe", {});
+    const benign = h.adapter.call("press", { token: "1.2" }); // Bold, escalated
+    const prompt = await h.pill.waitForPrompt("confirm");
+    h.pill.act({ type: "answer", promptId: prompt.id, choice: "do_it" });
+    expect(await benign).toMatchObject({ ok: true });
+    expect(h.logs("live_confirmation")[0]).toMatchObject({ escalatedByQuickCheck: true });
+
+    h.chat.mockImplementation(deciderReply({ action_risky: 0.0 }));
+    const risky = h.adapter.call("press", { token: "2.1" }); // Send, still confirmed
+    const second = await h.pill.waitForPrompt("confirm");
+    h.pill.act({ type: "answer", promptId: second.id, choice: "cancel" });
+    expect(await risky).toMatchObject({ cancelled: true });
+    await h.controller.stop("user_stop");
+  });
+
+  it("confirms a risky-looking action when the quick check fails, and not a plain one", async () => {
+    const h = await started({
+      settings: {
+        decider: { id: "structured", structuredModel: { providerType: "test", modelKey: "m" } },
+      },
+    });
+    h.chat.mockRejectedValue(new Error("network down"));
+    await h.adapter.call("observe", {});
+    expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({ ok: true });
+    const pending = h.adapter.call("key", { name: "return" });
+    const prompt = await h.pill.waitForPrompt("confirm");
+    h.pill.act({ type: "answer", promptId: prompt.id, choice: "cancel" });
+    expect(await pending).toMatchObject({ cancelled: true });
+    await h.controller.stop("user_stop");
+  });
+});
+
+describe("approvals in the pill", () => {
+  function approvalRequest(id = "req-1") {
+    return {
+      id,
+      taskId: "task-1",
+      status: "pending",
+      requestedAt: 1,
+      questions: [
+        {
+          id: "approval_decision",
+          header: "Approval",
+          question: "Control Notes during this live session.",
+          options: [{ label: "Allow for this task" }, { label: "Always allow" }, { label: "Deny" }],
+        },
+      ],
+    };
+  }
+
+  async function withApproval(choice: "allow" | "deny") {
+    const h = await started();
+    let release!: () => void;
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      h.pending.push(approvalRequest());
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return viewResult();
+    });
+    const call = h.adapter.call("observe", {});
+    const prompt = await h.pill.waitForPrompt("approval");
+    expect(prompt).toMatchObject({ id: "req-1", kind: "approval" });
+    h.pill.act({ type: "answer", promptId: "req-1", choice });
+    await until(() => h.daemon.respondToInputRequest.mock.calls.length === 1);
+    release();
+    await call;
+    return h;
+  }
+
+  it("allows for this task only, never always", async () => {
+    const h = await withApproval("allow");
+    expect(h.daemon.respondToInputRequest).toHaveBeenCalledWith({
+      requestId: "req-1",
+      status: "submitted",
+      answers: { approval_decision: { optionLabel: "Allow for this task" } },
+      origin: "desktop",
+    });
+    expect(h.daemon.updateTaskStatus).toHaveBeenCalledWith("task-1", "executing");
+    await h.controller.stop("user_stop");
+  });
+
+  it("denies through the same path", async () => {
+    const h = await withApproval("deny");
+    expect(h.daemon.respondToInputRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ answers: { approval_decision: { optionLabel: "Deny" } } }),
+    );
+    await h.controller.stop("user_stop");
+  });
+
+  it("clears the pill when the main window answered", async () => {
+    const h = await started();
+    let release!: () => void;
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      h.pending.push(approvalRequest());
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return viewResult();
+    });
+    const call = h.adapter.call("observe", {});
+    await h.pill.waitForPrompt("approval");
+    h.pending.splice(0); // answered elsewhere
+    await until(() => h.pill.last?.pending === undefined);
+    release();
+    await call;
+    expect(h.daemon.respondToInputRequest).not.toHaveBeenCalled();
+    await h.controller.stop("user_stop");
+  });
+
+  it("dismisses a pending approval when the session ends", async () => {
+    const h = await started();
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      h.pending.push(approvalRequest());
+      await new Promise(() => {});
+    });
+    void h.adapter.call("observe", {});
+    await h.pill.waitForPrompt("approval");
+    await h.controller.stop("user_stop");
+    expect(h.daemon.respondToInputRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "req-1", status: "dismissed" }),
+    );
+    expectReleased(h);
+  });
+});
+
+describe("the person's input wins", () => {
+  it("pauses on input in the target, not in other apps, and tells the model nothing", async () => {
+    const h = await started({ settings: { liveIdleMs: 400 } });
+    await h.adapter.call("observe", {});
+    const modelCalls = () =>
+      h.adapter.sendToolResult.mock.calls.length + h.adapter.sendFrame.mock.calls.length;
+    const before = modelCalls();
+    h.watch.emit("user_activity", { kind: "key", frontmostPid: 999, ts: Date.now() });
+    const startedAt = Date.now();
+    expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({ ok: true });
+    expect(Date.now() - startedAt).toBeLessThan(400);
+    expect(modelCalls()).toBe(before + 1);
+
+    h.watch.emit("user_activity", { kind: "mouse", frontmostPid: TARGET.pid, ts: Date.now() });
+    const pausedAt = Date.now();
+    const pending = h.adapter.call("press", { token: "2.2" });
+    await until(() => h.controller.status().phase === "paused");
+    expect(await pending).toMatchObject({ ok: true });
+    expect(Date.now() - pausedAt).toBeGreaterThanOrEqual(380);
+    await h.controller.stop("user_stop");
+  });
+
+  it("ends on Escape twice and releases everything", async () => {
+    const h = await started();
+    h.watch.emit("escape_twice", { firstTs: 1, ts: 2 });
+    await until(() => !h.controller.isActive());
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+    expect(h.daemon.completeTask).toHaveBeenCalledWith(
+      "task-1",
+      expect.stringMatching(/Escape twice/),
+    );
+  });
+
+  it("ends when the window goes away", async () => {
+    const h = await started();
+    h.watch.emit("window_gone");
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+    expect(h.daemon.completeTask).toHaveBeenCalledWith(
+      "task-1",
+      expect.stringMatching(/window closed/),
+    );
+  });
+
+  it("fails the task with a plain reason on a fatal model error", async () => {
+    const h = await started();
+    h.adapter.emit({ type: "error", code: "x", message: "boom", fatal: true });
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+    expect(h.daemon.failTask).toHaveBeenCalledWith("task-1", "The voice connection failed.");
+  });
+
+  it("ends when the provider closes, and on dispose", async () => {
+    const h = await started();
+    h.adapter.emit({ type: "closed", reason: "server" });
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+
+    const q = await started();
+    await q.controller.dispose();
+    expectReleased(q);
+    expect(q.daemon.completeTask).toHaveBeenCalledWith(
+      "task-1",
+      expect.stringMatching(/CoWork quit/),
+    );
+  });
+});
+
+describe("timeouts and limits", () => {
+  it("ends after the idle timeout", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"],
+    });
+    const h = harness({ settings: { idleTimeoutSec: 30 } });
+    await h.controller.start();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(h.controller.isActive()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    vi.useRealTimers();
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+  });
+
+  it("ends a per-minute session at its spending cap", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"],
+    });
+    const h = harness({ provider: "xai", settings: { sessionCapUsd: 0.1, idleTimeoutSec: 900 } });
+    await h.controller.start();
+    for (let i = 0; i < 20 && h.controller.isActive(); i += 1)
+      await vi.advanceTimersByTimeAsync(5_000);
+    vi.useRealTimers();
+    await until(() => h.pill.close.mock.calls.length === 1);
+    expectReleased(h);
+    expect(h.daemon.completeTask).toHaveBeenCalledWith("task-1", expect.stringMatching(/cap/));
+  });
+
+  it("reserves before releasing a held turn and reconciles with usage", async () => {
+    const h = await started();
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u1" });
+    await until(() => h.adapter.releaseResponse.mock.calls.length === 1);
+    h.adapter.emit({ type: "response_started", responseId: "resp_1" });
+    h.adapter.emit({
+      type: "response_done",
+      responseId: "resp_1",
+      usage: {
+        inputTextTokens: 1000,
+        inputAudioTokens: 0,
+        inputImageTokens: 0,
+        cachedInputTokens: 0,
+        outputTextTokens: 100,
+        outputAudioTokens: 0,
+      },
+    });
+    await h.controller.stop("user_stop");
+    const status = await new LiveBudget(
+      h.budgetPath.replace(/budget\.json$/, "live-session-budget.json"),
+    ).status();
+    // 1000 * $4/M + 100 * $24/M = $0.0064
+    expect(status.lifetimeAccountedUsd).toBeCloseTo(0.0064, 6);
+    expect(h.logs("live_cost")[0]).toMatchObject({ spendTracked: true });
+  });
+
+  it("refuses to start when the lifetime limit is used up", async () => {
+    const h = harness({ settings: { lifetimeCapUsd: 0 } });
+    await expect(h.controller.start()).rejects.toThrow(/spending limit/);
+    expect(h.taskRepo.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("speech meant for someone else", () => {
+  const settings = {
+    ignoreSpeechNotForCoWork: true,
+    decider: {
+      id: "structured" as const,
+      structuredModel: { providerType: "test", modelKey: "m" },
+    },
+  };
+
+  it("discards a held turn the quick check says was not for CoWork", async () => {
+    const h = await started({ settings });
+    h.chat.mockImplementation(deciderReply({ addressed_to_agent: 0.05 }));
+    h.adapter.emit({
+      type: "transcript",
+      role: "user",
+      text: "Honey, dinner?",
+      final: true,
+      itemId: "u1",
+    });
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u1" });
+    await until(() => h.adapter.discardTurn.mock.calls.length === 1);
+    expect(h.adapter.releaseResponse).not.toHaveBeenCalled();
+    await h.controller.stop("user_stop");
+  });
+
+  it("releases a turn for CoWork, and releases when the check fails", async () => {
+    const h = await started({ settings });
+    h.chat.mockImplementation(deciderReply({ addressed_to_agent: 0.9 }));
+    h.adapter.emit({
+      type: "transcript",
+      role: "user",
+      text: "Make it bold",
+      final: true,
+      itemId: "u1",
+    });
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u1" });
+    await until(() => h.adapter.releaseResponse.mock.calls.length === 1);
+    h.chat.mockRejectedValue(new Error("down"));
+    h.adapter.emit({
+      type: "transcript",
+      role: "user",
+      text: "And italic",
+      final: true,
+      itemId: "u2",
+    });
+    h.adapter.emit({ type: "user_turn_ended", itemId: "u2" });
+    await until(() => h.adapter.releaseResponse.mock.calls.length === 2);
+    expect(h.adapter.discardTurn).not.toHaveBeenCalled();
+    await h.controller.stop("user_stop");
+  });
+});
+
+describe("audio and audit", () => {
+  it("plays replies, stops them on barge-in and logs final lines only", async () => {
+    const h = await started();
+    h.adapter.emit({ type: "audio", itemId: "a1", data: Buffer.from([1, 2]), format: "pcm16" });
+    expect(h.pill.playAudio).toHaveBeenCalledWith(expect.objectContaining({ itemId: "a1" }));
+    expect(h.controller.status().phase).toBe("speaking");
+    h.adapter.emit({ type: "speech_started" });
+    expect(h.pill.flushAudio).toHaveBeenCalled();
+    expect(h.adapter.interrupt).toHaveBeenCalled();
+    h.adapter.emit({ type: "transcript", role: "agent", text: "Done", final: false, itemId: "a1" });
+    h.adapter.emit({ type: "transcript", role: "agent", text: "Done.", final: true, itemId: "a1" });
+    expect(h.logs("live_transcript")).toEqual([
+      { kind: "live_transcript", role: "agent", text: "Done." },
+    ]);
+    await h.controller.stop("user_stop");
+    expect(h.daemon.completeTask).toHaveBeenCalledWith(
+      "task-1",
+      expect.stringMatching(/Last reply: "Done\."/),
+    );
+    const logged = JSON.stringify(h.daemon.logEvent.mock.calls);
+    expect(logged).not.toContain("sk-test");
+    expect(logged).not.toContain("jpeg");
+  });
+});
+
+describe("readiness", () => {
+  const jev = { decider: { id: "typesafe-jev" as const, jevRoute: "typesafe" as const } };
+
+  it("reports what is missing without returning secrets", async () => {
+    const h = harness({ permissions: { screenRecording: false }, credentials: { openai: "" } });
+    const readiness = await h.controller.readiness();
+    expect(readiness).toMatchObject({
+      enabled: true,
+      platformSupported: true,
+      microphone: { ok: true },
+      screenRecording: { ok: false },
+      accessibility: { ok: true },
+      realtimeKey: { ok: false, hint: expect.stringMatching(/OpenAI API key/) },
+      deciderKey: { ok: true },
+      shortcutRegistered: { ok: true },
+      budget: { lifetimeCapUsd: 20, blocked: false },
+    });
+    expect(JSON.stringify(readiness)).not.toContain("sk-test");
+  });
+
+  it("resolves a vault reference for the TypeSafe key and treats a broken one as missing", async () => {
+    const resolved = harness({ settings: jev, typesafeKey: "op://vault/typesafe/key" });
+    expect((await resolved.controller.readiness()).deciderKey).toEqual({ ok: true });
+    expect(resolved.env.resolveSecret).toHaveBeenCalledWith("op://vault/typesafe/key");
+    expect(JSON.stringify(await resolved.controller.readiness())).not.toContain("ts-resolved");
+
+    const broken = harness({ settings: jev, typesafeKey: "op://vault/missing/key" });
+    expect((await broken.controller.readiness()).deciderKey).toMatchObject({
+      ok: false,
+      hint: expect.stringMatching(/TypeSafe API key/),
+    });
+  });
+});
+
+describe("classifyNativeAppFailure", () => {
+  it("treats only outcome_unknown as stop", () => {
+    expect(classifyNativeAppFailure(helperError("outcome_unknown")).kind).toBe("outcome_unknown");
+    expect(
+      classifyNativeAppFailure(new Error("outcome_unknown: a previous native action")).kind,
+    ).toBe("outcome_unknown");
+    expect(classifyNativeAppFailure(helperError("stale_snapshot", "focus_changed"))).toEqual({
+      kind: "changed",
+      code: "stale_snapshot",
+      reason: "focus_changed",
+    });
+    expect(classifyNativeAppFailure(helperError("user_conflict", "held_input")).kind).toBe("held");
+    expect(classifyNativeAppFailure(new Error("denied")).kind).toBe("other");
+  });
+});

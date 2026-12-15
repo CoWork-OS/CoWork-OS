@@ -1,8 +1,13 @@
 import type { CreateLiveSessionHost } from "./host";
+import { LiveSessionController } from "./controller/LiveSessionController";
+import { createLiveControllerEnv } from "./controller/environment";
 
 export type * from "./host";
+export { LiveSessionStartError } from "./controller/LiveSessionController";
 
-/** Replaced by the live-session controller. */
-export const createLiveSessionHost: CreateLiveSessionHost = () => {
-  throw new Error("Live session is not available in this build.");
-};
+/** The live-session host: one controller per app, created by the main process. */
+export const createLiveSessionHost: CreateLiveSessionHost = (deps) =>
+  new LiveSessionController(
+    deps,
+    createLiveControllerEnv({ daemon: deps.daemon, workspaceRepo: deps.workspaceRepo }),
+  );

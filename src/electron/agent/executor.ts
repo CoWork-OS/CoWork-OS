@@ -69,6 +69,7 @@ import { NotCheckedLedger } from "./not-checked-ledger";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
+import { modifiedSince } from "../utils/file-freshness";
 import { resolveInteractionMode } from "./strategy/interaction-mode";
 import { QUALITY_PASS_SYSTEM_PROMPT, isQualityRewriteSafe } from "./quality-pass-output";
 import {
@@ -4512,7 +4513,7 @@ export class TaskExecutor {
         if (
           !stat.isFile() ||
           !stat.size ||
-          (startedAt !== undefined && Math.ceil(stat.mtimeMs) < startedAt)
+          (startedAt !== undefined && !modifiedSince(stat.mtimeMs, startedAt))
         )
           continue;
         verified.push(relative.split(path.sep).join("/"));

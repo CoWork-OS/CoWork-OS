@@ -26,6 +26,8 @@ Use computer use when the task clearly requires **a desktop GUI** that is not ex
 
 The planner and tool policy treat the computer-use lane as a **controlled, last-resort path**: tools stay deferred unless the task signals **native desktop GUI intent** (for example Calculator, System Settings, or “click the OK button in the native dialog”). That keeps routine coding and web work from accidentally taking the desktop-control path.
 
+> To talk to CoWork while it works in one app, see [Live session](live-session.md). It acts through the same background app control and policy as `native_app`, in the app that was in front when you started it.
+
 > If the task is not asking CoWork to click or type, but instead to understand a vague on-screen reference like `what is this`, `what's on the right side`, or `why is this failing`, see [Chronicle](chronicle.md). Chronicle shares the same Screen Recording prerequisite but resolves local screen context rather than driving the mouse and keyboard.
 
 ## Platform requirements

@@ -20,6 +20,15 @@ the native action returns. If a mutation may already have been dispatched, its j
 ends, then inspect and reconcile the application state. Filled browser documents stay protected
 until full navigation or tab destruction. See [private browser safeguards](security-guide.md#private-browser-credentials-and-checkout).
 
+## Live session allowance
+
+A [live session](live-session.md) talks about the app in front, so refusing every action on a frontmost target with `user_conflict` would make it useless. Only the live-session path may send the helper a `liveIdleMs` value (300 to 5000 ms, from **Wait for your keyboard and mouse to be still for**, 800 ms by default); `ComputerUseHelperRuntime` refuses it from any other caller.
+
+- A frontmost target is allowed only when the hardware (keyboard, pointer or scroll) has been idle for at least `liveIdleMs`. Otherwise the action is refused with `user_conflict`, as before.
+- Hardware input after dispatch began, found again when the action finishes, makes the result `outcome_unknown` with reason `user_input_overlap`. The session looks at the window again and never replays the action.
+- Every other check stays: exact process and window, fresh control references, secure fields, preservation evidence and the journal.
+- Requests without `liveIdleMs`, which is every caller except a live session, behave exactly as described above.
+
 ## Availability and limits
 
 Native computer use defaults to **Background only**. Legacy `background_first` settings migrate to this strict mode. Existing foreground/ask-visible modes remain explicit choices; they do not change `native_app` into a foreground tool. Legacy mutation tools refuse in strict mode and direct the agent to the exact-window route.

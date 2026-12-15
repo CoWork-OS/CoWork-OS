@@ -81,6 +81,7 @@ export default defineConfig({
           { text: "Terminal Tabs", link: "/terminal-tabs" },
           { text: "Background App Work", link: "/background-app-work" },
           { text: "Computer Use (macOS)", link: "/computer-use" },
+          { text: "Live Session (macOS)", link: "/live-session" },
           { text: "Background App Control", link: "/local-background-app-control" },
           { text: "Application Execution Backend", link: "/application-execution-backend" },
           { text: "Photoshop Local Editing", link: "/photoshop-local-editing" },

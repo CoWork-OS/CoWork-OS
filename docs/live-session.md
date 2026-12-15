@@ -1,0 +1,135 @@
+# Live session (macOS)
+
+A live session lets you talk to CoWork while it works in one app on your Mac. You press a shortcut in the app you want help with, say what you want, and CoWork answers out loud and acts in that app: it sees the app's window, clicks, types and reads the result back to you. You can interrupt it at any time, and your own keyboard and mouse always come first.
+
+Live session is off until you turn it on, and it runs on macOS only.
+
+## Turning it on
+
+Open **Settings > Voice Mode** and scroll to **Live session**. Turn it on, then work through the checklist under it:
+
+- **Microphone**, **Screen Recording** and **Accessibility** for CoWork. Each row that isn't ready has **Open System Settings**.
+- **Voice model key**: a key for the voice model you picked, added in **Settings > AI Models**.
+- **Voice model price**: CoWork caps spending only for models it has a reviewed price for. A model without one can't start a session.
+- **Quick-check key**, when the quick checks use a model rather than **Local rules**.
+- **Shortcut**: whether it is registered. If another app holds it, pick another.
+- **Spent so far**, against the cap for all sessions.
+
+The microphone menu under the checklist is the same one dictation and voice tasks use.
+
+## Starting and ending a session
+
+1. Click into the app you want help with, so it is the app in front.
+2. Press **Control+Shift+L** (or the shortcut you chose). A pill at the bottom of the screen shows that CoWork is listening and which app it works in.
+3. Talk. CoWork replies out loud; start talking over it and it stops to listen.
+
+A session ends when you:
+
+- press the shortcut again,
+- click **Stop** on the pill,
+- press **Esc twice** within a second, in any app,
+- stay quiet, with nothing happening, for the idle time in settings (2 minutes by default),
+- or reach the session's spending or minutes cap.
+
+Escape is never taken from the app you are in: CoWork notices two presses without stopping them from reaching the app.
+
+Each session is recorded as a session in CoWork, named after the app, with what was said, every action and its result, approvals and the cost. No audio is stored.
+
+## The pill
+
+The pill shows:
+
+- what CoWork is doing: **Listening**, **Thinking**, **Speaking**, **Acting**, **Paused** or **Waiting for you**;
+- the app it works in;
+- the latest thing said, by you or by CoWork;
+- what the session has cost so far, against its cap;
+- **Stop**, and the reminder **Esc twice to stop**.
+
+Questions for you appear as a card above the pill, answered only with a click:
+
+| Card | Buttons |
+| --- | --- |
+| CoWork needs your permission, for example to work in another app | **Allow for this session** / **Deny** |
+| An action that is hard to undo, such as sending, deleting, buying or posting | **Do it** / **Cancel** |
+| CoWork suggests a separate piece of work for later | **Start** / **Dismiss** |
+
+Speech never answers these cards, so nothing said in the room (or by the app) can approve an action. **Always allow** for an app is offered only in the main CoWork window. Before an action, and while a **Do it** card waits, a ring on screen shows the element CoWork means.
+
+The pill and the ring never take focus: the app you are in keeps the keyboard.
+
+## Your keyboard and mouse come first
+
+CoWork works in the app through Accessibility and input aimed at that app alone, the same way as [background app control](local-background-app-control.md). It never moves your pointer or types into another app.
+
+The app you are talking about is usually the app in front, so CoWork acts there only after your keyboard and mouse have been still for a moment: **Wait for your keyboard and mouse to be still for** in settings, 800 ms by default (300 to 5000 ms). If you type or move the mouse while an action is under way, CoWork stops, looks at the screen again and doesn't repeat the action. If you keep using the app, the pill shows **Paused** until you stop.
+
+## Choosing the models
+
+**Voice model** is the model you talk to. It hears you, sees the app's window and decides what to do.
+
+| Choice | How it sees the window | What leaves this Mac |
+| --- | --- | --- |
+| OpenAI Realtime | Pictures of the window when you speak and after each action | Your voice and pictures of the window, to OpenAI |
+| Azure OpenAI Realtime | Pictures of the window | Your voice and pictures of the window, to your Azure OpenAI resource |
+| xAI Grok Voice | No pictures; it asks for a description of the window when it needs one | Your voice, and those descriptions as text, to xAI |
+| Gemini Live | A low-rate video of the window while you speak or it acts | Your voice and the video, to Google |
+| Any CoWork model (voice pipeline) | The latest picture with each turn | Your voice to your speech-to-text provider, pictures to the model you pick, replies through your text-to-speech provider. With local models, nothing leaves this Mac. |
+
+You can set the model id and voice for each provider; empty means the provider's default.
+
+**Quick checks** answer small yes-or-no questions during a session: was that speech meant for CoWork, did the last action do what it should, and is the next action risky.
+
+| Choice | What leaves this Mac |
+| --- | --- |
+| Local rules (default) | Nothing |
+| OpenAI Decisions | Each question, your recent words and a picture of the window, to OpenAI |
+| TypeSafe Jev | The same, to TypeSafe or to OpenRouter, depending on the route |
+| Gemini | The same, to Google |
+| Any CoWork model | The same, to the model you pick |
+
+Quick checks can only make CoWork more careful, for example by asking you before an action. They never allow anything on their own.
+
+The TypeSafe key is stored encrypted on this Mac and is never shown again; a vault reference (`op://`, `bws://` or `bw://`) works too. The OpenRouter route uses your OpenRouter key from **Settings > AI Models**.
+
+**Ignore speech not meant for CoWork** holds each reply until the quick check says you were talking to CoWork rather than to someone in the room. Replies start a little later with it on.
+
+## Spending and limits
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Spending per session | $2.00 | $0.10 to $100 |
+| Minutes per session | 15 | 1 to 120 |
+| Spending in all | $20.00 | $0 to $10,000 |
+| End after this many quiet seconds | 120 | 30 to 900 |
+| Wait for your keyboard and mouse to be still for | 800 ms | 300 to 5000 ms |
+
+Before the model may answer, CoWork sets aside the most that answer could cost and settles it with the usage the provider reports. If a provider reports nothing, the amount set aside stays charged. A session ends when it reaches its cap, and no new session starts once spending in all reaches its cap. A model without a current reviewed price can't start a session, so spending is never uncapped.
+
+## What CoWork may do in a session
+
+A live session uses the same rules as any other CoWork session:
+
+- Every action goes through the background app tool and its checks, including your access profile, approvals and always-allowed apps.
+- Working in an app for the first time asks for your permission, unless the app is always allowed.
+- Secure text fields, controls that changed since CoWork last looked, and an outcome CoWork can't confirm are refused; it looks again instead of repeating an action.
+- Other tools, such as the shell or files, aren't available in a live session.
+
+## Settings reference
+
+All of these are under **Settings > Voice Mode > Live session** and are saved encrypted on this Mac.
+
+- **Live session**: on or off (off by default).
+- **Shortcut**: click it and press the new keys. It needs two of Control, Option and Command, or one of them with Shift; a function key may use one. Escape can't be used, and neither can Control+Option+Space (macOS switches keyboard input sources with it) or CoWork's dictation, voice task and Quick task shortcuts.
+- **Voice model**, **Model**, **Voice**, and the model that sees the window for the voice pipeline.
+- **Quick checks**, **Route** and **TypeSafe key** for TypeSafe Jev, and **Quick-check model**.
+- **Ignore speech not meant for CoWork**.
+- **Limits** and **Wait for your keyboard and mouse to be still for**.
+
+## For developers
+
+- `src/electron/live-session/`: the session controller behind `LiveSessionHost` (`host.ts`, created through `createLiveSessionHost` in `index.ts`), voice model adapters, quick-check deciders, the price table and budget ledger, and `live-watch.ts` (window frames, input activity and Esc twice from the helper).
+- `src/electron/live-session/pill/`: the pill window (`live-pill-window.ts`, the `LivePillBridge`), its page (`live-pill-html.ts`), its preload and the highlight ring. The pill is a non-focusable floating panel in its own in-memory session (`cowork-live-pill`) that may use the microphone (audio only) and has no network (`connect-src 'none'`, and its session cancels any http, https, ws or wss request). Its sandboxed preload hands the page one `MessagePort`; main validates every message from it with zod: microphone PCM16 within a size cap, played milliseconds for replies main sent, and button ids. Free text, prompt ids and task ids never come from the page; main gives each card a sequence number and accepts one answer to the card on screen. Microphone audio is captured with an AudioWorklet and resampled with a windowed-sinc filter to the model's rate; replies play through Web Audio, and the page reports how much of each was actually heard so an interrupted reply is cut where you stopped hearing it.
+- `src/electron/live-session/settings/`: the encrypted `live-session` settings category. Numbers are clamped to `LIVE_SESSION_LIMITS` and unknown ids fall back to the defaults. The TypeSafe key never reaches the renderer (`hasTypesafeApiKey` only).
+- `src/electron/live-session/live-session-shortcut.ts`: the global shortcut, registered from `TrayManager` only while Live session is on. Dictation, voice tasks and live sessions don't run at once.
+- `src/electron/ipc/live-session-handlers.ts`: `liveSession:*` IPC for the settings screen, from the main window only, with zod validation and rate limits. Starting takes no arguments: the session works in the app in front.
+- Background control: the helper's `liveIdleMs` allowance; see [Background app control](local-background-app-control.md#live-session-allowance).

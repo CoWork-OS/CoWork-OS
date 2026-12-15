@@ -160,7 +160,8 @@ history in the database.
 | `npm run fmt`                         | Format code with Oxfmt                                                                    |
 | `npm run fmt:check`                   | Check formatting without writing                                                          |
 | `npm run lint`                        | Run Oxlint (fast, Rust-based linter)                                                      |
-| `npm run type-check`                  | TypeScript validation                                                                     |
+| `npm run type-check`                  | Type-check the renderer, Electron, daemon, CLI and tooling configs                        |
+| `npm run verify`                      | Run CI's code checks before pushing: format, lint, types, docs, builds and tests          |
 | `npm run qa:eval:build`               | Build regression eval corpus from failed/partial tasks                                    |
 | `npm run qa:eval:run`                 | Replay eval suite (deterministic or hooks mode)                                           |
 | `npm run qa:eval:enforce-regressions` | Enforce production-fix -> eval-case policy                                                |
@@ -989,14 +990,12 @@ Output: `release/*.dmg` (macOS) and `release/*.exe` (Windows)
 
 ## Releasing (maintainers)
 
-`.npmrc` sets `ignore-scripts=true`, so `prepack` does not run during `npm pack` or `npm publish`. Build and check the package explicitly:
+Publishing runs in CI, not from a workstation. Don't run `npm publish` locally.
 
-1. Work from a clean worktree; never publish from a dirty tree.
-2. Bump the version (`npm version patch|minor|major`) and update `CHANGELOG.md` and the release notes.
-3. Run `npm ci --no-audit --no-fund`, then `npm run build`.
-4. Create the tarball with `npm pack --ignore-scripts --silent` and confirm `dist/` is inside it.
-5. Extract the tarball into a temporary directory, run `npm install`, and confirm the app starts.
-6. If the release changes the database schema, test the upgrade from the previous release. Fix migrations rather than asking users to delete their database.
-7. Publish with `npm publish --ignore-scripts`, then push the version commit and tag.
-8. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `latest.yml`, `latest-mac.yml`); the install scripts read the `latest*.yml` files.
-9. On Windows, run the [npm smoke-test checklist](windows-npm-smoke-test.md) on a clean machine. Updates with new native dependencies need a full uninstall before reinstalling.
+1. Bump the version (`npm version patch|minor|major`) and add a `## [<version>]` entry to `CHANGELOG.md`; the GitHub release notes are taken from it. Update the release-surface manifests as described in [Keeping release documentation current](documentation-maintenance.md).
+2. If the release changes the database schema, test the upgrade from the previous release. Fix migrations rather than asking users to delete their database.
+3. Push the version commit and its `v<version>` tag. The tag starts `.github/workflows/release.yml`, which fails if the tag and `package.json` disagree.
+4. The workflow runs the hardening gate and tests, builds, smoke-tests the npm tarball install, packages the desktop installers and the Linux server bundle, publishes to npm through trusted publishing (OIDC) and to GitHub Packages, and publishes the GitHub release once both registries verify.
+5. If a registry publication fails partway, rerun it with the `recover-registry-publication.yml` workflow (manual dispatch with the tag and source commit) rather than publishing by hand.
+6. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `latest.yml`, `latest-mac.yml`); the install scripts read the `latest*.yml` files.
+7. On Windows, run the [npm smoke-test checklist](windows-npm-smoke-test.md) on a clean machine. Updates with new native dependencies need a full uninstall before reinstalling.

@@ -2,10 +2,16 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-// Reviewed 2026-11-23. This is the current replacement model, not the deprecated
-// original gpt-realtime alias. Unknown models/endpoints have no budget bypass.
+// Reviewed 2026-12-16 against developers.openai.com/api/docs/pricing and
+// /api/docs/models/gpt-realtime-2.1: audio $32 in / $64 out per 1M tokens, text
+// $4 / $24, 128k context, 32k max output, no deprecation listed. This is the
+// current replacement model, not the deprecated original gpt-realtime alias.
+// Unknown models/endpoints have no budget bypass. Past RATE_EXPIRY no new
+// billable voice work starts until the prices are re-verified and this moves.
 export const MODEL = "gpt-realtime-2.1";
-export const RATE_EXPIRY = Date.parse("2026-12-23T00:00:00Z");
+export const RATE_EXPIRY = Date.parse("2027-01-20T00:00:00Z");
+export const PRICING_REVIEW_REASON =
+  "Voice pricing needs re-review; update CoWork to continue voice sessions";
 // Entire documented context and maximum output, each at its highest modality
 // price. No reliance on tokenizer estimates, cache discounts or prompt length.
 export const RESERVE_MICROS = 128_000 * 32 + 32_000 * 64;
@@ -197,7 +203,8 @@ export class VoiceBudget {
 
   async reserve(): Promise<string> {
     return this.transaction((state) => {
-      if (!state || !state.enabled || state.blocked || this.now() >= RATE_EXPIRY)
+      if (this.now() >= RATE_EXPIRY) throw new Error(PRICING_REVIEW_REASON);
+      if (!state || !state.enabled || state.blocked)
         throw new Error("Voice disabled or pricing unavailable; no billable input accepted");
       if (state.cap - total(state) < RESERVE_MICROS) throw new Error("Voice USD hard stop reached");
       const id = randomUUID();

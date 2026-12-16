@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MODEL, RATE_EXPIRY, RESERVE_MICROS, VoiceBudget } from "../budget";
+import { MODEL, PRICING_REVIEW_REASON, RATE_EXPIRY, RESERVE_MICROS, VoiceBudget } from "../budget";
 
 let dir: string, budget: VoiceBudget;
 const now = () => RATE_EXPIRY - 10000;
@@ -81,6 +81,23 @@ describe("persistent conservative voice hard stop", () => {
     await budget.configure(100, false);
     expect((await budget.status()).accountedUsd).toBe(6.144);
     await expect(budget.reserve()).rejects.toThrow();
+  });
+
+  it("pins the reviewed rate date so moving it is a deliberate edit", () => {
+    // Re-verify gpt-realtime-2.1 prices and limits on OpenAI's pricing page before
+    // changing this date or RESERVE_MICROS.
+    expect(new Date(RATE_EXPIRY).toISOString()).toBe("2027-01-20T00:00:00.000Z");
+  });
+
+  it("admits a reservation 1 ms before the rate expiry and refuses one at it", async () => {
+    await budget.configure(100, true);
+    const before = new VoiceBudget(budget.file, () => RATE_EXPIRY - 1);
+    expect((await before.status()).pricingValid).toBe(true);
+    await expect(before.reserve()).resolves.toMatch(/^[\da-f-]{36}$/);
+    const at = new VoiceBudget(budget.file, () => RATE_EXPIRY);
+    expect((await at.status()).pricingValid).toBe(false);
+    await expect(at.reserve()).rejects.toThrow(PRICING_REVIEW_REASON);
+    expect((await before.status()).accountedUsd).toBe(6.144);
   });
 
   it("fails closed for expired pricing and a crash-held lock", async () => {

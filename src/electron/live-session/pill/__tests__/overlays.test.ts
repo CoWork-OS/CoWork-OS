@@ -4,9 +4,11 @@ vi.mock("electron", () => ({ BrowserWindow: class {}, screen: {}, session: {} })
 
 import {
   LIVE_CONFIRM_LABEL_HEIGHT,
+  LIVE_CONFIRM_MIN_WIDTH,
   LIVE_CURSOR_SIZE,
   buildCursorHtml,
   buildHighlightHtml,
+  confirmLayoutFor,
   cursorBoundsFor,
   highlightBoundsFor,
 } from "../highlight-window";
@@ -15,6 +17,25 @@ import { LiveOverlayWindows, windowNumberFromMediaSourceId } from "../../overlay
 const displays = [{ x: 0, y: 0, width: 1440, height: 900 }];
 
 describe("the live overlays", () => {
+  it("makes a confirmation window wide enough for its label, ring kept in place", () => {
+    const small = { x: 560, y: 236, width: 54, height: 55 };
+    expect(confirmLayoutFor(small, displays)).toEqual({
+      bounds: { ...small, width: LIVE_CONFIRM_MIN_WIDTH },
+      ringLeft: 0,
+      ringWidth: 54,
+    });
+    const atEdge = { x: 1400, y: 236, width: 40, height: 40 };
+    expect(confirmLayoutFor(atEdge, displays)).toEqual({
+      bounds: { ...atEdge, x: 1440 - LIVE_CONFIRM_MIN_WIDTH, width: LIVE_CONFIRM_MIN_WIDTH },
+      ringLeft: 1400 - (1440 - LIVE_CONFIRM_MIN_WIDTH),
+      ringWidth: 40,
+    });
+    const wide = { x: 100, y: 100, width: 300, height: 40 };
+    expect(confirmLayoutFor(wide, displays)).toEqual({ bounds: wide, ringLeft: 0, ringWidth: 300 });
+    const html = buildHighlightHtml("confirm", { left: 12, width: 54 });
+    expect(html).toContain("left: 14px; width: 50px;");
+  });
+
   it("centres the agent cursor on its point, only on a display", () => {
     expect(cursorBoundsFor({ x: 300, y: 200 }, displays)).toEqual({
       x: 300 - LIVE_CURSOR_SIZE / 2,

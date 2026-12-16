@@ -51,6 +51,8 @@ export interface LiveCursorLike {
 
 /** Height added above a confirmation ring for its "Waiting for you" label. */
 export const LIVE_CONFIRM_LABEL_HEIGHT = 22;
+/** Narrowest confirmation window, so its label is never cut off on a small element. */
+export const LIVE_CONFIRM_MIN_WIDTH = 112;
 /** The agent cursor window's edge, in points. */
 export const LIVE_CURSOR_SIZE = 44;
 
@@ -120,7 +122,35 @@ export function cursorBoundsFor(
 const OVERLAY_HEAD = `<meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />`;
 
-export function buildHighlightHtml(style: LiveHighlightStyle = "act"): string {
+/**
+ * A confirmation window at least as wide as its label: it grows to the right of the ring, or to
+ * the left at a display's right edge. `ringLeft` and `ringWidth` place the ring inside it.
+ */
+export function confirmLayoutFor(
+  ring: Bounds,
+  displays: readonly Bounds[],
+): { bounds: Bounds; ringLeft: number; ringWidth: number } {
+  const centerX = ring.x + ring.width / 2;
+  const centerY = ring.y + ring.height / 2;
+  const display = displays.find(
+    (bounds) =>
+      centerX >= bounds.x &&
+      centerX < bounds.x + bounds.width &&
+      centerY >= bounds.y &&
+      centerY < bounds.y + bounds.height,
+  );
+  const width = Math.max(ring.width, LIVE_CONFIRM_MIN_WIDTH);
+  if (!display || width === ring.width) return { bounds: ring, ringLeft: 0, ringWidth: ring.width };
+  const displayRight = display.x + display.width;
+  const left = ring.x + width > displayRight ? Math.max(display.x, displayRight - width) : ring.x;
+  const bounds = { ...ring, x: left, width: Math.min(width, displayRight - left) };
+  return { bounds, ringLeft: ring.x - left, ringWidth: ring.width };
+}
+
+export function buildHighlightHtml(
+  style: LiveHighlightStyle = "act",
+  ring?: { left: number; width: number },
+): string {
   if (style === "confirm")
     return `<!DOCTYPE html>
 <html lang="en">
@@ -132,7 +162,8 @@ ${OVERLAY_HEAD}
   .label { position: fixed; top: 0; left: 2px; height: ${LIVE_CONFIRM_LABEL_HEIGHT - 4}px; padding: 0 7px;
     display: flex; align-items: center; border-radius: 5px; color: #1d1d1f; background: #ffb340;
     white-space: nowrap; }
-  .ring { position: fixed; top: ${LIVE_CONFIRM_LABEL_HEIGHT + 2}px; left: 2px; right: 2px; bottom: 2px;
+  .ring { position: fixed; top: ${LIVE_CONFIRM_LABEL_HEIGHT + 2}px; bottom: 2px; box-sizing: border-box;
+    ${ring ? `left: ${Math.round(ring.left) + 2}px; width: ${Math.max(Math.round(ring.width) - 4, 4)}px;` : "left: 2px; right: 2px;"}
     border: 3px solid #ff9f0a; border-radius: 8px;
     box-shadow: 0 0 0 2px rgba(255, 159, 10, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.5); }
 </style>
@@ -331,7 +362,16 @@ export class LiveHighlightWindow implements LiveHighlightLike {
 
   show(rect: LiveScreenRect | null, style: LiveHighlightStyle = "act"): void {
     const extraTop = style === "confirm" ? LIVE_CONFIRM_LABEL_HEIGHT : 0;
-    const bounds = rect ? highlightBoundsFor(rect, this.displays(), extraTop) : null;
+    const displays = this.displays();
+    const bounds = rect ? highlightBoundsFor(rect, displays, extraTop) : null;
+    if (style === "confirm" && bounds) {
+      const layout = confirmLayoutFor(bounds, displays);
+      this.overlay.place(
+        layout.bounds,
+        buildHighlightHtml(style, { left: layout.ringLeft, width: layout.ringWidth }),
+      );
+      return;
+    }
     this.overlay.place(bounds, buildHighlightHtml(style));
   }
 

@@ -76,10 +76,12 @@ function fakeHighlight(): LiveHighlightLike & {
 function setup(options: { micStartTimeoutMs?: number; microphone?: string } = {}) {
   const page = fakeSurface();
   const highlight = fakeHighlight();
+  const cursor = { show: vi.fn(), hide: vi.fn(), destroy: vi.fn() };
   const clock = { now: 1_000 };
   const pill = new LivePillWindow({
     createSurface: async () => page.surface,
     highlight,
+    cursor,
     anchor: () => ({ centerX: 720, bottom: 836 }),
     preferredMicrophone: () => options.microphone,
     micStartTimeoutMs: options.micStartTimeoutMs,
@@ -91,7 +93,7 @@ function setup(options: { micStartTimeoutMs?: number; microphone?: string } = {}
   const later = (ms = LIVE_PROMPT_ANSWER_GUARD_MS) => {
     clock.now += ms;
   };
-  return { pill, page, highlight, actions, later };
+  return { pill, page, highlight, cursor, actions, later };
 }
 
 const STATE: LiveSessionViewState = {
@@ -326,9 +328,24 @@ describe("LivePillWindow", () => {
   it("rings the element and hides the ring", () => {
     const { pill, highlight } = setup();
     pill.showHighlight({ x: 10, y: 20, width: 30, height: 40 });
-    expect(highlight.show).toHaveBeenCalledWith({ x: 10, y: 20, width: 30, height: 40 });
+    expect(highlight.show).toHaveBeenCalledWith({ x: 10, y: 20, width: 30, height: 40 }, undefined);
+    pill.showHighlight({ x: 10, y: 20, width: 30, height: 40 }, "confirm");
+    expect(highlight.show).toHaveBeenLastCalledWith(
+      { x: 10, y: 20, width: 30, height: 40 },
+      "confirm",
+    );
     pill.showHighlight(null);
     expect(highlight.hide).toHaveBeenCalled();
+  });
+
+  it("marks the agent cursor's point and hides it", () => {
+    const { pill, cursor } = setup();
+    pill.showCursor({ x: 300, y: 200 });
+    expect(cursor.show).toHaveBeenCalledWith({ x: 300, y: 200 });
+    pill.showCursor(null);
+    expect(cursor.hide).toHaveBeenCalled();
+    pill.close();
+    expect(cursor.destroy).toHaveBeenCalled();
   });
 
   it("closes the window, the port and the ring, and ignores the old page afterwards", async () => {

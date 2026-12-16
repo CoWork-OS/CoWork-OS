@@ -19,6 +19,7 @@ import {
   type LiveSessionCapability,
 } from "../../live-session/controller/live-task-registry";
 import { takeoverRefusedBundleIds } from "../../computer-use/always-allowed-apps";
+import { LiveOverlayWindows } from "../../live-session/overlay-ids";
 
 const positive = z.number().int().positive();
 const target = { pid: positive, windowId: positive };
@@ -153,6 +154,17 @@ export const NativeAppPointerSchema = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("pointer_type"), text: z.string().min(1).max(2000) }).strict(),
+  z
+    .object({
+      action: z.literal("pointer_open_app"),
+      appName: z
+        .string()
+        .trim()
+        .min(1)
+        .max(80)
+        .regex(/^[^/:\u0000-\u001f]+$/),
+    })
+    .strict(),
 ]);
 export type NativeAppPointerInput = z.infer<typeof NativeAppPointerSchema>;
 
@@ -584,6 +596,7 @@ export class NativeAppTools {
         route: "pointer",
         ...("x" in input ? { x: Math.round(input.x), y: Math.round(input.y) } : {}),
         ...(input.action === "pointer_type" ? { textLength: input.text.length } : {}),
+        ...(input.action === "pointer_open_app" ? { appName: input.appName } : {}),
         ...extra,
       });
     record("dispatching");
@@ -600,10 +613,23 @@ export class NativeAppTools {
             inputTag: takeover.inputTag,
             targetPid: takeover.pid,
             refusedBundleIds: takeoverRefusedBundleIds(),
+            passThroughWindowIds: LiveOverlayWindows.ids(),
           },
         },
       );
       assertPrivateCaptureAllowed();
+      if (input.action === "pointer_open_app") {
+        // The session moves to the app now in front: its window becomes the one the session
+        // watches and acts in. The registry refuses apps CoWork never works in.
+        const moved = LiveTaskRegistry.retarget(this.taskId, this.liveCapability, {
+          bundleId: result.bundleId,
+          pid: result.pid,
+          windowId: result.windowId,
+        });
+        record("acknowledged", { opened: result.bundleId, moved });
+        await this.daemon.timelineRowsCommitted(this.taskId);
+        return { ...result, moved };
+      }
       record("acknowledged", { effect: "unverified", frontmost: result.frontmostBundleId });
       await this.daemon.timelineRowsCommitted(this.taskId);
       return { ...result, effect: "unverified" };

@@ -289,6 +289,7 @@ describe("native_app pointer actions (the person's mouse)", () => {
           "com.apple.Terminal",
           "com.jetbrains.",
         ]),
+        passThroughWindowIds: [],
       },
     });
     // Typed text is recorded as a length only.
@@ -345,6 +346,85 @@ describe("native_app pointer actions (the person's mouse)", () => {
       f.tools.run({ action: "pointer_drag", path: [{ x: 250, y: 260 }] }),
     ).rejects.toThrow();
     expect(f.runtime.background).not.toHaveBeenCalled();
+  });
+});
+
+describe("native_app opening another app (the person's mouse)", () => {
+  it("moves the session to the opened app's window, after the mouse ask", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    f.runtime.background.mockResolvedValueOnce({
+      action: "pointer_open_app",
+      bundleId: "com.apple.reminders",
+      appName: "Reminders",
+      pid: 77,
+      windowId: 880,
+    } as never);
+    const result = await f.tools.run({ action: "pointer_open_app", appName: "Reminders" });
+    expect(result).toMatchObject({ moved: true, pid: 77, windowId: 880 });
+    expect(f.daemon.requestApproval).toHaveBeenCalledTimes(1);
+    expect(LiveTaskRegistry.targetFor("live-task", capability)).toEqual({
+      bundleId: "com.apple.reminders",
+      pid: 77,
+      windowId: 880,
+    });
+    // The allowance and the pointer follow the new window; the old one gets nothing.
+    expect(LiveTaskRegistry.liveIdleMsFor("live-task", 77, 880, capability)).toBe(900);
+    expect(LiveTaskRegistry.liveIdleMsFor("live-task", 42, 100, capability)).toBeUndefined();
+    expect(LiveTaskRegistry.takeoverFor("live-task", capability)?.pid).toBe(77);
+    expect(f.daemon.logEvent).toHaveBeenCalledWith(
+      "live-task",
+      "log",
+      expect.objectContaining({ action: "pointer_open_app", appName: "Reminders" }),
+    );
+  });
+
+  it("never moves the session to an app CoWork doesn't work in", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    f.runtime.background.mockResolvedValueOnce({
+      bundleId: "com.apple.Terminal",
+      pid: 77,
+      windowId: 880,
+    } as never);
+    const result = await f.tools.run({ action: "pointer_open_app", appName: "Terminal" });
+    expect(result).toMatchObject({ moved: false });
+    expect(LiveTaskRegistry.targetFor("live-task", capability)?.pid).toBe(42);
+  });
+
+  it("refuses app names with paths or control characters", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    for (const appName of ["/Applications/Notes", "x:y", "", "a\u0007b", "n".repeat(81)])
+      await expect(f.tools.run({ action: "pointer_open_app", appName })).rejects.toThrow();
+    expect(f.runtime.background).not.toHaveBeenCalled();
+  });
+});
+
+describe("LiveTaskRegistry retarget", () => {
+  it("moves only with the takeover grant and the capability, and refuses sensitive apps", () => {
+    const capability = register();
+    const next = { bundleId: "com.apple.reminders", pid: 77, windowId: 880 };
+    expect(LiveTaskRegistry.retarget("live-task", capability, next)).toBe(false);
+    LiveTaskRegistry.grantTakeover("live-task", capability);
+    expect(LiveTaskRegistry.retarget("live-task", undefined, next)).toBe(false);
+    for (const bundleId of [
+      "com.apple.keychainaccess",
+      "com.jetbrains.intellij",
+      "com.github.Electron",
+    ])
+      expect(LiveTaskRegistry.retarget("live-task", capability, { ...next, bundleId })).toBe(false);
+    expect(LiveTaskRegistry.retarget("live-task", capability, { ...next, pid: 0 })).toBe(false);
+    expect(LiveTaskRegistry.retarget("live-task", capability, { ...next, windowId: "9" })).toBe(
+      false,
+    );
+    expect(LiveTaskRegistry.targetFor("live-task", capability)?.bundleId).toBe(
+      "com.example.target",
+    );
+    expect(LiveTaskRegistry.retarget("live-task", capability, next)).toBe(true);
+    expect(LiveTaskRegistry.isLiveTarget("live-task", "com.apple.reminders", capability)).toBe(
+      true,
+    );
   });
 });
 

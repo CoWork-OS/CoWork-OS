@@ -231,6 +231,8 @@ const IDLE_CHECK_MS = 1000;
 const METER_TICK_MS = 5000;
 /** How long the ring around an action's target stays up. Dispatch never waits for it. */
 const HIGHLIGHT_MS = 300;
+/** How long the agent cursor marks a pointer action's point. */
+const CURSOR_MS = 900;
 /** The longest an action (or the last of its steps) waits for a frame of its effect. */
 const POST_ACTION_FRAME_WAIT_MS = 300;
 /** The longest a held turn waits for the window's view before its response is released. */
@@ -287,6 +289,16 @@ function pick(value: unknown, key: string): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const field = (value as Record<string, unknown>)[key];
   return typeof field === "string" ? field : undefined;
+}
+
+/** The screen point a real-pointer request acts at first (a drag's first point). */
+function pointerPoint(request: unknown): { x: number; y: number } | undefined {
+  if (!request || typeof request !== "object") return undefined;
+  const r = request as { x?: unknown; y?: unknown; path?: unknown };
+  const first = Array.isArray(r.path) ? (r.path[0] as { x?: unknown; y?: unknown }) : r;
+  return first && typeof first.x === "number" && typeof first.y === "number"
+    ? { x: first.x, y: first.y }
+    : undefined;
 }
 
 type FailureKind = "outcome_unknown" | "changed" | "held" | "interrupted" | "other";
@@ -418,6 +430,8 @@ class LiveSession {
 
   private pill?: LivePillBridge;
   private watch?: LiveWatchHandle;
+  /** The watch of the window the session is moving away from, until the new one runs. */
+  private leavingWatch?: LiveWatchHandle;
   private adapter?: LiveModelAdapter;
   private executor?: LiveToolExecutor;
   private readonly meter: LiveSpendMeter;
@@ -457,6 +471,7 @@ class LiveSession {
   private doneShown = false;
   private doneTimer?: ReturnType<typeof setTimeout>;
   private highlightTimer?: ReturnType<typeof setTimeout>;
+  private cursorTimer?: ReturnType<typeof setTimeout>;
   /** Tool calls the model made whose results have not gone back yet. */
   private openToolCalls = 0;
   private agentItem?: string;
@@ -492,7 +507,10 @@ class LiveSession {
     this.id = `live-${env.randomId()}`;
     this.lastActivityAt = env.now();
     this.imageInput = setup.plan.imageInput;
-    this.toolSpecs = buildLiveToolSpecs({ imageInput: this.imageInput });
+    this.toolSpecs = buildLiveToolSpecs({
+      imageInput: this.imageInput,
+      openApp: setup.settings.askToUseMouse,
+    });
     this.offeredTools = new Set(this.toolSpecs.map((spec) => spec.name));
     this.view = new LiveView(env.now);
     const plan = setup.plan;
@@ -733,6 +751,7 @@ class LiveSession {
       imageInput: this.imageInput,
       spokenReplies: this.outputAudio,
       viewGiven: this.preload,
+      openApp: this.offeredTools.has("open_app"),
     });
     this.addressedCheck = settings.ignoreSpeechNotForCoWork && Boolean(this.decider);
     let maxContextTokens = plan.providerMaxContextTokens;
@@ -785,21 +804,31 @@ class LiveSession {
       throw watchStartError(error);
     }
     this.watch = watch;
-    watch.on("frame", (frame) => this.onFrame(frame));
+    // A watch of a window the session moved away from (open_app) says nothing more.
+    const current = () => this.watch === watch;
+    watch.on("frame", (frame) => {
+      if (current()) this.onFrame(frame);
+    });
     watch.on("user_activity", () => {
       // Only input in the watched app pauses the session: the helper reports activity only
       // while that app is in front, and says nothing about other apps. Nothing about it ever
       // reaches the model.
-      this.lastUserInputAt = this.env.now();
+      if (current()) this.lastUserInputAt = this.env.now();
     });
-    watch.on("escape_twice", () => void this.end("escape_twice"));
-    watch.on("window_gone", () => void this.end("window_gone"));
+    watch.on("escape_twice", () => {
+      // Esc twice always ends the session, even while it moves to another app.
+      if (current() || watch === this.leavingWatch) void this.end("escape_twice");
+    });
+    watch.on("window_gone", () => {
+      if (current()) void this.end("window_gone");
+    });
     watch.on("watch_error", (error) => {
+      if (!current()) return;
       if (error.fatal) void this.end("error", watchErrorMessage(error.code, error.message));
       else log.warn("Live window watch warning", error.code);
     });
     watch.on("closed", () => {
-      if (!this.endingPromise) void this.end("error", "The window watch stopped.");
+      if (current() && !this.endingPromise) void this.end("error", "The window watch stopped.");
     });
     try {
       await watch.waitUntilReady();
@@ -912,10 +941,22 @@ class LiveSession {
   }
 
   /** Shows (or, with null, hides) the ring until told otherwise. */
-  private holdHighlight(rect: LiveScreenRect | null): void {
+  private holdHighlight(rect: LiveScreenRect | null, style: "act" | "confirm" = "act"): void {
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = undefined;
-    this.pill?.showHighlight(rect);
+    this.pill?.showHighlight(rect, style);
+  }
+
+  /** Marks where the person's pointer is about to act, for CURSOR_MS. */
+  private flashCursor(point: { x: number; y: number } | undefined): void {
+    if (this.cursorTimer) clearTimeout(this.cursorTimer);
+    this.cursorTimer = undefined;
+    if (!point) return;
+    this.pill?.showCursor(point);
+    this.cursorTimer = setTimeout(() => {
+      this.cursorTimer = undefined;
+      if (!this.ended) this.pill?.showCursor(null);
+    }, CURSOR_MS);
   }
 
   // ---- Frames ----
@@ -1336,6 +1377,8 @@ class LiveSession {
       case "scroll":
       case "drag":
         return this.runAction(call);
+      case "open_app":
+        return this.openApp(call.args.name);
       case "look":
         return this.look(call.args.question);
       case "start_task":
@@ -1617,7 +1660,7 @@ class LiveSession {
         error: "The person already declined this action. Do not try it again unless they ask.",
       });
     if (decision.confirm) {
-      this.holdHighlight(resolved.rect ?? null);
+      this.holdHighlight(resolved.rect ?? null, "confirm");
       const promptId = `confirm-${this.env.randomId()}`;
       const answer = await this.showPrompt({
         id: promptId,
@@ -1662,10 +1705,12 @@ class LiveSession {
       if (this.ended || this.endingPromise)
         return fail({ ok: false, error: "The session is ending." });
       // The ring shows where CoWork acts; the action does not wait for it. With the person's
-      // pointer the ring stays hidden: the helper refuses a point any window covers, CoWork's
-      // own included.
-      if (usePointer) this.holdHighlight(null);
-      else if (resolved.rect) this.flashHighlight(resolved.rect);
+      // pointer the agent cursor marks the point instead (the helper looks through CoWork's
+      // own overlays, by window number, and no other window).
+      if (usePointer) {
+        this.holdHighlight(null);
+        this.flashCursor(pointerPoint(request));
+      } else if (resolved.rect) this.flashHighlight(resolved.rect);
       this.acting += 1;
       this.frames.actionStarted();
       this.render();
@@ -1864,6 +1909,114 @@ class LiveSession {
         this.render();
       }
     }
+  }
+
+  /**
+   * Moves the session to another app: brings it to the front with the person's mouse and
+   * keyboard (asked once per session, like any pointer action), then watches and acts in its
+   * front window. Apps CoWork never works in are refused by the helper and the registry.
+   */
+  private async openApp(name: string): Promise<ToolResult> {
+    if (!this.mayUseMouse())
+      return {
+        ok: false,
+        error:
+          this.takeover === "declined"
+            ? "The person didn't allow their mouse and keyboard, so CoWork can't switch apps. Say so; they can start a live session in that app."
+            : "Switching apps is off in Settings. Say so; they can start a live session in that app.",
+      };
+    let result: Record<string, unknown> | undefined;
+    for (let pauses = 0; ; pauses += 1) {
+      if (!(await this.waitForQuiet())) return { ok: false, error: "The session is ending." };
+      this.acting += 1;
+      this.render();
+      try {
+        const reply = await this.executeNativeApp({ action: "pointer_open_app", appName: name });
+        result = reply && typeof reply === "object" ? (reply as Record<string, unknown>) : {};
+        if (this.takeover === "ask") this.takeover = "granted";
+        break;
+      } catch (error) {
+        const failure = classifyNativeAppFailure(error);
+        if (failure.code === "takeover_declined") {
+          this.takeover = "declined";
+          this.audit({ kind: "live_takeover", answer: "declined" });
+          return {
+            ok: false,
+            error:
+              "The person didn't allow their mouse and keyboard, so CoWork can't switch apps. Say so; they can start a live session in that app.",
+          };
+        }
+        if (failure.code === "refused_target")
+          return { ok: false, error: `CoWork doesn't work in ${clip(name, 80)}.` };
+        if (failure.code === "app_not_found")
+          return { ok: false, error: `No app called ${clip(name, 80)} is installed.` };
+        if (failure.reason === "person_input" && pauses < PERSON_PAUSE_RETRIES) {
+          this.lastUserInputAt = this.env.now();
+          continue;
+        }
+        return { ok: false, error: describeNativeAppError(error).message };
+      } finally {
+        this.acting = Math.max(0, this.acting - 1);
+        this.render();
+      }
+    }
+    const appName = clip(pick(result, "appName") ?? name, 80);
+    const bundleId = pick(result, "bundleId");
+    const pid = result.pid;
+    const windowId = result.windowId;
+    this.requestActed = true;
+    if (
+      result.moved !== true ||
+      !bundleId ||
+      typeof pid !== "number" ||
+      typeof windowId !== "number"
+    )
+      return {
+        ok: false,
+        error: `${appName} is in front but has no window CoWork can work in yet. Ask the person to open one, or try again.`,
+      };
+    const from = this.target;
+    try {
+      await this.moveTo({
+        appName,
+        bundleId,
+        pid,
+        windowId,
+        ...(pick(result, "windowTitle")
+          ? { windowTitle: clip(pick(result, "windowTitle") ?? "", 200) }
+          : {}),
+      });
+    } catch (error) {
+      void this.end("error", `CoWork couldn't watch ${appName}'s window.`);
+      return { ok: false, error: clip(errorText(error), 200) };
+    }
+    this.audit({ kind: "live_app_switched", from: from.bundleId, to: bundleId });
+    await this.observe().catch(() => this.view.invalidate());
+    return { ok: true, done: `Now working in ${appName}.`, ...this.view.summary() };
+  }
+
+  /**
+   * The session works in another window from now on: new watch, no old frames or view. The
+   * old watch keeps ending the session on Esc twice until the new one is running.
+   */
+  private async moveTo(next: SessionTarget): Promise<void> {
+    const previous = this.watch;
+    this.leavingWatch = previous;
+    this.watch = undefined;
+    this.setup.target = next;
+    this.frames.forgetWindow();
+    this.view.invalidate();
+    this.render();
+    try {
+      await this.startWatch();
+    } finally {
+      this.leavingWatch = undefined;
+      await previous?.stop().catch(() => undefined);
+    }
+    const started = this.watch as LiveWatchHandle | undefined;
+    // Ended while the new watch started: it is no longer stopped by the session's end.
+    if (this.endingPromise || this.ended) await started?.stop().catch(() => undefined);
+    else started?.keyframe();
   }
 
   /** Whether the person's mouse may be used: allowed already, or not asked yet. */
@@ -2152,7 +2305,8 @@ class LiveSession {
     for (const timer of this.timers) clearInterval(timer);
     if (this.doneTimer) clearTimeout(this.doneTimer);
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
-    this.doneTimer = this.highlightTimer = undefined;
+    if (this.cursorTimer) clearTimeout(this.cursorTimer);
+    this.doneTimer = this.highlightTimer = this.cursorTimer = undefined;
     this.doneShown = false;
     this.abort.abort();
     for (const wake of this.sleepers) wake();
@@ -2186,7 +2340,10 @@ class LiveSession {
     this.connected = false;
     await this.step("mic", () => this.pill?.stopMic());
     await this.step("highlight", () => this.pill?.showHighlight(null));
-    await this.step("watch", () => this.watch?.stop());
+    await this.step("cursor", () => this.pill?.showCursor(null));
+    await this.step("watch", async () => {
+      await Promise.all([this.watch?.stop(), this.leavingWatch?.stop()]);
+    });
     // The binding goes first so nothing in flight can use the live allowance any more.
     if (this.registered && taskId) {
       LiveTaskRegistry.unregister(taskId);

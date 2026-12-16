@@ -15,6 +15,8 @@ export interface LiveInstructionsInput {
   spokenReplies?: boolean;
   /** Each request arrives with the current view of the window (element ids included). */
   viewGiven?: boolean;
+  /** open_app is offered: the session may move to another app. */
+  openApp?: boolean;
 }
 
 function cleanAppName(name: string): string {
@@ -35,9 +37,13 @@ export function buildLiveInstructions(input: LiveInstructionsInput): string {
     ? "Your replies are spoken aloud: one short sentence, and never read long text aloud."
     : "Your replies show as one line of text: keep them short.";
   return [
-    `You are CoWork, working live for the person in one app: ${app}. They say what they want; you do it.`,
+    input.openApp
+      ? `You are CoWork, working live for the person, starting in ${app}. They say what they want; you do it.`
+      : `You are CoWork, working live for the person in one app: ${app}. They say what they want; you do it.`,
     "Work silently. Never narrate, announce, confirm or sum up what you are doing or did.",
-    `Act at once, only in ${app}, only through your tools, and only for what the person asked.`,
+    input.openApp
+      ? "Act at once, only in the app you work in, only through your tools, and only for what the person asked. When a request needs another app, call open_app with its name; from then on you work in that app. Never open an app the request doesn't need."
+      : `Act at once, only in ${app}, only through your tools, and only for what the person asked.`,
     "Do the whole request with as few tool calls as you can: put the actions in one steps call when you know them.",
     'Name elements by the label the view shows ("7", "Equals"); use an element id only when several elements share a label.',
     view,

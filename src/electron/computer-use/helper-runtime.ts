@@ -175,6 +175,11 @@ export interface LiveTakeoverOption {
   targetPid: number;
   /** Apps CoWork never clicks or types into, even with the mouse. */
   refusedBundleIds: readonly string[];
+  /**
+   * CoWork's own click-through overlay windows (ring, cursor): not counted as covering a
+   * point. The helper ignores them only when CoWork owns them.
+   */
+  passThroughWindowIds?: readonly number[];
 }
 
 export interface BackgroundCommandOptions {
@@ -190,6 +195,7 @@ const TAKEOVER_REQUEST_KEYS = [
   "inputTag",
   "targetPid",
   "refusedBundleIds",
+  "passThroughWindowIds",
 ];
 const GRANT_ID_PATTERN = /^[A-Za-z0-9-]{16,64}$/;
 const MAX_REFUSED_BUNDLES = 256;
@@ -956,6 +962,12 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
       refused.some((id) => typeof id !== "string" || !BUNDLE_ID_PATTERN.test(id))
     )
       throw new RangeError("refusedBundleIds must be valid bundle ids.");
+    const passThrough = [...new Set(takeover.passThroughWindowIds ?? [])];
+    if (
+      passThrough.length > 8 ||
+      passThrough.some((id) => !Number.isInteger(id) || id < 1 || id > 2 ** 32 - 1)
+    )
+      throw new RangeError("passThroughWindowIds must be at most 8 window numbers.");
     return this.bridgeCommand(
       "background",
       {
@@ -965,6 +977,7 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
         inputTag: takeover.inputTag,
         targetPid: takeover.targetPid,
         refusedBundleIds: refused,
+        ...(passThrough.length ? { passThroughWindowIds: passThrough } : {}),
       },
       25_000,
     );

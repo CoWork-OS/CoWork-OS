@@ -2,7 +2,7 @@
 
 A live session lets you talk to CoWork while it works in one app on your Mac. You press a shortcut in the app you want help with, say what you want, and CoWork does it in that app: it sees the app's window, clicks and types, then waits for your next request. It works without talking. It replies only to answer a question you asked, to ask you back, or to say that something failed, and the reply shows in the pill (or is spoken, with **Speak replies** on). Your own keyboard and mouse always come first.
 
-Live session is off until you turn it on, and it runs on macOS only.
+Live session is off until you turn it on, and it runs on macOS only. New to it? Start with the [Live session guide](live-session-guide.md), which walks through a first session and gives examples of what to say.
 
 ## Turning it on
 
@@ -77,12 +77,12 @@ The app you are talking about is usually the app in front, so CoWork acts there 
 
 Some things can't be done in the background: clicks and drags in web pages, clickable blocks that aren't buttons (a calendar event, a custom list), drawing, and canvases such as a Numbers table. The first time a request needs one of them, the pill asks **Let CoWork use your mouse and keyboard for this session?** Your answer counts for the rest of the session. It is never always allowed, and only your click answers it, not your voice.
 
-- **Allow**: CoWork clicks, scrolls and drags with your real pointer from then on. Buttons and fields it can reach in the background still go that way. A button with no background route is clicked at its centre.
-- **Not now**: CoWork stays in the background for the rest of the session and doesn't ask again. Drags and clicks are sent to the app in the background, which many web pages ignore.
+- **Allow for this session**: CoWork clicks, scrolls and drags with your real pointer from then on. Buttons and fields it can reach in the background still go that way. A button with no background route is clicked at its centre.
+- **Deny**: CoWork stays in the background for the rest of the session and doesn't ask again. Drags and clicks are sent to the app in the background, which many web pages ignore.
 
 While CoWork has your mouse, it waits for your keyboard and mouse to be still before each action, as above, and checks for your input before every event it sends. The moment you move or click the mouse, or press a key, it stops: the pill shows **Paused**. If nothing had been sent yet, it carries on with the same action once you have been still, provided the window hasn't moved. If you stopped it part way through, a drag for example, it releases the mouse button, looks at the window again and decides from what it sees; it never repeats the action. CoWork's own clicks and key presses never count as yours, so they don't pause it, and its Escape key never counts toward ending the session.
 
-With your mouse, CoWork still works only in the session's app. It doesn't click where another window, a dialog or the Dock covers that app, and it types only while that app is in front. It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself. Each session asks again: an earlier Allow never carries over.
+With your mouse, CoWork still works only in the session's app. It doesn't click where another window, a dialog or the Dock covers that app, and it types only while that app is in front. It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself. Each session asks again: an earlier Allow for this session never carries over.
 
 Turn **Ask to use my mouse when needed** off in settings to keep every session in the background.
 

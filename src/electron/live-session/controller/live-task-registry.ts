@@ -17,6 +17,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { LIVE_SESSION_LIMITS } from "../../../shared/live-session";
+import { takeoverRefusedBundleIds } from "../../computer-use/always-allowed-apps";
 
 export interface LiveTaskTarget {
   taskId: string;
@@ -63,7 +64,9 @@ export class LiveSessionCapability {
 
 const CAPABILITY_BRAND = Symbol("live-session-capability");
 
-interface Entry extends Readonly<LiveTaskTarget> {
+interface Entry extends LiveTaskTarget {
+  readonly taskId: string;
+  readonly liveIdleMs: number;
   readonly capability: LiveSessionCapability;
   readonly inputTag: number;
   takeoverGrantId?: string;
@@ -75,6 +78,15 @@ function newInputTag(): number {
 }
 
 const entries = new Map<string, Entry>();
+
+/** Apps CoWork never moves a session to: those it never clicks or types into. */
+function isRefusedBundle(bundleId: string): boolean {
+  const id = bundleId.toLowerCase();
+  return takeoverRefusedBundleIds().some((refused) => {
+    const entry = refused.toLowerCase();
+    return entry.endsWith(".") ? id.startsWith(entry) : id === entry;
+  });
+}
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -126,6 +138,40 @@ export const LiveTaskRegistry = {
     if (!entry) return false;
     entry.takeoverGrantId ??= randomUUID();
     return true;
+  },
+
+  /**
+   * Moves the session to another app's window, after `native_app` brought that app to the
+   * front for it. Only with the takeover grant (the person allowed their mouse and keyboard,
+   * which covers changing the app in front), and never to an app CoWork doesn't work in.
+   */
+  retarget(
+    taskId: string,
+    capability: LiveSessionCapability | undefined,
+    next: { bundleId: unknown; pid: unknown; windowId: unknown },
+  ): boolean {
+    const entry = entryFor(taskId, capability);
+    if (!entry?.takeoverGrantId) return false;
+    const { bundleId, pid, windowId } = next;
+    if (typeof bundleId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/.test(bundleId))
+      return false;
+    if (!isPositiveInteger(pid) || !isPositiveInteger(windowId)) return false;
+    if (isRefusedBundle(bundleId)) return false;
+    entry.bundleId = bundleId;
+    entry.pid = pid;
+    entry.windowId = windowId;
+    return true;
+  },
+
+  /** The app and window the session works in now. */
+  targetFor(
+    taskId: string,
+    capability: LiveSessionCapability | undefined,
+  ): { bundleId: string; pid: number; windowId: number } | undefined {
+    const entry = entryFor(taskId, capability);
+    return entry
+      ? { bundleId: entry.bundleId, pid: entry.pid, windowId: entry.windowId }
+      : undefined;
   },
 
   /** The session's takeover (grant, tag, idle allowance), or undefined when not granted. */

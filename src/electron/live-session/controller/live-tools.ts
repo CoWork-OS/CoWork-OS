@@ -26,6 +26,7 @@ export const LIVE_TOOL_NAMES = [
   "click",
   "scroll",
   "drag",
+  "open_app",
   "look",
   "start_task",
   "end_session",
@@ -177,6 +178,16 @@ export const LIVE_TOOL_ARGS = {
   click: ClickArgs,
   scroll: ScrollArgs,
   drag: DragArgs,
+  open_app: z
+    .object({
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(80)
+        .regex(/^[^/:\u0000-\u001f]+$/, "Give the app's name as it shows in the Dock"),
+    })
+    .strict(),
   look: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
   start_task: z
     .object({
@@ -306,6 +317,8 @@ const TOKEN_PARAM = {
 /** The tools offered to the model. `look` only when it cannot see frames itself. */
 export function buildLiveToolSpecs(options: {
   imageInput: "stream" | "items" | "none";
+  /** The session may ask for the person's mouse: offer open_app. */
+  openApp?: boolean;
 }): LiveToolSpec[] {
   const point = {
     x: { type: "number", description: "Pixels from the left of the latest frame" },
@@ -412,6 +425,15 @@ export function buildLiveToolSpecs(options: {
       ["x", "y", "dx", "dy"],
     ),
   ];
+  if (options.openApp)
+    specs.push(
+      spec(
+        "open_app",
+        "Bring another app to the front and work in it from now on, for requests that span apps (for example: put this recipe's ingredients in Reminders). Uses the person's mouse and keyboard, which they are asked for once. Name the app as it shows in the Dock.",
+        { name: { type: "string", description: "The app's name, such as Reminders or Safari" } },
+        ["name"],
+      ),
+    );
   if (options.imageInput === "none")
     specs.push(
       spec(

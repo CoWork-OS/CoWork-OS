@@ -2,7 +2,7 @@
 
 This guide walks you through using a live session day to day, with examples of what to say and what happens next. For every setting, limit and rule, see the [Live session reference](live-session.md).
 
-A live session is a voice helper for **one app**. Bring that app to the front, press **Control+Shift+L**, and say what you want done there. CoWork does it without talking, then waits for your next request. Most things are done in the background, so your mouse stays yours. When a request needs your real mouse (a web page, a drag, a drawing), CoWork asks once before using it.
+A live session is a voice helper for **one app**. Bring that app to the front, press **Control+Shift+L**, and say what you want done there. CoWork does it without talking, then waits for your next request. Most things are done in the background, so your mouse stays yours. When a request needs your real mouse (a web page, a drag, a drawing, or another app), CoWork asks once before using it.
 
 ## Before your first session
 
@@ -58,14 +58,18 @@ Some things can't be done in the background:
 
 The first time a request needs one of these, the pill asks **Let CoWork use your mouse and keyboard for this session?** with **Allow for this session** and **Deny**.
 
-| App                    | Say                                            | What happens after **Allow for this session**                                        |
-| ---------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Chrome, a mail web app | "Click Send."                                  | The pointer moves to Send and clicks it. A send still asks **Do it / Cancel** first. |
-| Chrome, a web calendar | "Open the Design review meeting and save it."  | Clicks the event block, then Save in the dialog.                                     |
-| Chrome, a sign-up form | "Pick Canada as the country."                  | Opens the custom list, scrolls to Canada and picks it.                               |
-| A drawing web app      | "Draw a line from the top left to the middle." | Presses, drags through the points and releases.                                      |
-| Any app                | "Drag this card to the Done column."           | Drags the card with your real pointer.                                               |
-| Any app                | "Make this window's sidebar wider."            | Drags the divider.                                                                   |
+| App                    | Say                                                    | What happens after **Allow for this session**                                        |
+| ---------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Chrome, a mail web app | "Click Send."                                          | The pointer moves to Send and clicks it. A send still asks **Do it / Cancel** first. |
+| Chrome, a web calendar | "Open the Design review meeting and save it."          | Clicks the event block, then Save in the dialog.                                     |
+| Chrome, a sign-up form | "Pick Canada as the country."                          | Opens the custom list, scrolls to Canada and picks it.                               |
+| A drawing web app      | "Draw a line from the top left to the middle."         | Presses, drags through the points and releases.                                      |
+| Any app                | "Drag this card to the Done column."                   | Drags the card with your real pointer.                                               |
+| Any app                | "Make this window's sidebar wider."                    | Drags the divider.                                                                   |
+| Safari, a recipe page  | "Put these ingredients in Reminders."                  | Reads the page, opens Reminders, then adds one reminder per ingredient there.        |
+| Notes                  | "Open Calendar and add lunch with Sam on Friday at 1." | Moves to Calendar and adds the event; the session now works in Calendar.             |
+
+Before each pointer action a blue dot marks where CoWork is about to click, so you can follow it.
 
 After **Allow for this session**:
 
@@ -85,7 +89,7 @@ CoWork shows **Do it / Cancel** before anything that is hard to undo, whether or
 - pressing a control with no label;
 - anything except scrolling in a terminal or code editor.
 
-A ring on screen marks the element CoWork means while the card waits. Click **Do it** to go ahead or **Cancel** to stop; your voice never answers these cards.
+An amber ring labelled **Waiting for you** marks the element CoWork means while the card waits. Click **Do it** to go ahead or **Cancel** to stop; your voice never answers these cards.
 
 ### Suggesting work for later
 
@@ -107,7 +111,7 @@ To take over for good, end the session: press **Esc** twice, click **Stop** or p
 
 Even with **Allow for this session**:
 
-- It works only in the session's app. It won't click where another window, a dialog, a menu or the Dock covers that app; the pill says _Something else is over that point, so nothing was done_.
+- It works only in the app the session works in, and moves to another app only when a request needs it. It won't click where another window, a dialog, a menu or the Dock covers that app; the pill says _Something else is over that point, so nothing was done_.
 - It types only while the session's app is in front.
 - It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself.
 - It doesn't use copy, paste or cut shortcuts, or global shortcuts.
@@ -115,7 +119,7 @@ Even with **Allow for this session**:
 
 ## Tips for good results
 
-- **Bring the right window to the front first.** The session works in the app that was in front when you pressed the shortcut.
+- **Bring the right window to the front first.** The session starts in the app that was in front when you pressed the shortcut. With your mouse allowed, name another app in a request ("...in Reminders") to move there.
 - **Say the visible label.** _"Click Save draft"_ works better than _"Click the second button"_.
 - **One goal per request.** _"Fill in the name and email, then stop"_ lets you check before sending.
 - **Keep the target visible.** In a browser, CoWork can scroll, but points far outside the window can't be reached with the mouse; say _"scroll down to the country field"_ first if needed.

@@ -82,7 +82,15 @@ Some things can't be done in the background: clicks and drags in web pages, clic
 
 While CoWork has your mouse, it waits for your keyboard and mouse to be still before each action, as above, and checks for your input before every event it sends. The moment you move or click the mouse, or press a key, it stops: the pill shows **Paused**. If nothing had been sent yet, it carries on with the same action once you have been still, provided the window hasn't moved. If you stopped it part way through, a drag for example, it releases the mouse button, looks at the window again and decides from what it sees; it never repeats the action. CoWork's own clicks and key presses never count as yours, so they don't pause it, and its Escape key never counts toward ending the session.
 
-With your mouse, CoWork still works only in the session's app. It doesn't click where another window, a dialog or the Dock covers that app, and it types only while that app is in front. It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself. Each session asks again: an earlier Allow for this session never carries over.
+Before each click, scroll or drag with your pointer, a blue dot marks the point for a moment, so you can see where CoWork is about to act. While a **Do it** card waits, the element it is about gets an amber ring labelled **Waiting for you**. Neither one takes clicks or focus.
+
+With your mouse, CoWork still works only in the app the session works in. It doesn't click where another window, a dialog or the Dock covers that app, and it types only while that app is in front. It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself. Each session asks again: an earlier Allow for this session never carries over.
+
+### Working across apps
+
+With your mouse allowed, a request can move the session to another app: *"Put these ingredients in Reminders"* while you are in a browser, for example. CoWork brings that app to the front (opening it if it isn't running) and works in its front window from then on: the pill shows the new app's name, and the session watches and acts in that window only. The first time a request needs another app counts as needing your mouse, so the pill asks first if you haven't allowed it yet. CoWork never opens the apps it never works in (listed above). It sees only the window of the app it works in, never the rest of your screen.
+
+When **Ask to use my mouse when needed** is off, or you chose **Deny**, a session stays in the app it started in; start a new session in the other app.
 
 Turn **Ask to use my mouse when needed** off in settings to keep every session in the background.
 
@@ -152,7 +160,7 @@ All of these are under **Settings > Voice Mode > Live session** and are saved en
 - **Voice model**, **Model**, **Voice**, and the model that sees the window for the voice pipeline.
 - **Quick checks**, **Route** and **TypeSafe key** for TypeSafe Jev, and **Quick-check model**.
 - **Speak replies** (off by default).
-- **Ask to use my mouse when needed** (on by default).
+- **Ask to use my mouse when needed** (on by default). Also lets a session move to another app.
 - **Ignore speech not meant for CoWork**.
 - **Limits** and **Wait for your keyboard and mouse to be still for**.
 

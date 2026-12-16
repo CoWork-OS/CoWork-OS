@@ -38,8 +38,13 @@ export interface LivePillBridge {
   onPlayed(listener: (itemId: string, playedMs: number) => void): Unsubscribe;
   /** Button presses only, never free text. */
   onAction(listener: (action: LivePillAction) => void): Unsubscribe;
-  /** Rings the element about to be acted on; null hides the ring. */
-  showHighlight(rect: LiveScreenRect | null): void;
+  /**
+   * Rings the element about to be acted on ("act"), or the element a confirmation card waits
+   * on ("confirm", amber, "Waiting for you"); null hides the ring.
+   */
+  showHighlight(rect: LiveScreenRect | null, style?: "act" | "confirm"): void;
+  /** Marks the screen point CoWork is about to act at with the person's pointer; null hides it. */
+  showCursor(point: { x: number; y: number } | null): void;
 }
 
 export interface LiveSessionHostDeps {

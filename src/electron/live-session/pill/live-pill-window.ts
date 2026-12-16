@@ -24,9 +24,12 @@ import { createLogger } from "../../utils/logger";
 import type { LivePillBridge, Unsubscribe } from "../host";
 import {
   LIVE_BLOCKED_URL_PATTERNS,
+  LiveCursorWindow,
   LiveHighlightWindow,
   type Bounds,
+  type LiveCursorLike,
   type LiveHighlightLike,
+  type LiveHighlightStyle,
 } from "./highlight-window";
 import {
   LIVE_PILL_COMPACT_HEIGHT,
@@ -91,6 +94,7 @@ export interface LivePillWindowOptions {
   /** The microphone picked in Settings > Voice, by name; undefined for the system default. */
   preferredMicrophone?: () => string | undefined;
   highlight?: LiveHighlightLike;
+  cursor?: LiveCursorLike;
   createSurface?: () => Promise<LivePillSurface | null>;
   anchor?: () => LivePillAnchor;
   micStartTimeoutMs?: number;
@@ -301,9 +305,11 @@ export class LivePillWindow implements LivePillBridge {
   private readonly playedListeners = new Set<(itemId: string, playedMs: number) => void>();
   private readonly actionListeners = new Set<(action: LivePillAction) => void>();
   private readonly highlight: LiveHighlightLike;
+  private readonly cursor: LiveCursorLike;
 
   constructor(private readonly options: LivePillWindowOptions = {}) {
     this.highlight = options.highlight ?? new LiveHighlightWindow();
+    this.cursor = options.cursor ?? new LiveCursorWindow();
   }
 
   async show(): Promise<void> {
@@ -325,6 +331,7 @@ export class LivePillWindow implements LivePillBridge {
     this.anchor = null;
     this.knownItems.clear();
     this.highlight.destroy();
+    this.cursor.destroy();
     const surface = this.surface;
     this.surface = null;
     this.opening = null;
@@ -452,9 +459,14 @@ export class LivePillWindow implements LivePillBridge {
     return () => this.actionListeners.delete(listener);
   }
 
-  showHighlight(rect: LiveScreenRect | null): void {
-    if (rect) this.highlight.show(rect);
+  showHighlight(rect: LiveScreenRect | null, style?: LiveHighlightStyle): void {
+    if (rect) this.highlight.show(rect, style);
     else this.highlight.hide();
+  }
+
+  showCursor(point: { x: number; y: number } | null): void {
+    if (point) this.cursor.show(point);
+    else this.cursor.hide();
   }
 
   private bounds(): Bounds {
@@ -556,6 +568,7 @@ export class LivePillWindow implements LivePillBridge {
     this.micActive = false;
     this.finishMicRequest({ ok: false, error: "Closed" });
     this.highlight.hide();
+    this.cursor.hide();
     logger.warn("The live pill closed unexpectedly.");
     if (wasRunning) notify(this.actionListeners, { type: "stop" });
   }

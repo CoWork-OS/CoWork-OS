@@ -313,12 +313,10 @@ describe("no fixed waits", () => {
     });
     expect(await h.adapter.call("press", { token: "1.2" })).toMatchObject({ ok: true });
     expect(pressAt - ringAt).toBeLessThan(100);
-    expect(h.pill.showHighlight).toHaveBeenLastCalledWith({
-      x: 157,
-      y: 207,
-      width: 46,
-      height: 26,
-    });
+    expect(h.pill.showHighlight).toHaveBeenLastCalledWith(
+      { x: 157, y: 207, width: 46, height: 26 },
+      "act",
+    );
     await until(() => h.pill.showHighlight.mock.calls.at(-1)?.[0] === null, 1000);
     expect(Date.now() - ringAt).toBeGreaterThanOrEqual(250);
     await h.controller.stop("user_stop");

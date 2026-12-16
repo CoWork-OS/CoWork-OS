@@ -171,6 +171,7 @@ export class FakePill implements LivePillBridge {
     };
   });
   showHighlight = vi.fn();
+  showCursor = vi.fn();
 
   get last(): LiveSessionViewState | undefined {
     return this.states.at(-1);

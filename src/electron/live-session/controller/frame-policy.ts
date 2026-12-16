@@ -158,6 +158,13 @@ export class LiveFramePolicy {
     return toLiveFrame(frame, "action");
   }
 
+  /** Forgets the frames of a window the session no longer works in (it moved to another app). */
+  forgetWindow(): void {
+    this.latestFrame = undefined;
+    this.lastSent = undefined;
+    this.lastSentAt = Number.NEGATIVE_INFINITY;
+  }
+
   /** Drops pending waiters (session end). */
   dispose(): void {
     const waiters = this.waiters;

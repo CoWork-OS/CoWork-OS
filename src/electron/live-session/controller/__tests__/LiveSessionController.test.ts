@@ -6,7 +6,9 @@ import { LiveSessionStartError, classifyNativeAppFailure } from "../LiveSessionC
 import { LiveFramePolicy } from "../frame-policy";
 import { LiveSpendMeter } from "../spend-meter";
 import { LiveTaskRegistry } from "../live-task-registry";
+import type { LiveWatchHandle } from "../LiveSessionController";
 import {
+  FakeWatch,
   SNAPSHOT_1,
   SNAPSHOT_2,
   SNAPSHOT_3,
@@ -127,6 +129,7 @@ describe("starting a live session", () => {
       "click",
       "drag",
       "scroll",
+      "open_app",
       "start_task",
       "end_session",
     ]);
@@ -562,7 +565,11 @@ describe("confirmations", () => {
     await h.adapter.call("observe", {});
     const pending = h.adapter.call("press", { token: "1.1" }); // Send
     const prompt = await h.pill.waitForPrompt("confirm");
-    expect(h.pill.showHighlight).toHaveBeenCalledWith({ x: 107, y: 207, width: 46, height: 26 });
+    // Amber, with "Waiting for you", while the card waits.
+    expect(h.pill.showHighlight).toHaveBeenCalledWith(
+      { x: 107, y: 207, width: 46, height: 26 },
+      "confirm",
+    );
     expect(h.controller.status().phase).toBe("waiting");
     // Speech does not confirm; a wrong button is ignored.
     h.adapter.emit({
@@ -1222,6 +1229,147 @@ describe("using the person's mouse", () => {
     release();
     expect(await call).toMatchObject({ ok: true });
     await h.controller.stop("user_stop");
+  });
+
+  it("opens another app with the person's mouse and moves the session to its window", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const next = new FakeWatch();
+    vi.mocked(h.env.startWatch).mockImplementationOnce(
+      async () => next as unknown as LiveWatchHandle,
+    );
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "pointer_open_app")
+        return {
+          action: "pointer_open_app",
+          moved: true,
+          appName: "Reminders",
+          bundleId: "com.apple.reminders",
+          pid: 77,
+          windowId: 880,
+          windowTitle: "Groceries",
+        };
+      return viewResult(SNAPSHOT_2);
+    });
+    expect(await h.adapter.call("open_app", { name: "Reminders" })).toMatchObject({
+      ok: true,
+      done: "Now working in Reminders.",
+    });
+    expect(h.executeNativeApp).toHaveBeenCalledWith({
+      action: "pointer_open_app",
+      appName: "Reminders",
+    });
+    // The old window's watch stops; the new one is for the new app's window.
+    expect(h.watch.stop).toHaveBeenCalled();
+    expect(h.env.startWatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pid: 77, windowId: 880 }),
+    );
+    // The view is read from the new window, and the old watch no longer ends the session.
+    expect(h.executeNativeApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "observe", pid: 77, windowId: 880 }),
+    );
+    h.watch.emit("window_gone");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(h.controller.isActive()).toBe(true);
+    expect(h.logs("live_app_switched")).toEqual([
+      expect.objectContaining({ from: TARGET.bundleId, to: "com.apple.reminders" }),
+    ]);
+    await h.controller.stop("user_stop");
+    expect(next.stop).toHaveBeenCalled();
+  });
+
+  it("still ends on Esc twice while it moves to another app", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    const next = new FakeWatch();
+    let ready!: () => void;
+    next.waitUntilReady = vi.fn(() => new Promise<void>((resolve) => (ready = resolve)));
+    // A stopped watch stops waiting, as the real one does when its process ends.
+    next.stop = vi.fn(async () => {
+      ready();
+      return { code: 0, signal: null };
+    });
+    vi.mocked(h.env.startWatch).mockImplementationOnce(
+      async () => next as unknown as LiveWatchHandle,
+    );
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) =>
+      input.action === "pointer_open_app"
+        ? {
+            moved: true,
+            appName: "Reminders",
+            bundleId: "com.apple.reminders",
+            pid: 77,
+            windowId: 880,
+          }
+        : viewResult(SNAPSHOT_2),
+    );
+    const pending = h.adapter.call("open_app", { name: "Reminders" });
+    await until(() => vi.mocked(h.env.startWatch).mock.calls.length === 2, 1000);
+    h.watch.emit("escape_twice");
+    await until(() => !h.controller.isActive(), 1000);
+    // An ended session sends no tool result; both watches are stopped.
+    void pending;
+    await until(() => next.stop.mock.calls.length > 0, 1000);
+    expect(h.watch.stop).toHaveBeenCalled();
+  });
+
+  it("says why it can't open an app: declined, refused, missing or no window", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action !== "pointer_open_app") return viewResult(SNAPSHOT_2);
+      if (input.appName === "Terminal") throw helperError("refused_target");
+      if (input.appName === "Nope") throw helperError("app_not_found");
+      return {
+        action: "pointer_open_app",
+        moved: false,
+        appName: "Notes",
+        bundleId: "com.apple.Notes",
+        pid: 9,
+      };
+    });
+    expect(await h.adapter.call("open_app", { name: "Terminal" })).toMatchObject({
+      ok: false,
+      error: "CoWork doesn't work in Terminal.",
+    });
+    expect(await h.adapter.call("open_app", { name: "Nope" })).toMatchObject({
+      ok: false,
+      error: "No app called Nope is installed.",
+    });
+    expect(await h.adapter.call("open_app", { name: "Notes" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("has no window"),
+    });
+    expect(h.env.startWatch).toHaveBeenCalledTimes(1);
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "pointer_open_app") throw helperError("takeover_declined");
+      return viewResult(SNAPSHOT_2);
+    });
+    expect(await h.adapter.call("open_app", { name: "Reminders" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("didn't allow"),
+    });
+    // Declined: the rest of the session never asks again.
+    const calls = h.executeNativeApp.mock.calls.length;
+    expect(await h.adapter.call("open_app", { name: "Reminders" })).toMatchObject({ ok: false });
+    expect(h.executeNativeApp.mock.calls.length).toBe(calls);
+    await h.controller.stop("user_stop");
+  });
+
+  it("doesn't offer open_app when asking for the mouse is off", async () => {
+    const h = await started({ settings: { askToUseMouse: false } });
+    expect(h.adapter.config?.tools.map((tool) => tool.name)).not.toContain("open_app");
+    expect(h.adapter.config?.instructions).toContain("one app");
+    await h.controller.stop("user_stop");
+  });
+
+  it("marks the pointer's point with the agent cursor", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    await h.adapter.call("click", { x: 300, y: 120 });
+    expect(h.pill.showCursor).toHaveBeenCalledWith({ x: 250, y: 260 });
+    await h.controller.stop("user_stop");
+    expect(h.pill.showCursor).toHaveBeenLastCalledWith(null);
   });
 
   it("stops when the person takes over part way and gives the model a fresh view", async () => {

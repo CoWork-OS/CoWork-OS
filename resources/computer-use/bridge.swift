@@ -2365,6 +2365,8 @@ final class TakeoverInput {
             throw fail("Takeover input needs the session's app", "invalid_args")
         }
         let targetPid = targetNumber.int32Value
+        // CoWork's own click-through overlays (ring, agent cursor) don't cover a point.
+        let passThrough = Set((r["passThroughWindowIds"] as? [NSNumber] ?? []).prefix(8).map { $0.intValue })
         // Exact ids, or families ending in "." matched by prefix; case is ignored.
         let refusedIds = (r["refusedBundleIds"] as? [String] ?? []).prefix(256).map { $0.lowercased() }
         func isRefused(_ bundle: String) -> Bool {
@@ -2395,7 +2397,7 @@ final class TakeoverInput {
             guard let x = obj["x"] as? Double, let y = obj["y"] as? Double, x.isFinite, y.isFinite else { throw fail("Screen point required", "invalid_args") }
             let p = CGPoint(x: x, y: y)
             guard NSScreen.screens.contains(where: { screenRect($0).contains(p) }) else { throw fail("That point is off every screen", "invalid_args") }
-            guard let top = topWindowOwner(at: p), top.pid == targetPid else {
+            guard let top = topWindowOwner(at: p, passThrough: passThrough), top.pid == targetPid else {
                 throw fail("Something else is over that point, so nothing was done", "stale_snapshot", "covered")
             }
             if isRefused(top.bundle) { throw fail("CoWork doesn't act in that app", "refused_target") }
@@ -2418,6 +2420,10 @@ final class TakeoverInput {
             try post(e)
         }
         switch action {
+        case "pointer_open_app":
+            // Nothing opens if the person touched the mouse or keyboard since the idle check.
+            if watcher.inputSince(start) { throw fail("You're using the computer, so nothing was done", "stale_snapshot", "person_input") }
+            return try openApp(r, isRefused: isRefused)
         case "pointer_click":
             let p = try point(r)
             let right = r["button"] as? String == "right"
@@ -2507,6 +2513,89 @@ final class TakeoverInput {
                 "note": "Take a fresh observation and verify the requested outcome."]
     }
 
+    /// System-wide app folders, searched before running apps' display names.
+    private static let systemAppFolders = ["/System/Applications", "/System/Applications/Utilities",
+                                           "/Applications", "/Applications/Utilities"]
+
+    /// An app in a folder by its file name (case ignored); symlinked bundles are skipped.
+    private func appInFolders(_ folders: [String], named wanted: String) -> (url: URL, bundle: String, name: String)? {
+        let fm = FileManager.default
+        for folder in folders {
+            guard let items = try? fm.contentsOfDirectory(atPath: folder) else { continue }
+            for item in items where item.lowercased() == wanted + ".app" {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent(item)
+                if (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil { continue }
+                guard let bundle = Bundle(url: url)?.bundleIdentifier else { continue }
+                return (url, bundle, String(item.dropLast(4)))
+            }
+        }
+        return nil
+    }
+
+    /// An installed app by name (case ignored): the system app folders first, then running
+    /// apps by display name, then the person's own Applications folder.
+    private func findApp(named name: String) -> (url: URL, bundle: String, name: String)? {
+        let wanted = name.lowercased()
+        if let found = appInFolders(TakeoverInput.systemAppFolders, named: wanted) { return found }
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let url = app.bundleURL, let bundle = app.bundleIdentifier else { continue }
+            let file = url.deletingPathExtension().lastPathComponent.lowercased()
+            if app.localizedName?.lowercased() == wanted || file == wanted { return (url, bundle, app.localizedName ?? name) }
+        }
+        return appInFolders([NSHomeDirectory() + "/Applications"], named: wanted)
+    }
+
+    /// Brings an app to the front (launching it if needed) and reports its front window.
+    /// The person allowed CoWork their mouse and keyboard for the session, which covers
+    /// changing the app in front; refused apps are never opened.
+    private func openApp(_ r: [String: Any], isRefused: (String) -> Bool) throws -> [String: Any] {
+        guard let raw = r["appName"] as? String else { throw fail("App name required", "invalid_args") }
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 80, !name.contains("/"), !name.contains(":") else { throw fail("Invalid app name", "invalid_args") }
+        guard let found = findApp(named: name) else { throw fail("No app called \(name) is installed", "app_not_found") }
+        if isRefused(found.bundle) { throw fail("CoWork doesn't work in that app", "refused_target") }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true; config.addsToRecentItems = false; config.createsNewApplicationInstance = false
+        var app: NSRunningApplication?, error: Error?, done = false
+        NSWorkspace.shared.openApplication(at: found.url, configuration: config) { a, e in app = a; error = e; done = true }
+        // Inside the host's 25 s reply timeout: at most 12 s to open and 8 s for a window.
+        var deadline = Date().addingTimeInterval(12)
+        while !done && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        guard done, let opened = app else { throw fail(error?.localizedDescription ?? "The app didn't open", "outcome_unknown") }
+        // The process that opened must be the bundle that was checked (not one swapped in).
+        let openedBundle = opened.bundleIdentifier ?? ""
+        if isRefused(openedBundle) { throw fail("CoWork doesn't work in that app", "refused_target") }
+        guard openedBundle == found.bundle else { throw fail("A different app opened than the one checked", "refused_target") }
+        let pid = opened.processIdentifier
+        // Wait for it to be in front with a normal window on screen.
+        var window: [String: Any]?
+        deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            if liveFrontmostApplication()?.processIdentifier == pid, let w = frontWindow(of: pid) { window = w; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        var result: [String: Any] = ["action": "pointer_open_app", "route": "pointer", "pid": Int(pid),
+                                     "bundleId": openedBundle, "appName": opened.localizedName ?? found.name,
+                                     "frontmost": liveFrontmostApplication()?.processIdentifier == pid,
+                                     "uptimeMs": TakeoverInput.uptimeMs()]
+        if let window { result["windowId"] = window["id"]; result["windowTitle"] = window["title"] }
+        return result
+    }
+
+    /// The topmost normal on-screen window of a process, if any.
+    private func frontWindow(of pid: pid_t) -> [String: Any]? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for row in rows {
+            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue,
+                  let raw = row[kCGWindowBounds as String] as? [String: Any],
+                  let b = CGRect(dictionaryRepresentation: raw as CFDictionary), b.width >= 80, b.height >= 60 else { continue }
+            return ["id": id, "title": row[kCGWindowName as String] as? String ?? ""]
+        }
+        return nil
+    }
+
     private func heldInput() -> Bool {
         let held: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
         return NSEvent.pressedMouseButtons != 0 || !CGEventSource.flagsState(.hidSystemState).intersection(held).isEmpty
@@ -2521,14 +2610,19 @@ final class TakeoverInput {
 
     /// The owner of the topmost visible window under a global point, at any layer: dialogs,
     /// panels, the Dock and CoWork's own windows count as covering the app beneath.
-    private func topWindowOwner(at p: CGPoint) -> (pid: pid_t, bundle: String)? {
+    private func topWindowOwner(at p: CGPoint, passThrough: Set<Int> = []) -> (pid: pid_t, bundle: String)? {
         guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         for row in rows {
             guard let raw = row[kCGWindowBounds as String] as? [String: Any],
                   let b = CGRect(dictionaryRepresentation: raw as CFDictionary), b.contains(p),
                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
             if let alpha = row[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue <= 0.01 { continue }
-            return (pid, NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
+            let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+            // Only CoWork's own overlay windows, by exact number, are looked through: owned by
+            // the process that started this helper (CoWork's main process) and a CoWork bundle.
+            if let number = (row[kCGWindowNumber as String] as? NSNumber)?.intValue, passThrough.contains(number),
+               pid == getppid(), TakeoverInput.hostBundles.contains(bundle) { continue }
+            return (pid, bundle)
         }
         return nil
     }

@@ -359,6 +359,16 @@ describe("background takeover option", () => {
       targetPid: 4242,
       refusedBundleIds: takeover.refusedBundleIds,
     });
+    expect(mocks.requests[0]).not.toHaveProperty("passThroughWindowIds");
+  });
+
+  it("passes CoWork's own overlay window numbers when there are any", async () => {
+    const { runtime } = await freshRuntime();
+    await runtime.background(pointer, {
+      liveIdleMs: 800,
+      takeover: { ...takeover, passThroughWindowIds: [812, 812, 813] },
+    });
+    expect(mocks.requests[0]).toMatchObject({ passThroughWindowIds: [812, 813] });
   });
 
   it.each([
@@ -373,13 +383,26 @@ describe("background takeover option", () => {
       pointer,
       { liveIdleMs: 800, takeover: { ...takeover, refusedBundleIds: ["bad id"] } },
     ],
+    [
+      "a bad overlay window number",
+      pointer,
+      { liveIdleMs: 800, takeover: { ...takeover, passThroughWindowIds: [0] } },
+    ],
+    [
+      "too many overlay windows",
+      pointer,
+      {
+        liveIdleMs: 800,
+        takeover: { ...takeover, passThroughWindowIds: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      },
+    ],
   ])("refuses %s before anything is sent", async (_name, request, options) => {
     const { runtime } = await freshRuntime();
     await expect(runtime.background(request, options)).rejects.toThrow(RangeError);
     expect(mocks.requests).toHaveLength(0);
   });
 
-  it.each(["takeoverGrant", "inputTag", "targetPid", "refusedBundleIds"])(
+  it.each(["takeoverGrant", "inputTag", "targetPid", "refusedBundleIds", "passThroughWindowIds"])(
     "never accepts %s inside the request itself",
     async (key) => {
       const { runtime } = await freshRuntime();

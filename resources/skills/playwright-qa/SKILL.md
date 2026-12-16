@@ -17,7 +17,7 @@ Automated visual QA testing for web applications. Uses Playwright to launch a he
 - Use when: Any web app task that mentions testing, catching bugs, verifying it works, shipping, or quality — even without explicitly mentioning Playwright or visual QA. Also use when the user builds a web app and the implicit expectation is that it should work.
 - Do not use when: The task is purely about unit tests, API testing, non-web application testing, or native mobile app testing.
 - Outputs: QA report with checks (passed/failed), issues categorized by severity, screenshots, and interaction log.
-- Success criteria: All checks pass, or issues are identified with clear descriptions and auto-fixed where possible.
+- Success criteria: All checks pass, or issues are identified with clear descriptions. Issues are fixed only when the request covers code changes; for a test-only request, fixes are proposed and applied after the user agrees.
 
 ## Trigger Examples
 
@@ -83,10 +83,13 @@ You are running automated visual QA on a web application using Playwright.
    - Check the QA report for any issues
    - Issues are categorized as critical, major, or minor
 
-5. **Fix issues** (if auto_fix is enabled):
-   - For each critical/major issue, fix the code
-   - Re-run `qa_run` to verify the fix
-   - Repeat until all critical/major issues are resolved
+5. **Fix issues** (only when the request covers code changes):
+   - `qa_run` accepts `auto_fix` (default `true`), but the QA tools never edit files. Every fix is an edit you make, and only when the request allows it.
+   - If the user asked you to build, fix or ship the app ("build a todo app and test it", "make sure it works before we ship"), fix each critical/major issue in the code you are working on.
+   - If the request is only to test, check or QA ("check my site for bugs", "does the app work?", "QA the frontend"), don't edit files. Report the findings with the fix you propose for each and the files it would touch, then apply fixes only after the user agrees.
+   - After applying fixes, tell the user which files changed and why.
+   - Re-run `qa_run` to verify each fix
+   - Repeat until all critical/major issues are resolved or the user stops you
 
 6. **Manual testing** (for specific flows):
    - Use `qa_navigate` to go to specific pages

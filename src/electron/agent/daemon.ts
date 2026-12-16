@@ -657,6 +657,17 @@ export function shouldRestartInterruptedTask(input: {
   );
 }
 
+/** Why a live session's task failed when the app closed before the session ended. */
+export const LIVE_SESSION_CUT_OFF_MESSAGE =
+  "The app closed during this live session, so it ended there.";
+
+/**
+ * Why a live session's task takes no follow-up, resume, retry or fork. Its controller alone
+ * runs it; an ordinary executor on it would act outside the session's pill and limits.
+ */
+export const LIVE_SESSION_RECORD_MESSAGE =
+  "This is a live session record; start a new task instead.";
+
 /**
  * What startup does with a task a crash left planning or executing. With saved state it
  * resumes (or is skipped, for background and system work). Without any, running it again
@@ -3312,6 +3323,10 @@ export class AgentDaemon extends EventEmitter {
     const orphanedTasks = this.taskRepo.findByStatus(["planning", "executing"]).filter(available);
 
     const tasksToResume = interruptedTasks.filter((task) => {
+      if (task.agentConfig?.liveSession) {
+        this.failTask(task.id, LIVE_SESSION_CUT_OFF_MESSAGE);
+        return false;
+      }
       if (this.shouldResumeTaskOnStartup(task)) {
         return true;
       }
@@ -3324,6 +3339,11 @@ export class AgentDaemon extends EventEmitter {
         `[AgentDaemon] Found ${orphanedTasks.length} orphaned task(s) from previous session`,
       );
       for (const task of orphanedTasks) {
+        // A live session ends with the app; its controller is gone, so there is nothing to resume.
+        if (task.agentConfig?.liveSession) {
+          this.failTask(task.id, LIVE_SESSION_CUT_OFF_MESSAGE);
+          continue;
+        }
         if (
           task.agentConfig?.collaborativeMode &&
           !task.agentConfig.childAgentCollaborativeRun &&
@@ -3809,6 +3829,8 @@ export class AgentDaemon extends EventEmitter {
     if (task.agentConfig?.missionBoardWorkflow)
       throw new Error("Start this work from Mission Board.");
     if (isWorkspaceProjectRunRecord(task)) throw new Error("Start this work from its project.");
+    // A live session's record never gets an executor, whatever path tries to start it.
+    if (task.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
     await enforceResponsibilityTaskStart(this.getDatabase(), task.id, task.workspaceId);
     this.pendingTaskImages ??= new Map();
     if (this.shutdownRequested) {
@@ -4531,6 +4553,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   private shouldResumeTaskOnStartup(task: Task): boolean {
+    if (task.agentConfig?.liveSession) return false;
     if (task.status === "cancelled" || blocksAutomaticResume(task) || this.liveOwner(task))
       return false;
     const title = String(task.title || "").trim();
@@ -5311,6 +5334,7 @@ export class AgentDaemon extends EventEmitter {
     if (isWorkspaceProjectRunRecord(sourceTask)) {
       throw new Error("Open one of the project's tasks to branch from it.");
     }
+    if (sourceTask.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
     const sourceEvents = this.getTaskEventsForReplay(sourceTask.id);
     const explicitPrompt =
       typeof params.prompt === "string" && params.prompt.trim().length > 0
@@ -8767,6 +8791,7 @@ export class AgentDaemon extends EventEmitter {
   async resumeTask(taskId: string): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
     const task = this.taskRepo.findById(taskId);
+    if (task?.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
     if (
       !task ||
       task.agentConfig?.missionBoardWorkflow ||
@@ -12565,6 +12590,8 @@ export class AgentDaemon extends EventEmitter {
   ): Promise<void> {
     const task = this.taskRepo.findById(taskId);
     if (!task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) return;
+    // A live session's approval is answered to its own waiting call; nothing resumes it.
+    if (task.agentConfig?.liveSession) return;
 
     if (this.activeTasks.has(taskId)) {
       if (responseMessage) {
@@ -20251,6 +20278,7 @@ export class AgentDaemon extends EventEmitter {
     if (isWorkspaceProjectRunRecord(storedTask)) {
       throw new Error("Open one of the project's tasks to send it a message.");
     }
+    if (storedTask.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
     const task = this.withLegacyTeamWorkItemLane(storedTask);
     if (
       options?.requestFingerprint !== undefined &&
@@ -23371,6 +23399,8 @@ export class AgentDaemon extends EventEmitter {
     const task = this.taskRepo.findById(taskId);
     if (!task || this.queueManager.isQueued(taskId) || this.pendingRetries.has(taskId))
       return false;
+    // A live session's task has no executor to stall; its controller ends it.
+    if (task.agentConfig?.liveSession) return false;
     const recoverable =
       task.status === "executing" ||
       task.status === "planning" ||
@@ -23434,6 +23464,8 @@ export class AgentDaemon extends EventEmitter {
     if (this.activeTasks.get(taskId)?.executor.isRunning) return false;
     const task = this.taskRepo.findById(taskId);
     if (!task || (task.status !== "queued" && task.status !== "executing")) return false;
+    // A live session's task has no executor to stall; its controller ends it.
+    if (task.agentConfig?.liveSession) return false;
     if (
       blocksAutomaticResume(task) ||
       this.findUnverifiedToolAttempts(taskId)?.length !== 0 ||

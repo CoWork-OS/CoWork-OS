@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live session (macOS)**: press Control+Shift+L in an app and talk; CoWork answers out loud and works in that app while you watch, and your keyboard and mouse always come first. Off until turned on in **Settings > Voice Mode > Live session**, with your choice of voice model and quick checks, spending caps, and a card with a button for anything risky. See [Live session](live-session.md).
 - **Sessions in tabs**: Cmd-click (Ctrl-click) a session, or **Open in new tab** in its **…** menu, to keep several open and switch with one click. See [Keyboard shortcuts](keyboard-shortcuts.md#tabs). [Watch it (26 s)](https://coworkosapp.com/clips/tabs-for-sessions.mp4).
 - **Float or dock the task panel**: float it as a card over the session, drag it to the edge to dock it, or drag it out again. See [Getting Started](getting-started.md#task-view-right). [Watch it (23 s)](https://coworkosapp.com/clips/float-the-panel.mp4).
 - **What needs you comes first**: a session waiting on an approval or a question moves into **Needs you** at the top of the sidebar and goes back to its place once you've answered. See [Getting Started](getting-started.md#sidebar-left). [Watch it (22 s)](https://coworkosapp.com/clips/needs-you-first.mp4).

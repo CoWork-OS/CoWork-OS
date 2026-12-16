@@ -52,6 +52,14 @@ import type {
   WatchdogSettings,
 } from "../shared/types";
 import type { AlwaysAllowedComputerUseApp } from "../shared/computer-use-contract";
+import type { LiveSessionStatus } from "../shared/live-session";
+import type {
+  LiveReadinessResult,
+  LiveSessionActionResult,
+  LiveSessionOptions,
+  LiveSessionSettingsPatch,
+  LiveSessionSettingsResult,
+} from "../shared/live-session-ipc";
 import type {
   StorageBreakdown,
   StorageClearCacheResult,
@@ -3543,6 +3551,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     const listener = () => callback();
     ipcRenderer.on(IPC_CHANNELS.MEETINGS_CHANGED, listener);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.MEETINGS_CHANGED, listener);
+  },
+  // Live session: talk to CoWork while it works in the app in front.
+  getLiveSessionSettings: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_SETTINGS),
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SAVE_SETTINGS, patch),
+  setLiveSessionTypesafeKey: (apiKey: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SET_TYPESAFE_KEY, { apiKey }),
+  clearLiveSessionTypesafeKey: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_CLEAR_TYPESAFE_KEY),
+  getLiveSessionReadiness: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_READINESS),
+  getLiveSessionOptions: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_OPTIONS),
+  startLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_START),
+  stopLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STOP),
+  getLiveSessionStatus: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STATUS),
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => {
+    const listener = (_: Any, status: LiveSessionStatus) => callback(status);
+    ipcRenderer.on(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
   },
   getGatewayUsers: (channelId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.GATEWAY_GET_USERS, channelId),
@@ -7206,6 +7232,18 @@ export interface ElectronAPI {
   writeMeetingNotes: (artifactId: string) => Promise<{ taskId: string } | null>;
   onMeetingRecorderChanged: (callback: (status: MeetingRecorderStatus) => void) => () => void;
   onMeetingArtifactsChanged: (callback: () => void) => () => void;
+  getLiveSessionSettings: () => Promise<LiveSessionSettingsResult>;
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) => Promise<LiveSessionSettingsResult>;
+  /** Stores the TypeSafe key (or a vault reference) encrypted; it is never read back. */
+  setLiveSessionTypesafeKey: (apiKey: string) => Promise<LiveSessionSettingsResult>;
+  clearLiveSessionTypesafeKey: () => Promise<LiveSessionSettingsResult>;
+  getLiveSessionReadiness: () => Promise<LiveReadinessResult>;
+  getLiveSessionOptions: () => Promise<LiveSessionOptions>;
+  /** Starts a session with the app in front. */
+  startLiveSession: () => Promise<LiveSessionActionResult>;
+  stopLiveSession: () => Promise<LiveSessionActionResult>;
+  getLiveSessionStatus: () => Promise<LiveSessionStatus>;
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => () => void;
   getGatewayUsers: (channelId: string) => Promise<Any[]>;
   getGatewayChats: (channelId: string) => Promise<Array<{ chatId: string; lastTimestamp: number }>>;
   sendGatewayTestMessage: (data: {

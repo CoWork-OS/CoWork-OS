@@ -71,6 +71,7 @@ import {
   sessionPositionFromShortcut,
 } from "./components/CommandMenu/keyboard-shortcuts";
 import { nextAttentionSessionId, sessionIdAtPosition } from "./utils/session-navigation";
+import { isLiveSessionRecord } from "./utils/live-session-record";
 import { DEFAULT_RUNNING_SEND_MODE, isRunningSendMode } from "./utils/running-send";
 import { windowCaptureAttachments, type WindowCaptureRequest } from "./utils/window-capture";
 import {
@@ -5344,7 +5345,11 @@ export function App() {
         });
       }
 
-      if (event.type === "approval_granted") {
+      // A live session's own controller continues its task after an approval.
+      if (
+        event.type === "approval_granted" &&
+        !isLiveSessionRecord(tasksRef.current.find((task) => task.id === event.taskId))
+      ) {
         void window.electronAPI.resumeTask(event.taskId);
       }
 

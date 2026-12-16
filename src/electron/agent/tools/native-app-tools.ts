@@ -14,6 +14,11 @@ import { ComputerUseSessionManager } from "../../computer-use/session-manager";
 import { ComputerViewService } from "../../computer-use/computer-view-service";
 import { getDefaultRuntimeToolMetadata } from "./runtime-tool-definition";
 import { requireNativeDesktopSession } from "../../applications/native-desktop-session";
+import {
+  LiveTaskRegistry,
+  type LiveSessionCapability,
+} from "../../live-session/controller/live-task-registry";
+import { takeoverRefusedBundleIds } from "../../computer-use/always-allowed-apps";
 
 const positive = z.number().int().positive();
 const target = { pid: positive, windowId: positive };
@@ -106,6 +111,57 @@ export const NativeAppInputSchema = z.discriminatedUnion("action", [
     .object({ action: z.literal("drag"), ...snapshot, path: z.array(point).min(2).max(100) })
     .strict(),
 ]);
+/**
+ * Live-session takeover: real mouse and keyboard input at global screen points. Never part of
+ * the model-facing schema below; accepted only for the live session's own instance (its
+ * capability) and only after the person allowed it for that session.
+ */
+const screenCoordinate = z.number().finite().min(-100_000).max(100_000);
+const screenPoint = z.object({ x: screenCoordinate, y: screenCoordinate }).strict();
+const pointerModifiers = z
+  .array(z.enum(["command", "shift", "control", "option"]))
+  .max(4)
+  .optional();
+export const NativeAppPointerSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("pointer_click"),
+      x: screenCoordinate,
+      y: screenCoordinate,
+      button: z.enum(["left", "right"]).optional(),
+      double: z.boolean().optional(),
+      modifiers: pointerModifiers,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal("pointer_drag"), path: z.array(screenPoint).min(2).max(400) })
+    .strict(),
+  z
+    .object({
+      action: z.literal("pointer_scroll"),
+      x: screenCoordinate,
+      y: screenCoordinate,
+      scrollX: z.number().int().min(-1000).max(1000),
+      scrollY: z.number().int().min(-1000).max(1000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("pointer_key"),
+      keyCode: z.number().int().min(0).max(127),
+      modifiers: pointerModifiers,
+    })
+    .strict(),
+  z.object({ action: z.literal("pointer_type"), text: z.string().min(1).max(2000) }).strict(),
+]);
+export type NativeAppPointerInput = z.infer<typeof NativeAppPointerSchema>;
+
+function isPointerRequest(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const action = (raw as { action?: unknown }).action;
+  return typeof action === "string" && action.startsWith("pointer_");
+}
+
 // Provider tool schemas require an object at the root. Per-action strictness is
 // enforced by NativeAppInputSchema; the union remains an internal validator.
 const unionSchema = z.toJSONSchema(NativeAppInputSchema) as {
@@ -163,12 +219,19 @@ export class NativeAppTools {
   private readonly session = randomUUID();
   private readonly appConsents = new Map<string, string>();
   private uncertain = false;
+  /** Set only by the live-session controller on its own registry (see LiveTaskRegistry). */
+  private liveCapability: LiveSessionCapability | undefined;
   constructor(
     private files: FileTools,
     private daemon: AgentDaemon,
     private taskId: string,
     private runtime = ComputerUseHelperRuntime.getInstance(),
   ) {}
+
+  /** Main process only: binds this instance to the live session that owns its task. */
+  attachLiveSession(capability: LiveSessionCapability): void {
+    this.liveCapability = capability;
+  }
 
   private hasUnknownAttempt(): boolean {
     if (this.uncertain) return true;
@@ -223,6 +286,7 @@ export class NativeAppTools {
     };
     if (process.platform !== "darwin")
       throw new Error("Local background native app control requires macOS");
+    if (isPointerRequest(raw)) return await this.runPointer(raw, assertPrivateCaptureAllowed);
     const input = NativeAppInputSchema.parse(raw);
     await requireNativeDesktopSession();
     assertPrivateCaptureAllowed();
@@ -253,13 +317,21 @@ export class NativeAppTools {
     if (!bundleId) throw new Error("Selected app exited or has no stable bundle identity");
     // The app's name, when it is running, for the approval ("Always allow TextEdit").
     const appName = apps.find((app) => app.bundleId === bundleId)?.appName;
+    // A live session may act in its target app while that app is in front (see
+    // LiveTaskRegistry), so its consent must not promise background-only control. Only the
+    // controller's own instance asks it; every other task, registry and app keeps the
+    // background-only wording.
+    const liveConsent = LiveTaskRegistry.isLiveTarget(this.taskId, bundleId, this.liveCapability);
     const details = {
       tool: "native_app",
       kind: "native_background_app",
       bundleId,
       ...(appName && appName !== "Unknown App" ? { targetApp: appName } : {}),
-      backgroundOnly: true,
-      taskConsentScope: `background observation, clicking and typing in ${bundleId}; no foreground or clipboard access`,
+      backgroundOnly: !liveConsent,
+      ...(liveConsent ? { liveSession: true } : {}),
+      taskConsentScope: liveConsent
+        ? `observation, clicking and typing in ${bundleId}, also while it is in front but only when your keyboard and mouse have been still; it pauses when you use the app; no clipboard access`
+        : `background observation, clicking and typing in ${bundleId}; no foreground or clipboard access`,
       taskConsentLabel: "Allow for this task",
     };
     const authority =
@@ -269,12 +341,21 @@ export class NativeAppTools {
     assertPrivateCaptureAllowed();
     if (!authority || this.appConsents.get(bundleId) !== authority) {
       this.appConsents.delete(bundleId);
-      const approved = await this.daemon.requestApproval(
-        this.taskId,
-        "computer_use",
-        `Control ${bundleId} in the background for this task`,
-        details,
-      );
+      // The live session's pill mirrors only approvals its own calls are waiting on.
+      const endLiveWait = liveConsent ? this.liveCapability?.beginApprovalWait() : undefined;
+      let approved: boolean;
+      try {
+        approved = await this.daemon.requestApproval(
+          this.taskId,
+          "computer_use",
+          liveConsent
+            ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
+            : `Control ${bundleId} in the background for this task`,
+          details,
+        );
+      } finally {
+        endLiveWait?.();
+      }
       assertPrivateCaptureAllowed();
       if (!approved) throw new Error("Local background app control was denied");
       const current =
@@ -329,17 +410,37 @@ export class NativeAppTools {
     try {
       assertPrivateCaptureAllowed();
       dispatched = !readOnly;
-      let result = await this.runtime.background({ ...input, session: this.session, attemptId });
+      // Live sessions only: an action on the one window the session watches may dispatch
+      // while that app is in front, after the person's input has been idle this long
+      // (LiveTaskRegistry). It is a typed option, never part of the tool input, and only the
+      // controller's own instance gets it: any other task, registry, pid or window gets none,
+      // so regular tasks keep refusing with user_conflict whenever their target app is in front.
+      const liveIdleMs = readOnly
+        ? undefined
+        : LiveTaskRegistry.liveIdleMsFor(
+            this.taskId,
+            "pid" in input ? input.pid : undefined,
+            "windowId" in input ? input.windowId : undefined,
+            this.liveCapability,
+          );
+      const request = { ...input, session: this.session, attemptId };
+      let result =
+        liveIdleMs === undefined
+          ? await this.runtime.background(request)
+          : await this.runtime.background(request, { liveIdleMs });
       assertPrivateCaptureAllowed();
       if (!readOnly && input.action !== "launch") {
         try {
           assertPrivateCaptureAllowed();
+          // The live session's controller reads the element tree and streams frames of the
+          // window itself, so its readback skips the screenshot (and the PNG it would carry).
+          // Only the controller's own instance on its own window gets liveIdleMs.
           const fresh = await this.runtime.background({
             action: "observe",
             pid: input.pid,
             windowId: input.windowId,
             session: this.session,
-            screenshot: true,
+            screenshot: liveIdleMs === undefined,
           });
           assertPrivateCaptureAllowed();
           result = {
@@ -348,6 +449,11 @@ export class NativeAppTools {
             dispatch: result.dispatch,
             effect: "unverified",
             preservation: result.preservation,
+            // How the helper delivered the action, and what a set field reads back.
+            ...(result.route !== undefined ? { route: result.route } : {}),
+            ...(result.valueReadbackMatches !== undefined
+              ? { valueReadbackMatches: result.valueReadbackMatches, valueNow: result.valueNow }
+              : {}),
           };
         } catch {
           throw new HelperCommandError(
@@ -399,6 +505,123 @@ export class NativeAppTools {
         });
         await this.daemon.timelineRowsCommitted(this.taskId);
       }
+      throw error;
+    }
+  }
+
+  /**
+   * Live-session takeover: real pointer and keyboard input, for the live session's own
+   * instance only. The first action asks the person (never auto-approved, never always
+   * allowed); their Allow lasts for this session. The helper stops before the next event the
+   * moment the person touches the mouse or keyboard, and refuses apps that hold passwords,
+   * change system settings or run commands.
+   */
+  private async runPointer(
+    raw: unknown,
+    assertPrivateCaptureAllowed: () => void,
+  ): Promise<Record<string, unknown>> {
+    if (!LiveTaskRegistry.isLiveSession(this.taskId, this.liveCapability))
+      throw new HelperCommandError(
+        "Pointer control is only for live sessions",
+        "takeover_not_granted",
+      );
+    const input = NativeAppPointerSchema.parse(raw);
+    await requireNativeDesktopSession();
+    assertPrivateCaptureAllowed();
+    if (this.hasUnknownAttempt())
+      throw new Error(
+        "outcome_unknown: a previous native action is unresolved. Read-only observation remains available; no mutation or replay is allowed.",
+      );
+    ComputerViewService.getInstance().assertNotHeld(this.taskId);
+    await ComputerUseSessionManager.getInstance().acquireOrWait(this.taskId, this.daemon, {
+      background: true,
+    });
+    ComputerViewService.getInstance().assertNotHeld(this.taskId);
+    ComputerUseSessionManager.getInstance().checkNotAborted();
+    await this.runtime.ensureReadyWithInteractivePermissions();
+    assertPrivateCaptureAllowed();
+    if (!LiveTaskRegistry.takeoverFor(this.taskId, this.liveCapability)) {
+      const endLiveWait = this.liveCapability?.beginApprovalWait();
+      let approved: boolean;
+      try {
+        approved = await this.daemon.requestApproval(
+          this.taskId,
+          "computer_use",
+          "Let CoWork use your mouse and keyboard for this live session? It moves your pointer, stops the moment you touch the mouse or keyboard, and carries on once you are still. It never works in password managers, System Settings or apps that run commands.",
+          {
+            tool: "native_app",
+            kind: "live_takeover",
+            liveSession: true,
+            backgroundOnly: false,
+          },
+          // Every session asks afresh: no standing or remembered approval answers it.
+          { allowAutoApprove: false, requireExplicitApproval: true, noStandingApproval: true },
+        );
+      } finally {
+        endLiveWait?.();
+      }
+      assertPrivateCaptureAllowed();
+      if (!approved)
+        throw new HelperCommandError(
+          "The person did not let CoWork use their mouse and keyboard",
+          "takeover_declined",
+        );
+      LiveTaskRegistry.grantTakeover(this.taskId, this.liveCapability);
+    }
+    const takeover = LiveTaskRegistry.takeoverFor(this.taskId, this.liveCapability);
+    if (!takeover)
+      throw new HelperCommandError("The live session has ended", "takeover_not_granted");
+    ComputerUseSessionManager.getInstance().checkNotAborted();
+    assertPrivateCaptureAllowed();
+    const attemptId = randomUUID();
+    // Typed text is never recorded: the action and the text's length only.
+    const record = (status: string, extra: Record<string, unknown> = {}) =>
+      this.daemon.logEvent(this.taskId, "log", {
+        kind: "native_app_attempt",
+        attemptId,
+        status,
+        action: input.action,
+        route: "pointer",
+        ...("x" in input ? { x: Math.round(input.x), y: Math.round(input.y) } : {}),
+        ...(input.action === "pointer_type" ? { textLength: input.text.length } : {}),
+        ...extra,
+      });
+    record("dispatching");
+    await this.daemon.timelineRowsCommitted(this.taskId);
+    let dispatched = false;
+    try {
+      dispatched = true;
+      const result = await this.runtime.background(
+        { ...input, session: this.session, attemptId },
+        {
+          liveIdleMs: takeover.liveIdleMs,
+          takeover: {
+            grantId: takeover.grantId,
+            inputTag: takeover.inputTag,
+            targetPid: takeover.pid,
+            refusedBundleIds: takeoverRefusedBundleIds(),
+          },
+        },
+      );
+      assertPrivateCaptureAllowed();
+      record("acknowledged", { effect: "unverified", frontmost: result.frontmostBundleId });
+      await this.daemon.timelineRowsCommitted(this.taskId);
+      return { ...result, effect: "unverified" };
+    } catch (error) {
+      const code = error instanceof HelperCommandError ? error.code : undefined;
+      // The person taking over part way is their own doing, not an unknown outcome: the
+      // controller looks again before anything else. Lost replies stay unknown.
+      const unknown =
+        dispatched &&
+        (error instanceof HelperTransportError ||
+          !(error instanceof HelperCommandError) ||
+          code === "outcome_unknown");
+      this.uncertain = this.uncertain || unknown;
+      record(
+        unknown ? "outcome_unknown" : code === "interrupted" ? "interrupted" : "not_dispatched",
+        { code: code ?? "transport_or_host_failure" },
+      );
+      await this.daemon.timelineRowsCommitted(this.taskId);
       throw error;
     }
   }

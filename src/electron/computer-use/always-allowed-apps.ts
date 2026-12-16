@@ -15,17 +15,19 @@ const SETTINGS_KEY = "computer-use-apps";
 const MAX_APPS = 200;
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 
+/** Why an app is sensitive: what controlling it could reach. */
+export type SensitiveAppCategory = "cowork" | "passwords" | "commands" | "files" | "system";
+
 /**
  * Apps that hold passwords, run commands, change system settings, or are CoWork itself.
- * Controlling them stays a decision each time, so they can never be always allowed.
+ * Controlling them stays a decision each time, so they can never be always allowed. Live
+ * sessions read the categories too (see sensitiveAppCategory).
  */
-const NEVER_ALWAYS_ALLOWED = new Set(
-  [
-    // CoWork itself (release, development and plain Electron).
-    "com.cowork-os.app",
-    "com.cowork-os.app.dev",
-    "com.github.Electron",
-    // Passwords and keys.
+const SENSITIVE_APPS: Record<SensitiveAppCategory, readonly string[]> = {
+  // CoWork itself (release, development and plain Electron).
+  cowork: ["com.cowork-os.app", "com.cowork-os.app.dev", "com.github.Electron"],
+  // Passwords and keys.
+  passwords: [
     "com.apple.keychainaccess",
     "com.apple.Passwords",
     "com.1password.1password",
@@ -38,6 +40,8 @@ const NEVER_ALWAYS_ALLOWED = new Set(
     "in.sinew.Enpass-Desktop",
     "com.keepersecurity.passwordmanager",
     "me.proton.pass.electron",
+  ],
+  commands: [
     // Terminals, scripting and automation (they run commands).
     "com.apple.Terminal",
     "com.googlecode.iterm2",
@@ -60,35 +64,64 @@ const NEVER_ALWAYS_ALLOWED = new Set(
     "com.todesktop.230313mzl4w4u92",
     "com.apple.dt.Xcode",
     "dev.zed.Zed",
-    // Files, remote control and containers.
-    "com.apple.finder",
-    "com.apple.ScreenSharing",
-    "com.docker.docker",
-    // System settings and security.
+  ],
+  // Files, remote control and containers.
+  files: ["com.apple.finder", "com.apple.ScreenSharing", "com.docker.docker"],
+  // System settings and security.
+  system: [
     "com.apple.systempreferences",
     "com.apple.Settings",
     "com.apple.SecurityAgent",
     "com.apple.ActivityMonitor",
     "com.apple.DiskUtility",
     "com.apple.Console",
-  ].map((id) => id.toLowerCase()),
+  ],
+};
+
+const SENSITIVE_APP_CATEGORY = new Map<string, SensitiveAppCategory>(
+  (Object.keys(SENSITIVE_APPS) as SensitiveAppCategory[]).flatMap((category) =>
+    SENSITIVE_APPS[category].map((id) => [id.toLowerCase(), category] as const),
+  ),
 );
 
 /** Families matched by prefix: every JetBrains IDE has a built-in terminal. */
-const NEVER_ALWAYS_ALLOWED_PREFIXES = ["com.jetbrains."];
+const SENSITIVE_APP_PREFIXES: ReadonlyArray<readonly [string, SensitiveAppCategory]> = [
+  ["com.jetbrains.", "commands"],
+];
 
 export function isValidBundleId(bundleId: unknown): bundleId is string {
   return typeof bundleId === "string" && BUNDLE_ID_PATTERN.test(bundleId);
 }
 
-/** Whether an app may be put on the always-allowed list at all. */
-export function canAlwaysAllowApp(bundleId: unknown): bundleId is string {
-  if (!isValidBundleId(bundleId)) return false;
+/**
+ * Apps a live session never clicks or types into once it has the person's mouse and keyboard:
+ * passwords, system settings, CoWork itself, apps that run commands (real key presses in a
+ * terminal or editor would run them), and Finder, Screen Sharing and Docker. Prefix families
+ * end with a dot.
+ */
+export function takeoverRefusedBundleIds(): string[] {
+  const categories: SensitiveAppCategory[] = ["cowork", "passwords", "system", "commands", "files"];
+  return [
+    ...categories.flatMap((category) => SENSITIVE_APPS[category]),
+    ...SENSITIVE_APP_PREFIXES.filter(([, category]) => categories.includes(category)).map(
+      ([prefix]) => prefix,
+    ),
+  ];
+}
+
+/** The sensitive category an app belongs to, if any. */
+export function sensitiveAppCategory(bundleId: unknown): SensitiveAppCategory | undefined {
+  if (!isValidBundleId(bundleId)) return undefined;
   const key = bundleId.toLowerCase();
   return (
-    !NEVER_ALWAYS_ALLOWED.has(key) &&
-    !NEVER_ALWAYS_ALLOWED_PREFIXES.some((prefix) => key.startsWith(prefix))
+    SENSITIVE_APP_CATEGORY.get(key) ??
+    SENSITIVE_APP_PREFIXES.find(([prefix]) => key.startsWith(prefix))?.[1]
   );
+}
+
+/** Whether an app may be put on the always-allowed list at all. */
+export function canAlwaysAllowApp(bundleId: unknown): bundleId is string {
+  return isValidBundleId(bundleId) && sensitiveAppCategory(bundleId) === undefined;
 }
 
 function cleanName(name: unknown, fallback: string): string {

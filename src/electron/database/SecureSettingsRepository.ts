@@ -190,6 +190,8 @@ export type SettingsCategory =
   | "cua-space"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
+  // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.
+  | "live-session"
   // Opt-in Camofox browser provider (loopback server); holds its access and API keys.
   | "camofox"
   | "adaptive-style-engine"

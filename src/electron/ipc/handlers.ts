@@ -552,6 +552,8 @@ import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
+import { setupLiveSessionHandlers } from "./live-session-handlers";
+import { LiveSessionSettingsManager } from "../live-session/settings/live-session-settings-manager";
 import { pickBotExampleFile, setupBotExamplesHandlers } from "./bot-examples-handlers";
 import { getBotExamplesStore } from "../agents/bot-examples-store";
 import { defaultBotExampleExtractors, importBotExampleFile } from "../agents/bot-example-import";
@@ -12767,6 +12769,24 @@ function setupMCPHandlers(): void {
     }
     const { trayManager } = await import("../tray");
     return trayManager.writeMeetingNotes(artifactId);
+  });
+
+  // Live session: settings, readiness, choices, start and stop, from the main window only.
+  setupLiveSessionHandlers({
+    settings: LiveSessionSettingsManager,
+    getHost: async () => (await import("../tray")).trayManager.getLiveSessionHost(),
+    applySettings: async () => (await import("../tray")).trayManager.applyLiveSessionSettings(),
+    shortcutStatus: async () =>
+      (await import("../tray")).trayManager.getLiveSessionShortcutStatus(),
+    options: async () =>
+      (await import("../live-session/settings/live-session-options")).loadLiveSessionOptions(),
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("Live session is restricted to the main app window");
+      }
+    },
   });
 
   ipcMain.handle(IPC_CHANNELS.TRAY_SAVE_SETTINGS, async (_, settings) => {

@@ -132,10 +132,141 @@ export class HelperCommandError extends Error {
   constructor(
     message: string,
     readonly code?: string,
+    /** Machine-readable detail for `code`, e.g. `user_input_overlap` under `outcome_unknown`. */
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "HelperCommandError";
   }
+}
+
+/**
+ * Live-session only: lets a background action proceed while the target app is frontmost,
+ * provided the hardware has been idle at least this long and no button or modifier is held.
+ * Before dispatch, every live action is refused with `stale_snapshot` when the window moved
+ * or resized (`window_changed`) or the app's focused control or its value changed
+ * (`focus_changed`). Hardware input since the observation (`user_input_since_observe`) and a
+ * held button or modifier (`user_conflict`, `held_input`) refuse it only when that input could
+ * reach the target: it is frontmost now or was when observed, or the pointer is over its
+ * window. Input in another app does not stop a background target. On a frontmost target,
+ * hardware input after dispatch begins makes the outcome unknown (`user_input_overlap`).
+ */
+export const LIVE_IDLE_MS_RANGE = { min: 300, max: 5000 } as const;
+/** Long edge of live-watch frames in pixels; frames are never upscaled. */
+export const LIVE_WATCH_MAX_EDGE_RANGE = { min: 64, max: 2048 } as const;
+/** Minimum time between live-watch frames. */
+export const LIVE_WATCH_MIN_INTERVAL_MS_RANGE = { min: 200, max: 10_000 } as const;
+/** CoWork's own bundle identities (release, development and plain Electron): never watched. */
+const HOST_BUNDLE_IDS = ["com.cowork-os.app", "com.cowork-os.app.dev", "com.github.Electron"];
+const MAX_LIVE_WATCH_EXCLUSIONS = 16;
+const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
+
+/** The live-session input tag: a positive integer that fits the helper's Int64. */
+export const LIVE_INPUT_TAG_RANGE = { min: 1, max: Number.MAX_SAFE_INTEGER } as const;
+
+/**
+ * A live session's mouse-and-keyboard takeover, granted by the person for that session
+ * (LiveTaskRegistry). Reachable only as a typed option, never from tool input.
+ */
+export interface LiveTakeoverOption {
+  grantId: string;
+  inputTag: number;
+  /** The session's app: every point must land on its window, and keys need it in front. */
+  targetPid: number;
+  /** Apps CoWork never clicks or types into, even with the mouse. */
+  refusedBundleIds: readonly string[];
+}
+
+export interface BackgroundCommandOptions {
+  /** See LIVE_IDLE_MS_RANGE. Omit for every non-live caller. */
+  liveIdleMs?: number;
+  /** Real-pointer actions (pointer_*); needs liveIdleMs. */
+  takeover?: LiveTakeoverOption;
+}
+
+const TAKEOVER_REQUEST_KEYS = [
+  "liveIdleMs",
+  "takeoverGrant",
+  "inputTag",
+  "targetPid",
+  "refusedBundleIds",
+];
+const GRANT_ID_PATTERN = /^[A-Za-z0-9-]{16,64}$/;
+const MAX_REFUSED_BUNDLES = 256;
+
+export interface LiveWatchOptions {
+  pid: number;
+  windowId: number;
+  maxEdge: number;
+  minIntervalMs: number;
+  /** More apps whose windows must never be watched; CoWork's own are always excluded. */
+  excludeBundleIds?: string[];
+  /** More processes whose windows must never be watched; this process is always excluded. */
+  excludePids?: number[];
+  /** The session's input tag: its own takeover input is not reported as the person's. */
+  inputTag?: number;
+}
+
+/** A separate `--live-watch` helper process; never the RPC helper. */
+export type LiveWatchProcess = ChildProcessWithoutNullStreams;
+
+export function assertIntegerInRange(
+  name: string,
+  value: unknown,
+  range: { readonly min: number; readonly max: number },
+): asserts value is number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < range.min ||
+    value > range.max
+  ) {
+    throw new RangeError(`${name} must be an integer from ${range.min} to ${range.max}.`);
+  }
+}
+
+function liveWatchArgs(options: LiveWatchOptions): string[] {
+  assertIntegerInRange("pid", options.pid, { min: 1, max: 2 ** 31 - 1 });
+  assertIntegerInRange("windowId", options.windowId, { min: 1, max: 2 ** 32 - 1 });
+  assertIntegerInRange("maxEdge", options.maxEdge, LIVE_WATCH_MAX_EDGE_RANGE);
+  assertIntegerInRange("minIntervalMs", options.minIntervalMs, LIVE_WATCH_MIN_INTERVAL_MS_RANGE);
+  const excludedBundles = [...new Set([...HOST_BUNDLE_IDS, ...(options.excludeBundleIds ?? [])])];
+  const excludedPids = [...new Set([process.pid, ...(options.excludePids ?? [])])];
+  if (
+    excludedBundles.length > MAX_LIVE_WATCH_EXCLUSIONS ||
+    excludedBundles.some((id) => typeof id !== "string" || !BUNDLE_ID_PATTERN.test(id))
+  ) {
+    throw new RangeError(
+      `excludeBundleIds must be valid bundle ids, at most ${MAX_LIVE_WATCH_EXCLUSIONS} in all.`,
+    );
+  }
+  if (excludedPids.length > MAX_LIVE_WATCH_EXCLUSIONS) {
+    throw new RangeError(`excludePids must be at most ${MAX_LIVE_WATCH_EXCLUSIONS} processes.`);
+  }
+  for (const pid of excludedPids) {
+    assertIntegerInRange("excludePids", pid, { min: 1, max: 2 ** 31 - 1 });
+  }
+  // The helper refuses these too (and its parent's bundle); refuse them here before spawning.
+  if (excludedPids.includes(options.pid)) {
+    throw new RangeError("The live window watch never watches CoWork's own windows.");
+  }
+  return [
+    "--live-watch",
+    "--pid",
+    String(options.pid),
+    "--window",
+    String(options.windowId),
+    "--max-edge",
+    String(options.maxEdge),
+    "--min-interval-ms",
+    String(options.minIntervalMs),
+    ...excludedBundles.flatMap((id) => ["--exclude-bundle", id]),
+    ...excludedPids.flatMap((pid) => ["--exclude-pid", String(pid)]),
+    ...(options.inputTag === undefined
+      ? []
+      : (assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
+        ["--input-tag", String(options.inputTag)])),
+  ];
 }
 
 function normalizeError(error: unknown): Error {
@@ -236,6 +367,10 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
   private requestSequence = 0;
   private pending = new Map<string, PendingRequest>();
   private queueTail: Promise<void> = Promise.resolve();
+  // Serializes helper installs with live-watch spawns, so a recompile never replaces the
+  // binary under a watch that is starting.
+  private installTail: Promise<void> = Promise.resolve();
+  private liveWatches = new Set<LiveWatchProcess>();
 
   getHelperPath(): string {
     return HELPER_PATH;
@@ -299,7 +434,21 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
+  /** Stops the RPC helper and every live-watch process. */
   stop(): void {
+    this.stopHelperProcess();
+    this.stopLiveWatches();
+  }
+
+  stopLiveWatches(): void {
+    for (const watch of this.liveWatches) {
+      if (watch.exitCode === null && !watch.killed) watch.kill("SIGTERM");
+    }
+    this.liveWatches.clear();
+  }
+
+  /** Stops only the RPC helper, e.g. to restart it; live watches keep running. */
+  private stopHelperProcess(): void {
     this.rejectAllPending(new HelperTransportError("Computer-use helper stopped."));
     const helper = this.helper;
     this.helper = null;
@@ -593,7 +742,26 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
+  private async withInstallLock<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.installTail;
+    let release!: () => void;
+    this.installTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous.catch(() => undefined);
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
   private async ensureHelperInstalled(): Promise<void> {
+    await this.withInstallLock(() => this.installHelperIfNeeded());
+  }
+
+  /** Call only under withInstallLock. A recompile stops the RPC helper and live watches. */
+  private async installHelperIfNeeded(): Promise<void> {
     const sourcePath = this.getHelperSourcePath();
     if (!sourcePath) {
       throw new Error("Computer-use helper source is missing from bundled resources.");
@@ -738,7 +906,11 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
             ? parsed.error.message
             : `Computer-use helper command '${pending.cmd}' failed.`;
         const code = typeof parsed?.error?.code === "string" ? parsed.error.code : undefined;
-        pending.reject(new HelperCommandError(message, code));
+        const reason =
+          typeof parsed?.error?.reason === "string" && /^[a-z_]{1,64}$/.test(parsed.error.reason)
+            ? parsed.error.reason
+            : undefined;
+        pending.reject(new HelperCommandError(message, code, reason));
       }
     }
   }
@@ -751,8 +923,75 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     }
   }
 
-  async background(request: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.bridgeCommand("background", request, 25_000);
+  async background(
+    request: Record<string, unknown>,
+    options: BackgroundCommandOptions = {},
+  ): Promise<Record<string, unknown>> {
+    // The live-session idle allowance and takeover grant are reachable only through the
+    // typed options, never smuggled in with a request built from tool input.
+    for (const key of TAKEOVER_REQUEST_KEYS)
+      if (Object.prototype.hasOwnProperty.call(request, key))
+        throw new RangeError(`${key} is accepted only as an explicit background option.`);
+    const pointer = typeof request.action === "string" && request.action.startsWith("pointer_");
+    if (pointer !== (options.takeover !== undefined))
+      throw new RangeError("Pointer actions need, and only they take, a live takeover grant.");
+    if (options.liveIdleMs === undefined) {
+      if (options.takeover) throw new RangeError("A takeover grant needs liveIdleMs.");
+      return this.bridgeCommand("background", request, 25_000);
+    }
+    assertIntegerInRange("liveIdleMs", options.liveIdleMs, LIVE_IDLE_MS_RANGE);
+    const takeover = options.takeover;
+    if (!takeover)
+      return this.bridgeCommand(
+        "background",
+        { ...request, liveIdleMs: options.liveIdleMs },
+        25_000,
+      );
+    if (!GRANT_ID_PATTERN.test(takeover.grantId)) throw new RangeError("Invalid takeover grant.");
+    assertIntegerInRange("inputTag", takeover.inputTag, LIVE_INPUT_TAG_RANGE);
+    assertIntegerInRange("targetPid", takeover.targetPid, { min: 1, max: 2 ** 31 - 1 });
+    const refused = [...new Set(takeover.refusedBundleIds)];
+    if (
+      refused.length > MAX_REFUSED_BUNDLES ||
+      refused.some((id) => typeof id !== "string" || !BUNDLE_ID_PATTERN.test(id))
+    )
+      throw new RangeError("refusedBundleIds must be valid bundle ids.");
+    return this.bridgeCommand(
+      "background",
+      {
+        ...request,
+        liveIdleMs: options.liveIdleMs,
+        takeoverGrant: takeover.grantId,
+        inputTag: takeover.inputTag,
+        targetPid: takeover.targetPid,
+        refusedBundleIds: refused,
+      },
+      25_000,
+    );
+  }
+
+  /**
+   * Starts a separate `--live-watch` process of the helper binary for one window. It
+   * never shares the RPC process or its command queue; the caller owns the process and
+   * must stop it (see LiveWatchClient).
+   */
+  async startLiveWatch(options: LiveWatchOptions): Promise<LiveWatchProcess> {
+    if (process.platform !== "darwin") {
+      throw new Error("The live window watch is only available on macOS.");
+    }
+    const args = liveWatchArgs(options);
+    return await this.withInstallLock(async () => {
+      await this.installHelperIfNeeded();
+      if (!(await isExecutable(HELPER_PATH))) {
+        throw new HelperTransportError(`Computer-use helper is missing at ${HELPER_PATH}.`);
+      }
+      const watch = spawn(HELPER_PATH, args, { stdio: ["pipe", "pipe", "pipe"] });
+      this.liveWatches.add(watch);
+      const forget = () => this.liveWatches.delete(watch);
+      watch.once("exit", forget);
+      watch.once("error", forget);
+      return watch;
+    });
   }
 
   private async bridgeCommand<T = unknown>(
@@ -766,7 +1005,8 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
         const id = `req_${++this.requestSequence}`;
         try {
           const result = await new Promise<T>((resolve, reject) => {
-            const payload = `${JSON.stringify({ id, cmd, ...args })}\n`;
+            // id and cmd last, so an args key can never replace them.
+            const payload = `${JSON.stringify({ ...args, id, cmd })}\n`;
             const timer = setTimeout(() => {
               this.pending.delete(id);
               reject(
@@ -806,7 +1046,7 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
             ["ax_inventory_failed", "ax_inventory_unavailable"].includes(error.code || "") &&
             (cmd === "listWindows" || (cmd === "background" && args.action === "observe"))
           ) {
-            this.stop();
+            this.stopHelperProcess();
             continue;
           }
           if (
@@ -825,10 +1065,10 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
               "axFindActionableElement",
             ].includes(cmd)
           ) {
-            this.stop();
+            this.stopHelperProcess();
             continue;
           }
-          if (error instanceof HelperTransportError) this.stop();
+          if (error instanceof HelperTransportError) this.stopHelperProcess();
           throw normalizeError(error);
         }
       }

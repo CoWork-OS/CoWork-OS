@@ -125,6 +125,7 @@ describe("starting a live session", () => {
       "type_text",
       "key",
       "click",
+      "drag",
       "scroll",
       "start_task",
       "end_session",
@@ -241,7 +242,8 @@ describe("starting a live session", () => {
 
 describe("model tools", () => {
   it("map onto native_app through the task's tool registry", async () => {
-    const h = await started();
+    // Background routes only: the person's mouse is never asked for.
+    const h = await started({ settings: { askToUseMouse: false } });
     const observed = await h.adapter.call("observe", {});
     expect(h.executeNativeApp).toHaveBeenLastCalledWith({
       action: "observe",
@@ -1076,4 +1078,170 @@ describe("classifyNativeAppFailure", () => {
     expect(classifyNativeAppFailure(helperError("user_conflict", "held_input")).kind).toBe("held");
     expect(classifyNativeAppFailure(new Error("denied")).kind).toBe("other");
   });
+});
+
+describe("using the person's mouse", () => {
+  const actions = (h: Awaited<ReturnType<typeof started>>) =>
+    h.executeNativeApp.mock.calls
+      .map(([input]) => input as Record<string, unknown>)
+      .filter((input) => input.action !== "observe");
+
+  it("clicks, scrolls and drags with the real pointer at screen points", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    // Frame pixels (1000x500) map to window points (500x250); the window is at (100, 200).
+    expect(await h.adapter.call("click", { x: 300, y: 120 })).toMatchObject({ ok: true });
+    await h.adapter.call("scroll", { x: 10, y: 10, dx: 0, dy: 3 });
+    await h.adapter.call("drag", {
+      path: [
+        { x: 0, y: 0 },
+        { x: 200, y: 100 },
+      ],
+    });
+    expect(actions(h)).toEqual([
+      { action: "pointer_click", x: 250, y: 260 },
+      { action: "pointer_scroll", x: 105, y: 205, scrollX: -0, scrollY: -3 },
+      {
+        action: "pointer_drag",
+        path: [
+          { x: 100, y: 200 },
+          { x: 200, y: 250 },
+        ],
+      },
+    ]);
+    // Each pointer action looks at the window again; the record says which route it took.
+    expect(h.logs("live_action_timing").map((row) => row.route)).toEqual([
+      "pointer",
+      "pointer",
+      "pointer",
+    ]);
+    await h.controller.stop("user_stop");
+  });
+
+  it("stays in the background for the rest of the session after Not now", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (String(input.action).startsWith("pointer_")) throw helperError("takeover_declined");
+      return viewResult(SNAPSHOT_2);
+    });
+    expect(await h.adapter.call("click", { x: 300, y: 120 })).toMatchObject({ ok: true });
+    await h.adapter.call("click", { x: 300, y: 120 });
+    expect(actions(h).map((input) => input.action)).toEqual(["pointer_click", "click", "click"]);
+    expect(h.logs("live_takeover")).toEqual([expect.objectContaining({ answer: "declined" })]);
+    await h.controller.stop("user_stop");
+  });
+
+  it("presses a control with no background route by clicking its centre", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "press") throw helperError("background_unavailable");
+      return viewResult(SNAPSHOT_2);
+    });
+    expect(await h.adapter.call("press", { label: "Bold" })).toMatchObject({ ok: true });
+    expect(actions(h)).toEqual([
+      expect.objectContaining({ action: "press", token: TOKEN_BOLD }),
+      { action: "pointer_click", x: 180, y: 220 },
+    ]);
+    await h.controller.stop("user_stop");
+  });
+
+  it("never asks when the setting is off: drags stay in the background", async () => {
+    const h = await started({ settings: { askToUseMouse: false } });
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "press") throw helperError("background_unavailable");
+      return viewResult(SNAPSHOT_2);
+    });
+    await h.adapter.call("drag", {
+      path: [
+        { x: 0, y: 0 },
+        { x: 200, y: 100 },
+      ],
+    });
+    expect(await h.adapter.call("press", { label: "Bold" })).toMatchObject({ ok: false });
+    expect(actions(h).map((input) => input.action)).toEqual(["drag", "press"]);
+    expect(actions(h)[0]).toMatchObject({
+      path: [
+        { x: 0, y: 0 },
+        { x: 100, y: 50 },
+      ],
+    });
+    await h.controller.stop("user_stop");
+  });
+
+  it("pauses while the person uses the computer, then carries on", async () => {
+    const h = await started({ settings: { liveIdleMs: 300 } });
+    await h.adapter.call("observe", {});
+    let refusals = 2;
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "pointer_click" && refusals-- > 0)
+        throw helperError("stale_snapshot", "person_input");
+      return viewResult(SNAPSHOT_2);
+    });
+    expect(await h.adapter.call("click", { x: 300, y: 120 })).toMatchObject({ ok: true });
+    expect(h.pill.states.some((state) => state.phase === "paused")).toBe(true);
+    expect(actions(h).filter((input) => input.action === "pointer_click")).toHaveLength(3);
+    await h.controller.stop("user_stop");
+  }, 15_000);
+
+  it("titles the session's approval as the mouse ask on the pill", async () => {
+    const h = await started();
+    await h.adapter.call("observe", {});
+    let release!: () => void;
+    h.executeNativeApp.mockImplementationOnce(async () => {
+      const end = h.raiseApproval({
+        id: "req-mouse",
+        taskId: "task-1",
+        status: "pending",
+        requestedAt: 1,
+        questions: [
+          {
+            id: "approval_decision",
+            header: "Approval",
+            question: "Let CoWork use your mouse and keyboard for this live session?",
+            options: [{ label: "Deny" }, { label: "Allow once" }],
+          },
+        ],
+      });
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      end();
+      return viewResult(SNAPSHOT_2);
+    });
+    const call = h.adapter.call("click", { x: 300, y: 120 });
+    const prompt = await h.pill.waitForPrompt("approval");
+    expect(prompt).toMatchObject({
+      id: "req-mouse",
+      title: "Let CoWork use your mouse and keyboard for this session?",
+    });
+    h.pill.act({ type: "answer", promptId: "req-mouse", choice: "allow" });
+    await until(() => h.daemon.respondToInputRequest.mock.calls.length === 1);
+    release();
+    expect(await call).toMatchObject({ ok: true });
+    await h.controller.stop("user_stop");
+  });
+
+  it("stops when the person takes over part way and gives the model a fresh view", async () => {
+    const h = await started({ settings: { liveIdleMs: 300 } });
+    await h.adapter.call("observe", {});
+    h.executeNativeApp.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.action === "pointer_drag") throw helperError("interrupted", "person_input");
+      return viewResult(SNAPSHOT_3);
+    });
+    const result = await h.adapter.call("drag", {
+      path: [
+        { x: 0, y: 0 },
+        { x: 200, y: 100 },
+      ],
+    });
+    expect(result).toMatchObject({ ok: false, interrupted: true });
+    expect(result.outcomeUnknown).toBeUndefined();
+    expect(result.elements).toBeDefined();
+    // Never replayed.
+    expect(actions(h).filter((input) => input.action === "pointer_drag")).toHaveLength(1);
+    await h.controller.stop("user_stop");
+  }, 15_000);
 });

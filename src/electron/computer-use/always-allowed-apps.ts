@@ -93,6 +93,22 @@ export function isValidBundleId(bundleId: unknown): bundleId is string {
   return typeof bundleId === "string" && BUNDLE_ID_PATTERN.test(bundleId);
 }
 
+/**
+ * Apps a live session never clicks or types into once it has the person's mouse and keyboard:
+ * passwords, system settings, CoWork itself, apps that run commands (real key presses in a
+ * terminal or editor would run them), and Finder, Screen Sharing and Docker. Prefix families
+ * end with a dot.
+ */
+export function takeoverRefusedBundleIds(): string[] {
+  const categories: SensitiveAppCategory[] = ["cowork", "passwords", "system", "commands", "files"];
+  return [
+    ...categories.flatMap((category) => SENSITIVE_APPS[category]),
+    ...SENSITIVE_APP_PREFIXES.filter(([, category]) => categories.includes(category)).map(
+      ([prefix]) => prefix,
+    ),
+  ];
+}
+
 /** The sensitive category an app belongs to, if any. */
 export function sensitiveAppCategory(bundleId: unknown): SensitiveAppCategory | undefined {
   if (!isValidBundleId(bundleId)) return undefined;

@@ -9,7 +9,13 @@
  * same task id, such as one the daemon builds for a follow-up, gets nothing. Nothing here is
  * persisted, sent over IPC or exposed to the renderer, so no renderer or model input can
  * register a task or obtain the capability.
+ *
+ * Each entry also carries the session's input tag, which marks the input CoWork posts with the
+ * person's mouse and keyboard, and, once the person allows it for the session, the takeover
+ * grant. Only `native_app`, after the person's own answer to its approval, grants takeover; it
+ * ends with the session and is never stored.
  */
+import { randomBytes, randomUUID } from "node:crypto";
 import { LIVE_SESSION_LIMITS } from "../../../shared/live-session";
 
 export interface LiveTaskTarget {
@@ -59,6 +65,13 @@ const CAPABILITY_BRAND = Symbol("live-session-capability");
 
 interface Entry extends Readonly<LiveTaskTarget> {
   readonly capability: LiveSessionCapability;
+  readonly inputTag: number;
+  takeoverGrantId?: string;
+}
+
+/** A random positive 48-bit integer, safe as a JS number and as the helper's Int64. */
+function newInputTag(): number {
+  return randomBytes(6).readUIntBE(0, 6) || 1;
 }
 
 const entries = new Map<string, Entry>();
@@ -95,8 +108,44 @@ export const LiveTaskRegistry = {
     const checked = validate(target);
     if (entries.has(checked.taskId)) throw new Error("This task already backs a live session.");
     const capability = new LiveSessionCapability(CAPABILITY_BRAND);
-    entries.set(checked.taskId, Object.freeze({ ...checked, capability }));
+    entries.set(checked.taskId, { ...checked, capability, inputTag: newInputTag() });
     return capability;
+  },
+
+  /** The session's input tag, for its window watch; undefined without the capability. */
+  inputTagFor(taskId: string, capability: LiveSessionCapability | undefined): number | undefined {
+    return entryFor(taskId, capability)?.inputTag;
+  },
+
+  /**
+   * Records that the person allowed CoWork to use their mouse and keyboard for this session.
+   * Called by native_app only after the person's own answer to its approval.
+   */
+  grantTakeover(taskId: string, capability: LiveSessionCapability | undefined): boolean {
+    const entry = entryFor(taskId, capability);
+    if (!entry) return false;
+    entry.takeoverGrantId ??= randomUUID();
+    return true;
+  },
+
+  /** The session's takeover (grant, tag, idle allowance), or undefined when not granted. */
+  takeoverFor(
+    taskId: string,
+    capability: LiveSessionCapability | undefined,
+  ): { grantId: string; inputTag: number; liveIdleMs: number; pid: number } | undefined {
+    const entry = entryFor(taskId, capability);
+    if (!entry?.takeoverGrantId) return undefined;
+    return {
+      grantId: entry.takeoverGrantId,
+      inputTag: entry.inputTag,
+      liveIdleMs: entry.liveIdleMs,
+      pid: entry.pid,
+    };
+  },
+
+  /** Whether the task is a live session's, through its own capability (for the approval). */
+  isLiveSession(taskId: string, capability: LiveSessionCapability | undefined): boolean {
+    return entryFor(taskId, capability) !== undefined;
   },
 
   unregister(taskId: string): void {

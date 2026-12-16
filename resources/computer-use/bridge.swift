@@ -1869,6 +1869,7 @@ final class BackgroundController {
         let liveIdle=try liveIdleSeconds(r)
         try requireSession()
         if action == "launch" { return try launch(r) }
+        if action.hasPrefix("pointer_") { return try TakeoverInput.shared.handle(r, action: action, liveIdle: liveIdle) }
         guard let pid=(r["pid"] as? NSNumber)?.int32Value, pid>0,
               let wid=(r["windowId"] as? NSNumber)?.uint32Value, wid>0 else { throw fail("Exact pid and windowId required", "invalid_args") }
         if action == "observe" { return try observe(session,pid,wid,r["screenshot"] as? Bool ?? true) }
@@ -2230,11 +2231,350 @@ func liveFrontmostApplication() -> NSRunningApplication? {
 	return NSWorkspace.shared.frontmostApplication
 }
 
+// MARK: - Live takeover input
+//
+// Live-session takeover: a deliberate, opt-in policy change. Background control posts
+// events to one process and leaves the person's pointer alone; some apps (browser page
+// content, canvases, drags) ignore that. After the person allows it for one live session,
+// the controller sends `pointer_*` actions that post real input through the HID event tap:
+// the cursor moves and the app in front receives it. Every event carries the session's
+// `inputTag` in eventSourceUserData, so the person's own input is told apart. Any person
+// input since the action began stops it before the next event (a held button is always
+// released), and nothing starts until the person has been still for `liveIdleMs`.
+// Requests need `liveIdleMs`, a takeover grant id and an input tag; no other caller sends them.
+
+/// Watches the person's input through a listen-only event tap, ignoring CoWork's tagged events.
+final class PersonInputWatcher {
+    static let shared = PersonInputWatcher()
+    private let lock = NSLock()
+    private var tag: Int64 = 0
+    private var lastPersonInput: TimeInterval = 0
+    private var started = false
+    private(set) var keysWatched = false
+    private var keyBaseline: Int64 = 0
+    private var ownKeyDowns: Int64 = 0
+    private var tap: CFMachPort?
+
+    func setTag(_ value: Int64) { lock.lock(); tag = value; lock.unlock() }
+
+    /// Starts the tap once. Mouse events need only Accessibility; keys may need Input
+    /// Monitoring, and without it key input is read from system counters instead.
+    func start() throws {
+        lock.lock(); let already = started; lock.unlock()
+        if already { return }
+        let mouse: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+            .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+        let keys: [CGEventType] = [.keyDown, .flagsChanged]
+        func mask(_ types: [CGEventType]) -> CGEventMask { types.reduce(0) { $0 | (CGEventMask(1) << $1.rawValue) } }
+        let ready = DispatchSemaphore(value: 0)
+        var created: CFMachPort?, withKeys = false
+        let thread = Thread { [weak self] in
+            guard let self else { ready.signal(); return }
+            let info = Unmanaged.passUnretained(self).toOpaque()
+            let callback: CGEventTapCallBack = { _, type, event, info in
+                guard let info else { return Unmanaged.passUnretained(event) }
+                let watcher = Unmanaged<PersonInputWatcher>.fromOpaque(info).takeUnretainedValue()
+                watcher.observe(type: type, event: event)
+                return Unmanaged.passUnretained(event)
+            }
+            created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                        eventsOfInterest: mask(mouse + keys), callback: callback, userInfo: info)
+            withKeys = created != nil
+            if created == nil {
+                created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                            eventsOfInterest: mask(mouse), callback: callback, userInfo: info)
+            }
+            if let tap = created {
+                let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+            ready.signal()
+            if created != nil { CFRunLoopRun() }
+        }
+        thread.name = "cowork-person-input"
+        thread.start()
+        ready.wait()
+        guard let tap = created else {
+            throw BridgeFailure(message: "Accessibility permission is required to tell your input from CoWork's", code: "permission_required")
+        }
+        lock.lock()
+        self.tap = tap
+        started = true
+        keysWatched = withKeys
+        keyBaseline = Int64(CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown))
+        // Until the tap has seen anything, the system's idle clock stands in.
+        lastPersonInput = ProcessInfo.processInfo.systemUptime - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+        lock.unlock()
+    }
+
+    private func observe(type: CGEventType, event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            lock.lock(); let tap = self.tap; lock.unlock()
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return
+        }
+        let mark = event.getIntegerValueField(.eventSourceUserData)
+        lock.lock()
+        if tag == 0 || mark != tag { lastPersonInput = ProcessInfo.processInfo.systemUptime }
+        lock.unlock()
+    }
+
+    /// Counts a key CoWork posted, for the counter fallback when keys aren't watched.
+    func postedKeyDown() { lock.lock(); ownKeyDowns += 1; lock.unlock() }
+
+    /// The uptime of the person's latest input.
+    func lastInput() -> TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        if !keysWatched {
+            let keysNow = Int64(CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown))
+            if keysNow - keyBaseline - ownKeyDowns > 0 {
+                lastPersonInput = ProcessInfo.processInfo.systemUptime
+                keyBaseline = keysNow; ownKeyDowns = 0
+            }
+        }
+        return lastPersonInput
+    }
+    func inputSince(_ uptime: TimeInterval) -> Bool { lastInput() > uptime }
+    func idleSeconds() -> TimeInterval { ProcessInfo.processInfo.systemUptime - lastInput() }
+}
+
+final class TakeoverInput {
+    static let shared = TakeoverInput()
+    private static let hostBundles: Set<String> = ["com.cowork-os.app", "com.cowork-os.app.dev", "com.github.Electron"]
+    private let watcher = PersonInputWatcher.shared
+
+    private func fail(_ message: String, _ code: String = "background_unavailable", _ reason: String? = nil) -> BridgeFailure {
+        BridgeFailure(message: message, code: code, reason: reason)
+    }
+
+    func handle(_ r: [String: Any], action: String, liveIdle: TimeInterval?) throws -> [String: Any] {
+        guard let liveIdle else { throw fail("Takeover input is only for live sessions", "invalid_args") }
+        guard let grant = r["takeoverGrant"] as? String, grant.range(of: "^[A-Za-z0-9-]{16,64}$", options: .regularExpression) != nil else {
+            throw fail("Takeover input needs the session's grant", "takeover_not_granted")
+        }
+        guard let tagNumber = r["inputTag"] as? NSNumber, CFGetTypeID(tagNumber) != CFBooleanGetTypeID(),
+              tagNumber.int64Value > 0, tagNumber.doubleValue == Double(tagNumber.int64Value) else {
+            throw fail("Takeover input needs the session's input tag", "invalid_args")
+        }
+        let tag = tagNumber.int64Value
+        // Every point must land on a window of the session's own app: dialogs, the Dock, other
+        // apps and CoWork's own windows on top refuse the action.
+        guard let targetNumber = r["targetPid"] as? NSNumber, CFGetTypeID(targetNumber) != CFBooleanGetTypeID(),
+              targetNumber.int32Value > 0, targetNumber.doubleValue == Double(targetNumber.int32Value) else {
+            throw fail("Takeover input needs the session's app", "invalid_args")
+        }
+        let targetPid = targetNumber.int32Value
+        // Exact ids, or families ending in "." matched by prefix; case is ignored.
+        let refusedIds = (r["refusedBundleIds"] as? [String] ?? []).prefix(256).map { $0.lowercased() }
+        func isRefused(_ bundle: String) -> Bool {
+            let id = bundle.lowercased()
+            return TakeoverInput.hostBundles.contains(bundle) || refusedIds.contains { $0.hasSuffix(".") ? id.hasPrefix($0) : id == $0 }
+        }
+        try watcher.start()
+        watcher.setTag(tag)
+        // Nothing starts until the person has been still long enough and holds nothing down.
+        guard watcher.idleSeconds() >= liveIdle, !heldInput() else {
+            throw fail("You're using the computer, so nothing was done", "stale_snapshot", "person_input")
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        let pointerBefore = CGEvent(source: nil)?.location ?? .zero
+        var sent = 0
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw fail("Input source unavailable") }
+        func stamp(_ e: CGEvent) { e.setIntegerValueField(.eventSourceUserData, value: tag) }
+        func ensureStill() throws {
+            if watcher.inputSince(start) {
+                // Part way through, the person has taken over on purpose: the state is theirs
+                // to see, not an unknown outcome. The caller looks again before anything else.
+                throw fail(sent == 0 ? "You used the computer, so nothing was done" : "You used the computer, so CoWork stopped part way. Look again before going on",
+                           sent == 0 ? "stale_snapshot" : "interrupted", "person_input")
+            }
+        }
+        func post(_ e: CGEvent) throws { try ensureStill(); stamp(e); e.post(tap: .cghidEventTap); sent += 1 }
+        func point(_ obj: [String: Any]) throws -> CGPoint {
+            guard let x = obj["x"] as? Double, let y = obj["y"] as? Double, x.isFinite, y.isFinite else { throw fail("Screen point required", "invalid_args") }
+            let p = CGPoint(x: x, y: y)
+            guard NSScreen.screens.contains(where: { screenRect($0).contains(p) }) else { throw fail("That point is off every screen", "invalid_args") }
+            guard let top = topWindowOwner(at: p), top.pid == targetPid else {
+                throw fail("Something else is over that point, so nothing was done", "stale_snapshot", "covered")
+            }
+            if isRefused(top.bundle) { throw fail("CoWork doesn't act in that app", "refused_target") }
+            return p
+        }
+        func flags(_ list: Any?) throws -> CGEventFlags {
+            var f: CGEventFlags = []
+            for m in list as? [String] ?? [] {
+                switch m { case "command": f.insert(.maskCommand); case "shift": f.insert(.maskShift); case "control": f.insert(.maskControl); case "option": f.insert(.maskAlternate); default: throw fail("Unknown modifier", "invalid_args") }
+            }
+            return f
+        }
+        func frontmostAllowed() throws {
+            let front = liveFrontmostApplication()
+            guard front?.processIdentifier == targetPid else { throw fail("The session's app isn't in front, so nothing was typed", "stale_snapshot", "covered") }
+            if isRefused(front?.bundleIdentifier ?? "") { throw fail("CoWork doesn't type into that app", "refused_target") }
+        }
+        func move(to p: CGPoint) throws {
+            guard let e = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) else { throw fail("Input creation failed", "outcome_unknown") }
+            try post(e)
+        }
+        switch action {
+        case "pointer_click":
+            let p = try point(r)
+            let right = r["button"] as? String == "right"
+            let clicks = (r["double"] as? Bool) == true ? 2 : 1
+            let f = try flags(r["modifiers"])
+            try move(to: p); usleep(25_000)
+            for click in 1...clicks {
+                guard let down = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseDown : .leftMouseDown, mouseCursorPosition: p, mouseButton: right ? .right : .left),
+                      let up = CGEvent(mouseEventSource: source, mouseType: right ? .rightMouseUp : .leftMouseUp, mouseCursorPosition: p, mouseButton: right ? .right : .left) else { throw fail("Input creation failed", "outcome_unknown") }
+                down.flags = f; up.flags = f
+                down.setIntegerValueField(.mouseEventClickState, value: Int64(click)); up.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+                try post(down); usleep(15_000)
+                stamp(up); up.post(tap: .cghidEventTap); sent += 1
+                if click < clicks { usleep(60_000) }
+            }
+        case "pointer_drag":
+            guard let path = r["path"] as? [[String: Any]], path.count >= 2, path.count <= 400 else { throw fail("A drag needs 2 to 400 points", "invalid_args") }
+            let points = try path.map { try point($0) }
+            // Bounded well inside the host's 25 s reply timeout: at most 1500 moves (about 9 s).
+            var total = 0
+            for (a, b) in zip(points, points.dropFirst()) { total += max(1, Int((hypot(b.x - a.x, b.y - a.y) / 8).rounded(.up))) }
+            guard total <= 1500 else { throw fail("That drag is too long; split it", "invalid_args") }
+            try move(to: points[0]); usleep(25_000)
+            guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: points[0], mouseButton: .left) else { throw fail("Input creation failed", "outcome_unknown") }
+            try post(down)
+            DragGuard.begin(at: points[0], tag: tag)
+            defer { DragGuard.end() }
+            var last = points[0]
+            // The button is always released, even when the person takes over mid-drag.
+            func release(at p: CGPoint) { if let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) { stamp(up); up.post(tap: .cghidEventTap); sent += 1 } }
+            do {
+                for next in points.dropFirst() {
+                    let steps = max(1, Int((hypot(next.x - last.x, next.y - last.y) / 8).rounded(.up)))
+                    for i in 1...steps {
+                        let t = CGFloat(i) / CGFloat(steps)
+                        let p = CGPoint(x: last.x + (next.x - last.x) * t, y: last.y + (next.y - last.y) * t)
+                        guard let drag = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left) else { throw fail("Input creation failed", "outcome_unknown") }
+                        try post(drag); DragGuard.moved(to: p); usleep(6_000)
+                    }
+                    last = next
+                }
+            } catch { release(at: last); throw error }
+            release(at: last)
+        case "pointer_scroll":
+            let p = try point(r)
+            guard let dx = r["scrollX"] as? Int, let dy = r["scrollY"] as? Int, abs(dx) <= 1000, abs(dy) <= 1000,
+                  let wheel = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0) else { throw fail("Invalid scroll", "invalid_args") }
+            try move(to: p); usleep(20_000)
+            wheel.location = p
+            try post(wheel)
+        case "pointer_key", "pointer_type":
+            try frontmostAllowed()
+            let f = try flags(r["modifiers"])
+            let code = (r["keyCode"] as? NSNumber)?.uint16Value ?? 0
+            let text = r["text"] as? String ?? ""
+            guard text.utf16.count <= 2000, action == "pointer_key" || (!text.isEmpty && f.isEmpty && code == 0) else { throw fail("Invalid text", "invalid_args") }
+            // Clipboard, quit, hide, minimize and global shortcuts stay blocked: through the HID
+            // tap they would act on the whole system, not just the app.
+            let command = f.contains(.maskCommand)
+            if (command && [4, 7, 8, 9, 12, 46, 48, 49, 50].contains(Int(code))) ||
+               (command && f.contains(.maskAlternate) && code == 53) ||
+               (f.contains(.maskControl) && (123...126).contains(Int(code))) ||
+               (f.contains(.maskControl) && command && code == 12) {
+                throw fail("Clipboard/global/quit shortcut is blocked", "unsupported_shortcut")
+            }
+            let chunks = action == "pointer_type" ? text.unicodeScalars.map { String($0) } : [""]
+            for chunk in chunks {
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { throw fail("Input creation failed", "outcome_unknown") }
+                down.flags = f; up.flags = f
+                if !chunk.isEmpty { let units = Array(chunk.utf16); units.withUnsafeBufferPointer { buf in if let base = buf.baseAddress { down.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: base); up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: base) } } }
+                try frontmostAllowed()
+                try ensureStill()
+                watcher.postedKeyDown()
+                try post(down)
+                stamp(up); up.post(tap: .cghidEventTap); sent += 1
+                usleep(4_000)
+            }
+        default:
+            throw fail("Unknown takeover action", "invalid_args")
+        }
+        let front = liveFrontmostApplication()
+        return ["action": action, "dispatch": "acknowledged", "route": "pointer", "effect": "unverified", "events": sent,
+                "pointerBefore": ["x": pointerBefore.x, "y": pointerBefore.y],
+                "frontmostBundleId": front?.bundleIdentifier ?? "", "frontmostPid": Int(front?.processIdentifier ?? 0),
+                "uptimeMs": TakeoverInput.uptimeMs(),
+                "note": "Take a fresh observation and verify the requested outcome."]
+    }
+
+    private func heldInput() -> Bool {
+        let held: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+        return NSEvent.pressedMouseButtons != 0 || !CGEventSource.flagsState(.hidSystemState).intersection(held).isEmpty
+    }
+
+    /// A screen in global top-left coordinates, as CGEvent locations use.
+    private func screenRect(_ screen: NSScreen) -> CGRect {
+        let mainHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let f = screen.frame
+        return CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
+    }
+
+    /// The owner of the topmost visible window under a global point, at any layer: dialogs,
+    /// panels, the Dock and CoWork's own windows count as covering the app beneath.
+    private func topWindowOwner(at p: CGPoint) -> (pid: pid_t, bundle: String)? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for row in rows {
+            guard let raw = row[kCGWindowBounds as String] as? [String: Any],
+                  let b = CGRect(dictionaryRepresentation: raw as CFDictionary), b.contains(p),
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+            if let alpha = row[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue <= 0.01 { continue }
+            return (pid, NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
+        }
+        return nil
+    }
+
+    /// The helper's uptime clock, in ms.
+    static func uptimeMs() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+}
+
+/// A drag in progress, so a helper stopped mid-drag (SIGTERM from the host) still releases the
+/// person's mouse button before it exits.
+enum DragGuard {
+    private static let lock = NSLock()
+    private static var state: (point: CGPoint, tag: Int64)?
+    private static var source: DispatchSourceSignal?
+
+    static func begin(at point: CGPoint, tag: Int64) {
+        lock.lock(); state = (point, tag); lock.unlock()
+        installOnce()
+    }
+    static func moved(to point: CGPoint) { lock.lock(); if let s = state { state = (point, s.tag) }; lock.unlock() }
+    static func end() { lock.lock(); state = nil; lock.unlock() }
+
+    private static func installOnce() {
+        lock.lock(); defer { lock.unlock() }
+        if source != nil { return }
+        signal(SIGTERM, SIG_IGN)
+        let s = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue.global())
+        s.setEventHandler {
+            lock.lock(); let current = state; lock.unlock()
+            if let current, let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: current.point, mouseButton: .left) {
+                up.setIntegerValueField(.eventSourceUserData, value: current.tag)
+                up.post(tap: .cghidEventTap)
+            }
+            exit(143)
+        }
+        s.resume()
+        source = s
+    }
+}
+
 // MARK: - Live window watch
 
 /// Arguments of `bridge --live-watch --pid <pid> --window <windowId> --max-edge <px>
-/// --min-interval-ms <ms> [--exclude-bundle <id>]... [--exclude-pid <pid>]...`.
-/// Windows owned by an excluded bundle or process (the host's own) are never watched.
+/// --min-interval-ms <ms> [--exclude-bundle <id>]... [--exclude-pid <pid>]... [--input-tag <n>]`.
+/// Windows owned by an excluded bundle or process (the host's own) are never watched. Input
+/// events carrying `--input-tag` (the live session's own takeover input) are not the person's.
 struct LiveWatchArguments {
 	static let maxEdgeRange = 64...2048
 	static let minIntervalRange = 200...10_000
@@ -2246,11 +2586,13 @@ struct LiveWatchArguments {
 	let minIntervalMs: Int
 	let excludedBundles: Set<String>
 	let excludedPids: Set<pid_t>
+	let inputTag: Int64
 
 	static func parse(_ arguments: [String]) -> LiveWatchArguments? {
 		var values: [String: Int] = [:]
 		var excludedBundles: Set<String> = []
 		var excludedPids: Set<pid_t> = []
+		var inputTag: Int64 = 0
 		var index = 0
 		while index < arguments.count {
 			guard index + 1 < arguments.count else { return nil }
@@ -2268,6 +2610,9 @@ struct LiveWatchArguments {
 			case "--exclude-pid":
 				guard excludedPids.count < maxExclusions, let number = Int32(value), number > 0 else { return nil }
 				excludedPids.insert(number)
+			case "--input-tag":
+				guard inputTag == 0, let number = Int64(value), number > 0 else { return nil }
+				inputTag = number
 			default:
 				return nil
 			}
@@ -2280,7 +2625,7 @@ struct LiveWatchArguments {
 		else { return nil }
 		return LiveWatchArguments(
 			pid: pid_t(pid), windowId: CGWindowID(window), maxEdge: maxEdge, minIntervalMs: interval,
-			excludedBundles: excludedBundles, excludedPids: excludedPids)
+			excludedBundles: excludedBundles, excludedPids: excludedPids, inputTag: inputTag)
 	}
 
 	/// An integer JSON value inside `range`; booleans and fractions are refused.
@@ -2416,6 +2761,8 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 	private let windowId: CGWindowID
 	private let excludedBundles: Set<String>
 	private let excludedPids: Set<pid_t>
+	/// The session's takeover input tag (0: none); tagged events are CoWork's, not the person's.
+	private let inputTag: Int64
 	private let output = LiveWatchOutput()
 	private let frameQueue = DispatchQueue(label: "live-watch.frames")
 	// Frame-queue state: the byte budget and the newest frame waiting for it.
@@ -2445,6 +2792,7 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 		windowId = arguments.windowId
 		excludedBundles = arguments.excludedBundles
 		excludedPids = arguments.excludedPids
+		inputTag = arguments.inputTag
 		maxEdge = arguments.maxEdge
 		minIntervalMs = arguments.minIntervalMs
 		super.init()
@@ -2713,18 +3061,25 @@ final class LiveWatch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 		// ask the user, so it is installed only when one of them is already granted.
 		let keyboardGranted = AXIsProcessTrusted() || CGPreflightListenEventAccess()
 		let keys = !keyboardGranted ? nil : NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-			// Only the Escape comparison reads the event; nothing else about the key is used.
-			self?.keyPressed(isEscape: event.keyCode == LiveWatch.escapeKeyCode && !event.isARepeat)
+			// Only the Escape comparison and the takeover tag are read; nothing else about the key.
+			guard let self, !self.isOwnInput(event) else { return }
+			self.keyPressed(isEscape: event.keyCode == LiveWatch.escapeKeyCode && !event.isARepeat)
 		}
 		let pointerEvents: NSEvent.EventTypeMask = [
 			.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
 			.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
 		]
-		let pointer = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents) { [weak self] _ in
-			self?.activity("mouse", at: LiveWatch.nowMs())
+		let pointer = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents) { [weak self] event in
+			guard let self, !self.isOwnInput(event) else { return }
+			self.activity("mouse", at: LiveWatch.nowMs())
 		}
 		monitors = [keys, pointer].compactMap { $0 }
 		return (keys != nil, pointer != nil)
+	}
+
+	/// Input the live session posted itself while it has the mouse (see TakeoverInput).
+	private func isOwnInput(_ event: NSEvent) -> Bool {
+		inputTag != 0 && event.cgEvent?.getIntegerValueField(.eventSourceUserData) == inputTag
 	}
 
 	/// Privacy: only "a key was pressed" leaves this process, plus a flag for Escape.

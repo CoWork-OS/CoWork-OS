@@ -338,3 +338,65 @@ describe("background liveIdleMs option", () => {
     },
   );
 });
+
+describe("background takeover option", () => {
+  const pointer = { action: "pointer_click", x: 10, y: 20, session: "s" };
+  const takeover = {
+    grantId: "0123456789abcdef-grant",
+    inputTag: 123456789,
+    targetPid: 4242,
+    refusedBundleIds: ["com.apple.Passwords", "com.jetbrains."],
+  };
+
+  it("passes the grant, tag and refused apps only with a pointer action", async () => {
+    const { runtime } = await freshRuntime();
+    await runtime.background(pointer, { liveIdleMs: 800, takeover });
+    expect(mocks.requests[0]).toMatchObject({
+      action: "pointer_click",
+      liveIdleMs: 800,
+      takeoverGrant: takeover.grantId,
+      inputTag: takeover.inputTag,
+      targetPid: 4242,
+      refusedBundleIds: takeover.refusedBundleIds,
+    });
+  });
+
+  it.each([
+    ["a pointer action without a grant", pointer, { liveIdleMs: 800 }],
+    ["a grant without liveIdleMs", pointer, { takeover }],
+    ["a grant on a background action", { action: "press", pid: 1 }, { liveIdleMs: 800, takeover }],
+    ["a bad grant id", pointer, { liveIdleMs: 800, takeover: { ...takeover, grantId: "x" } }],
+    ["a bad tag", pointer, { liveIdleMs: 800, takeover: { ...takeover, inputTag: 0 } }],
+    ["a bad target", pointer, { liveIdleMs: 800, takeover: { ...takeover, targetPid: 0 } }],
+    [
+      "a bad refused id",
+      pointer,
+      { liveIdleMs: 800, takeover: { ...takeover, refusedBundleIds: ["bad id"] } },
+    ],
+  ])("refuses %s before anything is sent", async (_name, request, options) => {
+    const { runtime } = await freshRuntime();
+    await expect(runtime.background(request, options)).rejects.toThrow(RangeError);
+    expect(mocks.requests).toHaveLength(0);
+  });
+
+  it.each(["takeoverGrant", "inputTag", "targetPid", "refusedBundleIds"])(
+    "never accepts %s inside the request itself",
+    async (key) => {
+      const { runtime } = await freshRuntime();
+      await expect(
+        runtime.background({ ...pointer, [key]: 1 }, { liveIdleMs: 800, takeover }),
+      ).rejects.toThrow(/explicit background option/);
+      expect(mocks.requests).toHaveLength(0);
+    },
+  );
+
+  it("gives the window watch the session's input tag", async () => {
+    const { runtime } = await freshRuntime();
+    await runtime.startLiveWatch({ ...watchOptions, inputTag: 42 });
+    const args = mocks.spawn.mock.calls[0][1] as string[];
+    expect(args.slice(-2)).toEqual(["--input-tag", "42"]);
+    await expect(runtime.startLiveWatch({ ...watchOptions, inputTag: 1.5 })).rejects.toThrow(
+      RangeError,
+    );
+  });
+});

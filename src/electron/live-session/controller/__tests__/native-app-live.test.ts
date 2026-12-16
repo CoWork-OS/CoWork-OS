@@ -236,3 +236,160 @@ describe("LiveTaskRegistry", () => {
     expect(capability.approvalWaitSince()).toBeUndefined();
   });
 });
+
+describe("native_app pointer actions (the person's mouse)", () => {
+  const click = { action: "pointer_click", x: 250, y: 260 };
+
+  it("are refused for any task that is not the live session's own instance", async () => {
+    register();
+    const other = fixture("live-task"); // same task, no capability
+    await expect(other.tools.run(click)).rejects.toMatchObject({ code: "takeover_not_granted" });
+    const regular = fixture("regular-task");
+    await expect(regular.tools.run(click)).rejects.toMatchObject({ code: "takeover_not_granted" });
+    expect(other.runtime.background).not.toHaveBeenCalled();
+    expect(other.daemon.requestApproval).not.toHaveBeenCalled();
+    expect(regular.runtime.background).not.toHaveBeenCalled();
+  });
+
+  it("ask the person once, never auto-approved, and pass the grant as a typed option", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    await f.tools.run(click);
+    await f.tools.run({ action: "pointer_type", text: "secret words" });
+    expect(f.daemon.requestApproval).toHaveBeenCalledTimes(1);
+    const [, type, , details, options] = f.daemon.requestApproval.mock.calls[0] as unknown[];
+    expect(type).toBe("computer_use");
+    expect(details).toMatchObject({ kind: "live_takeover", liveSession: true });
+    expect(options).toEqual({
+      allowAutoApprove: false,
+      requireExplicitApproval: true,
+      noStandingApproval: true,
+    });
+    // The pill mirrors it: the approval was raised while the controller's call waited.
+    expect(f.waitSeen()).toEqual(expect.any(Number));
+
+    const [request, option] = f.runtime.background.mock.calls[0] as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    expect(request).toMatchObject(click);
+    for (const key of ["liveIdleMs", "takeoverGrant", "inputTag", "refusedBundleIds"])
+      expect(request).not.toHaveProperty(key);
+    const takeover = LiveTaskRegistry.takeoverFor("live-task", capability);
+    expect(option).toEqual({
+      liveIdleMs: 900,
+      takeover: {
+        grantId: takeover?.grantId,
+        inputTag: takeover?.inputTag,
+        targetPid: 42,
+        refusedBundleIds: expect.arrayContaining([
+          "com.apple.finder",
+          "com.apple.Passwords",
+          "com.apple.systempreferences",
+          "com.apple.Terminal",
+          "com.jetbrains.",
+        ]),
+      },
+    });
+    // Typed text is recorded as a length only.
+    const records = f.daemon.logEvent.mock.calls.map((call) => call[2] as Record<string, unknown>);
+    expect(JSON.stringify(records)).not.toContain("secret words");
+    expect(records).toEqual(
+      expect.arrayContaining([expect.objectContaining({ route: "pointer", textLength: 12 })]),
+    );
+  });
+
+  it("send nothing when the person says no, and ask again next time", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    f.daemon.requestApproval.mockResolvedValue(false);
+    await expect(f.tools.run(click)).rejects.toMatchObject({ code: "takeover_declined" });
+    expect(f.runtime.background).not.toHaveBeenCalled();
+    expect(LiveTaskRegistry.takeoverFor("live-task", capability)).toBeUndefined();
+  });
+
+  it("treat the person taking over part way as their doing, not an unknown outcome", async () => {
+    const { HelperCommandError } = await import("../../../computer-use/helper-runtime");
+    const capability = register();
+    const f = fixture("live-task", capability);
+    f.runtime.background.mockRejectedValueOnce(
+      new HelperCommandError("stopped part way", "interrupted", "person_input"),
+    );
+    await expect(
+      f.tools.run({
+        action: "pointer_drag",
+        path: [
+          { x: 250, y: 260 },
+          { x: 300, y: 300 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "interrupted" });
+    // Further actions are still allowed: nothing is left unresolved.
+    await f.tools.run(click);
+    expect(f.runtime.background).toHaveBeenCalledTimes(2);
+  });
+
+  it("are gone with the session", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    await f.tools.run(click);
+    LiveTaskRegistry.unregister("live-task");
+    await expect(f.tools.run(click)).rejects.toMatchObject({ code: "takeover_not_granted" });
+  });
+
+  it("refuse arguments outside the pointer schema", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    await expect(f.tools.run({ ...click, takeoverGrant: "x".repeat(20) })).rejects.toThrow();
+    await expect(
+      f.tools.run({ action: "pointer_drag", path: [{ x: 250, y: 260 }] }),
+    ).rejects.toThrow();
+    expect(f.runtime.background).not.toHaveBeenCalled();
+  });
+});
+
+describe("LiveTaskRegistry takeover", () => {
+  it("grants only through the capability, keeps one tag per session, and ends with it", () => {
+    const capability = register();
+    const tag = LiveTaskRegistry.inputTagFor("live-task", capability);
+    expect(tag).toEqual(expect.any(Number));
+    expect(Number.isSafeInteger(tag) && (tag as number) > 0).toBe(true);
+    expect(LiveTaskRegistry.inputTagFor("live-task", undefined)).toBeUndefined();
+    expect(LiveTaskRegistry.grantTakeover("live-task", undefined)).toBe(false);
+    expect(LiveTaskRegistry.takeoverFor("live-task", capability)).toBeUndefined();
+    expect(LiveTaskRegistry.grantTakeover("live-task", capability)).toBe(true);
+    const first = LiveTaskRegistry.takeoverFor("live-task", capability);
+    expect(first).toEqual({
+      grantId: expect.any(String),
+      inputTag: tag,
+      liveIdleMs: 900,
+      pid: 42,
+    });
+    LiveTaskRegistry.grantTakeover("live-task", capability);
+    expect(LiveTaskRegistry.takeoverFor("live-task", capability)).toEqual(first);
+    LiveTaskRegistry.unregister("live-task");
+    expect(LiveTaskRegistry.takeoverFor("live-task", capability)).toBeUndefined();
+    const next = register();
+    expect(LiveTaskRegistry.takeoverFor("live-task", next)).toBeUndefined();
+  });
+});
+
+describe("the mouse ask card", () => {
+  it("offers only Deny and a one-time Allow, never Always allow", async () => {
+    const capability = register();
+    const f = fixture("live-task", capability);
+    void f.tools.run({ action: "pointer_click", x: 1, y: 1 });
+    await vi.waitFor(() => expect(f.daemon.requestApproval).toHaveBeenCalled());
+    const [, type, description, details] = f.daemon.requestApproval.mock.calls[0] as [
+      unknown,
+      string,
+      string,
+      unknown,
+    ];
+    const request = buildAssistantApprovalRequest(type, description, details);
+    expect(request.questions[0]?.options?.map((option) => option.label)).toEqual([
+      "Deny",
+      "Allow once",
+    ]);
+  });
+});

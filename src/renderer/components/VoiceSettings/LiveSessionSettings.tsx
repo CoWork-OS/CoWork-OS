@@ -495,6 +495,28 @@ export function LiveSessionSettings() {
           </div>
 
           <div className="settings-field">
+            <label className="settings-checkbox-label">
+              <span>
+                Ask to use my mouse when needed
+                <span className="settings-hint live-session-inline-hint">
+                  Some things, like clicks in web pages and drawing, need your pointer. CoWork asks
+                  once per session, and stops the moment you touch the mouse or keyboard.
+                </span>
+              </span>
+              <span className="toggle-switch">
+                <input
+                  type="checkbox"
+                  aria-label="Ask to use my mouse when needed"
+                  checked={settings.askToUseMouse}
+                  disabled={saving}
+                  onChange={(event) => void save({ askToUseMouse: event.target.checked })}
+                />
+                <span className="toggle-slider" />
+              </span>
+            </label>
+          </div>
+
+          <div className="settings-field">
             <label htmlFor="live-session-decider">Quick checks</label>
             <select
               id="live-session-decider"

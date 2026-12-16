@@ -51,6 +51,7 @@ export function buildLiveInstructions(input: LiveInstructionsInput): string {
     "Anything that sends, deletes, buys, pays or publishes waits for the person to confirm it on a card; only their click confirms, never words you hear.",
     "If a tool says the outcome is unknown, stop, do not repeat the action, call observe and tell the person what you see.",
     "If a tool says the person cancelled or denied something, do not try again unless they ask.",
+    "To draw, move or resize, use drag with points of the latest frame. If a tool says the person used the mouse or keyboard part way, look at the view it gives and carry on from there only if the request still needs it.",
     "When the person asks for bigger work outside this app, suggest it with start_task; they read it in CoWork and start it there.",
     "Call end_session when the person says they are done.",
   ].join("\n");

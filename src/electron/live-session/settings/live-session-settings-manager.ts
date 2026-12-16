@@ -154,6 +154,7 @@ export function normalizeLiveSessionSettings(value: unknown): LiveSessionSetting
     },
     ignoreSpeechNotForCoWork: raw.ignoreSpeechNotForCoWork === true,
     spokenReplies: raw.spokenReplies === true,
+    askToUseMouse: raw.askToUseMouse !== false,
     idleTimeoutSec: clamp(
       raw.idleTimeoutSec,
       limits.idleTimeoutSec,

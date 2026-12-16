@@ -25,6 +25,7 @@ export const LIVE_TOOL_NAMES = [
   "key",
   "click",
   "scroll",
+  "drag",
   "look",
   "start_task",
   "end_session",
@@ -133,6 +134,17 @@ const ScrollArgs = z
   })
   .strict();
 
+/** The most points one drag may pass through. */
+export const MAX_DRAG_POINTS = 20;
+const DragArgs = z
+  .object({
+    path: z
+      .array(z.object({ x: Coordinate, y: Coordinate }).strict())
+      .min(2)
+      .max(MAX_DRAG_POINTS),
+  })
+  .strict();
+
 /** One step of `steps`: a single action's name in `action`, with that action's fields. */
 const LiveStep = z.discriminatedUnion("action", [
   PressArgs.extend({ action: z.literal("press") }),
@@ -141,6 +153,7 @@ const LiveStep = z.discriminatedUnion("action", [
   KeyArgs.extend({ action: z.literal("key") }),
   ClickArgs.extend({ action: z.literal("click") }),
   ScrollArgs.extend({ action: z.literal("scroll") }),
+  DragArgs.extend({ action: z.literal("drag") }),
 ]);
 export type LiveStep = z.infer<typeof LiveStep>;
 
@@ -163,6 +176,7 @@ export const LIVE_TOOL_ARGS = {
   key: KeyArgs,
   click: ClickArgs,
   scroll: ScrollArgs,
+  drag: DragArgs,
   look: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
   start_task: z
     .object({
@@ -184,7 +198,14 @@ export type LiveToolCall = {
   [K in LiveToolName]: { name: K; args: z.infer<(typeof LIVE_TOOL_ARGS)[K]> };
 }[LiveToolName];
 
-export type LiveActionName = "press" | "set_text" | "type_text" | "key" | "click" | "scroll";
+export type LiveActionName =
+  | "press"
+  | "set_text"
+  | "type_text"
+  | "key"
+  | "click"
+  | "scroll"
+  | "drag";
 export type LiveActionCall = Extract<LiveToolCall, { name: LiveActionName }>;
 
 /** The single action a step stands for. */
@@ -263,6 +284,13 @@ function spec(
   };
 }
 
+const POINT_ITEM = {
+  type: "object",
+  properties: { x: { type: "number" }, y: { type: "number" } },
+  required: ["x", "y"],
+  additionalProperties: false,
+};
+
 const TOKEN_PARAM = {
   label: {
     type: "string",
@@ -290,7 +318,7 @@ export function buildLiveToolSpecs(options: {
     ),
     spec(
       "steps",
-      `Run several actions in order in one call: the fastest way to do a request. Each step is one of press, set_text, type_text, key, click or scroll, with that action's fields. Elements are named by label (or id) from the latest view; later steps find the same elements again after earlier steps change the window. Stops at the first step that fails and says what was done. At most ${MAX_LIVE_STEPS} steps.`,
+      `Run several actions in order in one call: the fastest way to do a request. Each step is one of press, set_text, type_text, key, click, scroll or drag, with that action's fields. Elements are named by label (or id) from the latest view; later steps find the same elements again after earlier steps change the window. Stops at the first step that fails and says what was done. At most ${MAX_LIVE_STEPS} steps.`,
       {
         steps: {
           type: "array",
@@ -301,7 +329,7 @@ export function buildLiveToolSpecs(options: {
             properties: {
               action: {
                 type: "string",
-                enum: ["press", "set_text", "type_text", "key", "click", "scroll"],
+                enum: ["press", "set_text", "type_text", "key", "click", "scroll", "drag"],
               },
               ...TOKEN_PARAM,
               text: {
@@ -314,6 +342,11 @@ export function buildLiveToolSpecs(options: {
               double: { type: "boolean", description: "click: double-click" },
               dx: { type: "integer", description: "scroll: horizontal lines" },
               dy: { type: "integer", description: "scroll: vertical lines" },
+              path: {
+                type: "array",
+                description: "drag: points of the latest frame, from start to end",
+                items: POINT_ITEM,
+              },
             },
             required: ["action"],
             additionalProperties: false,
@@ -353,6 +386,20 @@ export function buildLiveToolSpecs(options: {
       "Click a point of the window when no element id fits. Coordinates are pixels of the latest frame.",
       { ...point, double: { type: "boolean", description: "Double-click" } },
       ["x", "y"],
+    ),
+    spec(
+      "drag",
+      `Press at the first point, move through the others and release at the last: to draw, move or resize. Points are pixels of the latest frame, at most ${MAX_DRAG_POINTS}.`,
+      {
+        path: {
+          type: "array",
+          minItems: 2,
+          maxItems: MAX_DRAG_POINTS,
+          items: POINT_ITEM,
+          description: "Points of the latest frame, from start to end",
+        },
+      },
+      ["path"],
     ),
     spec(
       "scroll",
@@ -720,15 +767,19 @@ export interface LiveTarget {
 
 export type NativeAppRequest = Record<string, unknown> & { action: string };
 
+/** Where an action lands: an element, a window point, or a path of window points. */
+export interface LiveResolvedPoints {
+  row?: LiveAxRow;
+  point?: { x: number; y: number };
+  path?: { x: number; y: number }[];
+}
+
 /** The native_app request for a mutating call, given the current snapshot. */
 export function buildNativeAppAction(
-  call: Extract<
-    LiveToolCall,
-    { name: "press" | "set_text" | "type_text" | "key" | "click" | "scroll" }
-  >,
+  call: Extract<LiveToolCall, { name: LiveActionName }>,
   target: LiveTarget,
   snapshotId: string,
-  resolved: { row?: LiveAxRow; point?: { x: number; y: number } },
+  resolved: LiveResolvedPoints,
 ): NativeAppRequest {
   const base = { pid: target.pid, windowId: target.windowId, snapshotId };
   switch (call.name) {
@@ -769,6 +820,62 @@ export function buildNativeAppAction(
         scrollX: -call.args.dx,
         scrollY: -call.args.dy,
       };
+    case "drag":
+      return { action: "drag", ...base, path: resolved.path ?? [] };
+  }
+}
+
+/** A window's top-left corner on screen, in points. */
+export interface LiveWindowOrigin {
+  x: number;
+  y: number;
+}
+
+function onScreen(origin: LiveWindowOrigin, point: { x: number; y: number }) {
+  return { x: origin.x + point.x, y: origin.y + point.y };
+}
+
+/** The centre of an element's frame on screen, when it has one. */
+export function rowCentre(row: LiveAxRow | undefined): { x: number; y: number } | undefined {
+  const frame = row?.frame;
+  if (!frame || !(frame.w > 0) || !(frame.h > 0)) return undefined;
+  return { x: frame.x + frame.w / 2, y: frame.y + frame.h / 2 };
+}
+
+/**
+ * The real-pointer request for an action, when it has one: clicks, scrolls and drags at their
+ * screen points, and a press as a click at the element's centre. Undefined for anything else.
+ */
+export function buildPointerAction(
+  call: Extract<LiveToolCall, { name: LiveActionName }>,
+  origin: LiveWindowOrigin,
+  resolved: LiveResolvedPoints,
+): NativeAppRequest | undefined {
+  switch (call.name) {
+    case "press": {
+      const centre = rowCentre(resolved.row);
+      return centre ? { action: "pointer_click", ...centre } : undefined;
+    }
+    case "click":
+      if (!resolved.point) return undefined;
+      return {
+        action: "pointer_click",
+        ...onScreen(origin, resolved.point),
+        ...(call.args.double ? { double: true } : {}),
+      };
+    case "scroll":
+      if (!resolved.point) return undefined;
+      return {
+        action: "pointer_scroll",
+        ...onScreen(origin, resolved.point),
+        scrollX: -call.args.dx,
+        scrollY: -call.args.dy,
+      };
+    case "drag":
+      if (!resolved.path || resolved.path.length < 2) return undefined;
+      return { action: "pointer_drag", path: resolved.path.map((p) => onScreen(origin, p)) };
+    default:
+      return undefined;
   }
 }
 

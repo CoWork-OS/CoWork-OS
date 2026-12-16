@@ -69,9 +69,22 @@ When you finish speaking, CoWork reads the app's window and gives it to the voic
 
 ## Your keyboard and mouse come first
 
-CoWork works in the app through Accessibility and input aimed at that app alone, the same way as [background app control](local-background-app-control.md). It never moves your pointer or types into another app.
+CoWork works in the app through Accessibility and input aimed at that app alone, the same way as [background app control](local-background-app-control.md). Until you let it use your mouse, it never moves your pointer or types into another app.
 
 The app you are talking about is usually the app in front, so CoWork acts there only after your keyboard and mouse have been still for a moment: **Wait for your keyboard and mouse to be still for** in settings, 800 ms by default (300 to 5000 ms). If you type, click or scroll while an action is under way, CoWork stops, looks at the screen again and doesn't repeat the action; moving the pointer does that only during a click, scroll or drag. Between actions, any use of the app, moving the pointer included, pauses CoWork: the pill shows **Paused** until you stop, and CoWork looks at the window again before it acts. After a pointer move it carries on with the same control if it is still in the same place; after a click or a key, or if the control moved, it decides again from what it now sees.
+
+## Letting CoWork use your mouse
+
+Some things can't be done in the background: clicks and drags in web pages, clickable blocks that aren't buttons (a calendar event, a custom list), drawing, and canvases such as a Numbers table. The first time a request needs one of them, the pill asks **Let CoWork use your mouse and keyboard for this session?** Your answer counts for the rest of the session. It is never always allowed, and only your click answers it, not your voice.
+
+- **Allow**: CoWork clicks, scrolls and drags with your real pointer from then on. Buttons and fields it can reach in the background still go that way. A button with no background route is clicked at its centre.
+- **Not now**: CoWork stays in the background for the rest of the session and doesn't ask again. Drags and clicks are sent to the app in the background, which many web pages ignore.
+
+While CoWork has your mouse, it waits for your keyboard and mouse to be still before each action, as above, and checks for your input before every event it sends. The moment you move or click the mouse, or press a key, it stops: the pill shows **Paused**. If nothing had been sent yet, it carries on with the same action once you have been still, provided the window hasn't moved. If you stopped it part way through, a drag for example, it releases the mouse button, looks at the window again and decides from what it sees; it never repeats the action. CoWork's own clicks and key presses never count as yours, so they don't pause it, and its Escape key never counts toward ending the session.
+
+With your mouse, CoWork still works only in the session's app. It doesn't click where another window, a dialog or the Dock covers that app, and it types only while that app is in front. It never clicks or types with your mouse in password managers, Keychain Access, System Settings and other system apps, terminals and code editors, Finder, Screen Sharing, or CoWork itself. Each session asks again: an earlier Allow never carries over.
+
+Turn **Ask to use my mouse when needed** off in settings to keep every session in the background.
 
 ## Choosing the models
 
@@ -139,6 +152,7 @@ All of these are under **Settings > Voice Mode > Live session** and are saved en
 - **Voice model**, **Model**, **Voice**, and the model that sees the window for the voice pipeline.
 - **Quick checks**, **Route** and **TypeSafe key** for TypeSafe Jev, and **Quick-check model**.
 - **Speak replies** (off by default).
+- **Ask to use my mouse when needed** (on by default).
 - **Ignore speech not meant for CoWork**.
 - **Limits** and **Wait for your keyboard and mouse to be still for**.
 

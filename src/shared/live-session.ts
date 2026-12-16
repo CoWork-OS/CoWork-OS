@@ -49,6 +49,11 @@ export interface LiveSessionSettings {
    * replies (an answer, a question back, a failure) in the pill.
    */
   spokenReplies: boolean;
+  /**
+   * When an action can't be done in the background (a click in a web page, a drag), ask once
+   * per session to use the person's mouse and keyboard. Off: the session never asks.
+   */
+  askToUseMouse: boolean;
   /** Ends the session after this long with no speech and no action. */
   idleTimeoutSec: number;
   sessionCapUsd: number;
@@ -73,6 +78,7 @@ export const DEFAULT_LIVE_SESSION_SETTINGS: LiveSessionSettings = {
   decider: { id: "local" },
   ignoreSpeechNotForCoWork: false,
   spokenReplies: false,
+  askToUseMouse: true,
   idleTimeoutSec: 120,
   sessionCapUsd: 2,
   sessionMinutesCap: 15,

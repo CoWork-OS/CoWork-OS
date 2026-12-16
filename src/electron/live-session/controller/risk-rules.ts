@@ -19,7 +19,14 @@ import {
   type DecisionImage,
 } from "../deciders";
 
-export type LiveActionKind = "press" | "set_text" | "type_text" | "key" | "click" | "scroll";
+export type LiveActionKind =
+  | "press"
+  | "set_text"
+  | "type_text"
+  | "key"
+  | "click"
+  | "scroll"
+  | "drag";
 
 export interface LiveRiskElement {
   role?: string;
@@ -275,6 +282,8 @@ export function describeLiveAction(input: LiveRiskInput): string {
     }
     case "scroll":
       return "Scroll the window";
+    case "drag":
+      return "Drag in the window";
   }
 }
 
@@ -299,6 +308,8 @@ export function recordLiveAction(input: LiveRiskInput): string {
       return "Pressed a key";
     case "scroll":
       return "Scrolled";
+    case "drag":
+      return "Dragged in the window";
   }
 }
 

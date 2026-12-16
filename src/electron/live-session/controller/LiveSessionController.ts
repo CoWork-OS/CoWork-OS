@@ -50,6 +50,7 @@ import {
   LiveView,
   buildLiveToolSpecs,
   buildNativeAppAction,
+  buildPointerAction,
   describeNativeAppError,
   parseLiveToolCall,
   stepToCall,
@@ -138,6 +139,8 @@ export interface LiveControllerEnv extends LiveWiringServices {
     windowId: number;
     maxEdge: number;
     minIntervalMs: number;
+    /** The session's takeover input tag: CoWork's own input is not the person's. */
+    inputTag?: number;
   }): Promise<LiveWatchHandle>;
   createBudget(filePath: string): LiveBudgetLike;
   /** A tool registry of the controller's own, bound to the session's capability. */
@@ -240,6 +243,11 @@ const RISK_TIMEOUT_MS = 1500;
 const LOOK_TIMEOUT_MS = 20_000;
 const FRAME_PUBLISH_MS = 1000;
 const HELD_INPUT_RETRIES = 3;
+/**
+ * With the person's mouse, an action the person's input stopped before anything was sent waits
+ * for them to be still and tries again, up to this many times (the pill shows Paused).
+ */
+const PERSON_PAUSE_RETRIES = 30;
 const MAX_TRANSCRIPT_LINES = 24;
 const IN_FLIGHT_SETTLE_MS = 3000;
 const END_SESSION_DELAY_MS = 1200;
@@ -281,7 +289,7 @@ function pick(value: unknown, key: string): string | undefined {
   return typeof field === "string" ? field : undefined;
 }
 
-type FailureKind = "outcome_unknown" | "changed" | "held" | "other";
+type FailureKind = "outcome_unknown" | "changed" | "held" | "interrupted" | "other";
 
 /** How a native_app failure should be handled. Only outcome_unknown means "stop". */
 export function classifyNativeAppFailure(error: unknown): {
@@ -297,6 +305,8 @@ export function classifyNativeAppFailure(error: unknown): {
     return { kind: "outcome_unknown", code, reason };
   // Refused before anything was sent: safe to look again.
   if (code === "stale_snapshot") return { kind: "changed", code, reason };
+  // With the person's mouse: they took over part way, on purpose. Look again, never replay.
+  if (code === "interrupted") return { kind: "interrupted", code, reason };
   if (code === "user_conflict") return { kind: "held", code, reason };
   return { kind: "other", code, reason };
 }
@@ -366,7 +376,22 @@ type ToolResult = Record<string, unknown>;
 interface ResolvedTarget {
   row?: LiveAxRow;
   point?: { x: number; y: number };
+  /** A drag's points, in window points. */
+  path?: { x: number; y: number }[];
+  /** The window's screen origin the points were mapped with (for the real pointer). */
+  origin?: { x: number; y: number };
   rect?: LiveScreenRect;
+}
+
+/**
+ * The person's mouse and keyboard for this session: "ask" until the first action that needs
+ * them, then "granted" or "declined" for the rest of the session; "off" never asks.
+ */
+type TakeoverState = "ask" | "granted" | "declined" | "off";
+
+/** Actions whose real-pointer route is preferred once the person's mouse may be used. */
+function prefersPointer(name: string): boolean {
+  return name === "click" || name === "scroll" || name === "drag";
 }
 
 type ActionCall = Extract<LiveToolCall, { name: LiveActionKind }>;
@@ -422,6 +447,9 @@ class LiveSession {
   private lastActivityAt: number;
   private lastUserInputAt = Number.NEGATIVE_INFINITY;
   private waitingForQuiet = false;
+  private takeover: TakeoverState = "off";
+  /** The controller's call waiting now is its first pointer action: its approval is the ask. */
+  private askingForMouse = false;
   private acting = 0;
   private thinking = false;
   /** An action ran since the person last spoke: the request ends with a short "Done". */
@@ -626,6 +654,7 @@ class LiveSession {
       liveIdleMs: settings.liveIdleMs,
     });
     this.registered = true;
+    this.takeover = settings.askToUseMouse ? "ask" : "off";
 
     this.executor = await this.env.createToolExecutor({
       taskId: task.id,
@@ -750,6 +779,7 @@ class LiveSession {
         windowId: this.target.windowId,
         maxEdge: settings.maxEdge,
         minIntervalMs: settings.minIntervalMs,
+        ...this.watchInputTag(),
       });
     } catch (error) {
       throw watchStartError(error);
@@ -776,6 +806,13 @@ class LiveSession {
     } catch (error) {
       throw watchStartError(error);
     }
+  }
+
+  private watchInputTag(): { inputTag?: number } {
+    const tag = this.taskId
+      ? LiveTaskRegistry.inputTagFor(this.taskId, this.capability)
+      : undefined;
+    return tag === undefined ? {} : { inputTag: tag };
   }
 
   private checkNotEnding(): void {
@@ -1297,6 +1334,7 @@ class LiveSession {
       case "key":
       case "click":
       case "scroll":
+      case "drag":
         return this.runAction(call);
       case "look":
         return this.look(call.args.question);
@@ -1310,6 +1348,7 @@ class LiveSession {
   private async executeNativeApp(input: NativeAppRequest): Promise<unknown> {
     const executor = this.executor;
     if (!executor) throw new Error("The session is not ready.");
+    this.askingForMouse = input.action.startsWith("pointer_") && this.takeover === "ask";
     let polling = true;
     // The poll's pause ends as soon as the call does: waiting out its rest would round every
     // action up to the next APPROVAL_POLL_MS.
@@ -1325,6 +1364,7 @@ class LiveSession {
     try {
       return await executor.executeNativeApp(input);
     } finally {
+      this.askingForMouse = false;
       polling = false;
       pause?.wake();
       await poller.catch(() => undefined);
@@ -1372,8 +1412,26 @@ class LiveSession {
       return {
         ok: true,
         point,
+        origin: { x: windowFrame.x, y: windowFrame.y },
         ...(row ? { row } : {}),
         rect: rowRect(row) ?? windowPointToScreenRect(windowFrame, point),
+      };
+    }
+    if (call.name === "drag") {
+      const frame = this.frames.modelFrame();
+      if (!frame) return { ok: false, error: "No frame of the window yet; call observe first." };
+      const path: { x: number; y: number }[] = [];
+      for (const each of call.args.path) {
+        const point = framePointToWindowPoint(frame, each.x, each.y);
+        if (!point) return { ok: false, error: "A point of the drag is outside the window frame." };
+        path.push(point);
+      }
+      const windowFrame: LiveWatchWindowFrame = frame.windowFrame;
+      return {
+        ok: true,
+        path,
+        origin: { x: windowFrame.x, y: windowFrame.y },
+        rect: windowPointToScreenRect(windowFrame, path[0] as { x: number; y: number }),
       };
     }
     return { ok: true };
@@ -1592,14 +1650,22 @@ class LiveSession {
     }
 
     let heldRetries = 0;
-    let request = this.buildRequest(call, resolved);
+    let pauses = 0;
+    // Clicks, scrolls and drags use the person's pointer once they may (web pages and canvases
+    // ignore background input); everything else tries the background first.
+    let usePointer = prefersPointer(call.name) && this.mayUseMouse();
+    let pressFailure: unknown;
+    let request = this.requestFor(call, resolved, usePointer);
     if (!request) return fail({ ok: false, error: "The view is out of date. Call observe again." });
     for (;;) {
       if (!(await this.waitForQuiet())) return fail({ ok: false, error: "The session is ending." });
       if (this.ended || this.endingPromise)
         return fail({ ok: false, error: "The session is ending." });
-      // The ring shows where CoWork acts; the action does not wait for it.
-      if (resolved.rect) this.flashHighlight(resolved.rect);
+      // The ring shows where CoWork acts; the action does not wait for it. With the person's
+      // pointer the ring stays hidden: the helper refuses a point any window covers, CoWork's
+      // own included.
+      if (usePointer) this.holdHighlight(null);
+      else if (resolved.rect) this.flashHighlight(resolved.rect);
       this.acting += 1;
       this.frames.actionStarted();
       this.render();
@@ -1608,7 +1674,11 @@ class LiveSession {
         const result = await this.executeNativeApp(request);
         timing.dispatchMs = this.env.now() - started;
         const readStarted = this.env.now();
-        this.view.apply(result);
+        if (usePointer) {
+          // The pointer path reads nothing back: look at the window again.
+          if (this.takeover === "ask") this.takeover = "granted";
+          await this.observe().catch(() => this.view.invalidate());
+        } else this.view.apply(result);
         if (options.frameWaitMs > 0) {
           // Ask for a frame now rather than waiting for the next change-gated one.
           this.watch?.keyframe();
@@ -1617,11 +1687,104 @@ class LiveSession {
         timing.readbackMs = this.env.now() - readStarted;
         this.actionsDone.push(record);
         this.requestActed = true;
-        this.audit({ kind: "live_action_timing", action: call.name, ok: true, ...timing, ...tag });
+        this.audit({
+          kind: "live_action_timing",
+          action: call.name,
+          ok: true,
+          route: usePointer ? "pointer" : "background",
+          ...timing,
+          ...tag,
+        });
         return { ok: true, done: clip(description + fieldReadback(call, result), 300) };
       } catch (error) {
         timing.dispatchMs = this.env.now() - started;
         const failure = classifyNativeAppFailure(error);
+        if (usePointer && failure.code === "takeover_declined") {
+          // Not now: the rest of the session stays in the background, and never asks again.
+          this.takeover = "declined";
+          this.audit({ kind: "live_takeover", answer: "declined" });
+          if (pressFailure !== undefined)
+            return fail({ ok: false, error: describeNativeAppError(pressFailure).message });
+          usePointer = false;
+          const background = this.requestFor(call, resolved, false);
+          if (!background)
+            return fail({ ok: false, error: "The view is out of date. Call observe again." });
+          request = background;
+          continue;
+        }
+        if (
+          !usePointer &&
+          call.name === "press" &&
+          failure.code === "background_unavailable" &&
+          this.mayUseMouse()
+        ) {
+          // No background route to this control (a clickable block in a web page): click its
+          // centre with the person's pointer.
+          const pointer = this.requestFor(call, resolved, true);
+          if (pointer) {
+            pressFailure = error;
+            usePointer = true;
+            request = pointer;
+            continue;
+          }
+        }
+        if (
+          usePointer &&
+          failure.kind === "changed" &&
+          failure.reason === "person_input" &&
+          pauses < PERSON_PAUSE_RETRIES
+        ) {
+          // The person is using the computer and nothing was sent: wait until they are still
+          // (the pill shows Paused), then carry on with the same action if it still fits.
+          pauses += 1;
+          this.lastUserInputAt = this.env.now();
+          if (!(await this.waitForQuiet()))
+            return fail({ ok: false, error: "The session is ending." });
+          const next = await this.afterPause(call, resolved);
+          if (next.ok) {
+            resolved = next.resolved;
+            request = next.request;
+            continue;
+          }
+          this.audit({
+            kind: "live_action_timing",
+            action: call.name,
+            ok: false,
+            ...timing,
+            ...tag,
+          });
+          return fail({
+            ok: false,
+            changed: true,
+            error:
+              "The person used the computer and the window changed, so nothing was done. I looked again; decide from this view.",
+            ...this.view.summary(),
+          });
+        }
+        if (failure.kind === "interrupted") {
+          // The person took over part way: their doing, not an unknown outcome. Wait until they
+          // are still, look again, and let the model carry on from what it sees.
+          this.lastUserInputAt = this.env.now();
+          this.audit({
+            kind: "live_action_timing",
+            action: call.name,
+            ok: false,
+            code: failure.code,
+            route: "pointer",
+            ...timing,
+            ...tag,
+          });
+          if (!(await this.waitForQuiet()))
+            return fail({ ok: false, error: "The session is ending." });
+          await this.observe().catch(() => this.view.invalidate());
+          return fail({
+            ok: false,
+            interrupted: true,
+            error:
+              "The person used the mouse or keyboard part way through, so CoWork stopped (a drag was released where it had got to). Look at this view, tell the person if that left something half done, and carry on only if the request still needs it.",
+            ...this.view.summary(),
+          });
+        }
         if (failure.kind === "held" && heldRetries < HELD_INPUT_RETRIES) {
           // Nothing was sent: the person is using the app. Wait for quiet and try again.
           heldRetries += 1;
@@ -1667,7 +1830,9 @@ class LiveSession {
             error:
               pointerOnly || failure.reason === "user_input_since_observe"
                 ? "The person used the app after you looked, so nothing was done. I looked again; decide from this view."
-                : "The window changed, so nothing was done. I looked again; decide from this view.",
+                : failure.reason === "covered"
+                  ? "Another window or dialog is over that point, or the app isn't in front, so nothing was done. I looked again; decide from this view, or ask the person."
+                  : "The window changed, so nothing was done. I looked again; decide from this view.",
             ...this.view.summary(),
           });
         }
@@ -1699,6 +1864,43 @@ class LiveSession {
         this.render();
       }
     }
+  }
+
+  /** Whether the person's mouse may be used: allowed already, or not asked yet. */
+  private mayUseMouse(): boolean {
+    return this.takeover === "ask" || this.takeover === "granted";
+  }
+
+  private requestFor(
+    call: ActionCall,
+    resolved: ResolvedTarget,
+    pointer: boolean,
+  ): NativeAppRequest | undefined {
+    if (!pointer) return this.buildRequest(call, resolved);
+    return buildPointerAction(call, resolved.origin ?? { x: 0, y: 0 }, resolved);
+  }
+
+  /**
+   * After a pause for the person's input: the same pointer action, when it still fits. A press
+   * finds its element again; a point or path needs the window where it was.
+   */
+  private async afterPause(
+    call: ActionCall,
+    before: ResolvedTarget,
+  ): Promise<{ ok: true; resolved: ResolvedTarget; request: NativeAppRequest } | { ok: false }> {
+    await this.observe().catch(() => this.view.invalidate());
+    if (call.name === "press") {
+      const again = this.reresolve(call, before);
+      const request =
+        again && sameRect(again.rect, before.rect) ? this.requestFor(call, again, true) : undefined;
+      return again && request ? { ok: true, resolved: again, request } : { ok: false };
+    }
+    const frame = this.frames.latest()?.windowFrame;
+    const origin = before.origin;
+    if (!frame || !origin || Math.abs(frame.x - origin.x) > 1 || Math.abs(frame.y - origin.y) > 1)
+      return { ok: false };
+    const request = this.requestFor(call, before, true);
+    return request ? { ok: true, resolved: before, request } : { ok: false };
   }
 
   private buildRequest(call: ActionCall, resolved: ResolvedTarget): NativeAppRequest | undefined {
@@ -1766,7 +1968,9 @@ class LiveSession {
     void this.showPrompt({
       id: approval.id,
       kind: "approval",
-      title: `Allow CoWork to work in ${clip(this.target.appName, 60)}?`,
+      title: this.askingForMouse
+        ? "Let CoWork use your mouse and keyboard for this session?"
+        : `Allow CoWork to work in ${clip(this.target.appName, 60)}?`,
       detail: clip(question.question || "CoWork needs your permission to continue.", 400),
     }).then((choice) => this.answerApproval(approval, choice));
   }

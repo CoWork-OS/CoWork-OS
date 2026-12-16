@@ -18,6 +18,7 @@ import {
   LiveTaskRegistry,
   type LiveSessionCapability,
 } from "../../live-session/controller/live-task-registry";
+import { takeoverRefusedBundleIds } from "../../computer-use/always-allowed-apps";
 
 const positive = z.number().int().positive();
 const target = { pid: positive, windowId: positive };
@@ -110,6 +111,57 @@ export const NativeAppInputSchema = z.discriminatedUnion("action", [
     .object({ action: z.literal("drag"), ...snapshot, path: z.array(point).min(2).max(100) })
     .strict(),
 ]);
+/**
+ * Live-session takeover: real mouse and keyboard input at global screen points. Never part of
+ * the model-facing schema below; accepted only for the live session's own instance (its
+ * capability) and only after the person allowed it for that session.
+ */
+const screenCoordinate = z.number().finite().min(-100_000).max(100_000);
+const screenPoint = z.object({ x: screenCoordinate, y: screenCoordinate }).strict();
+const pointerModifiers = z
+  .array(z.enum(["command", "shift", "control", "option"]))
+  .max(4)
+  .optional();
+export const NativeAppPointerSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("pointer_click"),
+      x: screenCoordinate,
+      y: screenCoordinate,
+      button: z.enum(["left", "right"]).optional(),
+      double: z.boolean().optional(),
+      modifiers: pointerModifiers,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal("pointer_drag"), path: z.array(screenPoint).min(2).max(400) })
+    .strict(),
+  z
+    .object({
+      action: z.literal("pointer_scroll"),
+      x: screenCoordinate,
+      y: screenCoordinate,
+      scrollX: z.number().int().min(-1000).max(1000),
+      scrollY: z.number().int().min(-1000).max(1000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("pointer_key"),
+      keyCode: z.number().int().min(0).max(127),
+      modifiers: pointerModifiers,
+    })
+    .strict(),
+  z.object({ action: z.literal("pointer_type"), text: z.string().min(1).max(2000) }).strict(),
+]);
+export type NativeAppPointerInput = z.infer<typeof NativeAppPointerSchema>;
+
+function isPointerRequest(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const action = (raw as { action?: unknown }).action;
+  return typeof action === "string" && action.startsWith("pointer_");
+}
+
 // Provider tool schemas require an object at the root. Per-action strictness is
 // enforced by NativeAppInputSchema; the union remains an internal validator.
 const unionSchema = z.toJSONSchema(NativeAppInputSchema) as {
@@ -234,6 +286,7 @@ export class NativeAppTools {
     };
     if (process.platform !== "darwin")
       throw new Error("Local background native app control requires macOS");
+    if (isPointerRequest(raw)) return await this.runPointer(raw, assertPrivateCaptureAllowed);
     const input = NativeAppInputSchema.parse(raw);
     await requireNativeDesktopSession();
     assertPrivateCaptureAllowed();
@@ -452,6 +505,123 @@ export class NativeAppTools {
         });
         await this.daemon.timelineRowsCommitted(this.taskId);
       }
+      throw error;
+    }
+  }
+
+  /**
+   * Live-session takeover: real pointer and keyboard input, for the live session's own
+   * instance only. The first action asks the person (never auto-approved, never always
+   * allowed); their Allow lasts for this session. The helper stops before the next event the
+   * moment the person touches the mouse or keyboard, and refuses apps that hold passwords,
+   * change system settings or run commands.
+   */
+  private async runPointer(
+    raw: unknown,
+    assertPrivateCaptureAllowed: () => void,
+  ): Promise<Record<string, unknown>> {
+    if (!LiveTaskRegistry.isLiveSession(this.taskId, this.liveCapability))
+      throw new HelperCommandError(
+        "Pointer control is only for live sessions",
+        "takeover_not_granted",
+      );
+    const input = NativeAppPointerSchema.parse(raw);
+    await requireNativeDesktopSession();
+    assertPrivateCaptureAllowed();
+    if (this.hasUnknownAttempt())
+      throw new Error(
+        "outcome_unknown: a previous native action is unresolved. Read-only observation remains available; no mutation or replay is allowed.",
+      );
+    ComputerViewService.getInstance().assertNotHeld(this.taskId);
+    await ComputerUseSessionManager.getInstance().acquireOrWait(this.taskId, this.daemon, {
+      background: true,
+    });
+    ComputerViewService.getInstance().assertNotHeld(this.taskId);
+    ComputerUseSessionManager.getInstance().checkNotAborted();
+    await this.runtime.ensureReadyWithInteractivePermissions();
+    assertPrivateCaptureAllowed();
+    if (!LiveTaskRegistry.takeoverFor(this.taskId, this.liveCapability)) {
+      const endLiveWait = this.liveCapability?.beginApprovalWait();
+      let approved: boolean;
+      try {
+        approved = await this.daemon.requestApproval(
+          this.taskId,
+          "computer_use",
+          "Let CoWork use your mouse and keyboard for this live session? It moves your pointer, stops the moment you touch the mouse or keyboard, and carries on once you are still. It never works in password managers, System Settings or apps that run commands.",
+          {
+            tool: "native_app",
+            kind: "live_takeover",
+            liveSession: true,
+            backgroundOnly: false,
+          },
+          // Every session asks afresh: no standing or remembered approval answers it.
+          { allowAutoApprove: false, requireExplicitApproval: true, noStandingApproval: true },
+        );
+      } finally {
+        endLiveWait?.();
+      }
+      assertPrivateCaptureAllowed();
+      if (!approved)
+        throw new HelperCommandError(
+          "The person did not let CoWork use their mouse and keyboard",
+          "takeover_declined",
+        );
+      LiveTaskRegistry.grantTakeover(this.taskId, this.liveCapability);
+    }
+    const takeover = LiveTaskRegistry.takeoverFor(this.taskId, this.liveCapability);
+    if (!takeover)
+      throw new HelperCommandError("The live session has ended", "takeover_not_granted");
+    ComputerUseSessionManager.getInstance().checkNotAborted();
+    assertPrivateCaptureAllowed();
+    const attemptId = randomUUID();
+    // Typed text is never recorded: the action and the text's length only.
+    const record = (status: string, extra: Record<string, unknown> = {}) =>
+      this.daemon.logEvent(this.taskId, "log", {
+        kind: "native_app_attempt",
+        attemptId,
+        status,
+        action: input.action,
+        route: "pointer",
+        ...("x" in input ? { x: Math.round(input.x), y: Math.round(input.y) } : {}),
+        ...(input.action === "pointer_type" ? { textLength: input.text.length } : {}),
+        ...extra,
+      });
+    record("dispatching");
+    await this.daemon.timelineRowsCommitted(this.taskId);
+    let dispatched = false;
+    try {
+      dispatched = true;
+      const result = await this.runtime.background(
+        { ...input, session: this.session, attemptId },
+        {
+          liveIdleMs: takeover.liveIdleMs,
+          takeover: {
+            grantId: takeover.grantId,
+            inputTag: takeover.inputTag,
+            targetPid: takeover.pid,
+            refusedBundleIds: takeoverRefusedBundleIds(),
+          },
+        },
+      );
+      assertPrivateCaptureAllowed();
+      record("acknowledged", { effect: "unverified", frontmost: result.frontmostBundleId });
+      await this.daemon.timelineRowsCommitted(this.taskId);
+      return { ...result, effect: "unverified" };
+    } catch (error) {
+      const code = error instanceof HelperCommandError ? error.code : undefined;
+      // The person taking over part way is their own doing, not an unknown outcome: the
+      // controller looks again before anything else. Lost replies stay unknown.
+      const unknown =
+        dispatched &&
+        (error instanceof HelperTransportError ||
+          !(error instanceof HelperCommandError) ||
+          code === "outcome_unknown");
+      this.uncertain = this.uncertain || unknown;
+      record(
+        unknown ? "outcome_unknown" : code === "interrupted" ? "interrupted" : "not_dispatched",
+        { code: code ?? "transport_or_host_failure" },
+      );
+      await this.daemon.timelineRowsCommitted(this.taskId);
       throw error;
     }
   }

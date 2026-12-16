@@ -161,10 +161,38 @@ const HOST_BUNDLE_IDS = ["com.cowork-os.app", "com.cowork-os.app.dev", "com.gith
 const MAX_LIVE_WATCH_EXCLUSIONS = 16;
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 
+/** The live-session input tag: a positive integer that fits the helper's Int64. */
+export const LIVE_INPUT_TAG_RANGE = { min: 1, max: Number.MAX_SAFE_INTEGER } as const;
+
+/**
+ * A live session's mouse-and-keyboard takeover, granted by the person for that session
+ * (LiveTaskRegistry). Reachable only as a typed option, never from tool input.
+ */
+export interface LiveTakeoverOption {
+  grantId: string;
+  inputTag: number;
+  /** The session's app: every point must land on its window, and keys need it in front. */
+  targetPid: number;
+  /** Apps CoWork never clicks or types into, even with the mouse. */
+  refusedBundleIds: readonly string[];
+}
+
 export interface BackgroundCommandOptions {
   /** See LIVE_IDLE_MS_RANGE. Omit for every non-live caller. */
   liveIdleMs?: number;
+  /** Real-pointer actions (pointer_*); needs liveIdleMs. */
+  takeover?: LiveTakeoverOption;
 }
+
+const TAKEOVER_REQUEST_KEYS = [
+  "liveIdleMs",
+  "takeoverGrant",
+  "inputTag",
+  "targetPid",
+  "refusedBundleIds",
+];
+const GRANT_ID_PATTERN = /^[A-Za-z0-9-]{16,64}$/;
+const MAX_REFUSED_BUNDLES = 256;
 
 export interface LiveWatchOptions {
   pid: number;
@@ -175,6 +203,8 @@ export interface LiveWatchOptions {
   excludeBundleIds?: string[];
   /** More processes whose windows must never be watched; this process is always excluded. */
   excludePids?: number[];
+  /** The session's input tag: its own takeover input is not reported as the person's. */
+  inputTag?: number;
 }
 
 /** A separate `--live-watch` helper process; never the RPC helper. */
@@ -232,6 +262,10 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
     String(options.minIntervalMs),
     ...excludedBundles.flatMap((id) => ["--exclude-bundle", id]),
     ...excludedPids.flatMap((pid) => ["--exclude-pid", String(pid)]),
+    ...(options.inputTag === undefined
+      ? []
+      : (assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
+        ["--input-tag", String(options.inputTag)])),
   ];
 }
 
@@ -893,16 +927,47 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     request: Record<string, unknown>,
     options: BackgroundCommandOptions = {},
   ): Promise<Record<string, unknown>> {
-    // The live-session idle allowance is reachable only through the typed option,
-    // never smuggled in with a request built from tool input.
-    if (Object.prototype.hasOwnProperty.call(request, "liveIdleMs")) {
-      throw new RangeError("liveIdleMs is accepted only as an explicit background option.");
-    }
+    // The live-session idle allowance and takeover grant are reachable only through the
+    // typed options, never smuggled in with a request built from tool input.
+    for (const key of TAKEOVER_REQUEST_KEYS)
+      if (Object.prototype.hasOwnProperty.call(request, key))
+        throw new RangeError(`${key} is accepted only as an explicit background option.`);
+    const pointer = typeof request.action === "string" && request.action.startsWith("pointer_");
+    if (pointer !== (options.takeover !== undefined))
+      throw new RangeError("Pointer actions need, and only they take, a live takeover grant.");
     if (options.liveIdleMs === undefined) {
+      if (options.takeover) throw new RangeError("A takeover grant needs liveIdleMs.");
       return this.bridgeCommand("background", request, 25_000);
     }
     assertIntegerInRange("liveIdleMs", options.liveIdleMs, LIVE_IDLE_MS_RANGE);
-    return this.bridgeCommand("background", { ...request, liveIdleMs: options.liveIdleMs }, 25_000);
+    const takeover = options.takeover;
+    if (!takeover)
+      return this.bridgeCommand(
+        "background",
+        { ...request, liveIdleMs: options.liveIdleMs },
+        25_000,
+      );
+    if (!GRANT_ID_PATTERN.test(takeover.grantId)) throw new RangeError("Invalid takeover grant.");
+    assertIntegerInRange("inputTag", takeover.inputTag, LIVE_INPUT_TAG_RANGE);
+    assertIntegerInRange("targetPid", takeover.targetPid, { min: 1, max: 2 ** 31 - 1 });
+    const refused = [...new Set(takeover.refusedBundleIds)];
+    if (
+      refused.length > MAX_REFUSED_BUNDLES ||
+      refused.some((id) => typeof id !== "string" || !BUNDLE_ID_PATTERN.test(id))
+    )
+      throw new RangeError("refusedBundleIds must be valid bundle ids.");
+    return this.bridgeCommand(
+      "background",
+      {
+        ...request,
+        liveIdleMs: options.liveIdleMs,
+        takeoverGrant: takeover.grantId,
+        inputTag: takeover.inputTag,
+        targetPid: takeover.targetPid,
+        refusedBundleIds: refused,
+      },
+      25_000,
+    );
   }
 
   /**

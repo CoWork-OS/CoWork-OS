@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { MODEL, RATE_EXPIRY, VoiceBudget } from "./budget";
+import { MODEL, PRICING_REVIEW_REASON, RATE_EXPIRY, VoiceBudget } from "./budget";
 
 export interface VoiceTransport {
   send(event: Record<string, unknown>): void;
@@ -90,13 +90,12 @@ export class LiveVoiceSession {
     });
   }
   private send(event: Record<string, unknown>): void {
-    if (
-      !this.authorized() ||
-      this.phase === "closed" ||
-      this.now() >= RATE_EXPIRY ||
-      !this.transport
-    ) {
-      this.close("Voice permission, pricing or session unavailable");
+    if (this.now() >= RATE_EXPIRY) {
+      this.close(PRICING_REVIEW_REASON);
+      throw new Error("Voice session unavailable");
+    }
+    if (!this.authorized() || this.phase === "closed" || !this.transport) {
+      this.close("Voice permission or session unavailable");
       throw new Error("Voice session unavailable");
     }
     try {
@@ -196,8 +195,12 @@ export class LiveVoiceSession {
   }
   private async handleEvent(event: Record<string, unknown>): Promise<void> {
     if (this.phase === "closed") return;
-    if (!this.authorized() || this.now() >= RATE_EXPIRY) {
-      this.close("Voice permission or pricing unavailable");
+    if (this.now() >= RATE_EXPIRY) {
+      this.close(PRICING_REVIEW_REASON);
+      return;
+    }
+    if (!this.authorized()) {
+      this.close("Voice permission unavailable");
       return;
     }
     if (event.type === "session.updated") {

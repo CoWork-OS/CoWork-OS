@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveVoiceSession, VOICE_CONFIG } from "../session";
-import { RATE_EXPIRY, type VoiceBudget } from "../budget";
+import { PRICING_REVIEW_REASON, RATE_EXPIRY, type VoiceBudget } from "../budget";
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 let budget: {
   reserve: ReturnType<typeof vi.fn>;
@@ -222,6 +222,48 @@ describe("bounded live voice session", () => {
       () => RATE_EXPIRY,
     );
     expect(() => session.attach({ send, close }, [])).toThrow();
+  });
+  it("closes an open session on the next send once the rate expiry passes", async () => {
+    session.close();
+    let clock = RATE_EXPIRY - 1;
+    session = new LiveVoiceSession(
+      budget as unknown as VoiceBudget,
+      "first",
+      () => true,
+      emit,
+      () => clock,
+    );
+    session.attach({ send, close }, []);
+    await ready();
+    await session.begin();
+    session.audio(Buffer.alloc(4800).toString("base64"));
+    const sent = send.mock.calls.length;
+    clock = RATE_EXPIRY;
+    expect(() => session.audio(Buffer.alloc(4800).toString("base64"))).toThrow(
+      "Voice session unavailable",
+    );
+    expect(send).toHaveBeenCalledTimes(sent);
+    expect(close).toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith({ type: "closed", reason: PRICING_REVIEW_REASON });
+  });
+  it("closes an open session on the next provider event once the rate expiry passes", async () => {
+    session.close();
+    let clock = RATE_EXPIRY - 1;
+    session = new LiveVoiceSession(
+      budget as unknown as VoiceBudget,
+      "first",
+      () => true,
+      emit,
+      () => clock,
+    );
+    session.attach({ send, close }, []);
+    await ready();
+    clock = RATE_EXPIRY;
+    await session.event({ type: "response.created", response: { id: "r1" } });
+    expect(close).toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith({ type: "closed", reason: PRICING_REVIEW_REASON });
+    await expect(session.begin()).rejects.toThrow();
+    expect(budget.reserve).not.toHaveBeenCalled();
   });
   it("terminates a pending handshake on timeout", () => {
     vi.useFakeTimers();

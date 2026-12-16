@@ -158,7 +158,7 @@
     "pi-context-pipeline": ["62861972710777e4", "fe10dbe1f602536f"],
     "pi-finder-subagent": ["a61a434f5ad9f888", "bb80d1231ff16806"],
     "pi-librarian": ["a120c48cfc318684", "a1b86be4b5f75189"],
-    "playwright-qa": ["706f324c02bbacb8", "f68694183c8e361b"],
+    "playwright-qa": ["706f324c02bbacb8", "bdb51216963dde85", "f68694183c8e361b"],
     "polymarket": ["2b7cae347890a3e1", "e3ba72236388fc67"],
     "portfolio-optimizer": ["8508f6a388a8e766", "b3cfad2508e97c45"],
     "prd": ["490b13dd5142d93f", "8f21d783566a9ac8", "c7f9b6a09cd1bb12"],

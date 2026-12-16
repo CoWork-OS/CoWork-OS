@@ -33,7 +33,7 @@ This skill performs a six-step analysis of your development work:
 
 5. **Finds Learning Resources**: Uses HackerNews to curate high-quality articles and discussions directly relevant to your improvement areas, providing you with a reading list tailored to your actual development work.
 
-6. **Sends to Your Slack DMs**: Automatically delivers the complete report to your own Slack direct messages so you can reference it anytime, anywhere.
+6. **Offers to Send It to Your Slack DMs**: After you have read the report, it can deliver it to your own Slack direct messages. It shows you the destination and asks first; nothing leaves your machine without your yes.
 
 ## How to Use
 
@@ -189,9 +189,15 @@ When a user requests analysis of their developer growth or coding patterns from 
    - Reference over the next week as they work on improvements
    - Share with mentors if they want external feedback
 
-7. **Send Report to Slack DMs**
+7. **Offer to Send the Report to Slack DMs (only after the user confirms)**
 
-   Use Rube MCP to send the complete report to the user's own Slack DMs:
+   The report is built from the user's private chat history, so never send it automatically:
+   - Present the complete report in the conversation first (step 6) and stop.
+   - Ask whether to send it to Slack. Name the destination: the workspace and the user's own DM channel. If the destination can't be resolved to the user's own DM, say so and don't send.
+   - Send only the report sections. Leave out raw chat excerpts, pasted code, file paths, secrets and anything the user marked private; if a section depends on one, summarize it instead.
+   - If the user declines or doesn't answer, stop here. The report stays in the conversation.
+
+   Once the user has confirmed, use Rube MCP to send the report to the user's own Slack DMs:
    - Check if Slack connection is active via RUBE_SEARCH_TOOLS
    - If not connected, use RUBE_MANAGE_CONNECTIONS to initiate Slack auth
    - Use RUBE_MULTI_EXECUTE_TOOL to send the report as a formatted message:

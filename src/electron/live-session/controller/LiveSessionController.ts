@@ -252,6 +252,12 @@ const HELD_INPUT_RETRIES = 3;
 const PERSON_PAUSE_RETRIES = 30;
 const MAX_TRANSCRIPT_LINES = 24;
 const IN_FLIGHT_SETTLE_MS = 3000;
+/**
+ * The longest one cleanup step may take when a session ends. A step that never settles
+ * would otherwise hold back every step after it: releasing the computer, settling the
+ * budget, completing the task and closing the pill.
+ */
+export const CLEANUP_STEP_MS = 10_000;
 const END_SESSION_DELAY_MS = 1200;
 const LOOK_MAX_TOKENS = 300;
 /** Below this probability a quick check's "yes" does not count. */
@@ -2283,10 +2289,18 @@ class LiveSession {
   }
 
   private async step(label: string, run: () => unknown): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<"timed_out">((resolve) => {
+      timer = setTimeout(() => resolve("timed_out"), CLEANUP_STEP_MS);
+    });
     try {
-      await run();
+      const outcome = await Promise.race([Promise.resolve().then(run), timedOut]);
+      if (outcome === "timed_out")
+        log.warn(`Live session cleanup (${label}) timed out after ${CLEANUP_STEP_MS} ms`);
     } catch (error) {
       log.warn(`Live session cleanup (${label}) failed`, errorText(error));
+    } finally {
+      clearTimeout(timer);
     }
   }
 

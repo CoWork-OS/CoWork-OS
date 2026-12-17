@@ -1,6 +1,6 @@
 # Public Adoption Stats
 
-Generated at: 2026-12-16T14:17:49.965Z
+Generated at: 2026-12-17T09:44:16.109Z
 
 These numbers are acquisition and download-intent signals for CoWork OS. They do **not** measure active users, first launch, successful task completion, model configuration, retention, prompts, files, emails, or any in-app content.
 
@@ -8,42 +8,42 @@ These numbers are acquisition and download-intent signals for CoWork OS. They do
 
 | Metric | Value |
 |---|---:|
-| GitHub stars | 577 |
-| GitHub forks | 117 |
+| GitHub stars | 578 |
+| GitHub forks | 118 |
 | GitHub watchers | 3 |
-| GitHub open issues | 12 |
+| GitHub open issues | 9 |
 | Latest release | v0.5.64 |
 | Latest release date | 2026-12-05 |
-| Installer/server downloads, lifetime | 11,564 |
-| Installer/server downloads, since previous snapshot | 284 |
+| Installer/server downloads, lifetime | 11,623 |
+| Installer/server downloads, since previous snapshot | 59 |
 | npm latest version | 0.5.64 |
 | npm downloads, last day | 7 |
 | npm downloads, last week | 515 |
 | npm downloads, last month | 1,750 |
 | npm downloads, all time | 12,667 |
-| GitHub views, last 14-ish days | 1,683 total / 895 unique |
-| GitHub clones, last 14-ish days | 10,482 total / 1,288 unique |
+| GitHub views, last 14-ish days | 1,686 total / 890 unique |
+| GitHub clones, last 14-ish days | 9,660 total / 1,245 unique |
 
 ## Release Downloads By Platform
 
 | Platform | Lifetime downloads | Delta |
 |---|---:|---:|
-| macos | 8,713 | +252 |
-| server | 265 | +5 |
-| windows | 2,586 | +27 |
+| macos | 8,731 | +18 |
+| server | 265 | +0 |
+| windows | 2,627 | +41 |
 
 ## Recent Release Assets
 
 | Release | Asset | Platform | Downloads | Delta |
 |---|---|---|---:|---:|
-| v0.5.64 | CoWork-OS-0.5.64-arm64-mac.zip | macos | 5,891 | +245 |
-| v0.5.64 | CoWork-OS-0.5.64-arm64.dmg | macos | 162 | +3 |
-| v0.5.64 | cowork-os-server-linux-x64-v0.5.64.tar.gz | server | 22 | +2 |
-| v0.5.64 | CoWork-OS-Setup-0.5.64.exe | windows | 519 | +27 |
-| v0.5.64 | registry-packages-0.5.64-2cab177538bedd99903418b4db97c3e3db573fb1.tar.gz | server | 15 | +1 |
-| v0.5.63 | CoWork-OS-0.5.63-arm64-mac.zip | macos | 653 | +2 |
-| v0.5.63 | CoWork-OS-0.5.63-arm64.dmg | macos | 151 | +2 |
-| v0.5.63 | cowork-os-server-linux-x64-v0.5.63.tar.gz | server | 33 | +2 |
+| v0.5.64 | CoWork-OS-0.5.64-arm64-mac.zip | macos | 5,901 | +10 |
+| v0.5.64 | CoWork-OS-0.5.64-arm64.dmg | macos | 168 | +6 |
+| v0.5.64 | cowork-os-server-linux-x64-v0.5.64.tar.gz | server | 22 | +0 |
+| v0.5.64 | CoWork-OS-Setup-0.5.64.exe | windows | 560 | +41 |
+| v0.5.64 | registry-packages-0.5.64-2cab177538bedd99903418b4db97c3e3db573fb1.tar.gz | server | 15 | +0 |
+| v0.5.63 | CoWork-OS-0.5.63-arm64-mac.zip | macos | 654 | +1 |
+| v0.5.63 | CoWork-OS-0.5.63-arm64.dmg | macos | 152 | +1 |
+| v0.5.63 | cowork-os-server-linux-x64-v0.5.63.tar.gz | server | 33 | +0 |
 | v0.5.63 | CoWork-OS-Setup-0.5.63.exe | windows | 607 | +0 |
 | v0.5.63 | registry-packages-0.5.63-e81d2a14a0df6082b9aeaab7ce6cac6175f25af4.tar.gz | server | 21 | +0 |
 | v0.5.62 | CoWork-OS-0.5.62-arm64-mac.zip | macos | 499 | +0 |
@@ -61,31 +61,31 @@ These numbers are acquisition and download-intent signals for CoWork OS. They do
 
 | Rank | Item | Count | Uniques |
 |---:|---|---:|---:|
-| 1 | Google | 199 | 167 |
-| 2 | github.com | 131 | 99 |
-| 3 | chatgpt.com | 43 | 33 |
-| 4 | coworkosapp.com | 28 | 17 |
-| 5 | Bing | 16 | 13 |
-| 6 | search.brave.com | 10 | 5 |
-| 7 | DuckDuckGo | 4 | 4 |
-| 8 | sourceforge.net | 3 | 3 |
-| 9 | t.co | 3 | 3 |
-| 10 | yandex.ru | 3 | 3 |
+| 1 | Google | 182 | 154 |
+| 2 | github.com | 122 | 93 |
+| 3 | chatgpt.com | 47 | 37 |
+| 4 | coworkosapp.com | 29 | 17 |
+| 5 | Bing | 14 | 11 |
+| 6 | search.brave.com | 11 | 6 |
+| 7 | sourceforge.net | 3 | 3 |
+| 8 | t.co | 3 | 3 |
+| 9 | yandex.ru | 3 | 3 |
+| 10 | DuckDuckGo | 2 | 2 |
 
 ## Top GitHub Paths
 
 | Rank | Item | Count | Uniques |
 |---:|---|---:|---:|
-| 1 | /CoWork-OS/CoWork-OS | 429 | 302 |
-| 2 | /cowork-os/cowork-os | 231 | 194 |
-| 3 | /CoWork-OS/CoWork-OS/releases/tag/v0.5.64 | 65 | 49 |
-| 4 | /CoWork-OS/CoWork-OS/releases | 46 | 42 |
-| 5 | /CoWork-OS/CoWork-OS/releases/tag/v0.5.63 | 44 | 27 |
-| 6 | /CoWork-OS/CoWork-OS/blob/main/i18n/README.zh-CN.md | 34 | 28 |
-| 7 | /CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-today.webp | 29 | 24 |
-| 8 | /CoWork-OS/CoWork-OS/issues | 29 | 16 |
-| 9 | /CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-approval.webp | 21 | 20 |
-| 10 | /CoWork-OS/CoWork-OS/pulls | 21 | 11 |
+| 1 | /CoWork-OS/CoWork-OS | 428 | 305 |
+| 2 | /cowork-os/cowork-os | 215 | 182 |
+| 3 | /CoWork-OS/CoWork-OS/releases/tag/v0.5.64 | 69 | 53 |
+| 4 | /CoWork-OS/CoWork-OS/releases | 45 | 41 |
+| 5 | /CoWork-OS/CoWork-OS/releases/tag/v0.5.63 | 38 | 21 |
+| 6 | /CoWork-OS/CoWork-OS/blob/main/i18n/README.zh-CN.md | 35 | 29 |
+| 7 | /CoWork-OS/CoWork-OS/issues | 32 | 18 |
+| 8 | /CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-today.webp | 25 | 20 |
+| 9 | /CoWork-OS/CoWork-OS/pulls | 24 | 13 |
+| 10 | /CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-approval.webp | 19 | 17 |
 
 ## Data Policy
 

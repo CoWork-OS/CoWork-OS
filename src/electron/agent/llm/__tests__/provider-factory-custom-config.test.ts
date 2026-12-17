@@ -343,7 +343,7 @@ describe("LLMProviderFactory custom provider config resolution", () => {
 
     const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body || "{}"));
     expect(body).toMatchObject({
-      model: "deepseek/deepseek-v4.1-flash-uncensored",
+      model: "bf16/auto",
     });
   });
 

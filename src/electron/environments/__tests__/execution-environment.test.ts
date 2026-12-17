@@ -193,6 +193,20 @@ describe("task computer routing and recovery", () => {
     expect(task.agentConfig!.executionEnvironmentBinding?.processIds).toEqual([]);
   });
 
+  it("confirms a stopped background command whose output closes after the kill", async () => {
+    // A helper in its own session keeps stderr open past the kill, so the monitor kills the
+    // group again once only zombies remain (EPERM on macOS).
+    const holder = `python3 -c 'import os,time; os.setsid(); time.sleep(0.5)' >/dev/null &`;
+    const started = await controller.execute("run_command", {
+      command: `${holder}\nsleep 10`,
+      background: true,
+    });
+    expect(started).toMatchObject({ success: true, status: "running" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect(controller.stopProcesses()).resolves.toBe(1);
+    expect(task.agentConfig!.executionEnvironmentBinding?.processIds).toEqual([]);
+  });
+
   it.each(["finish", "stopProcesses"] as const)(
     "observes a delayed exit without sending Stop again during %s",
     async (method) => {

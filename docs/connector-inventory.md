@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Connectors) | 112 |
+| MCP connectors (Settings > Connectors) | 113 |
 | Bundled skills | 155 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -108,6 +108,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `google-workspace` | Google Workspace | read, write | oauth-consent | first-party-api |
 | `grafana` | Grafana | read | api-key | third-party-package |
 | `growthbook` | GrowthBook | read, write | api-key | third-party-package |
+| `health-vietnam` | Health Vietnam |  |  | first-party-api |
 | `home-assistant` | Home Assistant | read, write | api-key, local-service | first-party-api |
 | `honeycomb` | Honeycomb | read, write | api-key | third-party-package |
 | `hubspot` | HubSpot | read, write | oauth-consent | first-party-api |

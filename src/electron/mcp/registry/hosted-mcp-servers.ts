@@ -351,6 +351,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "health-vietnam",
+    name: "Health Vietnam",
+    description:
+      "Read-only clinical calculators (WHO-APAC thresholds), multilingual health guides, ICD-10/WHO ATC hubs, and Vietnam healthcare careers. Informational only; do not send identifiable health data.",
+    version: "1.0.0",
+    author: "Health Vietnam",
+    homepage: "https://github.com/healthvietnam/healthvietnam.com",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://healthvietnam.com/mcp",
+    remoteAuth: "none",
+    tools: [],
+    tags: ["health", "medical", "calculators", "nutrition", "vietnam", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "indeed",
     name: "Indeed",
     description: "Search jobs and listings on Indeed. Sign in with OAuth.",

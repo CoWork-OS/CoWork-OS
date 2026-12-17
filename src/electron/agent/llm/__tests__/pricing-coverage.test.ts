@@ -41,6 +41,16 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "morse::deepseek-ai/deepseek-v4.1-flash-uncensored": "Morse route, not in the catalogue",
   "morse::qwen/qwen3.8-27b-uncensored": "Morse route, not in the catalogue",
   "morse::moonshotai/kimi-k3.1-pro-uncensored": "Morse route, not in the catalogue",
+  "bf16::deepseek/deepseek-v4.1-flash-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::deepseek/deepseek-v4.1-flash-uncensored-fast": "bf16.ai route, not in the catalogue",
+  "bf16::zai-org/glm-5.3-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::zai-org/glm-5.3-flash-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::qwen/qwen4-35b-a3b-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::moonshotai/kimi-k3.1-pro-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::bf16/auto": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:fast": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:coding": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:reasoning": "bf16.ai router alias; the routed model is not known ahead of time",
 };
 
 function offeredModelIds(): string[] {

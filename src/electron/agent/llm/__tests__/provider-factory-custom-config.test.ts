@@ -315,6 +315,38 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     );
   });
 
+  it("routes bf16.ai through its named OpenAI-compatible provider", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+      }),
+    } as Response);
+
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "bf16",
+      model: "",
+      providerApiKey: " bf16-test-key\r\n",
+    } as Any);
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.bf16.ai/v1/chat/completions",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer bf16-test-key",
+        }),
+      }),
+    );
+
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body || "{}"));
+    expect(body).toMatchObject({
+      model: "bf16/auto",
+    });
+  });
+
   it("uses a documented OpenCode Go chat completions endpoint without appending the path twice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

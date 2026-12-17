@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentConfig } from "../../../../shared/types";
 import { USER_SPOKEN_TASK_PROMPT } from "../../../agent/task-prompt-provenance";
 import { LiveBudget } from "../../live-budget";
-import { LiveSessionStartError, classifyNativeAppFailure } from "../LiveSessionController";
+import {
+  CLEANUP_STEP_MS,
+  LiveSessionStartError,
+  classifyNativeAppFailure,
+} from "../LiveSessionController";
 import { LiveFramePolicy } from "../frame-policy";
 import { LiveSpendMeter } from "../spend-meter";
 import { LiveTaskRegistry } from "../live-task-registry";
@@ -217,6 +221,23 @@ describe("starting a live session", () => {
     expectReleased(h);
     close.mockRestore();
     dispose.mockRestore();
+  });
+
+  it("moves past a cleanup step that never settles and still releases everything", async () => {
+    const h = await started();
+    vi.useFakeTimers();
+    h.cleanup.mockImplementationOnce(() => new Promise<void>(() => {}));
+    let stopped = false;
+    const stopping = h.controller.stop("user_stop").then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(CLEANUP_STEP_MS - 1);
+    expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    vi.useRealTimers();
+    await stopping;
+    expect(h.daemon.completeTask).toHaveBeenCalledWith("task-1", expect.any(String));
+    expectReleased(h);
   });
 
   it("says when another task has the computer, and releases what it took", async () => {

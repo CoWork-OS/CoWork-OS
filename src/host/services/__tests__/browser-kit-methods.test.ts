@@ -117,6 +117,24 @@ describe("browser workspace kit", () => {
     expect(await fs.readdir(path.join(workspace.path, ".git"))).toEqual([]);
   });
 
+  it("never creates GAME.md on init and reports the game brief in status", async () => {
+    await call("initWorkspaceKit", [{ workspaceId: workspace.id, mode: "missing" }]);
+    await expect(fs.stat(path.join(workspace.path, ".cowork", "GAME.md"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await call("getWorkspaceKitStatus", [workspace.id])).toMatchObject({
+      gameBrief: { present: false, relPath: ".cowork/GAME.md", rootGuidePresent: false },
+    });
+
+    await fs.writeFile(
+      path.join(workspace.path, ".cowork", "GAME.md"),
+      "# Game brief\n\n## The game\n- Engine: Godot 4\n",
+    );
+    expect(await call("getWorkspaceKitStatus", [workspace.id])).toMatchObject({
+      gameBrief: { present: true, summary: { engine: "Godot 4", kind: "brief" } },
+    });
+  });
+
   it("does not report kit scheduling as successful after a refused scheduler write", async () => {
     vi.spyOn(Cron, "getCronService").mockReturnValue({
       list: async () => [],

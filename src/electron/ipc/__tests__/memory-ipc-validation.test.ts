@@ -160,6 +160,13 @@ describe("resolveKitOpenPath (SEC-11)", () => {
     expect(resolveKitOpenPath(ws, ".cowork/random.md").seedable).toBe(false);
   });
 
+  it("seeds GAME.md only at the top of .cowork", () => {
+    const ws = makeWorkspace();
+    expect(resolveKitOpenPath(ws, ".cowork/GAME.md").seedable).toBe(true);
+    expect(resolveKitOpenPath(ws, ".cowork/projects/x/GAME.md").seedable).toBe(false);
+    expect(resolveKitOpenPath(ws, ".cowork/uploads/1/GAME.md").seedable).toBe(false);
+  });
+
   it.each([".cowork/policy/rules.md", ".cowork/Policy/rules.md", ".cowork/policy/nested/deep.md"])(
     "rejects the protected path %s",
     (relPath) => {

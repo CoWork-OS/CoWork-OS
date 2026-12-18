@@ -31,16 +31,49 @@ export function confinedFilePath(root: string, file: string, createParents = fal
   return current;
 }
 
-export function readConfinedFileSync(root: string, file: string): string {
+/** Thrown by `readConfinedFileSync` when the opened file is over `maxBytes`; nothing is read. */
+export class ConfinedFileTooLargeError extends Error {
+  constructor(
+    public readonly sizeBytes: number,
+    public readonly maxBytes: number,
+  ) {
+    super(`File is ${sizeBytes} bytes, over the ${maxBytes}-byte limit`);
+    this.name = "ConfinedFileTooLargeError";
+  }
+}
+
+/** Read at most `maxBytes`; a file that grew past the cap after `fstat` still fails. */
+function readBoundedSync(fd: number, maxBytes: number): string {
+  const buffer = Buffer.alloc(maxBytes + 1);
+  let total = 0;
+  while (total < buffer.length) {
+    const read = fs.readSync(fd, buffer, total, buffer.length - total, null);
+    if (read === 0) break;
+    total += read;
+  }
+  if (total > maxBytes) throw new ConfinedFileTooLargeError(total, maxBytes);
+  return buffer.subarray(0, total).toString("utf8");
+}
+
+export function readConfinedFileSync(
+  root: string,
+  file: string,
+  options?: { maxBytes?: number },
+): string {
   const target = confinedFilePath(root, file);
   const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const opened = fs.fstatSync(fd);
     if (!opened.isFile()) throw new Error("Expected a regular file");
+    const maxBytes = options?.maxBytes;
+    if (maxBytes !== undefined && opened.size > maxBytes) {
+      throw new ConfinedFileTooLargeError(opened.size, maxBytes);
+    }
     const before = fs.lstatSync(confinedFilePath(root, file));
     if (before.dev !== opened.dev || before.ino !== opened.ino)
       throw new Error("File changed before read");
-    const text = fs.readFileSync(fd, "utf8");
+    const text =
+      maxBytes === undefined ? fs.readFileSync(fd, "utf8") : readBoundedSync(fd, maxBytes);
     const checked = confinedFilePath(root, file);
     const current = fs.lstatSync(checked);
     if (checked !== target || opened.dev !== current.dev || opened.ino !== current.ino) {

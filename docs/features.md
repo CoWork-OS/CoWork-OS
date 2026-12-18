@@ -720,6 +720,7 @@ The workspace kit is contract-driven: every tracked markdown file has a declared
 | `KPIS.md`          | Business Metrics       | `company-ops`                                 | `sectioned`    | metrics, targets, and guardrails                                                        |
 | `BOOTSTRAP.md`     | Bootstrap Instructions | `bootstrap`                                   | `checklist`    | one-time onboarding checklist                                                           |
 | `HEARTBEAT.md`     | Heartbeat Checklist    | `heartbeat`                                   | `checklist`    | recurring Heartbeat v3 checklist work                                                   |
+| `GAME.md`          | Game Brief (optional)  | `game`                                        | `sectioned`    | the game's engine, launch and controls, core loop, two-take check and limits            |
 
 ### Project and role subdirectories
 
@@ -750,6 +751,7 @@ updated: 2026-03-14
 - When `BOOTSTRAP.md` is first present, CoWork OS records `bootstrapSeededAt` in `.cowork/workspace-state.json`
 - When `BOOTSTRAP.md` is later removed, CoWork OS records `onboardingCompletedAt` and does not recreate it during missing-only init flows
 - `HEARTBEAT.md` is reserved for recurring Heartbeat v3 checklist work and is intentionally separate from general task/session context
+- `GAME.md` is optional: it is listed only when present, never counted as missing, and never created by Initialize or onboarding. It is read only on game tasks, into its own `game_brief` prompt section rather than the general kit slice, and an agent edit to it asks the user every time. See [Game Brief](game-brief.md)
 
 ### Health, linting, and revisions
 
@@ -764,6 +766,8 @@ updated: 2026-03-14
 ### Quick-open kit files
 
 The **Workspace kit** group (**Settings > Memory > Settings > Advanced**) has **Open USER.md**, **Open MEMORY.md** and **Open DESIGN.md** buttons that open the corresponding `.cowork/` file directly in the system editor. If the file does not exist it is created from a default template (with full frontmatter and section scaffolding) before opening.
+
+The **Game brief** row below them sets up and opens the optional `.cowork/GAME.md`. With no brief it offers **Set up GAME.md** (desktop only); with one it shows **Core loop N/5**, whether a launch path is set, and warnings for an untouched template, a pasted guide or a file CoWork does not read. See [Game Brief](game-brief.md).
 
 Configure in **Settings** > **Memory**.
 

@@ -27,6 +27,13 @@ export const MEMORY_CONTEXT_MIN_TOKENS = 400;
 export const DESIGN_SYSTEM_SECTION_TOKENS = 1200;
 export const DESIGN_SYSTEM_MIN_TOKENS = 400;
 
+/** Workspace game brief (`.cowork/GAME.md`) section cap, for game tasks only. */
+export const GAME_BRIEF_SECTION_TOKENS = 900;
+/** Smallest useful game brief section; below this the composer drops it. */
+export const GAME_BRIEF_MIN_TOKENS = 300;
+/** The rendered game brief text is clamped to this many characters, keeping the start. */
+export const GAME_BRIEF_SOURCE_MAX_CHARS = 3200;
+
 /** Repo-root AGENTS.md / CLAUDE.md plus docs map files. */
 export const PROJECT_GUIDANCE_SECTION_TOKENS = 1000;
 export const PROJECT_GUIDANCE_MIN_TOKENS = 300;

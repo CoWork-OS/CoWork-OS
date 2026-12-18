@@ -420,6 +420,11 @@ See [Claude-for-Legal Workflows](claude-for-legal.md) for examples, safety behav
 - **Unreal Engine Development** — C++/Blueprints, Gameplay Framework, Enhanced Input, UCLASS/UPROPERTY/UFUNCTION macros, Niagara particles, Lumen/Nanite, multiplayer replication, UnrealBuildTool packaging
 - **Godot Development** — GDScript patterns, node tree architecture, signals, Godot 4 rendering, export presets, physics, UI controls, and GDNative/C++ extensions
 - **Cross-Engine Performance** — Draw call batching, LOD configuration, occlusion culling, texture optimization, object pooling, memory budgets, GPU profiling, and platform-specific tuning (mobile/PC/console)
+- **Playable Game Loop** (bundled `game-md` skill) — smallest playable build first, two takes from the same start, a `NEXT.md` handoff, and $0 on generation unless you agree a price
+
+The pack's engine prompts follow `.cowork/GAME.md` when the workspace has one: its launch path,
+controls and two-take check, keeping the last playable build launchable. Paid generation in a
+game workspace asks you on every call when you can answer. See [Game Brief](game-brief.md).
 
 **Try Asking:**
 

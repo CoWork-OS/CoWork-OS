@@ -75,7 +75,7 @@ describe("markdown memory index root and exclusions", () => {
     ]) {
       expect(isExcludedMarkdownIndexPath(excluded), excluded).toBe(true);
     }
-    for (const kept of ["USER.md", "memory/2026-10-03.md", "projects/a/CONTEXT.md"]) {
+    for (const kept of ["USER.md", "GAME.md", "memory/2026-10-03.md", "projects/a/CONTEXT.md"]) {
       expect(isExcludedMarkdownIndexPath(kept), kept).toBe(false);
     }
   });
@@ -96,6 +96,16 @@ describe("markdown memory index root and exclusions", () => {
       "USER.md",
       "memory/2026-10-03.md",
     ]);
+    service.shutdown();
+  });
+
+  it("still indexes the game brief so memory recall can find it when its section is shrunk", async () => {
+    const { db, workspaceDir, kit } = setup();
+    writeFile(path.join(kit, "GAME.md"), "# Game brief\n\n- Engine: release notes engine\n");
+    const service = new MarkdownMemoryIndexService(db);
+
+    await service.syncWorkspace("ws", workspaceDir, true);
+    expect(await indexedPaths(service)).toEqual(["GAME.md", "USER.md", "memory/2026-10-03.md"]);
     service.shutdown();
   });
 

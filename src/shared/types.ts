@@ -10,6 +10,7 @@ import type { ApprovalActionCard } from "./approval-action-card";
 import type { AccessProfileDefinition, AccessProfileId } from "./access-profiles";
 import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
+import type { GameBriefStatus } from "./game-brief";
 
 // Core types shared between main and renderer processes
 
@@ -616,6 +617,12 @@ export interface AddUserFactRequest {
 }
 
 // Workspace Kit (.cowork) helpers (workspace-scoped, file-based context)
+export type WorkspaceKitSpecialHandling =
+  | "bootstrap"
+  | "heartbeat"
+  | "design-system"
+  | "game-brief";
+
 export interface WorkspaceKitIssue {
   level: "error" | "warning";
   code: string;
@@ -631,7 +638,9 @@ export interface WorkspaceKitFileStatus {
   stale?: boolean;
   issues?: WorkspaceKitIssue[];
   revisionCount?: number;
-  specialHandling?: "bootstrap" | "heartbeat" | "design-system";
+  specialHandling?: WorkspaceKitSpecialHandling;
+  /** Optional kit file (WORKSPACE_OPTIONAL_KIT_FILES): listed only when present, never counted missing. */
+  optional?: boolean;
 }
 
 export interface WorkspaceKitStatus {
@@ -647,6 +656,7 @@ export interface WorkspaceKitStatus {
     onboardingCompletedAt?: number;
     bootstrapPresent: boolean;
   };
+  gameBrief?: GameBriefStatus;
 }
 
 export type WorkspaceKitInitMode = "missing" | "overwrite";
@@ -2618,6 +2628,12 @@ export interface AgentConfig {
    * by a later write: this field can add taint, never remove or vouch for anything.
    */
   initialUntrustedSources?: SensitiveSourceRef[];
+  /**
+   * The game spend gate was on for the task that created this one (a GAME.md brief, or game
+   * activation latched it). Set by the main process when it creates a child task; the child's
+   * tool registry starts latched. Only ever tightens: false or absent never turns a gate off.
+   */
+  gameSpendLatched?: boolean;
   /** Internal durable reservation consumed atomically when this task is stored. */
   backgroundDispatchTicket?: string;
   /** Internal scheduler admission fence; stripped after atomic task creation. */

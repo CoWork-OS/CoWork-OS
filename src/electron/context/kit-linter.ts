@@ -1,4 +1,5 @@
 import type { KitContract } from "./kit-contracts";
+import { lintGameBrief } from "./game-brief-lint";
 import type { ParsedKitDoc } from "./kit-parser";
 
 export interface KitLintIssue {
@@ -70,6 +71,8 @@ export function lintKitDoc(
       });
     }
   }
+
+  if (contract.specialHandling === "game-brief") issues.push(...lintGameBrief(doc));
 
   if (doc.file === "ACCESS.md" || doc.file === "TOOLS.md") {
     const secretPatterns = [

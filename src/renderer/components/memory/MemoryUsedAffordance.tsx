@@ -5,6 +5,7 @@ import type {
   MemoryHubSource,
   MemoryHubWhy,
 } from "../../../shared/memory-hub-types";
+import { GAME_BRIEF_FILE } from "../../../shared/game-brief";
 import {
   parseMemoryUsedRef,
   type MemoryUsedLane,
@@ -15,6 +16,7 @@ import {
   type MemoryRepoEntryActionResult,
   type MemoryRepoLine,
 } from "../../../shared/memory-repo-types";
+import { isBrowserHost } from "../../host/browser-capabilities";
 import { SOURCE_LABELS, sourceTone, type SourceTone } from "./memory-knowledge-model";
 import { requestMemoryHubFocus } from "./memory-hub-focus";
 import { getMemoryUsedStore, type MemoryUsedStore } from "./memory-used-store";
@@ -28,6 +30,8 @@ export interface MemoryUsedEntry {
   itemId?: string;
   /** A memory folder line's ref and content hash, to correct or remove it (repo lane only). */
   repoLine?: { ref: string; hash: string; text: string; path: string; by: "user" | "agent" | null };
+  /** A workspace kit file read into its own prompt section, e.g. `.cowork/GAME.md` (kit lane only). */
+  kitRelPath?: string;
   text: string;
   badge: { label: string; tone: SourceTone };
   /** The fact was deleted or is not visible from this workspace any more. */
@@ -73,6 +77,25 @@ export function describeRepoLineWhy(line: NonNullable<MemoryUsedEntry["repoLine"
   return `${who} in your memory folder, ${line.path}.`;
 }
 
+/** Opening a workspace kit file (the game brief) from the reply that read it. */
+export interface MemoryUsedKitApi {
+  openWorkspaceKitFile: (data: { workspaceId: string; relPath: string }) => Promise<boolean>;
+}
+
+/** Opens the kit file an entry names; false when there is none or it could not be opened. */
+export async function openMemoryUsedKitFile(
+  entry: MemoryUsedEntry,
+  workspaceId: string,
+  api: MemoryUsedKitApi,
+): Promise<boolean> {
+  if (entry.lane !== "kit" || !entry.kitRelPath) return false;
+  try {
+    return Boolean(await api.openWorkspaceKitFile({ workspaceId, relPath: entry.kitRelPath }));
+  } catch {
+    return false;
+  }
+}
+
 /** Each action's outcome: an error to show, or null when it worked. */
 export interface MemoryUsedEntryActions {
   why: (entry: MemoryUsedEntry) => Promise<string>;
@@ -94,6 +117,7 @@ const LANE_BADGES: Record<
 > = {
   archive: { label: "Task history", tone: "neutral" },
   repo: { label: "Memory folder", tone: "success" },
+  kit: { label: "Game brief", tone: "neutral" },
 };
 
 /** `repo:workspaces/x.md#L4` → `workspaces/x.md, line 4` (when the line text is unavailable). */
@@ -178,6 +202,18 @@ export async function resolveMemoryUsedEntries(
           ...(text ? {} : { unavailable: true }),
         };
       }
+      if (ref.lane === "kit") {
+        const isGameBrief = ref.id === GAME_BRIEF_FILE;
+        return {
+          ref: ref.ref,
+          lane: "kit",
+          kitRelPath: `.cowork/${ref.id}`,
+          text: isGameBrief
+            ? "CoWork read the game brief (.cowork/GAME.md) for this reply."
+            : `CoWork read .cowork/${ref.id} for this reply.`,
+          badge: isGameBrief ? LANE_BADGES.kit : { label: "Workspace kit", tone: "neutral" },
+        };
+      }
       const line = repoLines.get(ref.ref);
       const text = line?.text ? snippet(line.text) : "";
       return {
@@ -212,6 +248,8 @@ export interface MemoryUsedViewProps {
   canOpenHub: boolean;
   onToggle: () => void;
   onOpen: (entry: MemoryUsedEntry) => void;
+  /** Opens a kit entry's file (desktop only); without it kit entries have no Open button. */
+  onOpenKitFile?: (entry: MemoryUsedEntry) => void;
   /** Why / Correct / Delete on a remembered fact; without it the list only opens the Hub. */
   actions?: MemoryUsedEntryActions;
 }
@@ -395,6 +433,15 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
                         Open in Memory Hub
                       </button>
                     )}
+                  {entry.lane === "kit" && entry.kitRelPath && props.onOpenKitFile && (
+                    <button
+                      type="button"
+                      className="memory-used-open"
+                      onClick={() => props.onOpenKitFile?.(entry)}
+                    >
+                      Open {entry.kitRelPath.replace(".cowork/", "")}
+                    </button>
+                  )}
                   {!entry.unavailable &&
                     props.actions &&
                     ((entry.lane === "memory" && entry.itemId) ||
@@ -440,6 +487,7 @@ export interface MemoryUsedAffordanceProps {
   store?: MemoryUsedStore | null;
   api?: MemoryUsedApi;
   actionApi?: MemoryUsedActionsApi;
+  kitApi?: MemoryUsedKitApi;
 }
 
 /**
@@ -454,6 +502,7 @@ export function MemoryUsedAffordance({
   store = getMemoryUsedStore(),
   api,
   actionApi,
+  kitApi,
 }: MemoryUsedAffordanceProps) {
   const reply = useMemoryUsedReply(store, taskId, workspaceId, eventId);
   const [expanded, setExpanded] = useState(false);
@@ -496,6 +545,15 @@ export function MemoryUsedAffordance({
     typeof actionsApi?.getMemoryItemWhy === "function" &&
     typeof actionsApi?.updateMemoryItem === "function" &&
     typeof actionsApi?.deleteMemoryItem === "function";
+  const resolvedKitApi = (kitApi ??
+    (typeof window !== "undefined" ? (window.electronAPI as unknown) : undefined)) as
+    | Partial<MemoryUsedKitApi>
+    | undefined;
+  // The browser host has no desktop file opener; the kit file stays readable in Settings there.
+  const canOpenKitFile =
+    Boolean(workspaceId) &&
+    !isBrowserHost() &&
+    typeof resolvedKitApi?.openWorkspaceKitFile === "function";
   const replaceEntry = (ref: string, change: Partial<MemoryUsedEntry>) =>
     setEntries((current) =>
       current ? current.map((item) => (item.ref === ref ? { ...item, ...change } : item)) : current,
@@ -578,6 +636,13 @@ export function MemoryUsedAffordance({
       error={error}
       canOpenHub={Boolean(onOpenMemoryHub)}
       onToggle={() => setExpanded((value) => !value)}
+      onOpenKitFile={
+        canOpenKitFile && workspaceId
+          ? (entry) => {
+              void openMemoryUsedKitFile(entry, workspaceId, resolvedKitApi as MemoryUsedKitApi);
+            }
+          : undefined
+      }
       onOpen={(entry) => {
         if (!entry.itemId) return;
         requestMemoryHubFocus({ itemId: entry.itemId, query: entry.text, workspaceId });

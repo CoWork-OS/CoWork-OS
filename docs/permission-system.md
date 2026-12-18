@@ -129,6 +129,9 @@ user's call each time. A write or delete to these workspace locations needs appr
 
 - `.cowork/skills/**` at any depth (proposal records and eval reports)
 - the workspace skill folder `skills/` and the `.json` skill files directly in it
+- the game brief `.cowork/GAME.md` (exact path; reason `game_brief_write`), which steers later
+  game tasks, and a rename, move, copy onto or delete of the workspace-root `.cowork` folder
+  itself; shell commands are not covered; see [Game Brief](game-brief.md#changing-the-brief)
 
 The rule:
 

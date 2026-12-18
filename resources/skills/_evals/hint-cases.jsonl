@@ -22,3 +22,9 @@
 {"prompt":"Set up a lobby for the office party","hintSkillIds":[]}
 {"prompt":"The web page loads slowly on my laptop","hintSkillIds":[]}
 {"prompt":"Buy more coins for the arcade machine","hintSkillIds":[]}
+{"prompt":"Make a small playable game where a frog hops between lily pads and playtest it twice","hintSkillIds":["game-md"]}
+{"prompt":"Set up a game brief for my platformer and run the door test","hintSkillIds":["game-md"]}
+{"prompt":"Explain game theory to me with a simple example","hintSkillIds":[]}
+{"prompt":"Pull last month's playable ads spend from the ad dashboard","hintSkillIds":[]}
+{"prompt":"Run a usability test of our onboarding screens with three users","hintSkillIds":[]}
+{"prompt":"Who won last night's basketball game?","hintSkillIds":[]}

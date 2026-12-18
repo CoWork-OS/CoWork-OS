@@ -2496,6 +2496,99 @@ relationship_memory:
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
   });
 
+  describe("full-tier game verification", () => {
+    const gameStep = () =>
+      ({
+        id: "verify-game-takes",
+        kind: "primary",
+        description: "Verify gameplay: play Run A and Run B",
+        status: "pending",
+      }) as Any;
+
+    function gameExecutor(previewResult: Any, surface: "web" | "native" = "web") {
+      const gameExec = createExecutorWithStubs(
+        [toolUseResponse("preview_web_page", { path: "index.html" }), textResponse("OK")],
+        { preview_web_page: previewResult },
+      );
+      (gameExec as Any).gameActivationState = {
+        active: true,
+        tier: "full",
+        surface,
+        briefPresent: true,
+        reasons: ["text:strong"],
+      };
+      (gameExec as Any).getAvailableTools = vi.fn().mockReturnValue([
+        {
+          name: "preview_web_page",
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        },
+        { name: "read_file", description: "", input_schema: { type: "object", properties: {} } },
+      ]);
+      return gameExec;
+    }
+
+    it("passes a web game's takes with a preview that sent an ok key action", async () => {
+      executor = gameExecutor({
+        success: true,
+        note: "Rendered index.html; Run A ended at x=120",
+        actions: [
+          { action: { type: "key", key: "ArrowRight", hold_ms: 400 }, ok: true },
+          { action: { type: "state" }, ok: true, state: '{"x":120}' },
+        ],
+      });
+      const step = gameStep();
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("completed");
+    });
+
+    it("fails a web game's takes when a key ran but no game state was read after it", async () => {
+      executor = gameExecutor({
+        success: true,
+        note: "Rendered index.html",
+        actions: [{ action: { type: "key", key: "ArrowRight", hold_ms: 400 }, ok: true }],
+      });
+      const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+    });
+
+    it("fails a web game's takes when the state did not change after the key", async () => {
+      executor = gameExecutor({
+        success: true,
+        note: "Rendered index.html",
+        actions: [
+          { action: { type: "state" }, ok: true, state: '{"x":0}' },
+          { action: { type: "key", key: "ArrowRight", hold_ms: 400 }, ok: true },
+          { action: { type: "state" }, ok: true, state: '{"x":0}' },
+        ],
+      });
+      const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+    });
+
+    it("fails a web game's takes when the preview played nothing", async () => {
+      executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
+      const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("does not route a native game's verification to the in-app canvas", () => {
+      executor = gameExecutor({ success: true }, "native");
+      expect((executor as Any).resolveVerificationModeForStep(gameStep())).toBe("none");
+      expect(
+        (executor as Any).resolveVerificationModeForStep({
+          ...gameStep(),
+          description: "Verify gameplay in the app canvas",
+        }),
+      ).toBe("canvas_session");
+    });
+  });
+
   it("detects follow-up requests that require an in-app canvas action", () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
     expect(

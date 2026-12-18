@@ -477,6 +477,11 @@ const BUILD_USE_CASES: UseCase[] = [
     prompt:
       "Build an interactive decision matrix: add options and weighted criteria and see the ranked result update as I score.",
   },
+  {
+    emoji: "🕹️",
+    prompt:
+      "Build the smallest playable version of my game idea as one offline HTML file, spend $0 on generation, and show me two takes from the same start: one as intended and one where I do something else.",
+  },
 ];
 
 const BOT_USE_CASES: UseCase[] = [

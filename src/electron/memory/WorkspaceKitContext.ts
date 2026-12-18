@@ -216,10 +216,17 @@ function formatWorkspaceKitBody(
   }
 }
 
-function sanitizeForInjection(text: string): string {
+/**
+ * Redact secrets and filter instruction-override markers from workspace text before it
+ * goes into a prompt. Exported for prompt sections that render kit files themselves
+ * (for example the game brief).
+ */
+export function sanitizeKitTextForInjection(text: string): string {
   const redacted = redactSensitiveMarkdownContent(text || "");
   return InputSanitizer.sanitizeMemoryContent(redacted).trim();
 }
+
+const sanitizeForInjection = sanitizeKitTextForInjection;
 
 function clampSection(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -239,6 +246,14 @@ export function buildWorkspaceDesignSystemContext(
   workspacePath: string,
   taskPrompt: string,
   readGuard?: MarkdownMemoryReadGuard,
+  options?: {
+    /**
+     * Return "" instead of the "not found" guidance when no DESIGN.md exists. Game tasks
+     * pass true: their own brief covers the look, and the UI guidance would only add noise.
+     * An existing DESIGN.md is still injected.
+     */
+    suppressNotFound?: boolean;
+  },
 ): string {
   if (!isDesignSystemRelevantTask(taskPrompt)) return "";
 
@@ -265,6 +280,8 @@ export function buildWorkspaceDesignSystemContext(
       "- Map new UI values back to the closest existing token instead of inventing one-off values.",
     ].join("\n");
   }
+
+  if (options?.suppressNotFound) return "";
 
   return [
     "### Workspace Design System (not found)",

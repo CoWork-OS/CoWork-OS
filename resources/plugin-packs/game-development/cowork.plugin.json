@@ -2,7 +2,7 @@
   "name": "game-development-pack",
   "displayName": "Game Development",
   "version": "1.0.0",
-  "description": "Skills for Unity, Unreal Engine, and Godot game development including scripting, performance optimization, shader development, and build pipelines",
+  "description": "Skills for Unity, Unreal Engine, and Godot game development including scripting, performance optimization, shader development, and build pipelines. Works playable-first: get a build someone can play, check it with two takes, and follow the workspace game brief in .cowork/GAME.md when there is one",
   "type": "pack",
   "author": "CoWork OS",
   "keywords": [
@@ -15,14 +15,21 @@
     "game-engine",
     "c-sharp",
     "cpp",
-    "gdscript"
+    "gdscript",
+    "playtest",
+    "game-brief",
+    "prototype",
+    "game-feel"
   ],
   "icon": "🎮",
   "category": "Engineering",
   "personaTemplateId": "game-developer",
   "recommendedConnectors": ["Meshy"],
   "tryAsking": [
-    "Make a low-poly treasure chest for my Godot game with Meshy",
+    "Build the smallest playable version of my game idea and give me two takes to compare",
+    "Build the door test in Godot and show me Run A and Run B",
+    "My game feels wrong when I play it: find the first problem and fix its cause",
+    "Make a low-poly treasure chest for my Godot game with Meshy (tell me the credit cost and wait for my yes)",
     "Set up a Unity project with a third-person character controller",
     "Create an Unreal Blueprint for an inventory system with drag-and-drop",
     "Write a GDScript for procedural terrain generation in Godot 4",
@@ -36,7 +43,7 @@
       "description": "Unity/C# scripting patterns, MonoBehaviour lifecycle, ScriptableObjects, URP/HDRP, and Unity CLI builds",
       "icon": "🔲",
       "category": "GameDev",
-      "prompt": "Help with the following Unity development task.\n\nTask: {{task}}\n\nConsider:\n1. C# scripting best practices (MonoBehaviour lifecycle, coroutines vs async)\n2. ScriptableObjects for data-driven design\n3. URP or HDRP rendering pipeline as appropriate\n4. Physics (Rigidbody, Collider, Raycasting, layers)\n5. UI Toolkit or uGUI for user interface\n6. Addressables for asset management\n7. Unity Test Framework for testing\n8. Editor scripting for custom tools\n9. Performance: object pooling, batching, LOD\n10. Build command: Unity -batchmode -projectPath . -buildTarget <target> -executeMethod BuildScript.Build -quit",
+      "prompt": "Help with the following Unity development task.\n\nTask: {{task}}\n\nConsider:\n1. C# scripting best practices (MonoBehaviour lifecycle, coroutines vs async)\n2. ScriptableObjects for data-driven design\n3. URP or HDRP rendering pipeline as appropriate\n4. Physics (Rigidbody, Collider, Raycasting, layers)\n5. UI Toolkit or uGUI for user interface\n6. Addressables for asset management\n7. Unity Test Framework for testing\n8. Editor scripting for custom tools\n9. Performance: object pooling, batching, LOD\n10. Build command: Unity -batchmode -projectPath . -buildTarget <target> -executeMethod BuildScript.Build -quit\n\nIf .cowork/GAME.md exists, follow its launch path, controls and two-take check; keep the last playable build launchable; paid generation asks the user at every call when someone can answer, and a call with no listed price is refused when no one can.",
       "parameters": [
         {
           "name": "task",
@@ -53,7 +60,7 @@
       "description": "Unreal Engine C++/Blueprint patterns, Gameplay Framework, Niagara, Lumen/Nanite, and packaging",
       "icon": "🔷",
       "category": "GameDev",
-      "prompt": "Help with the following Unreal Engine development task.\n\nTask: {{task}}\n\nConsider:\n1. C++ and Blueprint interop (UCLASS, UPROPERTY, UFUNCTION macros)\n2. Gameplay Framework (GameMode, PlayerController, Character, PlayerState)\n3. Actor lifecycle (BeginPlay, Tick, EndPlay)\n4. Enhanced Input System for player controls\n5. Niagara for particle effects\n6. Lumen (dynamic GI) and Nanite (virtualized geometry)\n7. UMG for UI widgets\n8. Replication for multiplayer\n9. UnrealBuildTool and packaging\n10. Automation testing framework",
+      "prompt": "Help with the following Unreal Engine development task.\n\nTask: {{task}}\n\nConsider:\n1. C++ and Blueprint interop (UCLASS, UPROPERTY, UFUNCTION macros)\n2. Gameplay Framework (GameMode, PlayerController, Character, PlayerState)\n3. Actor lifecycle (BeginPlay, Tick, EndPlay)\n4. Enhanced Input System for player controls\n5. Niagara for particle effects\n6. Lumen (dynamic GI) and Nanite (virtualized geometry)\n7. UMG for UI widgets\n8. Replication for multiplayer\n9. UnrealBuildTool and packaging\n10. Automation testing framework\n\nIf .cowork/GAME.md exists, follow its launch path, controls and two-take check; keep the last playable build launchable; paid generation asks the user at every call when someone can answer, and a call with no listed price is refused when no one can.",
       "parameters": [
         {
           "name": "task",
@@ -70,7 +77,7 @@
       "description": "Godot 4 GDScript patterns, node tree architecture, signals, rendering, and export presets",
       "icon": "🔵",
       "category": "GameDev",
-      "prompt": "Help with the following Godot development task.\n\nTask: {{task}}\n\nConsider:\n1. GDScript patterns (typed variables, signals, @export, @onready)\n2. Node tree architecture (scene composition, node inheritance)\n3. Signals for decoupled communication\n4. Physics (CharacterBody2D/3D, RigidBody, Area, raycasting)\n5. Godot 4 rendering (Vulkan, Forward+, compatibility)\n6. AnimationPlayer and AnimationTree\n7. TileMap for 2D levels\n8. Resource (.tres) and scene (.tscn) files\n9. GDExtension for C++ performance\n10. Export presets for platform targeting\n11. Godot CLI: godot --headless --export-release <preset> <path>",
+      "prompt": "Help with the following Godot development task.\n\nTask: {{task}}\n\nConsider:\n1. GDScript patterns (typed variables, signals, @export, @onready)\n2. Node tree architecture (scene composition, node inheritance)\n3. Signals for decoupled communication\n4. Physics (CharacterBody2D/3D, RigidBody, Area, raycasting)\n5. Godot 4 rendering (Vulkan, Forward+, compatibility)\n6. AnimationPlayer and AnimationTree\n7. TileMap for 2D levels\n8. Resource (.tres) and scene (.tscn) files\n9. GDExtension for C++ performance\n10. Export presets for platform targeting\n11. Godot CLI: godot --headless --export-release <preset> <path>\n\nIf .cowork/GAME.md exists, follow its launch path, controls and two-take check; keep the last playable build launchable; paid generation asks the user at every call when someone can answer, and a call with no listed price is refused when no one can.",
       "parameters": [
         {
           "name": "task",
@@ -87,7 +94,7 @@
       "description": "Cross-engine performance optimization: draw calls, LOD, object pooling, GPU profiling, and memory management",
       "icon": "⚡",
       "category": "GameDev",
-      "prompt": "Analyze and optimize game performance for the following scenario.\n\nScenario: {{scenario}}\nEngine: {{engine}}\n\nPlease provide:\n1. Draw call reduction strategies (batching, instancing, atlasing)\n2. LOD (Level of Detail) configuration\n3. Occlusion culling setup\n4. Object pooling implementation\n5. Memory budget analysis\n6. GPU vs CPU bottleneck identification\n7. Texture optimization (compression, mipmaps, streaming)\n8. Shader optimization (reduce ALU, minimize branching)\n9. Physics optimization (layer masks, simplified colliders)\n10. Platform-specific recommendations (mobile vs PC vs console)\n11. Profiling tool usage (Unity Profiler, Unreal Insights, Godot debugger)",
+      "prompt": "Analyze and optimize game performance for the following scenario.\n\nScenario: {{scenario}}\nEngine: {{engine}}\n\nPlease provide:\n1. Draw call reduction strategies (batching, instancing, atlasing)\n2. LOD (Level of Detail) configuration\n3. Occlusion culling setup\n4. Object pooling implementation\n5. Memory budget analysis\n6. GPU vs CPU bottleneck identification\n7. Texture optimization (compression, mipmaps, streaming)\n8. Shader optimization (reduce ALU, minimize branching)\n9. Physics optimization (layer masks, simplified colliders)\n10. Platform-specific recommendations (mobile vs PC vs console)\n11. Profiling tool usage (Unity Profiler, Unreal Insights, Godot debugger)\n\nIf .cowork/GAME.md exists, follow its launch path, controls and two-take check; keep the last playable build launchable; paid generation asks the user at every call when someone can answer, and a call with no listed price is refused when no one can.",
       "parameters": [
         {
           "name": "scenario",

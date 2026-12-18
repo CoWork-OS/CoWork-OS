@@ -4,7 +4,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { MattermostClient } from "../channels/mattermost-client";
 
@@ -247,9 +246,8 @@ function wavFixture() {
 
 describe("installed WhatsApp media dependencies", () => {
   it("resizes and encodes native raster and SVG inputs with sharp", async () => {
-    const sharp = createRequire(require.resolve("baileys"))(
-      "sharp",
-    ) as typeof import("sharp").default;
+    // Baileys 7.2 made sharp an optional peer; CoWork installs it so image sends keep thumbnails.
+    const sharp = require("sharp") as typeof import("sharp").default;
     const raster = await sharp({ create: { width: 4, height: 2, channels: 3, background: "red" } })
       .png()
       .toBuffer();
@@ -270,27 +268,29 @@ describe("installed WhatsApp media dependencies", () => {
     ).rejects.toThrow();
   });
 
-  it("reads WAV duration from a buffer, file and stream using music-metadata's public APIs", async () => {
-    const mediaRequire = createRequire(require.resolve("baileys"));
-    const metadata = (await import(
-      pathToFileURL(mediaRequire.resolve("music-metadata")).href
-    )) as typeof import("music-metadata");
+  it("makes the JPEG thumbnail Baileys attaches to outgoing images", async () => {
+    const { extractImageThumb } = await import("baileys");
+    const sharp = require("sharp") as typeof import("sharp").default;
+    const image = await sharp({ create: { width: 64, height: 32, channels: 3, background: "red" } })
+      .png()
+      .toBuffer();
+    const thumb = await extractImageThumb(image);
+    expect(thumb.original).toEqual({ width: 64, height: 32 });
+    expect(await sharp(thumb.buffer).metadata()).toMatchObject({
+      format: "jpeg",
+      width: 32,
+      height: 16,
+    });
+  });
+
+  it("reads WAV duration from a buffer, file and stream with Baileys' own parser", async () => {
+    const { getAudioDuration } = await import("baileys");
     const directory = await temporaryDirectory();
     const filename = join(directory, "fixture.wav");
     await writeFile(filename, wavFixture());
     const bytes = await readFile(filename);
-    const results = [
-      await metadata.parseBuffer(bytes, undefined, { duration: true }),
-      await metadata.parseFile(filename, { duration: true }),
-      await metadata.parseStream(Readable.from([bytes]), undefined, { duration: true }),
-    ];
-    for (const result of results) {
-      expect(result.format).toMatchObject({
-        sampleRate: 8000,
-        numberOfChannels: 1,
-        bitsPerSample: 16,
-      });
-      expect(result.format.duration).toBeCloseTo(0.1, 6);
+    for (const source of [bytes, filename, Readable.from([bytes])]) {
+      expect(await getAudioDuration(source)).toBeCloseTo(0.1, 6);
     }
   });
 });

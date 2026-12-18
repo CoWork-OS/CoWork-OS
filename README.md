@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h3 align="center">The AI desktop where every action is visible and approvable before it runs.</h3>
+<h3 align="center">The free, open-source Claude Cowork alternative that runs on your own machine.</h3>
 
 <p align="center"><strong>Rent the model. Own everything else.</strong></p>
 
@@ -24,7 +24,7 @@
   <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a>
 </p>
 
-CoWork OS is a free, open-source AI agent desktop app for macOS and Windows that does real work for you: files, documents, the browser, your inbox and scheduled jobs. It is a local-first alternative to Claude Cowork and OpenClaw: bring your own API key for OpenAI, Anthropic, Gemini, OpenRouter and other providers, or run local models through Ollama, and message it from WhatsApp, Telegram or Slack. You watch every step as it happens, and with the default **Ask for approval** profile the agent works freely inside your workspace but stops and asks before anything that leaves it: sending, network access, credentials, exports, or files outside the workspace. Use the model you choose; your workspace, memory, skills and history stay on your machine. Model providers may charge for usage and receive the data needed for the tasks you run. [What you own](docs/what-you-own.md)
+CoWork OS is a free, open-source alternative to Claude Cowork: an AI agent desktop app for macOS and Windows that does real work for you on your own computer, with files, documents, the browser, your inbox and scheduled jobs. Claude now runs Pro and Max tasks in Anthropic's cloud; CoWork OS runs them on your machine with the model you choose. Bring your own API key for OpenAI, Anthropic, Gemini, OpenRouter and other providers, or run local models through Ollama, and message it from WhatsApp, Telegram or Slack, which also makes it a desktop alternative to OpenClaw. Every action is visible as it happens, and with the default **Ask for approval** profile the agent works freely inside your workspace but stops and asks before anything that leaves it: sending, network access, credentials, exports, or files outside the workspace. Your workspace, memory, skills and history stay on your machine. Model providers may charge for usage and receive the data needed for the tasks you run. [What you own](docs/what-you-own.md)
 
 <p align="center">
   <img src="resources/branding/images/readme-demo.gif" alt="A task in CoWork OS: the plan fills in, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="820">

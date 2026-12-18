@@ -9661,6 +9661,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "atlara",
   "hopscotch",
   "bf16",
+  "cheaperinference",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

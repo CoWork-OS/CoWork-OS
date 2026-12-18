@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildDefaultGameBriefMarkdown } from "../../../shared/game-brief";
 import { WORKSPACE_KIT_CONTRACTS } from "../kit-contracts";
 import { lintKitDoc } from "../kit-linter";
 import { parseKitDocumentFromString, splitFrontmatter } from "../kit-parser";
@@ -128,5 +129,99 @@ describe("kit-parser-linter", () => {
     const contract = WORKSPACE_KIT_CONTRACTS["AGENTS.md"];
     const doc = parseKitDocumentFromString("   \n\n   ", contract);
     expect(doc).toBeNull();
+  });
+});
+
+describe("GAME.md lint", () => {
+  const contract = WORKSPACE_KIT_CONTRACTS["GAME.md"];
+  const frontmatter = [
+    "---",
+    "file: GAME.md",
+    "updated: 2026-12-18",
+    "scope: game",
+    "mutability: user_owned",
+    "---",
+    "",
+  ].join("\n");
+
+  function lintBrief(body: string) {
+    const doc = parseKitDocumentFromString(`${frontmatter}${body}`, contract, "GAME.md");
+    expect(doc).not.toBeNull();
+    return lintKitDoc(doc!, contract, new Date("2026-12-18T00:00:00Z"));
+  }
+
+  function withLine(line: string): string {
+    return `${buildDefaultGameBriefMarkdown()}\n${line}\n`;
+  }
+
+  it("lints the default template clean", () => {
+    expect(lintBrief(buildDefaultGameBriefMarkdown())).toEqual([]);
+  });
+
+  it.each([
+    ["an OpenAI-style key", "- Rule: sk-abcdefghijklmnop1234"],
+    ["a GitHub token", "- Rule: ghp_abcdefghijklmnopqrstuvwx1234"],
+    ["an AWS access key", "- Rule: AKIAABCDEFGHIJKLMNOP"],
+    ["a bearer token", "Header: Bearer abcdefghijklmnopqrstuvwxyz"],
+    ["a private key block", "-----BEGIN RSA PRIVATE KEY-----"],
+    ["an env-style key", "FAL_KEY=abcdef123456"],
+    ["an id:secret pair", "12345678-1234-1234-1234-123456789abc:0123456789abcdef0123456789abcdef"],
+    ["a signed storage link", "https://files.test/a.png?X-Amz-Signature=abc"],
+    ["a token query string", "https://files.test/a.png?token=abcdefghijklmnop12"],
+  ])("flags %s as a possible secret", (_name, line) => {
+    const issues = lintBrief(withLine(line));
+    const secrets = issues.filter((issue) => issue.code === "possible_secret");
+    expect(secrets).toHaveLength(1);
+    expect(secrets[0].level).toBe("error");
+  });
+
+  it.each([
+    "Keep keys and private links out of this file.",
+    "- Rule: the secret door opens only after the third switch",
+    "- Leave alone: the password-protected level select",
+  ])("does not flag ordinary game wording: %s", (line) => {
+    const issues = lintBrief(withLine(line));
+    expect(issues.some((issue) => issue.code === "possible_secret")).toBe(false);
+  });
+
+  it("warns when the brief claims to approve spending", () => {
+    const issues = lintBrief(withLine("approved_cap_usd: 5"));
+    expect(issues).toContainEqual(
+      expect.objectContaining({ code: "game_spend_approval_wording", level: "warning" }),
+    );
+  });
+
+  it("warns when the paid generation ceiling is not an amount", () => {
+    const body = buildDefaultGameBriefMarkdown().replace(
+      "- Paid generation ceiling: $0",
+      "- Paid generation ceiling: a little",
+    );
+    const issues = lintBrief(body);
+    expect(issues.some((issue) => issue.code === "game_spend_ceiling_invalid")).toBe(true);
+  });
+
+  it("warns when a long guide is pasted in", () => {
+    const body = `# Guide\n\n## Start here if you're the agent\n\nRead every section first.\n`;
+    const issues = lintBrief(body);
+    expect(issues.some((issue) => issue.code === "game_guide_pasted")).toBe(true);
+  });
+
+  it("reports job handles as possible overlap", () => {
+    const issues = lintBrief(withLine("- Rule: keep the request_id of the last render"));
+    expect(issues.some((issue) => issue.code === "possible_overlap")).toBe(true);
+  });
+
+  it("warns when the brief is cut for the prompt", () => {
+    const filler = Array.from({ length: 120 }, (_, i) => `- Rule: keep tile ${i} on the grid edge`);
+    const issues = lintBrief(withLine(filler.join("\n")));
+    expect(issues.some((issue) => issue.code === "truncated_for_injection")).toBe(true);
+  });
+
+  it("leaves the ACCESS.md secret check unchanged", () => {
+    const access = WORKSPACE_KIT_CONTRACTS["ACCESS.md"];
+    const doc = parseKitDocumentFromString("# Access\n\n- the password lives elsewhere\n", access);
+    const issues = lintKitDoc(doc!, access, new Date("2026-03-14T00:00:00Z"));
+    expect(issues.some((issue) => issue.code === "possible_secret")).toBe(true);
+    expect(issues.some((issue) => issue.code.startsWith("game_"))).toBe(false);
   });
 });

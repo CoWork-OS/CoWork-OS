@@ -424,10 +424,35 @@ import { stripCuratedKitBlocksOnce } from "../memory/kit-block-strip";
 import { removeGeneratedMemoryBlocks } from "../memory/generated-kit-blocks";
 import { writableMemoryRepo } from "../memory/repo/memory-repo-producers";
 import {
+  GAME_BRIEF_SECTION_TOKENS,
   MEMORY_CONTEXT_SECTION_TOKENS,
   MEMORY_L1_COMPACT_TOKENS,
   MEMORY_L1_ITEMS_TOKENS,
 } from "./content/prompt-budgets";
+import { buildWorkspaceGameBriefContext } from "../memory/WorkspaceGameBrief";
+import { isSectionOwnedKitRelPath } from "../context/kit-contracts";
+import { GAME_BRIEF_MEMORY_USED_REF } from "../../shared/memory-used";
+import {
+  GAME_ACTIVATION_OFF,
+  upgradeGameActivation,
+  type GameActivation,
+} from "./game/game-activation";
+import type { GameWorkspaceProbe } from "./game/game-workspace-signals";
+import {
+  GAME_MD_SKILL_ID,
+  GAME_PLANNING_VERIFICATION_CLAUSE,
+  buildGameFinalReplyGuidance,
+  buildGameFollowUpGuidance,
+  buildGamePlanningGuidance,
+  buildGameVerificationStepGuidance,
+  gameEnvironmentLine,
+  gameStepSkipsCanvasSession,
+  gameStepToolAdditions,
+  isGameCompanionMode,
+  isPlayEvidence,
+  previewRanGameKeyAction,
+  resolveTaskGameActivation,
+} from "./executor-game-guidance";
 import { formatFlushBullets, parseFlushSectionBullets } from "./executor-memory-flush-utils";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { InputSanitizer, OutputFilter } from "./security";
@@ -1423,6 +1448,9 @@ export class TaskExecutor {
    */
   private swarmForTools: ResolvedSwarm | null = null;
   private appliedSkills: SkillApplication[] = [];
+  /** Game activation, computed on first use and only raised until a redirect resets it. */
+  private gameActivationState?: GameActivation;
+  private gameWorkspaceProbe?: GameWorkspaceProbe;
   // Skill ids named in the planning hint; null until planning (or a resumed step) computes them.
   private planningHintedSkillIds: string[] | null = null;
   private taskContextNotes: string[] = [];
@@ -2379,6 +2407,7 @@ export class TaskExecutor {
     this.task.terminalStatus = "failed";
     this.task.completedAt = completedAt;
     this.task.error = message;
+    this.emitPaidGenerationReceiptsOnStop();
     return true;
   }
 
@@ -6162,12 +6191,16 @@ export class TaskExecutor {
               kitRoot,
               trimmed,
               8,
-              (candidatePath) => this.canReadWorkspacePath(candidatePath),
+              // GAME.md has its own prompt section; keep it from taking recall slots.
+              (candidatePath) =>
+                this.canReadWorkspacePath(candidatePath) &&
+                !isSectionOwnedKitRelPath(path.relative(kitRoot, candidatePath)),
             );
             for (const result of kitMatches) {
               if (seen.has(result.id)) continue;
               seen.add(result.id);
               if (result.source !== "markdown") continue;
+              if (isSectionOwnedKitRelPath(result.path)) continue;
               const loc = `.cowork/${result.path}#L${result.startLine}-${result.endLine}`;
               const snippet = formatSnippet(result.snippet, 220);
               if (!snippet) continue;
@@ -7656,7 +7689,28 @@ ${transcript}
     );
     // Connectors the user turned off for this conversation in the Workspace section.
     registry.setConnectorsOff(this.getEffectiveConnectorsOff());
+    // Game spend gate: a rebuild keeps the latch and unreported receipts of the registry it
+    // replaces, and a child task starts latched when its parent was (the gate only tightens).
+    registry.adoptGameSpendStateFrom?.(this.toolRegistry);
+    if (this.task.agentConfig?.gameSpendLatched === true) {
+      registry.latchGameSpendGuard?.("parent_task_latched");
+    }
+    if (this.gameActivationState?.active) {
+      registry.latchGameSpendGuard?.(this.gameActivationState.reasons.join(","));
+    }
     return registry;
+  }
+
+  /** Whether the game spend gate is on for this task; child tasks inherit it (daemon). */
+  isGameSpendLatched(): boolean {
+    if (this.task?.agentConfig?.gameSpendLatched === true) return true;
+    if (this.gameActivationState?.active) return true;
+    try {
+      return this.toolRegistry?.isGameSpendGuardActive?.() === true;
+    } catch {
+      // Fail closed: a check that cannot run must not let a child skip the gate.
+      return true;
+    }
   }
 
   private async evaluateJevLoopDecision(input: {
@@ -11901,7 +11955,29 @@ ${transcript}
     }
   }
 
+  /**
+   * A task that fails or is cancelled never reaches appendCompletionFooters, so the paid
+   * generation receipts are posted here as their own message. Receipts already reported
+   * are not repeated, so calling this from several stop paths is safe.
+   */
+  private emitPaidGenerationReceiptsOnStop(): void {
+    let footer = "";
+    try {
+      footer = String(this.toolRegistry?.takePaidGenerationFooter?.() || "").trim();
+    } catch (error) {
+      logger.warn("[Executor] Could not read paid generation receipts", error);
+      return;
+    }
+    if (!footer) return;
+    this.emitEvent("assistant_message", {
+      message: footer,
+      internal: false,
+      runtimeGenerated: true,
+    });
+  }
+
   private emitTerminalFailureOnce(payload: Record<string, unknown>): boolean {
+    this.emitPaidGenerationReceiptsOnStop();
     const message =
       typeof payload.message === "string" ? payload.message : JSON.stringify(payload).slice(0, 500);
     const failureClass = typeof payload.failureClass === "string" ? payload.failureClass : "";
@@ -15058,6 +15134,8 @@ ${transcript}
       this.stepIndicatesCanvasSessionVerification(description) &&
       !this.stepIndicatesBrowserSessionVerification(description)
     ) {
+      // A native game is played in its engine, not in the in-app canvas.
+      if (gameStepSkipsCanvasSession(this.getGameActivation(), description)) return "none";
       return "canvas_session";
     }
 
@@ -17091,6 +17169,7 @@ ${transcript}
           : Date.now(),
     };
     appliedSkills.push(normalizedApplication);
+    if (normalizedApplication.skillId === GAME_MD_SKILL_ID) this.noteGameActivationInput("");
 
     const directives = normalizedApplication.contextDirectives;
     if (directives?.toolRestrictions?.length) {
@@ -18347,6 +18426,7 @@ ${transcript}
       notesFirst ? summary : completionNotes,
       this.buildUnresolvedTestCommandNote(),
       this.notCheckedLedger.render(),
+      this.toolRegistry?.takePaidGenerationFooter?.(),
       this.fileMutationVerifier?.buildAdvisoryFooter(),
     ]
       .map((part) => String(part || "").trim())
@@ -19870,6 +19950,67 @@ ${transcript}
     return this.inferDomainFromTaskIntent(agentConfig?.taskIntent);
   }
 
+  /** Whether this task is game work, and at which tier (game-md integration). */
+  private getGameActivation(): GameActivation {
+    if (!this.gameActivationState) this.applyGameActivation(this.computeGameActivation());
+    return this.gameActivationState ?? GAME_ACTIVATION_OFF;
+  }
+
+  /** Raise game activation from new user text (a follow-up) or an applied game-md skill. */
+  private noteGameActivationInput(text: string): void {
+    const previous = this.getGameActivation();
+    const next = upgradeGameActivation(previous, this.computeGameActivation(text));
+    if (next.tier !== previous.tier || next.reasons.length !== previous.reasons.length) {
+      this.applyGameActivation(next);
+    }
+  }
+
+  private computeGameActivation(extraText?: string): GameActivation {
+    try {
+      if (!this.workspace?.path || !this.task) return { ...GAME_ACTIVATION_OFF };
+      const agentConfig = this.task.agentConfig;
+      const { activation, probe } = resolveTaskGameActivation({
+        taskText: `${this.task.title ?? ""}\n${this.getMemoryQueryPrompt()}`,
+        extraText,
+        workspacePath: this.workspace.path,
+        readGuard: (candidatePath) => this.canReadWorkspacePath(candidatePath),
+        domain: this.getEffectiveTaskDomain(),
+        skillApplied: this.isGameSkillApplied(),
+        companionMode: isGameCompanionMode({
+          explicitChatMode: this.isExplicitChatExecutionMode(),
+          conversationMode: agentConfig?.conversationMode,
+          taskIntent: agentConfig?.taskIntent,
+        }),
+        probe: this.gameWorkspaceProbe,
+      });
+      this.gameWorkspaceProbe = probe;
+      return activation;
+    } catch (error) {
+      logger.debug("[Executor] Game activation failed; game mode stays off", error);
+      return { ...GAME_ACTIVATION_OFF };
+    }
+  }
+
+  private applyGameActivation(activation: GameActivation): void {
+    this.gameActivationState = activation;
+    if (!activation.active) {
+      logger.debug(`[Executor] Game activation: off (${activation.reasons.join(",") || "none"})`);
+      return;
+    }
+    logger.info(
+      `[Executor] Game activation: tier=${activation.tier} surface=${activation.surface} reasons=${activation.reasons.join(",")}`,
+    );
+    try {
+      this.toolRegistry?.latchGameSpendGuard?.(activation.reasons.join(","));
+    } catch (error) {
+      logger.warn("[Executor] Could not latch the game spend guard", error);
+    }
+  }
+
+  private isGameSkillApplied(): boolean {
+    return (this.appliedSkills || []).some((skill) => skill.skillId === GAME_MD_SKILL_ID);
+  }
+
   private getEffectiveExecutionMode(): ExecutionMode {
     if (this.shouldUseReadOnlyPdfAttachmentMode()) {
       return "analyze";
@@ -20718,7 +20859,9 @@ ${transcript}
       : git?.detachedHead
         ? "Git: repository with a detached HEAD at task start."
         : "";
-    return [environment, gitLine].filter(Boolean).join("\n");
+    const game = this.getGameActivation();
+    const gameLine = game.active ? gameEnvironmentLine(this.gameWorkspaceProbe) : "";
+    return [environment, gitLine, gameLine].filter(Boolean).join("\n");
   }
 
   /** The workspace's worktree setup command, from app settings (never from the repository). */
@@ -20817,6 +20960,8 @@ ${transcript}
   }
 
   private isCodeFirstUiTask(text?: string): boolean {
+    // A game is played to be checked, so its UI work is never code-only.
+    if (this.getGameActivation().tier === "full") return false;
     const combined = String(text || `${this.task.title}\n${this.getContractPrompt()}`);
     return (
       isDesignSystemRelevantTask(combined) &&
@@ -20890,7 +21035,10 @@ ${transcript}
     ].join("\n");
   }
 
-  private buildAuthorizedWorkspaceGuidance(taskPrompt: string, decision?: MemoryLayerDecision) {
+  private buildAuthorizedWorkspaceGuidance(
+    taskPrompt: string,
+    decision?: MemoryLayerDecision,
+  ): { projectGuidanceContext?: string; designSystemContext?: string; gameBriefContext?: string } {
     if (!decision || !this.workspace.permissions.read) return {};
     const readGuard = (candidatePath: string) => this.canReadWorkspacePath(candidatePath);
     let projectGuidanceContext: string | undefined;
@@ -20898,6 +21046,24 @@ ${transcript}
     if (decision.layers.projectGuidance) {
       try {
         projectGuidanceContext = buildProjectGuidanceContext(this.workspace.path, readGuard);
+      } catch {
+        // Workspace guidance is optional when unavailable.
+      }
+    }
+    const game = this.getGameActivation();
+    let gameBriefContext: string | undefined;
+    if (decision.layers.projectGuidance && game.active && game.tier !== "off") {
+      try {
+        const brief = buildWorkspaceGameBriefContext({
+          workspacePath: this.workspace.path,
+          tier: game.tier,
+          readGuard,
+          skillApplied: this.isGameSkillApplied(),
+        });
+        if (brief.text) gameBriefContext = brief.text;
+        if (brief.renderedFromFile) {
+          this.recordMemoryUsed("game_brief", [GAME_BRIEF_MEMORY_USED_REF]);
+        }
       } catch {
         // Workspace guidance is optional when unavailable.
       }
@@ -20911,12 +21077,17 @@ ${transcript}
           this.workspace.path,
           taskPrompt,
           readGuard,
+          { suppressNotFound: game.tier === "full" },
         );
       } catch {
         // Workspace guidance is optional when unavailable.
       }
     }
-    return { projectGuidanceContext, designSystemContext };
+    return {
+      projectGuidanceContext,
+      designSystemContext,
+      ...(gameBriefContext ? { gameBriefContext } : {}),
+    };
   }
 
   private buildPlanningTurnGuidancePrompt(params: {
@@ -21477,6 +21648,10 @@ ${transcript}
     }
 
     const richSurfacesPrompt = this.buildExecutionRichSurfacesPrompt();
+    const workspaceGuidance = this.buildAuthorizedWorkspaceGuidance(
+      params.workspaceGuidanceFocus ?? params.taskPrompt,
+      params.workspaceGuidanceDecision,
+    );
     return queryOrchestrator.buildExecutionPrompt({
       workspaceId: this.workspace.id,
       workspacePath: this.workspace.path,
@@ -21502,10 +21677,7 @@ ${transcript}
       completionGuidancePrompt: this.buildCompletionGuidancePrompt(),
       roleContext: params.roleContext,
       memoryContext: params.memoryContext,
-      ...this.buildAuthorizedWorkspaceGuidance(
-        params.workspaceGuidanceFocus ?? params.taskPrompt,
-        params.workspaceGuidanceDecision,
-      ),
+      ...workspaceGuidance,
       awarenessSnapshot: params.awarenessSnapshot,
       visualQAContext: params.visualQAContext,
       personalityPrompt: params.personalityPrompt,
@@ -21521,7 +21693,8 @@ ${transcript}
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
         EXECUTION_SYSTEM_PROMPT_TOTAL_BUDGET +
-        (richSurfacesPrompt ? ANSWER_SURFACE_SECTION_TOKENS : 0),
+        (richSurfacesPrompt ? ANSWER_SURFACE_SECTION_TOKENS : 0) +
+        (workspaceGuidance.gameBriefContext ? GAME_BRIEF_SECTION_TOKENS : 0),
       transcriptContext,
       sectionCache: this.promptSectionCache,
     });
@@ -21973,6 +22146,13 @@ ${transcript}
       }
     }
 
+    for (const gameTool of gameStepToolAdditions(
+      this.getGameActivation(),
+      stepKind,
+      WEB_PAGE_INTERACTION_TOOLS,
+    )) {
+      base.add(gameTool);
+    }
     for (const requiredTool of stepContract.requiredTools.values()) {
       base.add(requiredTool);
     }
@@ -22240,6 +22420,8 @@ ${transcript}
       isVerificationRepairStepDescription(step.description) ||
       isVerificationRecheckStepDescription(step.description);
     if (!checksOrRepairsDeliverable) return false;
+    const game = this.getGameActivation();
+    if (game.tier === "full" && game.surface === "native") return false;
     return !hasNativeDesktopGuiIntent(
       [this.task?.title, this.getContractPrompt(), this.lastUserMessage]
         .filter(Boolean)
@@ -23543,6 +23725,8 @@ You are continuing a previous conversation. The context from the previous conver
    * changed, so later questions about that work are not answered by guessing.
    */
   private compactHistoryForRedirect(options?: { keepLatestUserTurn?: boolean }): void {
+    this.gameActivationState = undefined;
+    this.gameWorkspaceProbe = undefined;
     const priorHistory = Array.isArray(this.conversationHistory) ? this.conversationHistory : [];
     const latestTurn = priorHistory[priorHistory.length - 1];
     const priorLabel = this.task.title ? `"${this.task.title}"` : "the previous session";
@@ -33979,6 +34163,7 @@ ${this.formatGoalStatusMessage()}`;
       (this.getEffectiveExecutionMode() === "execute" ||
         this.getEffectiveExecutionMode() === "debug") &&
       !this.isImageGenerationTaskWithoutRequestedVerification();
+    const gamePlanningFull = this.getGameActivation().tier === "full";
     const planningGuidance = `
 Canvas policy:
 - Use Live Canvas tools only when the user explicitly asks for a visual artifact, interactive UI, preview, or in-app browse experience.
@@ -33989,7 +34174,7 @@ PLANNING RULES:
 ${this.getPlanningStepCountRule()}
 - Use specific file names/paths when known.
 - For requests that specify literal file content, preserve the literal value exactly in the plan and write only that value; never use the task prompt, task context, or execution instructions as the file content.
-- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured')." : "Skip dedicated verification steps unless the user explicitly asks for verification."}
+- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured')." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
 - Avoid redundant review/verify steps and repeated file reads.
 - When the deliverable is a reply in chat (no files), the last non-verification step must produce the complete final answer; earlier step text is not shown to the user, so do not split the answer into one step per section.
 - If the plan needs user choices/preferences, include a concrete decision-collection step instead of vague free-text questioning.
@@ -34054,6 +34239,7 @@ Return ONLY a JSON object:
           this.buildLocalModelExecutionGuidancePrompt("planning"),
           this.buildWebPagePreviewGuidancePrompt(planTextPrompt),
           this.buildCodeFirstUiGuidancePrompt(planTextPrompt),
+          gamePlanningFull ? buildGamePlanningGuidance() : undefined,
           adaptiveRecoveryGuidance,
           this.getDataUnitGuidance(),
         ],
@@ -36235,6 +36421,7 @@ Return ONLY a JSON object:
       this.getExecutionTaskPrompt(),
       { includePlaybook: false },
     );
+    const gameStepFull = this.getGameActivation().tier === "full";
     const executionTurnGuidance = [
       this.buildIntegrationMentionGuidancePrompt(),
       this.buildLocalModelExecutionGuidancePrompt("execution"),
@@ -36246,6 +36433,12 @@ Return ONLY a JSON object:
       // (Data-unit guidance is added once, to the step message, not here.)
       // Only the verification step itself replies with the OK/FAIL protocol;
       // content-producing steps must keep their real answer.
+      gameStepFull && this.isVerificationStep(step)
+        ? buildGameVerificationStepGuidance(this.getGameActivation().surface)
+        : undefined,
+      gameStepFull && this.isLastVisibleAssistantStep(step)
+        ? buildGameFinalReplyGuidance()
+        : undefined,
       this.isVerificationStep(step) && !this.isReadOnlyFactFindingVerificationStep(step)
         ? "INTERNAL VERIFICATION RESPONSE (REQUIRED): Perform the requested checks. If all checks pass, your entire final response must be exactly `OK` with no other text. If a check fails, start with `FAIL_BLOCKING`, `PENDING_USER_ACTION`, or `WARN_NON_BLOCKING` and briefly list the evidence or action needed."
         : undefined,
@@ -36724,6 +36917,8 @@ Return ONLY a JSON object:
       let foundBrowserNavigationEvidence = false;
       let foundBrowserInspectionEvidence = false;
       let browserInspectionEvidenceText = "";
+      let foundPlayEvidence = false;
+      const gameFull = this.getGameActivation().tier === "full";
       let currentStepTargetVerificationObserved = false;
       const stepLoopBudget = defaultStepLoopBudget();
       const maxIterations = stepLoopBudget.maxIterations;
@@ -39238,6 +39433,21 @@ Return ONLY a JSON object:
                           ) {
                             foundBrowserNavigationEvidence = true;
                           }
+                          if (gameFull && previewRanGameKeyAction(content.name, result)) {
+                            // A game's page is checked in the hidden preview, but only a
+                            // preview that sent key input counts as a played take.
+                            foundBrowserNavigationEvidence = true;
+                            foundBrowserInspectionEvidence = true;
+                            if (typeof result.note === "string" && result.note) {
+                              browserInspectionEvidenceText =
+                                `${browserInspectionEvidenceText}\n${result.note.slice(0, 4000)}`
+                                  .trim()
+                                  .slice(0, 24_000);
+                            }
+                          }
+                          if (gameFull && isPlayEvidence(content.name, content.input, result)) {
+                            foundPlayEvidence = true;
+                          }
                           if (
                             content.name === "browser_get_content" ||
                             content.name === "browser_snapshot" ||
@@ -40702,7 +40912,8 @@ Return ONLY a JSON object:
       if (
         stepContract.verificationMode === "canvas_session" &&
         !foundCanvasEvidence &&
-        !stepSucceededWithCanvasMutation
+        !stepSucceededWithCanvasMutation &&
+        !(gameFull && foundPlayEvidence)
       ) {
         stepFailed = true;
         if (!lastFailureReason) {
@@ -44130,6 +44341,7 @@ Return ONLY a JSON object:
       });
       this.systemPrompt = ""; // force rebuild with redirect-aware instructions below
     }
+    this.noteGameActivationInput(opts?.messageContext?.typedText ?? message);
 
     // Get enabled guidelines from custom skills
     const skillLoader = this.getSkillLoader();
@@ -44186,6 +44398,7 @@ Return ONLY a JSON object:
       this.buildIntegrationMentionGuidancePrompt(),
       adaptiveRecoveryGuidance,
       this.buildCitationGuidancePrompt(),
+      this.getGameActivation().tier === "full" ? buildGameFollowUpGuidance() : undefined,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -47030,6 +47243,9 @@ Return ONLY a JSON object:
     if (this.isAcpxExternalRuntimeTask()) {
       await this.closeAcpxRuntimeSession(`cancel (${reason})`);
     }
+
+    // Paid calls made before the stop are still listed for the user.
+    this.emitPaidGenerationReceiptsOnStop();
 
     // Create a new controller for any future requests (in case of resume)
     this.abortController = new AbortController();

@@ -11,7 +11,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | Native app integrations | 14 |
 | Gateway channels | 17 |
 | MCP connectors (Settings > Connectors) | 112 |
-| Bundled skills | 155 |
+| Bundled skills | 156 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
 
@@ -282,6 +282,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `pi-context-pipeline` | Pi-context-pipeline | Tools | cli-binary |
 | `pi-finder-subagent` | Pi-finder-subagent | Tools | cli-binary |
 | `pi-librarian` | Pi-librarian | Tools | cli-binary |
+| `game-md` | Playable Game Loop | Engineering |  |
 | `playwright-qa` | Playwright QA | Development |  |
 | `polymarket` | Polymarket | Tools |  |
 | `portfolio-optimizer` | Portfolio Optimizer | Finance |  |

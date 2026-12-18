@@ -8,6 +8,7 @@ import {
   canonicalizeAccessPath,
   evaluateWorkspaceFilesystemAccess,
   isAccessPathWithin,
+  approvalRequiredWorkspacePathKind,
   isApprovalRequiredWorkspacePath,
   resolveWorkspaceFilesystemAccessWithApproval,
   resolveWorkspaceFilesystemAccessesWithApproval,
@@ -659,5 +660,93 @@ describe("approval-required skill storage paths", () => {
         "write",
       ),
     ).toMatchObject({ decision: "allow", reason: "workspace_path" });
+  });
+});
+
+describe("approval-required game brief path", () => {
+  it("names .cowork/GAME.md at the workspace root, in any case", () => {
+    const { path: root } = makeWorkspace();
+    for (const relative of [".cowork/GAME.md", ".cowork/game.md", ".COWORK/Game.MD"]) {
+      expect(approvalRequiredWorkspacePathKind(root, path.join(root, relative))).toBe("game_brief");
+      expect(isApprovalRequiredWorkspacePath(root, path.join(root, relative))).toBe(true);
+    }
+  });
+
+  it("matches through the macOS /var alias and a canonical workspace path", () => {
+    const { path: root } = makeWorkspace();
+    const canonicalRoot = fs.realpathSync(root);
+    expect(
+      approvalRequiredWorkspacePathKind(root, path.join(canonicalRoot, ".cowork", "GAME.md")),
+    ).toBe("game_brief");
+    expect(
+      approvalRequiredWorkspacePathKind(canonicalRoot, path.join(root, ".cowork", "GAME.md")),
+    ).toBe("game_brief");
+    if (root.startsWith("/var/")) {
+      expect(
+        approvalRequiredWorkspacePathKind(root, path.join(`/private${root}`, ".cowork/GAME.md")),
+      ).toBe("game_brief");
+    }
+  });
+
+  it("follows a symlinked .cowork folder", () => {
+    const { path: root } = makeWorkspace();
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-linked-cowork-"));
+    cleanupPaths.push(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(root, ".cowork"));
+    expect(approvalRequiredWorkspacePathKind(root, path.join(root, ".cowork", "GAME.md"))).toBe(
+      "game_brief",
+    );
+  });
+
+  it("names the workspace-root .cowork folder only when the caller asks for it", () => {
+    const { path: root } = makeWorkspace();
+    const opts = { includeBriefFolder: true };
+    expect(approvalRequiredWorkspacePathKind(root, path.join(root, ".cowork"), opts)).toBe(
+      "game_brief",
+    );
+    expect(approvalRequiredWorkspacePathKind(root, path.join(root, ".COWORK"), opts)).toBe(
+      "game_brief",
+    );
+    expect(approvalRequiredWorkspacePathKind(root, path.join(root, ".cowork"))).toBeNull();
+    expect(isApprovalRequiredWorkspacePath(root, path.join(root, ".cowork"))).toBe(false);
+    for (const relative of ["nested/.cowork", ".cowork/notes", "cowork"]) {
+      expect(approvalRequiredWorkspacePathKind(root, path.join(root, relative), opts)).toBeNull();
+    }
+  });
+
+  it("leaves other GAME.md files alone", () => {
+    const { path: root } = makeWorkspace();
+    for (const relative of [
+      "GAME.md",
+      ".cowork/projects/x/GAME.md",
+      ".cowork/GAME.md.bak",
+      ".cowork/uploads/GAME.md",
+      "nested/.cowork/GAME.md",
+    ]) {
+      expect(approvalRequiredWorkspacePathKind(root, path.join(root, relative))).toBeNull();
+      expect(isApprovalRequiredWorkspacePath(root, path.join(root, relative))).toBe(false);
+    }
+    expect(
+      approvalRequiredWorkspacePathKind(root, path.join(os.tmpdir(), ".cowork", "GAME.md")),
+    ).toBeNull();
+  });
+
+  it("keeps the skills kind for skill storage", () => {
+    const { path: root } = makeWorkspace();
+    for (const relative of [".cowork/skills/proposals/p.json", "skills/my-skill.json"]) {
+      expect(approvalRequiredWorkspacePathKind(root, path.join(root, relative))).toBe("skills");
+    }
+    expect(approvalRequiredWorkspacePathKind(root, path.join(root, "src/a.ts"))).toBeNull();
+  });
+
+  it("is not a hard protected path, so a user-approved edit still reaches the file", () => {
+    const workspace = makeWorkspace();
+    expect(
+      evaluateWorkspaceFilesystemAccess(
+        workspace,
+        path.join(workspace.path, ".cowork", "GAME.md"),
+        "write",
+      ),
+    ).toMatchObject({ decision: "allow" });
   });
 });

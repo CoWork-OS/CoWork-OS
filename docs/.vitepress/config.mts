@@ -150,6 +150,8 @@ export default defineConfig({
           { text: "Motion Editor skill", link: "/skills/motion-editor" },
           { text: "Architecture Design skill", link: "/skills/architecture-design" },
           { text: "Unbroker skill", link: "/skills/unbroker" },
+          { text: "Game Brief (GAME.md)", link: "/game-brief" },
+          { text: "Game Brief (GAME.md)", link: "/game-brief" },
           { text: "Release Notes 0.5.63", link: "/release-notes-0.5.63" },
           { text: "Release Notes 0.5.62", link: "/release-notes-0.5.62" },
           { text: "Release Notes 0.5.61", link: "/release-notes-0.5.61" },

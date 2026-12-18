@@ -29,11 +29,63 @@ const ACTION_SETTLE_MS = 200;
 const MAX_ACTIONS = 20;
 const MAX_TEXT_CHARS = 4_000;
 const MAX_CONSOLE_MESSAGES = 30;
+const DEFAULT_KEY_HOLD_MS = 80;
+const MAX_KEY_HOLD_MS = 3_000;
+const MAX_STATE_CHARS = 1_500;
+const MAX_NOTE_STATE_CHARS = 2_000;
+const KEY_COVERAGE_REASON =
+  "Played with scripted key events in a hidden preview: sound was not heard, timing is not the target device, and only the listed inputs were tried.";
+const SCRIPTED_KEYS_NOTE =
+  "Key presses were scripted events; a page that ignores untrusted events will not respond.";
 
 export type WebPreviewAction =
   | { type: "click"; selector: string }
   | { type: "type"; selector: string; text: string }
-  | { type: "wait"; ms: number };
+  | { type: "wait"; ms: number }
+  | { type: "key"; key: string; hold_ms: number }
+  | { type: "state" };
+
+export type WebPreviewActionResult = {
+  action: WebPreviewAction;
+  ok: boolean;
+  error?: string;
+  /** For a state action: the page's game state (capped), "missing", or the error text. */
+  state?: string;
+};
+
+/** Named keys a game action may press; single letters and digits are also allowed. */
+const NAMED_PREVIEW_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  " ",
+  "Enter",
+  "Escape",
+  "Shift",
+  "Control",
+  "Alt",
+  "Tab",
+]);
+
+/** Normalises an allowed key name, or returns null for anything off the allowlist. */
+export function normalizePreviewKey(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  if (raw === "Space") return " ";
+  if (NAMED_PREVIEW_KEYS.has(raw)) return raw;
+  return /^[a-zA-Z0-9]$/.test(raw) ? raw : null;
+}
+
+/** The KeyboardEvent `code` for an allowed key. */
+export function previewKeyCode(key: string): string {
+  if (/^[a-zA-Z]$/.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^[0-9]$/.test(key)) return `Digit${key}`;
+  if (key === " ") return "Space";
+  if (key === "Shift") return "ShiftLeft";
+  if (key === "Control") return "ControlLeft";
+  if (key === "Alt") return "AltLeft";
+  return key;
+}
 
 type ConsoleEntry = { level: "error" | "warning"; message: string; source?: string };
 
@@ -125,14 +177,138 @@ export function parseWebPreviewActions(raw: unknown): WebPreviewAction[] {
         if (!Number.isFinite(ms) || ms < 0) throw new Error(`actions[${index}]: wait needs ms`);
         return { type: "wait", ms: Math.min(ms, 5_000) };
       }
+      case "key": {
+        const key = normalizePreviewKey(action.key);
+        if (key === null) {
+          throw new Error(
+            `actions[${index}]: key must be an arrow key, Space, Enter, Escape, Shift, Control, Alt, Tab, a letter or a digit`,
+          );
+        }
+        const rawHold = action.hold_ms === undefined ? DEFAULT_KEY_HOLD_MS : Number(action.hold_ms);
+        const hold = Number.isFinite(rawHold) ? rawHold : DEFAULT_KEY_HOLD_MS;
+        return {
+          type: "key",
+          key,
+          hold_ms: Math.round(Math.min(Math.max(hold, 0), MAX_KEY_HOLD_MS)),
+        };
+      }
+      case "state":
+        return { type: "state" };
       default:
-        throw new Error(`actions[${index}]: type must be click, type or wait`);
+        throw new Error(`actions[${index}]: type must be click, type, wait, key or state`);
     }
   });
 }
 
-/** Runs one action inside the page; returns an error message or null. */
-function actionScript(action: Exclude<WebPreviewAction, { type: "wait" }>): string {
+/**
+ * A fixed script that dispatches one keyboard event on the focused element. The key and code
+ * come from the allowlist above and are JSON-encoded, so no model text reaches the page as code.
+ */
+export function keyScript(phase: "keydown" | "keyup", key: string, code: string): string {
+  return `(() => { const target = document.activeElement || document.body;
+    target.dispatchEvent(new KeyboardEvent(${JSON.stringify(phase)}, { key: ${JSON.stringify(key)}, code: ${JSON.stringify(code)}, bubbles: true, cancelable: true }));
+    return null; })()`;
+}
+
+/** Reads `window.__coworkGame.state()` as JSON text, capped. Fixed: it takes no input. */
+export const GAME_STATE_SCRIPT = `(() => {
+  try {
+    const game = window.__coworkGame;
+    if (!game || typeof game.state !== "function") return { missing: true };
+    const text = JSON.stringify(game.state());
+    return { text: String(text === undefined ? "undefined" : text).slice(0, ${MAX_STATE_CHARS}) };
+  } catch (error) {
+    return { error: String((error && error.message) || error).slice(0, 300) };
+  }
+})()`;
+
+/** The page surface the action runner needs; a BrowserWindow's webContents provides it. */
+export interface WebPreviewPageContents {
+  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+}
+
+/**
+ * Runs the parsed actions in order against a loaded page. Exported so the key and state
+ * sequencing can be tested without Electron.
+ */
+export async function runWebPreviewActions(
+  contents: WebPreviewPageContents,
+  actions: readonly WebPreviewAction[],
+  wait: (ms: number) => Promise<unknown> = delay,
+): Promise<WebPreviewActionResult[]> {
+  const results: WebPreviewActionResult[] = [];
+  for (const action of actions) {
+    if (action.type === "wait") {
+      await wait(action.ms);
+      results.push({ action, ok: true });
+      continue;
+    }
+    if (action.type === "key") {
+      const code = previewKeyCode(action.key);
+      const label = action.key === " " ? "Space" : action.key;
+      await withPageTimeout(
+        contents.executeJavaScript(keyScript("keydown", action.key, code), true),
+        `pressing ${label}`,
+      );
+      await wait(action.hold_ms);
+      await withPageTimeout(
+        contents.executeJavaScript(keyScript("keyup", action.key, code), true),
+        `releasing ${label}`,
+      );
+      results.push({ action, ok: true });
+      await wait(ACTION_SETTLE_MS);
+      continue;
+    }
+    if (action.type === "state") {
+      const read = (await withPageTimeout(
+        contents.executeJavaScript(GAME_STATE_SCRIPT, true),
+        "reading the game state",
+      )) as { missing?: boolean; text?: string; error?: string } | null;
+      if (read && typeof read.text === "string") {
+        results.push({ action, ok: true, state: read.text.slice(0, MAX_STATE_CHARS) });
+      } else if (read && typeof read.error === "string") {
+        const error = `window.__coworkGame.state() threw: ${read.error}`;
+        results.push({ action, ok: false, error, state: error });
+      } else {
+        results.push({ action, ok: true, state: "missing" });
+      }
+      continue;
+    }
+    const error = (await withPageTimeout(
+      contents.executeJavaScript(actionScript(action), true),
+      `${action.type} on ${action.selector}`,
+    )) as string | null;
+    results.push(error ? { action, ok: false, error } : { action, ok: true });
+    await wait(ACTION_SETTLE_MS);
+  }
+  return results;
+}
+
+/** "State after action N: …" lines for the note, kept under the note budget. */
+export function describeGameStates(results: readonly WebPreviewActionResult[]): string {
+  const lines: string[] = [];
+  let used = 0;
+  results.forEach((result, index) => {
+    if (result.action.type !== "state" || result.state === undefined) return;
+    const line = `State after action ${index + 1}: ${result.state}.`;
+    if (used + line.length > MAX_NOTE_STATE_CHARS) return;
+    lines.push(line);
+    used += line.length + 1;
+  });
+  return lines.join(" ");
+}
+
+/** Scripted key presses only partly test a game, so the result says what was not checked. */
+export function previewCoverage(results: readonly WebPreviewActionResult[]): {
+  coverage?: { status: "partial"; reason: string };
+} {
+  return results.some((result) => result.action.type === "key")
+    ? { coverage: { status: "partial", reason: KEY_COVERAGE_REASON } }
+    : {};
+}
+
+/** Runs one click or type action inside the page; returns an error message or null. */
+function actionScript(action: Extract<WebPreviewAction, { type: "click" | "type" }>): string {
   const selector = JSON.stringify(action.selector);
   if (action.type === "click") {
     return `(() => { const el = document.querySelector(${selector});
@@ -194,7 +370,12 @@ export class WebPreviewTools {
           "page's visible text and any console errors. Optionally run clicks and typing first to " +
           "test interactions (e.g. click a button, then confirm the text changed). The page has " +
           "no network access, so CDN scripts and remote fetches will not load — keep apps " +
-          "self-contained. Use this instead of browser_navigate for local pages.",
+          "self-contained. Use this instead of browser_navigate for local pages. " +
+          "For a game, add key actions (hold_ms for held keys) and a state action to play one " +
+          "take; call it once per take, since each call starts fresh, to compare Run A and " +
+          "Run B. A page defining window.__coworkGame.state() returns readable state; a take " +
+          "counts as played only when a state action after the input returns that state (and " +
+          "it changed, if you also read it before the input).",
         input_schema: {
           type: "object" as const,
           properties: {
@@ -206,8 +387,10 @@ export class WebPreviewTools {
               type: "array",
               description:
                 "Steps to run in order after the page loads (max 20). Each is " +
-                '{"type":"click","selector":"#add"}, {"type":"type","selector":"input[name=q]","text":"acme"} ' +
-                'or {"type":"wait","ms":300}.',
+                '{"type":"click","selector":"#add"}, {"type":"type","selector":"input[name=q]","text":"acme"}, ' +
+                '{"type":"wait","ms":300}, {"type":"key","key":"ArrowRight","hold_ms":400} ' +
+                "(arrow keys, Space, Enter, Escape, Shift, Control, Alt, Tab, a letter or a digit; " +
+                'hold_ms 0-3000, default 80) or {"type":"state"} (reads window.__coworkGame.state()).',
               items: { type: "object" },
             },
             width: { type: "number", description: "Viewport width in px (default 1280)." },
@@ -369,20 +552,9 @@ export class WebPreviewTools {
       clearTimeout(loadTimer);
       await delay(SETTLE_MS);
 
-      const actionResults: Array<{ action: WebPreviewAction; ok: boolean; error?: string }> = [];
-      for (const action of actions) {
-        if (action.type === "wait") {
-          await delay(action.ms);
-          actionResults.push({ action, ok: true });
-          continue;
-        }
-        const error = (await withPageTimeout(
-          contents.executeJavaScript(actionScript(action), true),
-          `${action.type} on ${action.selector}`,
-        )) as string | null;
-        actionResults.push(error ? { action, ok: false, error } : { action, ok: true });
-        await delay(ACTION_SETTLE_MS);
-      }
+      const actionResults = await runWebPreviewActions(contents, actions);
+      const keyRan = actionResults.some((result) => result.action.type === "key");
+      const stateLines = describeGameStates(actionResults);
 
       const pageInfo = (await withPageTimeout(
         contents.executeJavaScript(
@@ -414,6 +586,8 @@ export class WebPreviewTools {
             ? `Actions: ${failedActions.length} of ${actionResults.length} failed — ${failedActions.map((result) => result.error).join(" | ")}.`
             : `Actions: all ${actionResults.length} succeeded.`
           : "",
+        stateLines,
+        keyRan ? SCRIPTED_KEYS_NOTE : "",
         `Visible text: ${visibleText.replace(/\s+/g, " ").trim().slice(0, 1_500) || "(empty)"}.`,
         "The preview has no network access.",
       ]
@@ -427,6 +601,7 @@ export class WebPreviewTools {
         consoleErrors,
         consoleWarnings,
         ...(actionResults.length > 0 ? { actions: actionResults } : {}),
+        ...previewCoverage(actionResults),
         action: "preview_web_page",
         note,
         imageBase64: image.toPNG().toString("base64"),

@@ -2,7 +2,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildDefaultGameBriefMarkdown } from "../../../shared/game-brief";
 import { runWorkspaceKitLintCli, usage } from "../kit-lint-cli";
+import { TRACKED_KIT_DIRECTORIES } from "../kit-status";
+import { templatesForInit } from "../kit-operations";
 
 function writeFile(filePath: string, content: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -124,5 +127,52 @@ describe("kit-lint-cli", () => {
         bootstrapPresent: true,
       },
     });
+  });
+
+  function seedCompleteKit(): void {
+    for (const template of templatesForInit(new Date())) {
+      writeFile(path.join(tmpDir, template.relPath), template.content);
+    }
+    for (const relPath of TRACKED_KIT_DIRECTORIES) {
+      fs.mkdirSync(path.join(tmpDir, relPath), { recursive: true });
+    }
+  }
+
+  it("keeps --strict results for a complete kit without GAME.md", async () => {
+    // The default templates carry two findings of their own (SOUL.md overlap, TOOLS.md
+    // secret wording); a workspace without GAME.md must report exactly those.
+    seedCompleteKit();
+
+    const code = await runWorkspaceKitLintCli(["node", "kit-lint", "--strict", tmpDir]);
+    const output = logSpy.mock.calls.map((call: unknown[]) => call.join(" ")).join("\n");
+
+    expect(code).toBe(1);
+    expect(output).toContain("missingTrackedEntries: 0");
+    expect(output).toContain("warnings: 1");
+    expect(output).toContain("errors: 1");
+    expect(output).not.toContain("GAME.md");
+    expect(output).not.toContain("game_");
+  });
+
+  it("fails on a key pasted into GAME.md", async () => {
+    writeFile(
+      path.join(tmpDir, ".cowork", "AGENTS.md"),
+      "---\nfile: AGENTS.md\nupdated: 2026-12-18\n---\n\n# Workspace Rules\n\n- Keep notes durable\n",
+    );
+    const before = await runWorkspaceKitLintCli(["node", "kit-lint", tmpDir]);
+    expect(before).toBe(0);
+
+    writeFile(
+      path.join(tmpDir, ".cowork", "GAME.md"),
+      `${buildDefaultGameBriefMarkdown()}\nFAL_KEY=abcdef123456\n`,
+    );
+    logSpy.mockClear();
+
+    const code = await runWorkspaceKitLintCli(["node", "kit-lint", tmpDir]);
+    const output = logSpy.mock.calls.map((call: unknown[]) => call.join(" ")).join("\n");
+
+    expect(code).toBe(1);
+    expect(output).toContain(path.join(".cowork", "GAME.md"));
+    expect(output).toContain("possible_secret");
   });
 });

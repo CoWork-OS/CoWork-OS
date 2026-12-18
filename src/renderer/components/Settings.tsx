@@ -1192,7 +1192,21 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
     terms: [item.label, ...(secondaryChannelSearchTerms[item.key] ?? [])],
     target: { tab: "morechannels", secondaryChannel: item.key },
   })),
-  memory: [{ terms: ["memory", "memories", "memory hub", "knowledge"] }],
+  memory: [
+    {
+      terms: [
+        "memory",
+        "memories",
+        "memory hub",
+        "knowledge",
+        "workspace kit",
+        "kit files",
+        "game brief",
+        "game.md",
+        "design.md",
+      ],
+    },
+  ],
   import: [
     {
       terms: [

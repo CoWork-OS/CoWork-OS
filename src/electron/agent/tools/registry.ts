@@ -336,6 +336,15 @@ import {
 } from "../../../shared/application-execution";
 import { buildMcpApprovalPresentation, withMcpCostLines } from "./mcp-approval-preview";
 import {
+  GameSpendGuard,
+  PaidGenerationReceipts,
+  buildGameSpendCardLines,
+  classifyPaidGenerationCall,
+  decideGameSpend,
+  listedPriceText,
+} from "./game-spend-gate";
+import { getVoiceService } from "../../voice";
+import {
   bookCharge,
   chargeExceedsLimit,
   chargeLines,
@@ -824,10 +833,40 @@ export class ToolRegistry {
     list: () => SessionChecklistState;
   };
   private approvedProofLabCase?: ApprovedProofLabCase;
+  /** Game context for paid generation: on when `.cowork/GAME.md` exists or a caller latched it. */
+  private readonly gameSpendGuard: GameSpendGuard;
+  private paidReceipts = new PaidGenerationReceipts();
 
   setApprovedProofLabCase(proofCase: ApprovedProofLabCase | undefined): void {
     this.approvedProofLabCase = proofCase;
     this.invalidateToolCaches();
+  }
+
+  /** Turns the game spend gate on for the rest of the task (game activation). Never off. */
+  latchGameSpendGuard(reason: string): void {
+    this.gameSpendGuard.latch(reason);
+  }
+
+  isGameSpendGuardActive(): boolean {
+    return this.gameSpendGuard.isActive(this.workspace.path);
+  }
+
+  /** Receipt lines for paid generation calls not yet reported, or "". */
+  takePaidGenerationFooter(): string {
+    return this.paidReceipts.takeFooter();
+  }
+
+  /**
+   * Carries the game spend state over from the registry this one replaces (a workspace or
+   * permission update rebuilds the registry mid-task): a latched gate stays latched and
+   * receipts not yet reported still reach the footer. Only tightens; never turns a gate off.
+   */
+  adoptGameSpendStateFrom(previous: ToolRegistry | undefined | null): void {
+    if (!previous || previous === this) return;
+    if (previous.gameSpendGuard.isLatched) {
+      this.gameSpendGuard.latch(previous.gameSpendGuard.reason || "carried_over");
+    }
+    this.paidReceipts = previous.paidReceipts;
   }
 
   constructor(
@@ -837,6 +876,8 @@ export class ToolRegistry {
     gatewayContext?: GatewayContextType,
     toolRestrictions?: string[],
   ) {
+    // One lstat per task; a brief that appears later latches on the next paid call.
+    this.gameSpendGuard = new GameSpendGuard(workspace.path);
     this.fileTools = new FileTools(workspace, daemon, taskId);
     this.skillTools = new SkillTools(workspace, daemon, taskId);
     this.searchTools = new SearchTools(workspace, daemon, taskId);
@@ -3067,6 +3108,37 @@ export class ToolRegistry {
       const mcpChargeSpent = mcpCharge ? chargeSpent(mcpCharge) : 0;
       const mcpBudgetGate = mcpCharge ? chargeExceedsLimit(mcpCharge, mcpChargeSpent) : false;
       const mcpCostLines = mcpCharge ? chargeLines(mcpCharge, mcpChargeSpent) : [];
+      // Game workspaces (policy change, 2026-12-18 owner decision): a paid generation call
+      // in a workspace with `.cowork/GAME.md` (or after game activation latched the guard)
+      // asks a person every time, explicitly and without standing approval. When no one can
+      // answer, only a call with a listed price inside the vendor's existing per-task limit
+      // runs; anything else is refused. This is a tightening only: it runs after the
+      // ToolPolicyPipeline decision (a deny still wins), it never turns a deny or an ask into
+      // an allow, it never reads any figure from GAME.md, and it never reads or changes
+      // ToolCostPolicy.limit (0 there still means "limit off"). Meshy booking and refunds stay
+      // keyed exactly as below.
+      let ttsIsLocal = false;
+      if (context.request.name === "generate_narration_audio") {
+        try {
+          ttsIsLocal = getVoiceService().getSettings().ttsProvider === "local";
+        } catch {
+          ttsIsLocal = false;
+        }
+      }
+      const paidKind = classifyPaidGenerationCall({
+        toolName: context.request.name,
+        input: context.request.input,
+        hasMcpCharge: mcpCharge !== null,
+        ttsIsLocal,
+      });
+      const gameContextActive =
+        paidKind !== null && this.gameSpendGuard.isActive(this.workspace.path);
+      const paidListedPrice = listedPriceText(mcpCharge);
+      const gameLines =
+        gameContextActive && paidKind !== null
+          ? buildGameSpendCardLines(paidKind, paidListedPrice !== null)
+          : [];
+      const approvalCostLines = [...gameLines, ...mcpCostLines];
       // Booked in the same synchronous step as the check, so parallel calls in one step see
       // each other's spend; a call refused before it runs gives its booking back.
       let mcpChargeBooked = false;
@@ -3083,7 +3155,7 @@ export class ToolRegistry {
             context.request.name,
             serverName,
             context.request.input,
-            mcpCostLines,
+            approvalCostLines,
             this.getMcpToolPolicy(context.request.name)?.rules,
           )
         : null;
@@ -3101,6 +3173,10 @@ export class ToolRegistry {
           : {}),
         ...(serverName ? { serverName } : {}),
         ...(mcpApproval?.approvalPreview ? { approvalPreview: mcpApproval.approvalPreview } : {}),
+        // A native paid call (image, video, voice) leads its card with the game lines.
+        ...(!mcpApproval && gameLines.length > 0
+          ? { approvalPreview: withMcpCostLines(undefined, gameLines) }
+          : {}),
         ...browserUseApproval,
         ...pactApproval,
         ...(approvalType === "external_file_access" && externalFilesystemBoundary
@@ -3241,6 +3317,11 @@ export class ToolRegistry {
         }
         const reason = pipeline.reason ? `: ${pipeline.reason}` : "";
         releaseMcpCharge();
+        if (gameContextActive && paidKind) {
+          this.paidReceipts.record(context.request.name, paidKind, "blocked", {
+            listedPrice: paidListedPrice,
+          });
+        }
         throw Object.assign(
           new Error(`Tool "${context.request.name}" blocked by policy${reason}`),
           {
@@ -3249,9 +3330,45 @@ export class ToolRegistry {
         );
       }
 
-      if (pipeline.decision === "require_approval" || mcpBudgetGate) {
+      // Whether a person can answer an approval for this task: the same rule the pipeline uses
+      // for `canRequestApproval` (an approval surface exists, and the workspace does not say
+      // "never ask"), plus the daemon's own refusals (no requester, or a profile whose approval
+      // is "never"). Used only for the game spend gate below.
+      const approvalRequesterAvailable =
+        typeof (this.daemon as Any)?.requestApproval === "function";
+      const approverAvailable =
+        approvalRequesterAvailable &&
+        (!approvalPromptsDisabled() ||
+          canAnswerInlineApproval(taskForApproval, { headless: isHeadlessMode() })) &&
+        this.workspace.permissions?.accessApprovalPolicy !== "never" &&
+        effectiveAccessProfile?.definition?.approval !== "never";
+      const gameSpendDecision =
+        gameContextActive && paidKind
+          ? decideGameSpend({
+              attended: approverAvailable,
+              listedPrice: paidListedPrice,
+              withinVendorLimit: mcpCharge !== null && !mcpBudgetGate,
+            })
+          : null;
+      if (gameSpendDecision?.action === "refuse" && paidKind) {
+        releaseMcpCharge();
+        this.paidReceipts.record(context.request.name, paidKind, "no_approver", {
+          listedPrice: paidListedPrice,
+          unattended: true,
+        });
+        throw Object.assign(new Error(gameSpendDecision.message), {
+          policyTrace: pipeline.trace,
+        });
+      }
+      // Attended paid calls in a game context always ask explicitly; unattended ones that
+      // were not refused above run under the vendor's existing limit, unchanged.
+      const gameSpendGate = gameSpendDecision?.action === "ask";
+      const gameSpendUnattended = gameSpendDecision?.action === "run_unattended";
+      const spendGate = mcpBudgetGate || gameSpendGate;
+
+      if (pipeline.decision === "require_approval" || spendGate) {
         if (
-          mcpBudgetGate ||
+          spendGate ||
           (!(responsibilityActionReview && pipeline.approvalSource !== "semantic_review") &&
             (pipeline.approvalSource === "semantic_review" ||
               !this.toolHandlesApprovalInternally(context.request.name, context.request.input) ||
@@ -3260,6 +3377,11 @@ export class ToolRegistry {
         ) {
           const requester = (this.daemon as Any)?.requestApproval;
           if (typeof requester !== "function") {
+            if (gameSpendGate && paidKind) {
+              this.paidReceipts.record(context.request.name, paidKind, "no_approver", {
+                listedPrice: paidListedPrice,
+              });
+            }
             throw Object.assign(
               new Error(
                 `Tool "${context.request.name}" requires approval, but approval system is unavailable in this context`,
@@ -3290,7 +3412,10 @@ export class ToolRegistry {
             ...approvalDetails,
             ...(connectorPreview
               ? {
-                  approvalPreview: withMcpCostLines(connectorPreview.approvalPreview, mcpCostLines),
+                  approvalPreview: withMcpCostLines(
+                    connectorPreview.approvalPreview,
+                    approvalCostLines,
+                  ),
                   preparedChange: connectorPreview.prepared,
                 }
               : {}),
@@ -3298,7 +3423,7 @@ export class ToolRegistry {
           };
           const options = {
             allowAutoApprove:
-              pipeline.approvalSource === "semantic_review" || mcpBudgetGate
+              pipeline.approvalSource === "semantic_review" || spendGate
                 ? false
                 : effectiveApprovalType !== "location_access",
             signal:
@@ -3306,19 +3431,28 @@ export class ToolRegistry {
                 ? context.request.runtime.signal
                 : undefined,
             requireExplicitApproval:
-              mcpBudgetGate ||
+              spendGate ||
               pipeline.approvalSource === "semantic_review" ||
               pipeline.approvalSource === "workspace_policy" ||
               pipeline.approvalSource === "runtime_metadata",
+            // One approval covers one paid call in a game context: no saved rule, recurring
+            // approval or always-allowed app may answer it.
+            ...(gameSpendGate ? { noStandingApproval: true } : {}),
           };
           const authorizer = (this.daemon as Any)?.authorizeToolAction;
+          // Set when a deny rule refused the call without asking anyone (receipt "blocked").
+          let refusedByPolicyRule = false;
+          // A game-gated paid call always uses the ordinary per-call card, never a broader
+          // per-task or per-tab consent.
           const codexServer =
+            !gameSpendGate &&
             effectiveApprovalType === "external_service" &&
             pipeline.approvalSource !== "semantic_review" &&
             !hasMatchedPermissionRule
               ? this.getCodexConsentServer(context.request.name)
               : null;
           const chatWebConsent =
+            !gameSpendGate &&
             effectiveApprovalType === "network_access" &&
             (context.request.name === "web_search" || context.request.name === "web_fetch") &&
             taskForApproval?.agentConfig?.botConversation === true &&
@@ -3328,6 +3462,7 @@ export class ToolRegistry {
             !browserUseApproval;
           // One consent per terminal tab for the task, naming the tab, instead of a prompt per read.
           const terminalReadConsent =
+            !gameSpendGate &&
             context.request.name === "read_terminal" &&
             pipeline.approvalSource !== "semantic_review";
           const approved = chatWebConsent
@@ -3361,6 +3496,9 @@ export class ToolRegistry {
                       description,
                       details,
                       ...options,
+                      onPolicyDeny: () => {
+                        refusedByPolicyRule = true;
+                      },
                     })
                   : await requester.call(
                       this.daemon,
@@ -3372,6 +3510,16 @@ export class ToolRegistry {
                     );
           if (approved !== true) {
             releaseMcpCharge();
+            if ((gameSpendGate || gameSpendUnattended) && paidKind) {
+              // A deny rule that refused without asking is "blocked", not a person's decline.
+              // Unattended, a remaining ask came from ordinary policy and nobody could answer it.
+              this.paidReceipts.record(
+                context.request.name,
+                paidKind,
+                refusedByPolicyRule ? "blocked" : gameSpendUnattended ? "no_approver" : "declined",
+                { listedPrice: paidListedPrice, unattended: gameSpendUnattended },
+              );
+            }
             throw Object.assign(new Error(`Tool "${context.request.name}" approval denied`), {
               policyTrace: pipeline.trace,
             });
@@ -3416,6 +3564,14 @@ export class ToolRegistry {
                   : undefined,
               )
             : await next(context);
+        if ((gameSpendGate || gameSpendUnattended) && paidKind) {
+          this.paidReceipts.record(
+            context.request.name,
+            paidKind,
+            result?.success === false ? "failed" : gameSpendUnattended ? "ran_unattended" : "ran",
+            { listedPrice: paidListedPrice, unattended: gameSpendUnattended },
+          );
+        }
         let outputBytes: number | undefined;
         try {
           outputBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
@@ -3450,6 +3606,12 @@ export class ToolRegistry {
           policyTrace: pipeline.trace,
         };
       } catch (error) {
+        if ((gameSpendGate || gameSpendUnattended) && paidKind) {
+          this.paidReceipts.record(context.request.name, paidKind, "failed", {
+            listedPrice: paidListedPrice,
+            unattended: gameSpendUnattended,
+          });
+        }
         getNumbatService()?.observePostTool({
           taskId: this.taskId,
           sessionId: this.taskId,

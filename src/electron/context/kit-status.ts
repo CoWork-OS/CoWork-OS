@@ -2,10 +2,20 @@ import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
 import fs from "fs";
 import { promises as fsp } from "fs";
 import path from "path";
+import {
+  GAME_BRIEF_REL_PATH,
+  summarizeGameBrief,
+  type GameBriefStatus,
+} from "../../shared/game-brief";
 import type { WorkspaceKitStatus } from "../../shared/types";
-import { WORKSPACE_HEALTH_FILES, WORKSPACE_KIT_CONTRACTS } from "./kit-contracts";
+import { readGameBriefFile, rootGameDocPresent } from "./game-brief-file";
+import {
+  WORKSPACE_HEALTH_FILES,
+  WORKSPACE_KIT_CONTRACTS,
+  WORKSPACE_OPTIONAL_KIT_FILES,
+} from "./kit-contracts";
 import { lintKitDoc, isKitDocStale } from "./kit-linter";
-import { parseKitDocument } from "./kit-parser";
+import { parseKitDocument, parseKitDocumentFromString } from "./kit-parser";
 import {
   getKitRevisionCount,
   getKitSnapshotRoot,
@@ -158,6 +168,81 @@ export async function computeWorkspaceKitStatus(
     }
   }
 
+  // Optional kit files (GAME.md) are listed only when present and never counted missing.
+  // They are read through the confined reader: no symbolic links, capped size.
+  let gameBrief: GameBriefStatus | undefined;
+  for (const fileName of WORKSPACE_OPTIONAL_KIT_FILES) {
+    const contract = WORKSPACE_KIT_CONTRACTS[fileName];
+    if (!contract) continue;
+
+    const relPath = path.join(KIT_DIR_NAME, fileName);
+    const absPath = path.join(workspacePath, relPath);
+    options.pathGuard?.(absPath, "read");
+    options.pathGuard?.(path.join(getKitSnapshotRoot(absPath), "revisions.jsonl"), "read");
+
+    const read = readGameBriefFile(workspacePath);
+    const rootGuidePresent = (() => {
+      try {
+        options.pathGuard?.(path.join(workspacePath, fileName), "read");
+        return rootGameDocPresent(workspacePath);
+      } catch {
+        return false;
+      }
+    })();
+
+    if (read.kind === "absent" || read.kind === "denied") {
+      gameBrief = { present: false, relPath: GAME_BRIEF_REL_PATH, rootGuidePresent };
+      continue;
+    }
+
+    if (read.kind === "ok") {
+      const parsed = parseKitDocumentFromString(read.raw, contract, fileName, GAME_BRIEF_REL_PATH);
+      files.push({
+        relPath,
+        exists: true,
+        optional: true,
+        sizeBytes: read.sizeBytes,
+        modifiedAt: read.mtimeMs,
+        title: contract.title,
+        stale: false,
+        issues: parsed ? lintKitDoc(parsed, contract) : [],
+        revisionCount: getKitRevisionCount(absPath),
+        specialHandling: contract.specialHandling,
+      });
+      gameBrief = {
+        present: true,
+        relPath: GAME_BRIEF_REL_PATH,
+        summary: summarizeGameBrief(parsed?.rawBody ?? "", read.sizeBytes),
+        rootGuidePresent,
+      };
+      continue;
+    }
+
+    const unreadableMessage =
+      read.kind === "symlink"
+        ? "symbolic link not followed"
+        : read.kind === "too_large"
+          ? "over 64 KB, not read"
+          : "could not be read";
+    files.push({
+      relPath,
+      exists: true,
+      optional: true,
+      ...(read.sizeBytes !== undefined ? { sizeBytes: read.sizeBytes } : {}),
+      title: contract.title,
+      stale: false,
+      issues: [{ level: "warning", code: "game_unreadable", message: unreadableMessage }],
+      revisionCount: 0,
+      specialHandling: contract.specialHandling,
+    });
+    gameBrief = {
+      present: true,
+      relPath: GAME_BRIEF_REL_PATH,
+      unreadable: read.kind,
+      rootGuidePresent,
+    };
+  }
+
   for (const relPath of TRACKED_KIT_DIRECTORIES) {
     const absPath = path.join(workspacePath, relPath);
     options.pathGuard?.(absPath, "read");
@@ -212,5 +297,6 @@ export async function computeWorkspaceKitStatus(
       onboardingCompletedAt: lifecycle.state.onboardingCompletedAt,
       bootstrapPresent: lifecycle.bootstrapPresent,
     },
+    ...(gameBrief ? { gameBrief } : {}),
   };
 }

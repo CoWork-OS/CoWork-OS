@@ -34,9 +34,9 @@ import { BotWorkControlService } from "../automation/BotWorkControlService";
 import { BotResponsibilityService } from "../automation/BotResponsibilityService";
 import { BotWorkQueryService } from "../agents/BotWorkQueryService";
 import {
+  buildKitSeedContent,
   createKitProject,
   getLocalDateStamp,
-  withKitFrontmatter,
   templatesForInit,
   writeTemplate,
   ensureDir,
@@ -715,7 +715,6 @@ import {
   readWorkspaceKitState,
   ensureBootstrapLifecycleState,
 } from "../context/kit-status";
-import { buildDefaultDesignSystemMarkdown } from "../context/design-system-template";
 import { writeKitFileWithSnapshot } from "../context/kit-revisions";
 import { RelationshipMemoryService } from "../memory/RelationshipMemoryService";
 import { AdaptiveStyleEngine } from "../memory/AdaptiveStyleEngine";
@@ -13746,23 +13745,7 @@ function setupKitHandlers(workspaceRepo: WorkspaceRepository, agentDaemon: Agent
       pathGuard(absPath, "write");
       await fs.mkdir(path.dirname(absPath), { recursive: true });
       const stamp = getLocalDateStamp(new Date());
-      let defaultContent = withKitFrontmatter(
-        relPath,
-        `# ${fileName.replace(".md", "")}\n\n`,
-        stamp,
-      );
-
-      if (fileName === "DESIGN.md") {
-        defaultContent = buildDefaultDesignSystemMarkdown();
-      }
-
-      if (fileName === "USER.md") {
-        defaultContent = withKitFrontmatter(
-          relPath,
-          `# USER\n\ntimezone: \ncommunication_style: direct, concise\ndefault_language: English\nprefers: actionable outputs, ready-to-use snippets\navoid: vague advice, unnecessary repetition\n`,
-          stamp,
-        );
-      }
+      const defaultContent = buildKitSeedContent(fileName, relPath, stamp);
 
       writeKitFileWithSnapshot(
         absPath,

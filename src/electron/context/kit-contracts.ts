@@ -1,4 +1,13 @@
-export type KitScope = "task" | "main-session" | "role" | "company-ops" | "heartbeat" | "bootstrap";
+import type { WorkspaceKitSpecialHandling } from "../../shared/types";
+
+export type KitScope =
+  | "task"
+  | "main-session"
+  | "role"
+  | "company-ops"
+  | "heartbeat"
+  | "bootstrap"
+  | "game";
 
 export type KitMutability = "system_locked" | "user_owned" | "agent_suggested" | "agent_maintained";
 
@@ -20,7 +29,7 @@ export interface KitContract {
   mutability: KitMutability;
   belongsHere: string[];
   notHere: string[];
-  specialHandling?: "bootstrap" | "heartbeat" | "design-system";
+  specialHandling?: WorkspaceKitSpecialHandling;
 }
 
 const BASE_CONTRACTS = {
@@ -286,6 +295,24 @@ const BASE_CONTRACTS = {
     notHere: ["secrets", "temporary task notes", "implementation backlog"],
     specialHandling: "design-system" as const,
   },
+  // Optional: listed only when present, never counted missing, never in the kit prompt
+  // slice. Game tasks render it in their own section (WORKSPACE_OPTIONAL_KIT_FILES).
+  "GAME.md": {
+    file: "GAME.md",
+    title: "Game Brief",
+    scope: ["game"] as KitScope[],
+    parser: "sectioned" as KitParser,
+    maxChars: 4000,
+    mutability: "user_owned" as KitMutability,
+    belongsHere: [
+      "what the player does",
+      "engine, launch path and controls",
+      "the two-take check",
+      "limits for this game",
+    ],
+    notHere: ["request_id", "status_url", "response_url"],
+    specialHandling: "game-brief" as const,
+  },
 } satisfies Record<string, KitContract>;
 
 export const WORKSPACE_KIT_CONTRACTS: Record<string, KitContract> = BASE_CONTRACTS;
@@ -340,3 +367,39 @@ export const WORKSPACE_HEALTH_FILES = [
   "MISTAKES.md",
   "DESIGN.md",
 ] as const;
+
+/** Kit files that are listed only when present and never counted as missing. */
+export const WORKSPACE_OPTIONAL_KIT_FILES = ["GAME.md"] as const;
+
+/**
+ * Kit files rendered by a dedicated prompt section of their own. Memory recall must not
+ * surface their lines a second time.
+ */
+export const SECTION_OWNED_SPECIAL_HANDLING: readonly WorkspaceKitSpecialHandling[] = [
+  "game-brief",
+];
+
+const SECTION_OWNED_KIT_FILES: ReadonlySet<string> = new Set(
+  Object.values(WORKSPACE_KIT_CONTRACTS)
+    .filter(
+      (contract) =>
+        contract.specialHandling !== undefined &&
+        SECTION_OWNED_SPECIAL_HANDLING.includes(contract.specialHandling),
+    )
+    .map((contract) => contract.file.toLowerCase()),
+);
+
+/**
+ * True for a top-level kit file owned by its own prompt section (`GAME.md`,
+ * `./GAME.md`, `.cowork/GAME.md`, any case, either slash). Files in subfolders such as
+ * `.cowork/projects/x/GAME.md` never match.
+ */
+export function isSectionOwnedKitRelPath(relPath: string): boolean {
+  let rel = String(relPath ?? "")
+    .trim()
+    .replace(/\\/g, "/");
+  while (rel.startsWith("./")) rel = rel.slice(2);
+  if (rel.toLowerCase().startsWith(".cowork/")) rel = rel.slice(".cowork/".length);
+  if (!rel || rel.includes("/")) return false;
+  return SECTION_OWNED_KIT_FILES.has(rel.toLowerCase());
+}

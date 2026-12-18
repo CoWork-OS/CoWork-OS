@@ -54,7 +54,8 @@ import { domainMatches } from "../../security/network-policy";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
   evaluateWorkspaceFilesystemAccess,
-  isApprovalRequiredWorkspacePath,
+  approvalRequiredWorkspacePathKind,
+  type ApprovalRequiredWorkspacePathKind,
   resolveAccessControlledPath,
   type AccessFilesystemOperation,
 } from "../../security/access-profile-paths";
@@ -282,7 +283,7 @@ const FILESYSTEM_WRITE_TOOLS = new Set([
   "batch_image_process",
 ]);
 
-/** Input keys a file tool may take its write or delete target from (isSkillStorageMutation). */
+/** Input keys a file tool may take its write or delete target from (approvalRequiredMutationKind). */
 const SKILL_STORAGE_TARGET_KEYS = [
   "path",
   "file_path",
@@ -473,12 +474,19 @@ export class PermissionEngine {
    * Denials stand: Plan mode, deny rules and hard boundaries still refuse it, and a profile
    * that never asks denies it, as it does any other explicit consent. The prompt offers
    * only "once" answers, because a saved "always allow" rule would not answer the next one.
+   *
+   * The game brief (`.cowork/GAME.md`) gets the same treatment. This strengthens policy: the
+   * brief is trusted context for every later game task and is often shared through git, so
+   * an agent must not launder untrusted text (a web page, an issue, a file it read) into it,
+   * or quietly edit its limits, without the user seeing and approving each change.
    */
   private static withSkillStorageApproval(
     request: PermissionEngineRequest,
     result: PermissionEvaluationResult,
   ): PermissionEvaluationResult {
-    if (result.decision === "deny" || !this.isSkillStorageMutation(request)) return result;
+    if (result.decision === "deny") return result;
+    const kind = this.approvalRequiredMutationKind(request);
+    if (!kind) return result;
     const onceOnly = this.buildSuggestions(false, this.buildFacts(request));
     if (result.decision === "ask") return { ...result, suggestions: onceOnly };
 
@@ -487,7 +495,7 @@ export class PermissionEngine {
     delete allowed.matchedRule;
     const metadata = {
       ...allowed.metadata,
-      policyReason: "skill_storage_write",
+      policyReason: kind === "game_brief" ? "game_brief_write" : "skill_storage_write",
       originalReason: result.reason.summary,
     };
     if (this.getRuntimeAccessProfile(request)?.approval === "never") {
@@ -497,7 +505,9 @@ export class PermissionEngine {
         reason: {
           type: "other",
           summary:
-            "Changing skills or skill proposals requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry.",
+            kind === "game_brief"
+              ? "Changing the game brief (.cowork/GAME.md) requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry."
+              : "Changing skills or skill proposals requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry.",
           metadata,
         },
         suggestions: [],
@@ -508,19 +518,28 @@ export class PermissionEngine {
       decision: "ask",
       reason: {
         type: "other",
-        summary: "Changing skills or skill proposals needs the user's approval each time.",
+        summary:
+          kind === "game_brief"
+            ? "Changing the game brief (.cowork/GAME.md) needs the user's approval each time: it steers later game tasks and is often shared through git."
+            : "Changing skills or skill proposals needs the user's approval each time.",
         metadata,
       },
       suggestions: onceOnly,
     };
   }
 
-  private static isSkillStorageMutation(request: PermissionEngineRequest): boolean {
+  /**
+   * Which approval-required workspace location a write or delete touches (skills first when
+   * a call names both), or null when it touches none.
+   */
+  private static approvalRequiredMutationKind(
+    request: PermissionEngineRequest,
+  ): ApprovalRequiredWorkspacePathKind | null {
     const toolName = canonicalizeToolName(String(request.toolName || "").trim());
     const mutations = this.extractFilesystemOperations(request, toolName).filter(
       ({ operation }) => operation !== "read",
     );
-    if (mutations.length === 0) return false;
+    if (mutations.length === 0) return null;
     // extractFilesystemOperations takes the first path key it finds, but a handler can read
     // another one (edit_file edits `file_path`, so a decoy `path` would hide the target).
     // For a call that writes or deletes, every target key it carries is checked.
@@ -536,16 +555,26 @@ export class PermissionEngine {
         (value): value is string => typeof value === "string" && value.trim().length > 0,
       ),
     ];
-    return candidates.some((candidate) => {
+    // Policy tightening (game brief): renaming, moving, copying onto or deleting the
+    // workspace-root `.cowork` folder swaps GAME.md without naming it, so those count as
+    // changing the brief. Only creating the folder (create_directory) is left alone.
+    const includeBriefFolder = toolName !== "create_directory";
+    let found: ApprovalRequiredWorkspacePathKind | null = null;
+    for (const candidate of candidates) {
+      let kind: ApprovalRequiredWorkspacePathKind | null = null;
       try {
-        return isApprovalRequiredWorkspacePath(
+        kind = approvalRequiredWorkspacePathKind(
           request.workspace.path,
           resolveAccessControlledPath(request.workspace.path, candidate.trim()),
+          { includeBriefFolder },
         );
       } catch {
-        return false;
+        kind = null;
       }
-    });
+      if (kind === "skills") return kind;
+      found ??= kind;
+    }
+    return found;
   }
 
   private static evaluateHardPolicies(

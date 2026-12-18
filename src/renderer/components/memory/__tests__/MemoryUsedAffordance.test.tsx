@@ -7,6 +7,7 @@ import {
   MemoryUsedView,
   describeMemoryWhy,
   describeRepoLineWhy,
+  openMemoryUsedKitFile,
   resolveMemoryUsedEntries,
   type MemoryUsedEntry,
 } from "../MemoryUsedAffordance";
@@ -258,6 +259,89 @@ describe("resolveMemoryUsedEntries", () => {
     ]);
     expect(entries[0]).toMatchObject({ itemId: "item-1", text: "Prefers concise answers" });
     expect(entries[4].text).toBe("Deploy went fine");
+  });
+});
+
+describe("game brief receipt (kit lane)", () => {
+  const base = {
+    count: 1,
+    loading: false,
+    error: null,
+    canOpenHub: true,
+    onToggle: () => undefined,
+    onOpen: () => undefined,
+  };
+
+  it("resolves kit:.cowork/GAME.md to the Game brief badge and fixed text", async () => {
+    const api = { getMemoryItem: vi.fn(), getMemoryDetails: vi.fn(async () => []) };
+    const entries = await resolveMemoryUsedEntries(["kit:.cowork/GAME.md"], "ws-1", api);
+    expect(entries).toEqual([
+      {
+        ref: "kit:.cowork/GAME.md",
+        lane: "kit",
+        kitRelPath: ".cowork/GAME.md",
+        text: "CoWork read the game brief (.cowork/GAME.md) for this reply.",
+        badge: { label: "Game brief", tone: "neutral" },
+      },
+    ]);
+    expect(api.getMemoryItem).not.toHaveBeenCalled();
+    expect(api.getMemoryDetails).not.toHaveBeenCalled();
+  });
+
+  it("shows no Why, Correct or Delete on the game brief, and Open only with an opener", async () => {
+    const entries = await resolveMemoryUsedEntries(["kit:.cowork/GAME.md"], "ws-1", {
+      getMemoryItem: vi.fn(),
+    });
+    const actions = { why: async () => "", correct: async () => null, remove: async () => null };
+    const html = renderToStaticMarkup(
+      <MemoryUsedView {...base} expanded entries={entries} actions={actions} />,
+    );
+    expect(html).toContain("settings-badge--neutral");
+    expect(html).toContain("Game brief");
+    expect(html).toContain("CoWork read the game brief (.cowork/GAME.md) for this reply.");
+    expect(html).not.toContain(">Why<");
+    expect(html).not.toContain(">Correct<");
+    expect(html).not.toContain(">Delete<");
+    expect(html).not.toContain("Open in Memory Hub");
+    expect(html).not.toContain("Open GAME.md");
+    const withOpen = renderToStaticMarkup(
+      <MemoryUsedView {...base} expanded entries={entries} onOpenKitFile={() => undefined} />,
+    );
+    expect(withOpen).toContain("Open GAME.md");
+  });
+
+  it("opens the brief with the task's workspace id", async () => {
+    const [entry] = await resolveMemoryUsedEntries(["kit:.cowork/GAME.md"], "ws-1", {
+      getMemoryItem: vi.fn(),
+    });
+    const openWorkspaceKitFile = vi.fn(async () => true);
+    await expect(openMemoryUsedKitFile(entry, "ws-7", { openWorkspaceKitFile })).resolves.toBe(
+      true,
+    );
+    expect(openWorkspaceKitFile).toHaveBeenCalledWith({
+      workspaceId: "ws-7",
+      relPath: ".cowork/GAME.md",
+    });
+    const failing = vi.fn(async () => {
+      throw new Error("nope");
+    });
+    await expect(
+      openMemoryUsedKitFile(entry, "ws-7", { openWorkspaceKitFile: failing }),
+    ).resolves.toBe(false);
+  });
+
+  it("never opens anything for a non-kit entry", async () => {
+    const openWorkspaceKitFile = vi.fn(async () => true);
+    const entry: MemoryUsedEntry = {
+      ref: "archive:a-1",
+      lane: "archive",
+      text: "x",
+      badge: { label: "Task history", tone: "neutral" },
+    };
+    await expect(openMemoryUsedKitFile(entry, "ws-1", { openWorkspaceKitFile })).resolves.toBe(
+      false,
+    );
+    expect(openWorkspaceKitFile).not.toHaveBeenCalled();
   });
 });
 

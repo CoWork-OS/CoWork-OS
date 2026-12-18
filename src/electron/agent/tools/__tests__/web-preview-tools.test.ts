@@ -4,7 +4,16 @@ import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { TOOL_GROUPS, TOOL_RISK_LEVELS } from "../../../../shared/types";
-import { WebPreviewTools, parseWebPreviewActions } from "../web-preview-tools";
+import {
+  GAME_STATE_SCRIPT,
+  WebPreviewTools,
+  describeGameStates,
+  keyScript,
+  parseWebPreviewActions,
+  previewCoverage,
+  previewKeyCode,
+  runWebPreviewActions,
+} from "../web-preview-tools";
 
 const dirs: string[] = [];
 function makeWorkspace(): Workspace {
@@ -193,7 +202,7 @@ describe("WebPreviewTools", () => {
     expect(parseWebPreviewActions(undefined)).toEqual([]);
     expect(() => parseWebPreviewActions([{ type: "click" }])).toThrow(/selector/);
     expect(() => parseWebPreviewActions([{ type: "eval", code: "1" }])).toThrow(
-      /click, type or wait/,
+      /click, type, wait, key or state/,
     );
     expect(() =>
       parseWebPreviewActions(Array.from({ length: 21 }, () => ({ type: "wait", ms: 1 }))),
@@ -208,5 +217,139 @@ describe("WebPreviewTools", () => {
     await expect(tools.execute("preview_web_page", { path: "../outside.html" })).rejects.toThrow();
     await expect(tools.execute("preview_web_page", { path: "/etc/hosts.html" })).rejects.toThrow();
     await expect(tools.execute("other_tool", {})).rejects.toThrow(/Unknown tool/);
+  });
+});
+
+describe("preview_web_page game actions", () => {
+  it("describes when to use key and state actions for a game", () => {
+    const tools = WebPreviewTools.getToolDefinitions();
+    expect(tools).toHaveLength(1);
+    const [tool] = tools;
+    expect(tool.description).toMatch(/For a game, add key actions/);
+    expect(tool.description).toMatch(/hold_ms/);
+    expect(tool.description).toMatch(/__coworkGame/);
+    const actionsSchema = (tool.input_schema.properties as Any).actions.description as string;
+    expect(actionsSchema).toMatch(/"type":"key"/);
+    expect(actionsSchema).toMatch(/hold_ms/);
+    expect(actionsSchema).toMatch(/"type":"state"/);
+    expect(TOOL_RISK_LEVELS.preview_web_page).toBe("read");
+    expect(TOOL_GROUPS["group:read"]).toContain("preview_web_page");
+  });
+
+  it("parses key and state actions, normalising Space and clamping hold_ms", () => {
+    expect(
+      parseWebPreviewActions([
+        { type: "key", key: "ArrowRight", hold_ms: 400 },
+        { type: "key", key: "Space" },
+        { type: "key", key: " ", hold_ms: 99_999 },
+        { type: "key", key: "w", hold_ms: -5 },
+        { type: "key", key: "7", hold_ms: "abc" },
+        { type: "state", extra: "ignored" },
+      ]),
+    ).toEqual([
+      { type: "key", key: "ArrowRight", hold_ms: 400 },
+      { type: "key", key: " ", hold_ms: 80 },
+      { type: "key", key: " ", hold_ms: 3_000 },
+      { type: "key", key: "w", hold_ms: 0 },
+      { type: "key", key: "7", hold_ms: 80 },
+      { type: "state" },
+    ]);
+  });
+
+  it.each(["F13", "a; alert(1)", "", "ab", "Meta", "\u0000", 5])("rejects key %j", (key) => {
+    expect(() => parseWebPreviewActions([{ type: "key", key }])).toThrow(/key must be/);
+  });
+
+  it("maps key codes", () => {
+    expect(previewKeyCode("a")).toBe("KeyA");
+    expect(previewKeyCode("Z")).toBe("KeyZ");
+    expect(previewKeyCode("3")).toBe("Digit3");
+    expect(previewKeyCode(" ")).toBe("Space");
+    expect(previewKeyCode("Shift")).toBe("ShiftLeft");
+    expect(previewKeyCode("Control")).toBe("ControlLeft");
+    expect(previewKeyCode("Alt")).toBe("AltLeft");
+    expect(previewKeyCode("ArrowLeft")).toBe("ArrowLeft");
+    expect(previewKeyCode("Enter")).toBe("Enter");
+  });
+
+  it("JSON-encodes key and code into a fixed key script", () => {
+    const script = keyScript("keydown", " ", "Space");
+    expect(script).toContain('new KeyboardEvent("keydown", { key: " ", code: "Space"');
+    expect(script).toContain("document.activeElement || document.body");
+    expect(script).toContain("bubbles: true, cancelable: true");
+  });
+
+  it("runs keydown, waits hold_ms, then keyup, and reads capped state", async () => {
+    const events: string[] = [];
+    const longState = "x".repeat(5_000);
+    const contents = {
+      executeJavaScript: async (code: string) => {
+        if (code === GAME_STATE_SCRIPT) {
+          events.push("state");
+          return { text: longState };
+        }
+        if (code.includes('"keydown"')) events.push(`keydown:${/code: (".*?")/.exec(code)?.[1]}`);
+        else if (code.includes('"keyup"')) events.push(`keyup:${/code: (".*?")/.exec(code)?.[1]}`);
+        else events.push("other");
+        return null;
+      },
+    };
+    const wait = async (ms: number) => {
+      events.push(`wait:${ms}`);
+    };
+    const results = await runWebPreviewActions(
+      contents,
+      parseWebPreviewActions([{ type: "key", key: "ArrowRight", hold_ms: 400 }, { type: "state" }]),
+      wait,
+    );
+    expect(events).toEqual([
+      'keydown:"ArrowRight"',
+      "wait:400",
+      'keyup:"ArrowRight"',
+      "wait:200",
+      "state",
+    ]);
+    expect(results[0]).toEqual({
+      action: { type: "key", key: "ArrowRight", hold_ms: 400 },
+      ok: true,
+    });
+    expect(results[1].state).toHaveLength(1_500);
+    expect(describeGameStates(results)).toMatch(/^State after action 2: x+\.$/);
+  });
+
+  it("reports a missing or throwing game state", async () => {
+    const answers: unknown[] = [{ missing: true }, { error: "boom" }];
+    const results = await runWebPreviewActions(
+      { executeJavaScript: async () => answers.shift() },
+      [{ type: "state" }, { type: "state" }],
+      async () => undefined,
+    );
+    expect(results[0]).toMatchObject({ ok: true, state: "missing" });
+    expect(results[1]).toMatchObject({ ok: false });
+    expect(results[1].state).toMatch(/threw: boom/);
+  });
+
+  it("keeps the state lines in the note under 2000 characters", () => {
+    const results = Array.from({ length: 5 }, () => ({
+      action: { type: "state" as const },
+      ok: true,
+      state: "y".repeat(1_500),
+    }));
+    expect(describeGameStates(results).length).toBeLessThanOrEqual(2_000);
+  });
+
+  it("adds partial coverage only when a key action ran", () => {
+    expect(previewCoverage([{ action: { type: "state" }, ok: true, state: "missing" }])).toEqual(
+      {},
+    );
+    expect(previewCoverage([{ action: { type: "key", key: "a", hold_ms: 80 }, ok: true }])).toEqual(
+      {
+        coverage: {
+          status: "partial",
+          reason:
+            "Played with scripted key events in a hidden preview: sound was not heard, timing is not the target device, and only the listed inputs were tried.",
+        },
+      },
+    );
   });
 });

@@ -517,15 +517,35 @@ const APPROVAL_REQUIRED_WORKSPACE_SEGMENTS: string[][] = [[".cowork", "skills"]]
 const WORKSPACE_SKILLS_FOLDER = "skills";
 
 /**
- * Return true when `absolutePath` is a workspace location that holds skills or the skill
- * proposals they come from (see `APPROVAL_REQUIRED_WORKSPACE_SEGMENTS`). Both the path as
- * written and its canonical form are checked, so a symlink or the macOS /var alias cannot
- * move a write out of the folder. Paths outside the workspace return false.
+ * The workspace game brief, `.cowork/GAME.md`, matched only at the workspace root and
+ * case-insensitively. It steers every later game task and is often shared through git, so
+ * a write or delete needs the user's approval each time (laundering untrusted text into a
+ * trusted brief, or quietly editing its limits). This only adds an ask; it loosens nothing.
  */
-export function isApprovalRequiredWorkspacePath(
+const GAME_BRIEF_WORKSPACE_SEGMENTS = [".cowork", "game.md"];
+
+export type ApprovalRequiredWorkspacePathKind = "skills" | "game_brief";
+
+/**
+ * Which approval-required workspace location `absolutePath` is, or null: `skills` for the
+ * skill folders above, `game_brief` for `.cowork/GAME.md`. Both the path as written and its
+ * canonical form are checked against the workspace root as written and canonical, so a
+ * symlink or the macOS /var alias cannot move a write out of the location. Paths outside
+ * the workspace return null.
+ */
+export function approvalRequiredWorkspacePathKind(
   workspacePath: string,
   absolutePath: string,
-): boolean {
+  options: {
+    /**
+     * Also treat the workspace-root `.cowork` folder itself as the game brief. A rename,
+     * move, copy or delete of that folder swaps or removes GAME.md without naming it
+     * (rename_file moves whole directories), so callers checking such a mutation pass true.
+     * Creating the folder is harmless and callers leave this off for it.
+     */
+    includeBriefFolder?: boolean;
+  } = {},
+): ApprovalRequiredWorkspacePathKind | null {
   const roots = new Set<string>([nodePath.resolve(workspacePath)]);
   try {
     roots.add(canonicalizeAccessPath(workspacePath));
@@ -539,6 +559,7 @@ export function isApprovalRequiredWorkspacePath(
     // An unreadable prefix leaves the lexical target, which is still checked.
   }
 
+  let gameBrief = false;
   for (const root of roots) {
     for (const target of targets) {
       const relative = nodePath.relative(root, target);
@@ -549,14 +570,41 @@ export function isApprovalRequiredWorkspacePath(
           required.every((expected, offset) => segments[index + offset] === expected),
         ),
       );
-      if (inSkillRecords) return true;
+      if (inSkillRecords) return "skills";
+      if (
+        segments.length === GAME_BRIEF_WORKSPACE_SEGMENTS.length &&
+        GAME_BRIEF_WORKSPACE_SEGMENTS.every((expected, index) => segments[index] === expected)
+      ) {
+        gameBrief = true;
+        continue;
+      }
+      if (
+        options.includeBriefFolder === true &&
+        segments.length === 1 &&
+        segments[0] === GAME_BRIEF_WORKSPACE_SEGMENTS[0]
+      ) {
+        gameBrief = true;
+        continue;
+      }
       if (segments[0] !== WORKSPACE_SKILLS_FOLDER) continue;
       // The folder itself (create, rename, delete) or a skill file directly inside it.
-      if (segments.length === 1) return true;
-      if (segments.length === 2 && segments[1].endsWith(".json")) return true;
+      if (segments.length === 1) return "skills";
+      if (segments.length === 2 && segments[1].endsWith(".json")) return "skills";
     }
   }
-  return false;
+  return gameBrief ? "game_brief" : null;
+}
+
+/**
+ * Return true when `absolutePath` is a workspace location whose writes need the user's
+ * approval: the skill folders and skill proposals (see `APPROVAL_REQUIRED_WORKSPACE_SEGMENTS`)
+ * or the game brief `.cowork/GAME.md` (see `approvalRequiredWorkspacePathKind`).
+ */
+export function isApprovalRequiredWorkspacePath(
+  workspacePath: string,
+  absolutePath: string,
+): boolean {
+  return approvalRequiredWorkspacePathKind(workspacePath, absolutePath) !== null;
 }
 
 /**

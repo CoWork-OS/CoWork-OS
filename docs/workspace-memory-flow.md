@@ -355,6 +355,7 @@ Workspace kit context is still injected separately and placed before the memory 
 - in the default wake-up path the workspace kit keeps roughly `30%` of the budget; `.cowork/USER.md`, `MEMORY.md`, `RULES.md`, `.cowork/AGENTS.md` and `IDENTITY.md` come first in that slice
 - repo-root `AGENTS.md`/`CLAUDE.md` and docs map files are not part of the memory slice; they have their own `project_guidance` section (1000 tokens)
 - design-system context (`design_system`, 1200 tokens) and transcript hits (`transcript_context`, 400) also have their own sections
+- the game brief (`.cowork/GAME.md`) has its own `game_brief` section (900 tokens, at least 300 when shrunk), added to the prompt budget only when the section is present; it is never part of the kit slice. Under pressure the sections drop in this order: transcript, memory, design system, project guidance, then the game brief, which still goes before turn guidance. Its safety and paid generation lines come first, so shrinking keeps them
 - remaining budget is split between hot memory and structured memory; a short memory-tool routing hint (about 90 tokens, at most 100, naming only the memory tools the model can call: `memory_recall`, `memory_remember`, `memory_forget`, `context_recall`) is included in that budget
 - truncation always happens on fragment boundaries and closes any wrapper tag it left open; when the whole prompt is over budget, memory, design-system and project-guidance sections shrink before they are dropped
 - `memory_items` text has one budget owner, `MemoryContextBuilder`: L0 600 tokens (`MEMORY_L0_TOKENS`), L1 400 on plan steps and 250 on planning, chat and follow-ups; L0 is cached per session and rebuilt when the hot-memory version changes
@@ -377,6 +378,17 @@ Workspace kit context is still injected separately and placed before the memory 
 The workspace kit remains a governed durable context layer with its own contracts, freshness windows, and prompt budgets. `USER.md` and `MEMORY.md` hold human-authored content; the auto-managed blocks once rendered from `memory_items` were removed in 0.5.60 with a `.history` snapshot, and hand edits sync back into memory shortly after the file is saved ([memory-engine.md §5](memory-engine.md#generated-kit-views-retired)).
 
 From **Settings → Memory → Settings → Advanced → Workspace kit**, the "Open USER.md" and "Open MEMORY.md" buttons open (or create if missing) these files directly in the system editor via `kit:openFile` IPC.
+
+### Game brief
+
+`.cowork/GAME.md` is an optional kit file with its own gate:
+
+- **Game tasks only.** Whether a task is a game task is decided once, from the task text, the workspace and whether a brief exists. A follow-up or the `game-md` skill can turn it on later; nothing turns it off mid-task.
+- **Its own section.** The brief goes into the `game_brief` section described under Budgeting, built by `src/electron/memory/WorkspaceGameBrief.ts`, only from the `projectGuidance` layer (so sub-agents and verifiers get it, and group gateways and third-party DMs do not).
+- **Recall dedupe.** The per-turn recall guard rejects GAME.md hits before the 8-hit cut, so the brief is never added twice. `memory_recall` and Memory search still find it.
+- **Receipt.** When the section came from the file, the reply's **Memory used** lists a `kit:.cowork/GAME.md` entry labelled **Game brief**.
+
+See [Game Brief](game-brief.md).
 
 Memory Hub also shows a preview of the current `L0/L1` payload plus the `L2/L3` layers excluded from default injection, including fragment counts dropped by budget.
 

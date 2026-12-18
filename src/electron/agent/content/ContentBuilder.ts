@@ -12,6 +12,8 @@ import type { ExecutionMode, TaskDomain } from "../../../shared/types";
 import {
   DESIGN_SYSTEM_MIN_TOKENS,
   DESIGN_SYSTEM_SECTION_TOKENS,
+  GAME_BRIEF_MIN_TOKENS,
+  GAME_BRIEF_SECTION_TOKENS,
   MEMORY_CONTEXT_MIN_TOKENS,
   MEMORY_CONTEXT_SECTION_TOKENS,
   PROJECT_GUIDANCE_MIN_TOKENS,
@@ -47,6 +49,11 @@ export interface BuildExecutionPromptParams {
   designSystemContext?: string;
   /** Repo-root project instructions (AGENTS.md / CLAUDE.md) and docs map files. */
   projectGuidanceContext?: string;
+  /**
+   * Workspace game brief (`.cowork/GAME.md`) for game tasks. Empty or absent for every
+   * other task, which leaves the section list and prompt unchanged.
+   */
+  gameBriefContext?: string;
   /** Transcript span hits from the query orchestrator. */
   transcriptContext?: string;
   awarenessSnapshot?: string;
@@ -129,7 +136,8 @@ function makeSection(
  * crowd out another, and all of them truncate on fragment boundaries.
  * Drop order when the total budget overflows (first dropped first): transcript
  * hits, external profile, then the synthesized memory (shrunk before dropped),
- * then design-system context and project guidance (both shrunk before dropped).
+ * then design-system context, project guidance and the game brief (each shrunk
+ * before dropped). The game brief goes before turn guidance.
  */
 function buildMemoryContextSections(params: BuildExecutionPromptParams): PromptSection[] {
   return [
@@ -153,6 +161,14 @@ function buildMemoryContextSections(params: BuildExecutionPromptParams): PromptS
       cacheScope: "session",
       truncation: "fragment",
       minTokens: DESIGN_SYSTEM_MIN_TOKENS,
+    }),
+    makeSection("game_brief", params.gameBriefContext, GAME_BRIEF_SECTION_TOKENS, {
+      required: false,
+      dropPriority: 3.0,
+      layerKind: "optional",
+      cacheScope: "session",
+      truncation: "fragment",
+      minTokens: GAME_BRIEF_MIN_TOKENS,
     }),
     makeSection("memory_context", params.memoryContext, MEMORY_CONTEXT_SECTION_TOKENS, {
       required: false,

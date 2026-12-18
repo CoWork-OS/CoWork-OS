@@ -7539,6 +7539,19 @@ export class AgentDaemon extends EventEmitter {
       );
       if (childUntrustedSources.length > 0) next.initialUntrustedSources = childUntrustedSources;
       else delete next.initialUntrustedSources;
+      // The game spend gate follows the parent into every child: a sub-agent of a game task
+      // must not make paid generation calls the parent itself would have had to ask for. The
+      // stored parent record covers a parent whose run is gone; the live run covers a gate it
+      // latched mid-run. A caller may set it, never clear it.
+      if (
+        params.agentConfig?.gameSpendLatched === true ||
+        parent?.agentConfig?.gameSpendLatched === true ||
+        this.activeTasks?.get(params.parentTaskId)?.executor?.isGameSpendLatched?.() === true
+      ) {
+        next.gameSpendLatched = true;
+      } else {
+        delete next.gameSpendLatched;
+      }
       // ACP has its own execution and consent boundary. A native CoWork
       // profile must not silently promote the adapter to approve-all.
       return Object.keys(next).length > 0 ? next : undefined;
@@ -9889,6 +9902,8 @@ export class AgentDaemon extends EventEmitter {
       signal?: AbortSignal;
       requireExplicitApproval?: boolean;
       noStandingApproval?: boolean;
+      /** Called when a permission rule refused the action without asking anyone. */
+      onPolicyDeny?: () => void;
     },
   ): Promise<boolean> {
     if (request.signal?.aborted) throw new Error("Tool authorization cancelled");
@@ -9899,7 +9914,14 @@ export class AgentDaemon extends EventEmitter {
       details,
       allowPersistence: request.approvalType !== "location_access",
     });
-    if (permission.decision === "deny") return false;
+    if (permission.decision === "deny") {
+      try {
+        request.onPolicyDeny?.();
+      } catch {
+        // A reporting callback never changes the decision.
+      }
+      return false;
+    }
     if (
       permission.decision === "allow" &&
       !request.requireExplicitApproval &&

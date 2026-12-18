@@ -9,6 +9,8 @@ import {
   resetToolCostTallyForTests,
   type ToolCostPolicy,
 } from "../tool-costs";
+import { buildGameSpendCardLines } from "../../agent/tools/game-spend-gate";
+import { MESHY_COST_POLICY } from "../../meshy/meshy-server";
 
 const POLICY: ToolCostPolicy = {
   vendor: "Meshy",
@@ -106,5 +108,25 @@ describe("costs that are not fixed", () => {
     bookCharge(charge);
     refundCharge(charge);
     expect(chargeSpent(charge)).toBe(0);
+  });
+});
+
+describe("limit semantics stay independent of the game spend gate", () => {
+  beforeEach(() => resetToolCostTallyForTests());
+
+  it("still treats a limit of 0 as off, and the gate's lines never mention it", () => {
+    const off = { ...POLICY, limit: 0 };
+    const charge = pendingCharge(off, "task-1", "server-1", "make")!;
+    for (let i = 0; i < 10; i += 1) bookCharge(charge);
+    expect(chargeExceedsLimit(charge)).toBe(false);
+    for (const kind of ["mcp_costed", "image", "video", "voice"] as const) {
+      for (const listed of [true, false]) {
+        expect(buildGameSpendCardLines(kind, listed).join("\n")).not.toMatch(/limit|\d/);
+      }
+    }
+  });
+
+  it("does not change Meshy's declared per-task limit", () => {
+    expect(MESHY_COST_POLICY.limit).toBe(200);
   });
 });

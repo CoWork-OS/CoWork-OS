@@ -61,6 +61,7 @@
       "9d0479603e3d2026",
       "e9ff4b89ef06e094"
     ],
+    "game-md": ["5e9e933fd29cce78"],
     "game-performance": ["104189b3691b86a4", "4018bfb660d228d0"],
     "gemini": ["458c0ba58e67762e", "f4283ddf7e7a3d2a", "f5c3cf6007c82869"],
     "generate-readme": ["2ac2629d8860c370", "5c10586e547c0d80", "7671a7c9b31790aa"],
@@ -127,7 +128,7 @@
       "e0d3f592466b64ed",
       "ff4ee461d5b02468"
     ],
-    "meshy-3d": ["6ce989686c4a81b7"],
+    "meshy-3d": ["6ce989686c4a81b7", "f5ef8e1f0ed3951f"],
     "model-usage": ["2356f21c3128491b", "81f10f1b391e7a18", "ee660c4a03eba091"],
     "moltbook": ["2c361da13d6d972c", "6c49dc2174da15bf"],
     "motion-editor": ["b8a6559555611c15"],

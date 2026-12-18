@@ -140,6 +140,12 @@ printability check are free. They run without asking.
   always asks.
 - **Unattended runs can't spend:** scheduled tasks and other runs without anyone to approve
   are refused instead.
+- **Game workspaces ask every time:** in a workspace with `.cowork/GAME.md`, or on a task CoWork
+  treats as a game task, every Meshy call that costs credits asks when someone can answer, even
+  within the 200-credit limit, and **Always allow** does not answer it. The limit is booked
+  before the ask and refunded on a no, as today. A credit figure written in GAME.md never
+  approves anything. In an unattended run the game rule adds nothing to the rules above. See
+  [Game Brief](game-brief.md#paid-generation).
 
 ## Where files go
 

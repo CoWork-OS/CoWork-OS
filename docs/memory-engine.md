@@ -285,6 +285,14 @@ Where each layer lands:
 | Planning, chat, companion | system prompt (`<cowork_hot_memory>`) | system prompt (`<cowork_relevant_memory>`) | |
 | All | | | awareness snapshot without `user_*` beliefs |
 
+The game brief (`.cowork/GAME.md`) is not a memory layer. On game tasks it has its own
+`game_brief` system prompt section (900 tokens, drop priority after `project_guidance` and
+before turn guidance), gated by the `projectGuidance` layer and by game activation, which is
+decided once per task and can only turn on. The per-turn recall guard drops GAME.md hits before
+the hit limit, so the brief is never injected twice. When the section came from the file, the
+turn's `memory_used` event carries `kit:.cowork/GAME.md`; `markUsed` ignores refs that are not
+`memory:`. See [Game Brief](game-brief.md).
+
 `task.prompt` no longer carries relationship memory. Retrieval queries use the undecorated
 prompt (`rawPrompt`, with any strategy block stripped).
 

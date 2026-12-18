@@ -5,10 +5,8 @@ import { installWhatsAppProtobufDepthLimit } from "../channels/whatsapp-protobuf
 
 const require = createRequire(import.meta.url);
 const baileysRequire = createRequire(require.resolve("baileys"));
-const signalRequire = createRequire(baileysRequire.resolve("libsignal"));
-const signal = baileysRequire("libsignal");
+const signal = baileysRequire("libsignal") as typeof import("libsignal");
 const protobuf = require("protobufjs");
-const whisper = signalRequire("./src/protobufs.js");
 const boltRequire = createRequire(require.resolve("@slack/bolt"));
 const expressRequire = createRequire(boltRequire.resolve("express"));
 const proxyaddr = expressRequire("proxy-addr");
@@ -38,36 +36,6 @@ describe("real protobuf dependency security boundaries", () => {
     expect(type.name).toBe("InvalidName");
     expect(type.decode(type.encode({ text: "ordinary" }).finish()).text).toBe("ordinary");
     expect(type.ctor.name).toBe("InvalidName");
-  });
-
-  it.each(["WhisperMessage", "PreKeyWhisperMessage"])(
-    "%s rejects deep unknown groups before exhausting the stack",
-    (name) => {
-      const payload = Buffer.concat([
-        Buffer.alloc(30_000, varint((127 << 3) | 3)),
-        Buffer.alloc(30_000, varint((127 << 3) | 4)),
-      ]);
-      expect(() => whisper[name].decode(payload)).toThrow(/maximum nesting depth exceeded/i);
-    },
-  );
-
-  it("preserves generated Signal wire bytes, uint32 limits and binary conversion", () => {
-    const value = {
-      ephemeralKey: Buffer.from([0, 128, 255]),
-      counter: 0xffffffff,
-      previousCounter: 0,
-      ciphertext: Buffer.from([0, 255]),
-    };
-    const expected = Buffer.from("0a030080ff10ffffffff0f1800220200ff", "hex");
-    const message = whisper.WhisperMessage.fromObject(value);
-    expect(Buffer.from(whisper.WhisperMessage.encode(message).finish())).toEqual(expected);
-    expect(
-      whisper.WhisperMessage.toObject(whisper.WhisperMessage.decode(expected), { bytes: Array }),
-    ).toEqual({
-      ...value,
-      ephemeralKey: [0, 128, 255],
-      ciphertext: [0, 255],
-    });
   });
 
   it("bounds known recursive fields in the actual generated WhatsApp schema and recovers after rejection", () => {
@@ -107,65 +75,97 @@ describe("real protobuf dependency security boundaries", () => {
 });
 
 describe("real libsignal session compatibility", () => {
-  it("preserves prekey exchange, reply ratchets and persisted sessions while rejecting tampering", async () => {
-    function store() {
-      const identity = signal.keyhelper.generateIdentityKeyPair();
-      const signed = signal.keyhelper.generateSignedPreKey(identity, 1);
-      const prekey = signal.keyhelper.generatePreKey(1);
-      const records = new Map<string, unknown>();
-      let prekeyUsed = false;
-      return {
-        identity,
-        signed,
-        prekey,
-        storage: {
-          getOurIdentity: async () => identity,
-          getOurRegistrationId: async () => 42,
-          isTrustedIdentity: async () => true,
-          loadSignedPreKey: async () => signed.keyPair,
-          loadPreKey: async () => (prekeyUsed ? undefined : prekey.keyPair),
-          removePreKey: async () => {
-            prekeyUsed = true;
-          },
-          storeSession: async (id: string, record: { serialize(): unknown }) => {
-            records.set(id, JSON.parse(JSON.stringify(record.serialize())));
-          },
-          loadSession: async (id: string) =>
-            records.has(id) ? signal.SessionRecord.deserialize(records.get(id)) : undefined,
-        },
-      };
-    }
-    const alice = store();
-    const bob = store();
-    const aliceAddress = new signal.ProtocolAddress("alice-audit", 1);
-    const bobAddress = new signal.ProtocolAddress("bob-audit", 1);
-    await new signal.SessionBuilder(alice.storage, bobAddress).initOutgoing({
-      registrationId: 42,
-      identityKey: bob.identity.pubKey,
-      signedPreKey: {
-        keyId: 1,
-        publicKey: bob.signed.keyPair.pubKey,
-        signature: bob.signed.signature,
+  // libsignal 7 decodes Signal messages in its Rust/WebAssembly core, so these tests go through
+  // the public session API instead of generated JavaScript protobuf bindings.
+  function party(name: string) {
+    const identityKeyPair = signal.generateIdentityKeyPair();
+    const registrationId = signal.generateRegistrationId();
+    const signedPreKey = signal.generateSignedPreKey(identityKeyPair, 1);
+    const preKey = signal.generatePreKey(1);
+    const sessions = new Map<string, import("libsignal").StoredSession>();
+    let preKeyUsed = false;
+    const store: import("libsignal").SessionStore = {
+      getLocalIdentity: () => ({ identityKeyPair, registrationId }),
+      loadSession: (address) => sessions.get(address),
+      loadIdentity: () => undefined,
+      loadPreKey: () => (preKeyUsed ? undefined : preKey.keyPair),
+      loadSignedPreKey: () => signedPreKey,
+      commit: (writes) => {
+        for (const [address, record] of Object.entries(writes.sessions ?? {})) {
+          if (record === null) sessions.delete(address);
+          // Round-trip through JSON, as Baileys' auth state persists session rows.
+          else sessions.set(address, JSON.parse(JSON.stringify(record)));
+        }
+        if (writes.preKeys) preKeyUsed = true;
       },
-      preKey: { keyId: 1, publicKey: bob.prekey.keyPair.pubKey },
-    });
-    const outgoing = new signal.SessionCipher(alice.storage, bobAddress);
-    const incoming = new signal.SessionCipher(bob.storage, aliceAddress);
-    const first = await outgoing.encrypt(Buffer.from("prekey control"));
-    expect(first.type).toBe(3);
-    expect((await incoming.decryptPreKeyWhisperMessage(first.body)).toString()).toBe(
+    };
+    return {
+      store,
+      address: signal.createAddress(name, 1),
+      bundle: {
+        registrationId,
+        identityKey: identityKeyPair.public,
+        signedPreKey: {
+          keyId: 1,
+          publicKey: signedPreKey.keyPair.public,
+          signature: signedPreKey.signature,
+        },
+        preKey: { keyId: 1, publicKey: preKey.keyPair.public },
+      },
+    };
+  }
+
+  async function connected() {
+    const alice = party("alice-audit");
+    const bob = party("bob-audit");
+    await signal.processPreKeyBundle(alice.store, bob.address, bob.bundle);
+    return { alice, bob };
+  }
+
+  it("preserves prekey exchange, reply ratchets and persisted sessions while rejecting tampering", async () => {
+    const { alice, bob } = await connected();
+    const first = await signal.encrypt(alice.store, bob.address, Buffer.from("prekey control"));
+    expect(first.type).toBe("pkmsg");
+    expect(Buffer.from(await signal.decrypt(bob.store, alice.address, first)).toString()).toBe(
       "prekey control",
     );
-    const reply = await incoming.encrypt(Buffer.from("reply ratchet"));
-    expect(reply.type).toBe(1);
-    expect((await outgoing.decryptWhisperMessage(reply.body)).toString()).toBe("reply ratchet");
-    const resumed = new signal.SessionCipher(alice.storage, bobAddress);
-    const next = await resumed.encrypt(Buffer.from("after persistence"));
-    const tampered = Buffer.from(next.body);
+    const reply = await signal.encrypt(bob.store, alice.address, Buffer.from("reply ratchet"));
+    expect(reply.type).toBe("msg");
+    expect(Buffer.from(await signal.decrypt(alice.store, bob.address, reply)).toString()).toBe(
+      "reply ratchet",
+    );
+    const next = await signal.encrypt(alice.store, bob.address, Buffer.from("after persistence"));
+    const tampered = Buffer.from(next.ciphertext);
     tampered[tampered.length - 1] ^= 1;
-    await expect(incoming.decryptWhisperMessage(tampered)).rejects.toThrow();
-    expect((await incoming.decryptWhisperMessage(next.body)).toString()).toBe("after persistence");
+    await expect(
+      signal.decrypt(bob.store, alice.address, { type: next.type, ciphertext: tampered }),
+    ).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+    expect(Buffer.from(await signal.decrypt(bob.store, alice.address, next)).toString()).toBe(
+      "after persistence",
+    );
+    await expect(signal.decrypt(bob.store, alice.address, next)).rejects.toMatchObject({
+      code: "DUPLICATE_MESSAGE",
+    });
   });
+
+  it.each(["msg", "pkmsg"] as const)(
+    "rejects a %s of deeply nested unknown groups as an invalid message",
+    async (type) => {
+      const { alice, bob } = await connected();
+      const ciphertext = Buffer.concat([
+        Buffer.from([0x33]),
+        Buffer.alloc(30_000, varint((127 << 3) | 3)),
+        Buffer.alloc(30_000, varint((127 << 3) | 4)),
+      ]);
+      await expect(
+        signal.decrypt(bob.store, alice.address, { type, ciphertext }),
+      ).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+      const ordinary = await signal.encrypt(alice.store, bob.address, Buffer.from("still works"));
+      expect(Buffer.from(await signal.decrypt(bob.store, alice.address, ordinary)).toString()).toBe(
+        "still works",
+      );
+    },
+  );
 });
 
 describe("real Express proxy dependency", () => {

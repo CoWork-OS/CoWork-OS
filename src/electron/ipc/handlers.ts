@@ -700,6 +700,10 @@ import { AnswerImageService } from "../answer-surfaces/AnswerImageService";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
 import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
+import { setupMemoryHostHandlers } from "./memory-host-handlers";
+import { getMemoryHostTokenStore } from "../settings/memory-host-tokens";
+import { createMemoryHostEndpoint } from "../mcp/host/memory-host-endpoint";
+import { contextAwarenessAllowsHistory } from "../memory/outbound-memory";
 import { getLinkedMemorySecretStore } from "../settings/linked-memory-secrets";
 import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
 import { linkedMemoryCheckoutRoot, removeLinkedGitCheckout } from "../memory/linked/linked-git";
@@ -12034,6 +12038,16 @@ export async function setupIpcHandlers(
     mcpServers: () => mcpLinkedServerViews(),
     // Supermemory and Letta API keys: encrypted, apart from the settings, never returned.
     secrets: () => getLinkedMemorySecretStore(),
+  });
+
+  // Memory for other agents: client tokens of the loopback memory endpoint (read-only memory
+  // over MCP). Tokens are stored hashed; the endpoint runs only while one exists.
+  setupMemoryHostHandlers({
+    store: () => getMemoryHostTokenStore(),
+    endpoint: createMemoryHostEndpoint({ db: () => db, store: () => getMemoryHostTokenStore() }),
+    workspaceExists: async (workspaceId) =>
+      !isTempWorkspaceId(workspaceId) && Boolean(await workspaceRepo.findById(workspaceId)),
+    historyAvailable: () => contextAwarenessAllowsHistory(getAwarenessService().getConfig()),
   });
 
   // Import a Hermes or OpenClaw home (Settings > Import, onboarding). The home folder is

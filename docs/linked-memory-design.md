@@ -30,7 +30,38 @@ long, short or whitespace keys; the key is stored apart, never in add, list or u
 responses; Replace key; Remove deletes the key; GBrain preset) and the hosted cases in
 `src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx` (the three forms and the
 rows). The owner's sign-off is recorded in
-[supermemory-discontinuation.md](supermemory-discontinuation.md). Steps 5-6 are proposals.
+[supermemory-discontinuation.md](supermemory-discontinuation.md). Delivery step 5 (outbound:
+read-only CoWork memory for other agents) is implemented (2026-12-19), proven by
+`src/electron/mcp/host/__tests__/MemoryHostProvider.test.ts` (exactly the listed tools, all
+`readOnlyHint`; the owner-safe recall request; conversations, knowledge and unscoped archive
+refused; refs of excluded lanes refused by `memory_read`; redaction; `history_search` only with
+both switches; audit entries without the query; resources; initialize and tools/list over
+stdio; oversized stdio lines dropped whole or split),
+`src/electron/memory/__tests__/outbound-memory.test.ts` (real `memory_items` SQL: private,
+task, contact, commitment and other-workspace items never returned; swarm, bot, inbox and other
+workspace files left out of the memory folder, also by case-changed refs; team files read only
+by their exact listed name; remote linked sources never asked;
+private and other-workspace archive rows dropped; Context awareness rule),
+`src/electron/memory/__tests__/outbound-memory-audit.test.ts`,
+`src/electron/mcp/host/__tests__/MemoryHostHttpServer.test.ts` (hash stored, secret returned
+once, lists without hash or secret, timing-safe compare of every stored hash, right token
+accepted, wrong, missing and revoked refused, per-token scope, loopback Host and Origin, port in
+use, 429 over the per-token rate limit, request and header timeouts; the server binds
+127.0.0.1), `src/electron/ipc/__tests__/memory-host-handlers.test.ts`
+(zod refuses extra fields; create, list, revoke; endpoint started and stopped),
+`src/cli/__tests__/memory-outbound-command.test.ts` (argument parsing, `--json` shape, stdio
+round trip, stdout reserved for protocol lines) and
+`src/renderer/components/memory/__tests__/MemoryForAgentsCard.test.tsx`. Step 6 is a proposal.
+
+- **Memory folder refs read by exact name (fixed 2026-12-19, in app and outbound).** A ref
+  expanded by id was checked only against the swarm, bot, inbox and workspace path rules, which
+  compare names case-sensitively, then opened with a plain path join. On a case-insensitive
+  file system (the macOS and Windows defaults) a ref such as `repo:BOTS/<other>.md#L3` or
+  `repo:Swarms/<other>/notes.md#L2` passed the rules and opened the real lower-case file, so a
+  task could read another bot's or swarm's file. `memoryRepoRecallSource` in
+  `src/electron/memory/MemoryRecall.ts` now serves a ref only when its path is an exact member
+  of the filtered listing (canonical directory names), for the personal folder and team repos.
+  Proven by `src/electron/memory/__tests__/memory-repo-recall-source.test.ts`.
 
 ### What step 1 does differently from the sections below
 
@@ -193,6 +224,54 @@ rows). The owner's sign-off is recorded in
 - **Privacy.** Unchanged from step 3: the new kinds are remote kinds, so they are skipped in
   gateway-channel tasks unless the source opts in, and for recall text holding a secret value,
   and their hits are untrusted `linked-memory://` input with provenance `remoteService`.
+
+### What step 5 does differently
+
+- **A separate endpoint.** The memory endpoint is its own loopback server
+  (`MemoryHostHttpServer`, `http://127.0.0.1:7313/mcp`), not a route on `MCPHostServer`: that
+  host exposes CoWork's tools behind one shared token, and a memory token must never reach them.
+  It runs only while at least one token exists and listens on 127.0.0.1 only; Host and Origin
+  must be loopback. A port in use is shown in Settings instead of failing startup. Each token
+  may make 60 requests a minute (429 with `retry-after` beyond that), bodies are capped at
+  256 KB, and a request must arrive within 5 seconds.
+- **Tokens.** Created in Settings > Memory > Memory for other agents with a name, an optional
+  workspace (the one open in Settings) and "Include browsing history" (off by default). The token
+  (`cwm_` + 32 random bytes) is returned once by `memoryHost:createToken` and kept only as a
+  sha256 hash in the encrypted `memory-host-tokens` row (`memory-host-tokens.ts`). Every request
+  hashes the bearer value and compares it with every stored hash using `timingSafeEqual`, so a
+  revoked token fails on its next request. Lists carry name, scope, created and last used (written
+  at most once a minute), never the hash.
+- **Scope.** A token's workspace, or `--workspace <id|name>` for stdio; without one, global
+  memory only (global items, the memory folder outside `workspaces/`, team repos and linked
+  sources not limited to workspaces). That is the least an unnamed client should see.
+- **Owner-safe subset** (`outbound-memory.ts`). Memory items: `surface: "tool"`,
+  `includePrivate: false` (also what strict privacy saved as private), global and workspace
+  scopes only (no task or contact items), every kind but `commitment`, nothing when the scoped
+  workspace has memory off. Memory folder: no `swarms/`, `bots/`, unreviewed `inbox.md` or other
+  workspaces' files; team repos without `workspaces/`. Archive: only for a workspace-scoped
+  client, only that workspace's rows that are neither private nor hidden (the briefing search),
+  never imports. `conversations` and `knowledge` are never searched; their backends refuse here
+  as a second line. Reads are not uses: nothing is marked used or reinforced. All text is
+  redacted again before it leaves, and a failed lane is named without its message.
+- **Remote linked sources are excluded.** Notion, MCP-server and hosted sources are never asked
+  for an outbound call (search or read), so another agent cannot make CoWork send queries to
+  third parties. `memory_sources` lists them with `searchedForOtherAgents: false`.
+- **History.** "Context awareness is on" means the Awareness browser source is enabled and
+  awareness private mode is off. `history_search` is listed and callable only while that holds
+  and the client opted in; it searches the scoped workspace's in-app browser profile (the default
+  profile for global clients) and filters `since` on the last visit.
+- **CLI.** `cowork mcp serve --memory` and `cowork memory search` go through the direct runner
+  (`--memory-mcp-serve`, `--memory-search`): it opens the database and memory store, starts the
+  memory folder read-only (no export, no sync timer) and does not start the agent runtime or MCP
+  clients. For stdio, `direct-run-stdio.ts` keeps the real stdout for protocol lines and sends
+  every other write to stderr before anything is imported.
+- **Audit.** Each tool call or resource read writes one activity entry ("Another agent read
+  memory", `<client> used <tool>`, metadata client, transport and tool), like the feed's "Tool
+  used" entries; never the query or results. A workspace-scoped client logs to that workspace;
+  a global one to the temporary workspace when it exists, otherwise to the app log. Clients are
+  named by token, `stdio: cowork mcp serve` or `cli: cowork memory search`.
+- **Not yet.** No sidebar notice, Hub row or per-token audit view; the stdio server has no
+  token of its own (whoever can run `cowork` as this user already has the profile).
 
 **Goal.** Let people use the memory they already keep elsewhere, and let other agents use
 CoWork's memory:

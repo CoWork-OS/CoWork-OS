@@ -8,6 +8,7 @@ import type {
 import { hasHostMethod, hasHostMethods, isBrowserHost } from "../../host/browser-capabilities";
 import { AwarenessDetailsPanel } from "./AwarenessDetailsPanel";
 import { LinkedMemoryCard } from "./LinkedMemoryCard";
+import { MemoryForAgentsCard } from "./MemoryForAgentsCard";
 import "../memory-hub-settings.css";
 import {
   BROWSER_PENDING_FEATURES,
@@ -611,6 +612,12 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
 
       <SettingsSection id="linked-memory" title="Linked memory" scope={allScope}>
         <LinkedMemoryCard />
+      </SettingsSection>
+
+      <SettingsSection id="memory-for-agents" title="Memory for other agents" scope={allScope}>
+        <MemoryForAgentsCard
+          workspace={workspace ? { id: workspace.id, name: workspace.name } : null}
+        />
       </SettingsSection>
 
       {workspace && (

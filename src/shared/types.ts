@@ -9411,6 +9411,10 @@ export const IPC_CHANNELS = {
   LINKED_MEMORY_TEST_SEARCH: "linkedMemory:testSearch",
   LINKED_MEMORY_OPEN: "linkedMemory:open",
   LINKED_MEMORY_MCP_SERVERS: "linkedMemory:mcpServers",
+  // Memory for other agents: client tokens of the loopback memory endpoint (§5)
+  MEMORY_HOST_LIST: "memoryHost:list",
+  MEMORY_HOST_CREATE_TOKEN: "memoryHost:createToken",
+  MEMORY_HOST_REVOKE_TOKEN: "memoryHost:revokeToken",
   // Importing a Hermes or OpenClaw home (docs/migrating-from-hermes.md)
   AGENT_IMPORT_DETECT: "agentImport:detect",
   AGENT_IMPORT_PREVIEW: "agentImport:preview",

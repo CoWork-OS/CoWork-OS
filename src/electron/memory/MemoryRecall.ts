@@ -1288,14 +1288,20 @@ export class MemoryRecallService implements MemoryRecall {
 // Production wiring
 // ---------------------------------------------------------------------------
 
-function memoryRepoRecallSource(
-  service: MemoryRepoService,
+/**
+ * A memory folder source limited to `include`. Refs expanded by id are served only when the
+ * path is an exact member of the filtered listing: the filters compare canonical names, and on
+ * a case-insensitive file system `Inbox.md` or `BOTS/x.md` would otherwise open the real file.
+ */
+export function memoryRepoRecallSource(
+  service: Pick<MemoryRepoService, "root" | "listFiles" | "readFile">,
   include: (relPath: string) => boolean = () => true,
 ): MemoryRepoRecallSource {
+  const listed = async () => (await service.listFiles()).filter(include);
   return {
-    listFiles: async () => (await service.listFiles()).filter(include),
-    // Refs expanded by id go through the same filter (a swarm-only task reads nothing else).
-    readFile: async (relPath) => (include(relPath) ? service.readFile(relPath) : null),
+    listFiles: listed,
+    readFile: async (relPath) =>
+      (await listed()).includes(relPath) ? service.readFile(relPath) : null,
     async stamp(relPath) {
       try {
         const stat = await fs.stat(path.join(service.root, relPath));

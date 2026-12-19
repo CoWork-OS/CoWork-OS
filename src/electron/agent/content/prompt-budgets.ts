@@ -57,16 +57,24 @@ export const MEMORY_L1_COMPACT_TOKENS = 250;
  * The `<cowork_memory_repo>` block (docs/memory-repo-phase1-design.md §6.1): the memory
  * folder's MEMORY.md (500) plus the current workspace's file (300) and, in a bot's tasks, the
  * bot's own file (300), then the MEMORY.md of up to 3 team memory repos (300 each,
- * docs/memory-repo-phase4-design.md §2): 2,000 at most.
+ * docs/memory-repo-phase4-design.md §2), then linked memory (950): 2,950 at most.
  */
 export const MEMORY_REPO_ENTRY_FILE_TOKENS = 500;
 export const MEMORY_REPO_WORKSPACE_FILE_TOKENS = 300;
 /** A bot's own file (`bots/<slug>.md`), in that bot's tasks only. */
 export const MEMORY_REPO_BOT_FILE_TOKENS = 300;
 export const MEMORY_REPO_TEAM_FILE_TOKENS = 300;
+/**
+ * Linked Markdown files pinned in the memory folder block (docs/linked-memory-design.md §3.2),
+ * shared by all pinned files, plus the one-line-per-source list of linked sources.
+ */
+export const MEMORY_LINKED_PINNED_FILE_TOKENS = 800;
+export const MEMORY_LINKED_SOURCE_LIST_TOKENS = 150;
 export const MEMORY_REPO_MAX_TEAM_REPOS = 3;
 export const MEMORY_REPO_TOKENS =
   MEMORY_REPO_ENTRY_FILE_TOKENS +
   MEMORY_REPO_WORKSPACE_FILE_TOKENS +
   MEMORY_REPO_BOT_FILE_TOKENS +
-  MEMORY_REPO_TEAM_FILE_TOKENS * MEMORY_REPO_MAX_TEAM_REPOS;
+  MEMORY_REPO_TEAM_FILE_TOKENS * MEMORY_REPO_MAX_TEAM_REPOS +
+  MEMORY_LINKED_PINNED_FILE_TOKENS +
+  MEMORY_LINKED_SOURCE_LIST_TOKENS;

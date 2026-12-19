@@ -7,6 +7,7 @@ import type {
 } from "../../../shared/types";
 import { hasHostMethod, hasHostMethods, isBrowserHost } from "../../host/browser-capabilities";
 import { AwarenessDetailsPanel } from "./AwarenessDetailsPanel";
+import { LinkedMemoryCard } from "./LinkedMemoryCard";
 import "../memory-hub-settings.css";
 import {
   BROWSER_PENDING_FEATURES,
@@ -607,6 +608,10 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
           />
         </SettingsSection>
       )}
+
+      <SettingsSection id="linked-memory" title="Linked memory" scope={allScope}>
+        <LinkedMemoryCard />
+      </SettingsSection>
 
       {workspace && (
         <SettingsSection id="import" title="Import" scope={workspaceScope}>

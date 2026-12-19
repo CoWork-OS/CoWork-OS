@@ -83,6 +83,26 @@ export function handoffPackageSource(packageId: unknown): SensitiveSourceRef {
   };
 }
 
+/**
+ * Linked notes (docs/linked-memory-design.md): the user linked them, but a vault often holds
+ * clipped web pages, pasted mail or files other people sync, so their text counts as external.
+ * Named by the source's display name and the note's path inside it.
+ */
+export function linkedMemorySource(
+  sourceName: string,
+  file: string | null,
+  tool: string,
+): SensitiveSourceRef {
+  const name = String(sourceName || "linked notes").slice(0, 80);
+  return {
+    path: `linked-memory://${name}${file ? `/${String(file).slice(0, 200)}` : ""}`,
+    sourceKind: "user_imported_external",
+    trustLevel: "untrusted",
+    sourceLabel: "linked notes",
+    metadata: { tool },
+  };
+}
+
 /** Structural slice of the daemon the tools call. */
 interface SensitiveSourceRecorder {
   recordSensitiveSourceRead?(taskId: string, source: SensitiveSourceRef): void;

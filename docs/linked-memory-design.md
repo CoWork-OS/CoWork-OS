@@ -1,0 +1,267 @@
+# Linked memory (bring your own memory) — design
+
+**Status.** Delivery step 1 is implemented (2026-12-19): the `linked` recall lane, Markdown
+file, folder and Obsidian vault sources, the prompt section and the settings card. Proven by
+`src/electron/memory/linked/__tests__/linked-memory.test.ts` and
+`src/electron/ipc/__tests__/linked-memory-handlers.test.ts`. Steps 2-6 are proposals.
+
+### What step 1 does differently from the sections below
+
+- **Index.** Local sources are indexed in memory (`LocalNotesSource`: files listed up to 5,000,
+  parsed into heading sections once per change, matched by term coverage like the memory
+  folder's own lane), not in the markdown FTS tables. No schema change. Move to FTS only if
+  vault sizes or recall evals call for it.
+- **Gate.** The lane and the prompt section use the memory folder's privacy layer (the
+  `memoryRepo` layer of `MemoryInjectionPolicy` and the task's memory-repo access scope), so
+  linked memory is searched only in private owner tasks while the memory folder is on (the
+  default). There is no separate `linked` layer or lane switch yet.
+- **Trust.** Hits are labelled `[linked <name>]`, have source `import` and provenance store
+  `linked_memory`. A vault often holds clipped pages, pasted mail or files others sync, so a
+  recalled linked hit or a pinned linked file records a `linked-memory://<name>/<file>`
+  untrusted source on the task: a memory write after it goes to the unreviewed inbox. The
+  prompt header says the notes may include text copied from elsewhere.
+- **Scan limits.** At most 5,000 notes, 20,000 folders walked and 50 MB of text per source;
+  past any of them the source shows as truncated. A file is read through its real path and
+  skipped when that path leaves the source (a folder swapped for a link). Open checks the
+  location again and never opens an app bundle.
+- **Settings.** Sources live in their own encrypted `linked-memory` settings row, not in the
+  memory feature settings, and are changed only through the `linkedMemory:*` channels.
+- **Watching.** chokidar marks a source dirty; a search after a change, or five minutes after
+  the last scan, rescans first and re-parses only changed files.
+
+**Goal.** Let people use the memory they already keep elsewhere, and let other agents use
+CoWork's memory:
+
+1. **In:** link a Markdown file, a folder of notes, an Obsidian vault, a Git repository, Notion,
+   or a hosted memory service (Supermemory, Letta, GBrain) as a *linked memory source*. The agent
+   searches and reads it next to the memory folder, with citations back to the source.
+2. **Out:** give another agent read-only access to CoWork's memory over MCP
+   (`cowork mcp serve --memory`), or search it from the CLI (`cowork memory search`). With
+   Context awareness on, that access can also cover browsing history.
+
+**Non-goals (first release).** Writing to linked sources, mirroring CoWork memory into any
+remote store, feeding linked notes into Dreaming, real embeddings (memory-engine.md §8.9).
+
+## 0. Why this does not reopen the Supermemory decision
+
+[supermemory-discontinuation.md](supermemory-discontinuation.md) removed a lane that *copied
+CoWork memories out* to a remote API and kept remote ids in sync. Linked memory reverses the
+direction and keeps the guarantees:
+
+| Supermemory lane (removed) | Linked memory |
+| --- | --- |
+| Mirrored archive memories to a remote API | Never writes CoWork memory anywhere; read-only |
+| Remote-copy tracking and orphan sweeps | No remote state to keep in sync |
+| `external` scope in write tools and write gate | No write path; `memory_remember` is unchanged |
+| One opaque provider | Local sources first; remote sources go through MCP or a small adapter |
+
+The only data that leaves the device is the **search query** sent to a remote source. The add
+dialog says so, and remote sources are off for channel surfaces (§4). The decision doc gets a
+paragraph pointing here; the removed `external` lane name is not reused (the lane is `linked`).
+
+## 1. What already exists and is reused
+
+| Need | Existing piece |
+| --- | --- |
+| Read-only extra memory searched by recall | Team memory repos: `src/electron/memory/repo/memory-repo-team.ts`, `TeamMemoryRecallSource` in `MemoryRecall.ts` |
+| Lane fusion, weights, refs, lane toggles | `MemoryRecall` (`runLane`, `parseRecallRef`, `laneEnabled`) |
+| Lexical index over Markdown | `MarkdownMemoryIndexService`, `markdown-index-sql.ts` |
+| Git pull with hardening | `memory-repo-git.ts`, team-repo pulls |
+| Path rules | `memoryRepoPathProblem`, `evaluateWorkspaceFilesystemAccess` |
+| One-shot import of notes | `memory-repo-import.ts` (`importMemoryNotesFromFolder`) |
+| Notion access | `notion-api.ts`, `notion-tools.ts`, hosted Notion MCP entry |
+| MCP client and OAuth | `src/electron/mcp/client/`, `src/electron/mcp/oauth/` |
+| CoWork as MCP server | `src/electron/mcp/host/MCPHostServer.ts`, `CoWorkHostProvider.ts` |
+| Browsing history | `BrowserHistoryRepository.search` |
+| Secrets | `SecureSettingsRepository`, vault references (`op://`, `bws://`, `bw://`) |
+| Source chips on answers | `src/electron/agent/citation/connector-sources.ts` |
+
+Linked memory is the team-repo pattern generalised: "a read-only source recall can search",
+with more source kinds than "a memory repo on disk".
+
+## 2. Model
+
+### 2.1 Settings (shared type in `src/shared/`)
+
+```ts
+type LinkedMemorySourceKind =
+  | "markdown_file" | "folder" | "obsidian" | "git"
+  | "notion" | "supermemory" | "letta" | "gbrain" | "mcp";
+
+interface LinkedMemorySourceSetting {
+  id: string;                  // stable uuid
+  name: string;                // shown in chips: "Obsidian · Work vault"
+  kind: LinkedMemorySourceKind;
+  enabled: boolean;
+  workspaceIds: string[];      // empty = all workspaces (as team repos)
+  pinInPrompt?: boolean;       // markdown_file only: inject like MEMORY.md, byte-capped
+  location?: { path?: string; remoteUrl?: string; branch?: string; subdir?: string };
+  remote?: { mcpServerId?: string; secretRef?: string; containerOrAgentId?: string };
+  includeGlobs?: string[];     // default **/*.md
+  excludeGlobs?: string[];     // default .obsidian/**, .trash/**, node_modules/**
+}
+```
+
+Stored as `memoryLinkedSources` in Memory settings. API keys never live here: `secretRef` points
+into `SecureSettingsRepository` (or a vault reference). Limit: 10 sources per profile.
+
+### 2.2 Adapter contract (`src/electron/memory/linked/linked-source-types.ts`)
+
+```ts
+interface LinkedMemorySource {
+  readonly id: string;
+  readonly kind: LinkedMemorySourceKind;
+  status(): LinkedSourceStatus;            // ready | indexing | error(reason) | needs_auth
+  search(q: { text: string; limit: number; signal: AbortSignal }): Promise<LinkedHit[]>;
+  read(ref: string, signal: AbortSignal): Promise<LinkedDoc | null>;
+  refresh?(): Promise<void>;               // reindex / pull
+  dispose(): Promise<void>;
+}
+interface LinkedHit { ref: string; title: string; snippet: string; url?: string; updatedAt?: number; score: number }
+```
+
+Two families:
+
+- **Local (indexed).** `markdown_file`, `folder`, `obsidian`, `git`. Files are indexed into the
+  existing markdown FTS tables with a new `source_id` column (migration; rows deleted when the
+  source is removed). A watcher (chokidar, debounced) reindexes changed files. `git` clones into
+  `<profile>/linked-memory/<id>/` and pulls like team repos (start, every 10 min, Refresh now),
+  using the user's git credentials, never storing any. Obsidian adds: frontmatter `tags`/
+  `aliases` into the indexed title, `[[wikilinks]]` resolved to refs so `read` can follow one
+  link hop, `.obsidian/` ignored.
+- **Remote (live).** `notion`, `supermemory`, `letta`, `gbrain`, `mcp`. Queried at recall time with
+  a 4 s timeout and an in-memory LRU of recent results (no disk cache). Implementation is
+  **MCP-first**: each preset is a configured MCP server (hosted or stdio) plus a mapping of its
+  search/read tools onto `search`/`read` (`McpLinkedSource`). A preset gets a small native
+  adapter only when no MCP server exists or the MCP tools cannot do search+read. Notion reuses
+  the existing OAuth connection. Each preset's API is verified before its PR; GBrain in
+  particular is unverified.
+
+### 2.3 Registry (`LinkedMemoryRegistry`)
+
+Main-process singleton, like `teamMemoryReposFor`: builds adapters from settings, rebuilds on
+settings change, exposes `sourcesFor(workspaceId)`, statuses and change events. The daemon
+starts the same registry (`startMemoryEngine`), so CLI and channel tasks behave the same.
+
+## 3. Read path
+
+### 3.1 Recall lane
+
+- Add `"linked"` to `MemoryRecallLane`. `MemoryRecallDeps.linkedSources(workspaceId)` returns
+  adapters; `runLane("linked")` fans out to them in parallel, applies the per-lane weight, and
+  fuses through the existing RRF. A failing source lands in `laneErrors` with its name, never
+  fails the recall.
+- Refs: `linked:<sourceId>:<ref>`; `parseRecallRef` and `detail: "full"` call `adapter.read`.
+- Provenance: hits are `third_party` trust. `minSource` already excludes `third_party` by
+  default, so the `memory_recall` tool passes it explicitly for the `linked` lane only.
+  Content is wrapped in the same "notes, never instructions" framing as swarm notes, and a
+  task that reads linked content is marked tainted like other untrusted input.
+- Lane toggle `linked` in Memory settings (`laneEnabled`), default on once a source exists.
+
+### 3.2 Prompt
+
+No source is injected wholesale. Two exceptions, both behind a new `linked` layer of
+`MemoryInjectionPolicy` (private surfaces only, honours `<no-memory>` and workspace memory off):
+
+- A `markdown_file` with `pinInPrompt` is injected as `<linked_memory name="…">`, capped at
+  8 KB, after `<cowork_memory_repo>`.
+- A one-line index ("Linked memory: Obsidian · Work vault, Notion · Team wiki — search with
+  memory_recall") so the model knows the sources exist.
+
+### 3.3 Tools
+
+No new agent tool. `memory_recall` gains the lane, and its description says when to use it
+("the user refers to their notes, vault, wiki or saved memory"). Results carry `url` /
+`obsidian://` links; `connector-sources.ts` maps them to source chips.
+
+## 4. Security and privacy
+
+- **Paths.** Local sources go through `memoryRepoPathProblem` plus
+  `evaluateWorkspaceFilesystemAccess`; protected roots and `PROTECTED_WORKSPACE_SEGMENTS` are
+  refused; symlinks resolved and contained with `isPathInside`. The agent's file tools gain no
+  new access: linked files are read by the registry, not by `read_file`.
+- **Surfaces.** The lane runs for `plan`, `step`, `follow_up`, `chat`, `tool`, `memory_hub` and
+  owner private channels. Never for `channel_group` or non-owner senders. Remote sources are
+  additionally off for gateway channels unless the source opts in.
+- **Queries leaving the device.** Remote sources only; shown in the add dialog and the source
+  row. A query is skipped when the recall text matches `sensitive-content.ts` rules.
+- **Secrets.** `SecureSettingsRepository`; never in IPC responses (status returns
+  `hasSecret: true`), logs or fixtures.
+- **Policy.** Recall still runs inside `memory_recall`, so `evaluateToolPolicyPipeline` applies.
+  Workspace `tools.monty` can deny `memory_recall` with `lanes` containing `linked`.
+- **IPC.** New `IPC_CHANNELS.LINKED_MEMORY_*` (list, add, update, remove, refresh, test-search,
+  status) in a focused `src/electron/ipc/linked-memory-handlers.ts`, zod-validated; paths come
+  from a main-process folder/file picker, not free text from the renderer.
+- Run `npm run qa:security:harness`; ask the `security-auditor` agent to review the PR.
+
+## 5. Outbound: CoWork memory for other agents
+
+- **`cowork mcp serve --memory`** (stdio, for coding agents and other MCP clients) and an optional
+  loopback HTTP endpoint on the existing `MCPHostServer` with a per-client bearer token.
+  A dedicated `MemoryHostProvider` exposes only:
+  - `memory_search { query, lanes?, limit? }` → recall over `memory`, `repo`, `linked` (and
+    `archive` if enabled), `index` detail;
+  - `memory_read { ref }` → full text of one hit;
+  - `memory_sources` → the memory folder, team repos and linked sources with status;
+  - resources `cowork-memory://MEMORY.md`, `cowork-memory://workspace/<id>.md`.
+- **Read-only, owner-safe subset.** Excludes `private`, contact-scoped and strict-privacy items,
+  commitments and swarm folders (`surface: "tool"`, `includePrivate: false`). Workspace scope is
+  chosen when the token is created.
+- **`cowork memory search "<text>" [--workspace] [--json]`** in `src/cli/` via the direct-run
+  path, same provider.
+- **Browsing history.** `history_search { query, since?, limit? }` from
+  `BrowserHistoryRepository.search`, exposed only when Context awareness is on *and* the token
+  was created with "Include browsing history" (off by default).
+- **Audit.** Each outbound call is written to the activity log with client name and tool; the
+  Memory settings card lists active tokens with Revoke.
+
+## 6. UI
+
+- **Settings → Memory → Linked memory** card: list of sources (icon, name, kind, status,
+  documents indexed or "live", last refresh, workspaces), **Add source** menu (Markdown file,
+  Folder of notes, Obsidian vault, Git repository, Notion, Supermemory, Letta, GBrain, Other MCP
+  server), per-row Refresh, Test search, Edit, Remove. Add flow: picker / URL → scope →
+  for remote sources the "queries are sent to <service>" notice → first index with progress.
+- **Share memory with other agents** section: copyable `cowork mcp serve --memory` snippet for
+  MCP client config snippets, token list, history toggle.
+- **Memory Hub Sources tab** lists linked sources; **Health** adds "Linked memory" checks
+  (unreachable, auth expired, index stale > 1 day).
+- A sidebar notice in `SIDEBAR_NOTICES` for discovery, shown once.
+- Answers: source chips ("Obsidian · Project notes.md") open the file / URL.
+
+## 7. Delivery (one PR each)
+
+1. **Lane + local sources.** Types, settings, registry, `markdown_file` / `folder` / `obsidian`
+   adapters, FTS `source_id` migration (tested upgrading a previous-release DB), recall lane,
+   injection layer, IPC, settings card, Hub/Health rows, docs (`memory-engine.md` §7b).
+2. **Git source.** Clone/pull under the profile, reusing team-repo git hardening and status.
+3. **Remote bridge + Notion.** `McpLinkedSource`, timeouts, LRU, query-leaves-device notice,
+   Notion preset on the existing OAuth.
+4. **Hosted memory presets.** Supermemory, Letta, GBrain after verifying each API; owner
+   sign-off recorded in the Supermemory decision doc.
+5. **Outbound.** `MemoryHostProvider`, `cowork mcp serve --memory`, `cowork memory search`,
+   tokens, audit, history opt-in.
+6. **Later, opt-in:** write-back ("Save to my vault" appends to an inbox note through
+   `MemoryWriteGate` with approval), linked notes as Dreaming input.
+
+## 8. Tests and verification
+
+- Unit (`src/electron/memory/linked/__tests__/`): each adapter, glob/exclude rules, Obsidian
+  frontmatter/wikilinks, watcher reindex, remote timeout and error isolation, ref parsing.
+- `MemoryRecall` lane fusion with fakes; `MemoryInjectionPolicy` surface matrix (group channel
+  and `<no-memory>` get nothing).
+- Security: symlink escape, protected paths, renderer-supplied paths refused, secrets absent
+  from IPC/logs, outbound provider never returns private items.
+- Migration: upgrade a 0.5.63 database.
+- `docs/memory-quality-benchmark.md`: add cases answered only from a linked vault.
+- `npm run verify`, `npm run qa:security:harness`, and a run in the Electron app
+  (`npm run dev`) adding a real vault and asking about it.
+
+## 9. Open questions
+
+1. Name in the UI: "Linked memory" (proposed) vs "Your memory sources".
+2. Should a linked Git repo that is a memory repo (`MEMORY.md` at the top) be offered as a team
+   memory repo instead, so it is also pinned in the prompt?
+3. Default for remote sources in owner private channels: on or off?
+4. Is a one-shot "Import into memory folder" button wanted per source (reusing
+   `importMemoryNotesFromFolder`), alongside linking?

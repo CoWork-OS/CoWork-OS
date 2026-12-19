@@ -6,7 +6,8 @@
  * - hooks never run (`core.hooksPath` points at an empty directory), no GPG signing, no
  *   fsmonitor, no line-ending conversion;
  * - CoWork's own author and committer, never the user's global identity;
- * - no network commands: this module has no fetch, pull or push.
+ * - no network commands of its own: callers (sync, team repos, linked Git sources) pass
+ *   fetch, pull, push or clone, which get a longer timeout and never prompt.
  */
 import { execFile } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -16,9 +17,17 @@ import path from "node:path";
 export const MEMORY_REPO_GIT_NAME = "CoWork OS";
 export const MEMORY_REPO_GIT_EMAIL = "memory@cowork.invalid";
 const GIT_TIMEOUT_MS = 10_000;
-/** fetch/push/pull talk to a remote (Phase 4 sync): longer timeout, never prompt. */
-const NETWORK_COMMANDS: ReadonlySet<string> = new Set(["fetch", "push", "pull", "ls-remote"]);
+/** fetch/push/pull/clone talk to a remote (Phase 4 sync): longer timeout, never prompt. */
+const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
+  "fetch",
+  "push",
+  "pull",
+  "ls-remote",
+  "clone",
+]);
 const GIT_NETWORK_TIMEOUT_MS = 30_000;
+/** A first (shallow) clone of a linked notes repository moves the most data. */
+const GIT_CLONE_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 8 * 1024 * 1024;
 
 export class MemoryRepoGitError extends Error {
@@ -90,7 +99,12 @@ export const runMemoryRepoGit: GitRunner = (cwd, args) =>
           ? { ...scrubbedEnv(), GIT_SSH_COMMAND: "ssh -o BatchMode=yes" }
           : scrubbedEnv(),
         shell: false,
-        timeout: NETWORK_COMMANDS.has(args[0] ?? "") ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
+        timeout:
+          args[0] === "clone"
+            ? GIT_CLONE_TIMEOUT_MS
+            : NETWORK_COMMANDS.has(args[0] ?? "")
+              ? GIT_NETWORK_TIMEOUT_MS
+              : GIT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
         windowsHide: true,
       },

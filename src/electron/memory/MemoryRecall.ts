@@ -65,7 +65,7 @@ import {
 } from "./repo/memory-repo-format";
 import { teamMemoryReposFor } from "./repo/memory-repo-team";
 import { LinkedMemoryRegistry } from "./linked/LinkedMemoryRegistry";
-import type { LinkedSearchHit, LocalNotesSource } from "./linked/LocalNotesSource";
+import type { LinkedNotesSource, LinkedSearchHit } from "./linked/LocalNotesSource";
 import type { LinkedNoteSection } from "./linked/linked-markdown";
 import { linkedMemoryRef, parseLinkedMemoryRef } from "./linked/linked-memory-refs";
 import { MEMORY_ITEM_TRUST, type MemoryItem, type MemoryItemSource } from "./memory-items-types";
@@ -212,10 +212,10 @@ export interface TeamMemoryRecallSource {
 
 /**
  * A linked memory source searched by the `linked` lane (docs/linked-memory-design.md §3.1):
- * the registry's `LocalNotesSource` in production, a fake in tests.
+ * the registry's `LocalNotesSource` or `GitNotesSource` in production, a fake in tests.
  */
 export type LinkedMemoryRecallSource = Pick<
-  LocalNotesSource,
+  LinkedNotesSource,
   "id" | "name" | "kind" | "search" | "readSection"
 >;
 

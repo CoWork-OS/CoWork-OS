@@ -59,7 +59,7 @@ import {
 } from "./memory-repo-team";
 import { LinkedMemoryRegistry } from "../linked/LinkedMemoryRegistry";
 import { LINKED_MEMORY_KIND_LABELS } from "../../../shared/linked-memory-types";
-import type { LocalNotesSource } from "../linked/LocalNotesSource";
+import type { LinkedNotesSource } from "../linked/LocalNotesSource";
 
 const CHARS_PER_TOKEN = 4;
 const MAX_LINE_CHARS = 320;
@@ -97,8 +97,8 @@ export interface MemoryRepoContextDeps {
   /** Linked memory sources that apply to a workspace, and the pinned ones (default: the registry). */
   getLinked?: (workspaceId: string | null) => {
     version: number;
-    sources: Array<Pick<LocalNotesSource, "id" | "name" | "kind">>;
-    pinned: Array<Pick<LocalNotesSource, "id" | "name" | "readPinnedText">>;
+    sources: Array<Pick<LinkedNotesSource, "id" | "name" | "kind">>;
+    pinned: Array<Pick<LinkedNotesSource, "id" | "name" | "readPinnedText">>;
   };
 }
 

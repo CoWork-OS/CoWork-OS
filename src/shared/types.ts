@@ -9402,6 +9402,14 @@ export const IPC_CHANNELS = {
   MEMORY_REPO_BOT_FORGET: "memoryRepo:botForget",
   MEMORY_REPO_BOT_UNDO: "memoryRepo:botUndo",
   MEMORY_REPO_BOT_DELETE_MEMORY: "memoryRepo:botDeleteMemory",
+  // Linked memory: notes kept elsewhere, searched read-only (docs/linked-memory-design.md)
+  LINKED_MEMORY_LIST: "linkedMemory:list",
+  LINKED_MEMORY_ADD: "linkedMemory:add",
+  LINKED_MEMORY_UPDATE: "linkedMemory:update",
+  LINKED_MEMORY_REMOVE: "linkedMemory:remove",
+  LINKED_MEMORY_REFRESH: "linkedMemory:refresh",
+  LINKED_MEMORY_TEST_SEARCH: "linkedMemory:testSearch",
+  LINKED_MEMORY_OPEN: "linkedMemory:open",
   // Importing a Hermes or OpenClaw home (docs/migrating-from-hermes.md)
   AGENT_IMPORT_DETECT: "agentImport:detect",
   AGENT_IMPORT_PREVIEW: "agentImport:preview",

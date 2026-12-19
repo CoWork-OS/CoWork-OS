@@ -552,14 +552,9 @@ describeWithSqlite("MemoryRecall", () => {
 
 describe("MemoryRecall helpers", () => {
   it("maps tool scopes to lanes", () => {
-    expect(lanesForScopes(undefined)).toEqual([
-      "memory",
-      "repo",
-      "archive",
-      "conversations",
-      "knowledge",
-    ]);
-    expect(lanesForScopes([])).toEqual(["memory", "repo", "archive", "conversations", "knowledge"]);
+    const all = ["memory", "repo", "archive", "linked", "conversations", "knowledge"];
+    expect(lanesForScopes(undefined)).toEqual(all);
+    expect(lanesForScopes([])).toEqual(all);
   });
 
   it("parses lane-qualified and bare refs", () => {

@@ -64,6 +64,10 @@ import {
   type MemoryRepoEntry,
 } from "./repo/memory-repo-format";
 import { teamMemoryReposFor } from "./repo/memory-repo-team";
+import { LinkedMemoryRegistry } from "./linked/LinkedMemoryRegistry";
+import type { LinkedSearchHit, LocalNotesSource } from "./linked/LocalNotesSource";
+import type { LinkedNoteSection } from "./linked/linked-markdown";
+import { linkedMemoryRef, parseLinkedMemoryRef } from "./linked/linked-memory-refs";
 import { MEMORY_ITEM_TRUST, type MemoryItem, type MemoryItemSource } from "./memory-items-types";
 import { hasReservedImportPrefix } from "./memory-visibility";
 import { MemoryService } from "./MemoryService";
@@ -103,6 +107,8 @@ export const MEMORY_RECALL_LANE_WEIGHTS: Readonly<Record<MemoryRecallLane, numbe
   archive: 0.8,
   conversations: 0.7,
   knowledge: 0.6,
+  // The user's own notes kept elsewhere: below saved facts, beside the archive.
+  linked: 0.8,
 };
 const IMPORTED_ARCHIVE_FACTOR = 0.5;
 /** Lines of a memory repo file returned around an entry by `detail: "full"`. */
@@ -121,6 +127,7 @@ function sourceChangedProvenance(flag: MemorySourceFlag): Record<string, unknown
   };
 }
 const teamPrefix = (name: string) => `[team ${name}] `;
+const linkedPrefix = (name: string) => `[linked ${name}] `;
 
 /** Lowest trust admitted by default: everything but `third_party`. */
 const DEFAULT_MIN_TRUST = MEMORY_ITEM_TRUST.inferred;
@@ -157,7 +164,7 @@ export function lanesForScopes(scopes: Iterable<string> | undefined): MemoryReca
     for (const scope of DEFAULT_MEMORY_RECALL_SCOPES) requested.add(scope);
   }
   const lanes: MemoryRecallLane[] = [];
-  if (requested.has("memory")) lanes.push("memory", "repo", "archive");
+  if (requested.has("memory")) lanes.push("memory", "repo", "archive", "linked");
   if (requested.has("conversations")) lanes.push("conversations");
   if (requested.has("knowledge")) lanes.push("knowledge");
   return lanes;
@@ -203,6 +210,15 @@ export interface TeamMemoryRecallSource {
   source: MemoryRepoRecallSource;
 }
 
+/**
+ * A linked memory source searched by the `linked` lane (docs/linked-memory-design.md §3.1):
+ * the registry's `LocalNotesSource` in production, a fake in tests.
+ */
+export type LinkedMemoryRecallSource = Pick<
+  LocalNotesSource,
+  "id" | "name" | "kind" | "search" | "readSection"
+>;
+
 /** Backends of the lanes. Production wiring is `defaultMemoryRecallDeps`; tests inject fakes. */
 export interface MemoryRecallDeps {
   searchItems(request: MemoryItemRecallRequest): Promise<MemoryItemRecallRow[]>;
@@ -239,6 +255,8 @@ export interface MemoryRecallDeps {
   memoryRepo?(): MemoryRepoRecallSource | null;
   /** Team memory repos that apply to the workspace (empty when none or not readable). */
   teamMemoryRepos?(workspaceId: string | null | undefined): TeamMemoryRecallSource[];
+  /** Linked memory sources that apply to the workspace (empty when none or not allowed). */
+  linkedSources?(workspaceId: string | null | undefined): LinkedMemoryRecallSource[];
   /** Feature toggles from Memory settings; a lane switched off is skipped. */
   laneEnabled(lane: MemoryRecallLane): boolean;
   now(): number;
@@ -343,6 +361,10 @@ export function parseRecallRef(
       return repoRef
         ? { lane: "repo", kind: "repo", id: `${repoRef.path}#L${repoRef.line}` }
         : null;
+    }
+    case "linked": {
+      // The source id is checked against the applicable sources when the ref is expanded.
+      return parseLinkedMemoryRef(ref) ? { lane: "linked", kind: "linked", id: rest } : null;
     }
     case "team": {
       // The name is checked against the configured repos when the ref is expanded.
@@ -469,6 +491,10 @@ export class MemoryRecallService implements MemoryRecall {
         (this.deps.teamMemoryRepos?.(request.workspaceId) ?? []).length > 0;
       return any && this.deps.laneEnabled(lane);
     }
+    if (lane === "linked") {
+      const any = (this.deps.linkedSources?.(request.workspaceId) ?? []).length > 0;
+      return any && this.deps.laneEnabled(lane);
+    }
     return this.deps.laneEnabled(lane);
   }
 
@@ -491,6 +517,8 @@ export class MemoryRecallService implements MemoryRecall {
         return text && request.workspaceId ? this.conversationLane(request, text, limit) : [];
       case "knowledge":
         return text && request.workspaceId ? this.knowledgeLane(request, text, limit) : [];
+      case "linked":
+        return text ? this.linkedLane(text, limit, request.workspaceId) : [];
       default:
         return [];
     }
@@ -638,6 +666,68 @@ export class MemoryRecallService implements MemoryRecall {
     if (stamp) this.repoFileCache.set(cacheKey, { stamp, entries });
     else this.repoFileCache.delete(cacheKey);
     return entries;
+  }
+
+  /**
+   * Sections of the applicable linked sources, ranked across sources by how many query terms
+   * they contain, then shorter sections, then newer files. A source that fails is skipped;
+   * the lane fails only when every source does.
+   */
+  private async linkedLane(
+    text: string,
+    limit: number,
+    workspaceId: string | null | undefined,
+  ): Promise<LaneCandidate[]> {
+    const sources = this.deps.linkedSources?.(workspaceId) ?? [];
+    if (sources.length === 0) return [];
+    const errors: string[] = [];
+    const lists = await Promise.all(
+      sources.map(async (source) => {
+        try {
+          return (await source.search(text, limit)).map((hit) => ({ source, hit }));
+        } catch (error) {
+          errors.push(errorText(error));
+          return [];
+        }
+      }),
+    );
+    if (errors.length === sources.length) throw new Error(errors.join("; "));
+    if (errors.length > 0) logger.warn(`Linked memory sources failed: ${errors.join("; ")}`);
+    return lists
+      .flat()
+      .sort(
+        (a, b) =>
+          b.hit.coverage - a.hit.coverage ||
+          a.hit.section.text.length - b.hit.section.text.length ||
+          b.hit.mtimeMs - a.hit.mtimeMs,
+      )
+      .slice(0, limit)
+      .map(({ source, hit }) => this.linkedCandidate(source, hit));
+  }
+
+  /** A linked note section, labelled with its source; read-only and counted as external text. */
+  private linkedCandidate(
+    source: LinkedMemoryRecallSource,
+    hit: Pick<LinkedSearchHit, "file" | "mtimeMs"> & { section: LinkedNoteSection },
+  ): LaneCandidate {
+    const body = redactSensitiveMarkdownContent(hit.section.text);
+    const content = `${linkedPrefix(source.name)}${hit.section.title}\n${body}`;
+    return {
+      lane: "linked",
+      ref: linkedMemoryRef(source.id, hit.file, hit.section.index),
+      title: titleOf(`${linkedPrefix(source.name)}${hit.section.title}`),
+      content,
+      source: "import",
+      createdAt: Math.round(hit.mtimeMs) || 0,
+      kind: "note",
+      provenance: {
+        store: "linked_memory",
+        linkedSource: source.name,
+        sourceKind: source.kind,
+        file: hit.file,
+        line: hit.section.line,
+      },
+    };
   }
 
   /** A team repo entry: written by teammates, labelled with the repo, never this user's. */
@@ -1028,6 +1118,8 @@ export class MemoryRecallService implements MemoryRecall {
         return this.expandRepo(parsed.id);
       case "team":
         return this.expandTeam(request.workspaceId, parsed.id);
+      case "linked":
+        return this.expandLinked(request.workspaceId, parsed.id);
       default:
         // External hits carry their text in the listing; there is no fetch by id.
         return null;
@@ -1105,6 +1197,21 @@ export class MemoryRecallService implements MemoryRecall {
       title: titleOf(`${teamPrefix(team.name)}${entry.text}`),
       provenance: { ...candidate.provenance, startLine: start, endLine: end },
     };
+  }
+
+  /** A linked note section read fresh, only from a source that applies here. */
+  private async expandLinked(
+    workspaceId: string | null | undefined,
+    id: string,
+  ): Promise<LaneCandidate | null> {
+    const ref = parseLinkedMemoryRef(`linked:${id}`);
+    if (!ref) return null;
+    const source = (this.deps.linkedSources?.(workspaceId) ?? []).find(
+      (entry) => entry.id === ref.sourceId,
+    );
+    if (!source) return null;
+    const found = await source.readSection(ref.file, ref.index);
+    return found ? this.linkedCandidate(source, found) : null;
   }
 
   private async expandDocument(
@@ -1292,6 +1399,12 @@ export function defaultMemoryRecallDeps(): MemoryRecallDeps {
         name: repo.name,
         source: memoryRepoRecallSource(repo.service),
       }));
+    },
+    linkedSources(workspaceId) {
+      // Same gate as the memory folder: the task's memory-repo access scope (a private,
+      // owner task with memory on; never a group channel or a sub-agent).
+      if (!isMemoryRepoReadAllowed()) return [];
+      return LinkedMemoryRegistry.get().sourcesFor(workspaceId);
     },
     laneEnabled(lane) {
       const settings = featureSettings();

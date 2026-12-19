@@ -165,6 +165,8 @@ export type SettingsCategory =
   | "taste"
   // Bots' reference examples: finished work each bot should match, keyed by agent role id.
   | "bot-examples"
+  // Linked memory sources: notes kept elsewhere that recall searches read-only.
+  | "linked-memory"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"

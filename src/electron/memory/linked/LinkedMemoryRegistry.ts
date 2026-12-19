@@ -16,6 +16,11 @@ import { GitNotesSource } from "./GitNotesSource";
 import { linkedMemoryCheckoutRoot } from "./linked-git";
 import type { GitRunner } from "../repo/memory-repo-git";
 import { MemoryRepoService } from "../repo/MemoryRepoService";
+import { McpLinkedSource, type McpLinkedBridge } from "./McpLinkedSource";
+import { NotionLinkedSource, type NotionLinkedSourceOptions } from "./NotionLinkedSource";
+import { defaultMcpLinkedBridge } from "./linked-mcp-bridge";
+import { NotionSettingsManager } from "../../settings/notion-manager";
+import { notionRequest } from "../../utils/notion-api";
 
 const logger = createLogger("LinkedMemoryRegistry");
 
@@ -31,6 +36,10 @@ export interface LinkedMemoryRegistryDeps {
   git?: GitRunner;
   /** Tests only: let Git sources clone a local fixture remote. */
   allowLocalRemotesForTests?: boolean;
+  /** How MCP sources reach the MCP client (default the MCP client manager). */
+  mcpBridge?: () => McpLinkedBridge;
+  /** The Notion integration's settings and request function (default the integration's). */
+  notion?: Pick<NotionLinkedSourceOptions, "loadSettings" | "request">;
 }
 
 function sourceKey(setting: LinkedMemorySourceSetting): string {
@@ -41,6 +50,10 @@ function sourceKey(setting: LinkedMemorySourceSetting): string {
     setting.name,
     setting.remoteUrl ?? "",
     setting.branch ?? "",
+    setting.mcpServerId ?? "",
+    setting.searchTool ?? "",
+    setting.readTool ?? "",
+    setting.allowInChannels === true ? "channels" : "",
   ].join("|");
 }
 
@@ -161,6 +174,27 @@ export class LinkedMemoryRegistry {
   }
 
   private createSource(setting: LinkedMemorySourceSetting): LinkedNotesSource {
+    if (setting.kind === "notion") {
+      return new NotionLinkedSource({
+        id: setting.id,
+        name: setting.name,
+        allowInChannels: setting.allowInChannels,
+        loadSettings:
+          this.deps.notion?.loadSettings ?? (() => NotionSettingsManager.loadSettings()),
+        request: this.deps.notion?.request ?? notionRequest,
+      });
+    }
+    if (setting.kind === "mcp") {
+      return new McpLinkedSource({
+        id: setting.id,
+        name: setting.name,
+        serverId: setting.mcpServerId ?? "",
+        searchTool: setting.searchTool ?? "",
+        readTool: setting.readTool,
+        allowInChannels: setting.allowInChannels,
+        bridge: (this.deps.mcpBridge ?? defaultMcpLinkedBridge)(),
+      });
+    }
     if (setting.kind === "git") {
       return new GitNotesSource({
         id: setting.id,

@@ -308,7 +308,7 @@ describe("normalizeLinkedMemorySettings", () => {
         { id: "a", name: " Vault ", kind: "obsidian", path: "/x", pinInPrompt: true, extra: 1 },
         { id: "a", name: "dup id", kind: "folder", path: "/y" },
         { id: "b", name: "dup path", kind: "folder", path: "/x" },
-        { id: "c", name: "bad kind", kind: "notion", path: "/z" },
+        { id: "c", name: "bad kind", kind: "letta", path: "/z" },
         { id: "d", name: "File", kind: "markdown_file", path: "/f.md", pinInPrompt: true },
       ],
     });

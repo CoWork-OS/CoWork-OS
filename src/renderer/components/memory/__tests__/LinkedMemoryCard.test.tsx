@@ -375,3 +375,161 @@ describe("Linked Git repositories", () => {
     );
   });
 });
+
+describe("Linked remote sources", () => {
+  const notion = (overrides: Partial<LinkedMemorySourceStatus> = {}) =>
+    source({
+      id: "notion-1",
+      name: "Team wiki",
+      kind: "notion",
+      path: "",
+      files: 0,
+      sections: 0,
+      service: "Notion",
+      lastIndexedAt: NOW - 2 * 60_000,
+      ...overrides,
+    });
+  const mcp = (overrides: Partial<LinkedMemorySourceStatus> = {}) =>
+    source({
+      id: "mcp-1",
+      name: "Docs",
+      kind: "mcp",
+      path: "",
+      files: 0,
+      sections: 0,
+      mcpServerId: "srv-1",
+      searchTool: "search_docs",
+      readTool: "get_doc",
+      service: "Wiki server",
+      lastIndexedAt: null,
+      ...overrides,
+    });
+  const servers = {
+    status: "done" as const,
+    servers: [
+      {
+        id: "srv-1",
+        name: "Wiki server",
+        connected: true,
+        tools: [
+          { name: "search_docs", description: "Search", searchable: true, readable: false },
+          { name: "get_doc", searchable: false, readable: true },
+          {
+            name: "create_doc",
+            searchable: false,
+            readable: false,
+            problem: "changes data",
+          },
+        ],
+      },
+      { id: "srv-2", name: "Off server", connected: false, problem: "It is off.", tools: [] },
+    ],
+  };
+
+  it("offers Notion and MCP server in the add menu", () => {
+    const html = view();
+    expect(html).toContain('<option value="notion">Notion</option>');
+    expect(html).toContain('<option value="mcp">MCP server</option>');
+  });
+
+  it("links Notion in one click only when it is connected, with the notice", () => {
+    const off = view({ initialAddKind: "notion", notionConnected: false });
+    expect(off).toContain('data-testid="linked-memory-notion-form"');
+    expect(off).toContain("Searches send your query to Notion.");
+    expect(off).toContain("Connect it in Settings &gt; Integrations &gt; Notion");
+    expect(off).toMatch(/disabled=""[^>]*>Link Notion/);
+    expect(off).not.toContain(">Add…</button>");
+    const on = view({ initialAddKind: "notion", notionConnected: true });
+    expect(on).not.toMatch(/disabled=""[^>]*>Link Notion/);
+    expect(on).toContain("Uses your Notion connection.");
+  });
+
+  it("picks a server, then its search and read tools, with the notice", () => {
+    expect(view({ initialAddKind: "mcp", mcpServers: { status: "loading" } })).toContain(
+      "Loading MCP servers…",
+    );
+    expect(view({ initialAddKind: "mcp", mcpServers: { status: "done", servers: [] } })).toContain(
+      "No MCP servers are set up.",
+    );
+    const chooseServer = view({ initialAddKind: "mcp", mcpServers: servers });
+    expect(chooseServer).toContain('aria-label="MCP server"');
+    expect(chooseServer).toContain("Wiki server");
+    expect(chooseServer).not.toContain('aria-label="Search tool"');
+    expect(chooseServer).toMatch(/disabled=""[^>]*>Link server/);
+
+    const picked = view({
+      initialAddKind: "mcp",
+      mcpServers: servers,
+      initialMcp: { mcpServerId: "srv-1", searchTool: "search_docs" },
+    });
+    expect(picked).toContain('aria-label="Search tool"');
+    expect(picked).toContain('aria-label="Read tool (optional)"');
+    expect(picked).toContain('<option value="search_docs" title="Search" selected="">');
+    expect(picked).toContain('<option value="get_doc">get_doc</option>');
+    expect(picked).not.toContain('value="create_doc"');
+    // Tools that cannot be used are listed with the plain reason, not offered.
+    expect(picked).toContain('aria-label="Tools that cannot be used"');
+    expect(picked).toContain(
+      '<span class="linked-memory-tool-name">create_doc</span>: changes data',
+    );
+    expect(picked).toContain("Searches send your query to Wiki server.");
+    expect(picked).not.toMatch(/disabled=""[^>]*>Link server/);
+
+    const offServer = view({
+      initialAddKind: "mcp",
+      mcpServers: servers,
+      initialMcp: { mcpServerId: "srv-2" },
+    });
+    expect(offServer).toContain("It is off.");
+    expect(offServer).toMatch(/disabled=""[^>]*>Link server/);
+  });
+
+  it("shows remote rows with state, last error and notice, without Open", () => {
+    expect(linkedSourceStatusLine(notion(), NOW)).toEqual({
+      tone: "success",
+      text: "Searched live · last searched 2m ago",
+    });
+    expect(
+      linkedSourceStatusLine(notion({ state: "not_connected", problem: "Notion is off." }), NOW),
+    ).toEqual({ tone: "warning", text: "Notion is off." });
+    const html = view({
+      sources: [
+        notion({ state: "not_connected", problem: "Notion is not connected." }),
+        mcp({ lastError: "search_docs timed out after 4 s" }),
+      ],
+      onAllowInChannels: vi.fn(),
+    });
+    expect(html).toContain("Not connected");
+    expect(html).toContain("Notion is not connected.");
+    expect(html).toContain("Searches send your query to Notion.");
+    expect(html).toContain("MCP server · Wiki server · search_docs, get_doc");
+    expect(html).toContain("Searches send your query to Wiki server.");
+    expect(html).toContain("Last search failed: search_docs timed out after 4 s");
+    expect(html).toContain("Also search in tasks from messaging channels");
+    expect(html).not.toContain(">Open</button>");
+  });
+
+  it("sends the server and tool names when linking an MCP server", async () => {
+    const add = vi.fn(async () => ({ source: mcp() }));
+    const host = api({ addLinkedMemorySource: add });
+    expect((await addLinkedSource(host, "mcp")).feedback?.text).toBe("Choose an MCP server.");
+    expect(
+      (await addLinkedSource(host, "mcp", undefined, { mcpServerId: "srv-1", searchTool: "" }))
+        .feedback?.text,
+    ).toBe("Choose a search tool.");
+    expect(add).not.toHaveBeenCalled();
+    await addLinkedSource(host, "mcp", undefined, {
+      mcpServerId: "srv-1",
+      searchTool: "search_docs",
+      readTool: "get_doc",
+    });
+    expect(add).toHaveBeenCalledWith({
+      kind: "mcp",
+      mcpServerId: "srv-1",
+      searchTool: "search_docs",
+      readTool: "get_doc",
+    });
+    await addLinkedSource(host, "notion");
+    expect(add).toHaveBeenLastCalledWith({ kind: "notion" });
+  });
+});

@@ -5,6 +5,13 @@
  * `linkedSourcePathProblem` before it is saved. The one string it sends is a Git remote URL
  * (and branch), checked with zod and then `linkedGitRemoteProblem` (https or ssh only, no
  * credentials, no local paths or `file://` / `ext::`). Payloads are validated with zod.
+ *
+ * Remote sources (step 3): Notion links the existing Notion integration and stores nothing
+ * else; an MCP source names a configured server and two of its tools, checked against the
+ * server's live tool list (`mcpLinkedAccessProblem`: connected, not blocked or off, tool not
+ * turned off or set to ask first, not write-like, has a text or id argument). The server list
+ * for the add form carries ids, names and tool names and descriptions only: never a server's
+ * command, URL, env, headers or auth.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -16,15 +23,18 @@ import {
   LINKED_MEMORY_GIT_BRANCH_MAX,
   LINKED_MEMORY_GIT_URL_MAX,
   LINKED_MEMORY_MAX_SOURCES,
+  LINKED_MEMORY_MCP_ID_MAX,
   LINKED_MEMORY_NAME_MAX,
   LINKED_MEMORY_PICKED_KINDS,
   type LinkedMemoryActionResult,
   type LinkedMemoryAddResult,
   type LinkedMemoryListResult,
+  type LinkedMemoryMcpServersResult,
   type LinkedMemoryPickedKind,
   type LinkedMemorySettings,
   type LinkedMemorySourceSetting,
   type LinkedMemoryTestSearchResult,
+  isLinkedMemoryRemoteKind,
 } from "../../shared/linked-memory-types";
 import {
   linkedSourcePathProblem,
@@ -37,6 +47,13 @@ import {
   linkedGitRepoName,
 } from "../memory/linked/linked-git";
 import { redactSensitiveMarkdownContent } from "../memory/markdown-index-sql";
+import {
+  linkedMcpServerChoice,
+  mcpLinkedAccessProblem,
+  type McpLinkedServerView,
+} from "../memory/linked/McpLinkedSource";
+import { NOTION_NOT_CONNECTED } from "../memory/linked/NotionLinkedSource";
+import { cleanLinkedRemoteError } from "../memory/linked/linked-remote";
 import { normalizeLinkedSourceName } from "../settings/linked-memory-settings";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
@@ -69,9 +86,34 @@ const LinkedMemoryAddGitSchema = z
   })
   .strict();
 
+/** Notion: the existing integration's connection is used; nothing else is sent or stored. */
+const LinkedMemoryAddNotionSchema = z
+  .object({
+    kind: z.literal("notion"),
+    name: NameSchema,
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
+const McpNameSchema = z.string().trim().min(1).max(LINKED_MEMORY_MCP_ID_MAX);
+
+/** An MCP server: its id and the names of the tools to call; checked against its tool list. */
+const LinkedMemoryAddMcpSchema = z
+  .object({
+    kind: z.literal("mcp"),
+    mcpServerId: McpNameSchema,
+    searchTool: McpNameSchema,
+    readTool: McpNameSchema.optional(),
+    name: NameSchema,
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
 export const LinkedMemoryAddRequestSchema = z.discriminatedUnion("kind", [
   LinkedMemoryAddPickedSchema,
   LinkedMemoryAddGitSchema,
+  LinkedMemoryAddNotionSchema,
+  LinkedMemoryAddMcpSchema,
 ]);
 
 export const LinkedMemoryUpdateRequestSchema = z
@@ -84,6 +126,7 @@ export const LinkedMemoryUpdateRequestSchema = z
     enabled: z.boolean().optional(),
     workspaceIds: WorkspaceIdsSchema.optional(),
     pinInPrompt: z.boolean().optional(),
+    allowInChannels: z.boolean().optional(),
   })
   .strict();
 
@@ -113,6 +156,10 @@ export interface LinkedMemoryIpcDeps {
   pathContext?: () => LinkedPathContext;
   /** Whether the memory folder is on and ready (linked memory is searched only then). */
   memoryFolderReady: () => boolean;
+  /** Whether the Notion integration is on and has a key (never the key itself). */
+  notionConnected?: () => boolean;
+  /** Configured MCP servers with their state and tools (`mcpLinkedServerViews`). */
+  mcpServers?: () => McpLinkedServerView[];
   checkRateLimit?: (channel: string) => void;
   now?: () => number;
 }
@@ -155,11 +202,33 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
     return saved.sources.find((source) => source.id === next.id) ?? next;
   };
 
+  /** Append a new source; saving starts it. */
+  const save = (source: LinkedMemorySourceSetting): LinkedMemoryAddResult => {
+    if (!source.name) return { error: "Give the source a name." };
+    const settings = deps.loadSettings();
+    const saved = deps.saveSettings({ sources: [...settings.sources, source] });
+    const stored = saved.sources.find((entry) => entry.id === source.id);
+    if (!stored) return { error: "The source could not be saved." };
+    return { source: deps.registry().status(stored) };
+  };
+
   return {
     [IPC_CHANNELS.LINKED_MEMORY_LIST]: async (raw): Promise<LinkedMemoryListResult> => {
       limit(IPC_CHANNELS.LINKED_MEMORY_LIST);
       validateInput(NoArgsSchema, raw, "linked memory list");
-      return { sources: deps.registry().statuses(), memoryFolderReady: deps.memoryFolderReady() };
+      return {
+        sources: deps.registry().statuses(),
+        memoryFolderReady: deps.memoryFolderReady(),
+        notionConnected: deps.notionConnected?.() === true,
+      };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS]: async (
+      raw,
+    ): Promise<LinkedMemoryMcpServersResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS);
+      validateInput(NoArgsSchema, raw, "linked memory MCP servers");
+      return { servers: (deps.mcpServers?.() ?? []).map(linkedMcpServerChoice) };
     },
 
     [IPC_CHANNELS.LINKED_MEMORY_ADD]: async (raw): Promise<LinkedMemoryAddResult> => {
@@ -201,6 +270,49 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
         if (!storedGit) return { error: "The source could not be saved." };
         return { source: deps.registry().status(storedGit) };
       }
+      if (value.kind === "notion") {
+        if (deps.notionConnected?.() !== true) return { error: NOTION_NOT_CONNECTED };
+        const existing = settings.sources.find((entry) => entry.kind === "notion");
+        if (existing) return { error: `Notion is already linked as "${existing.name}".` };
+        return save({
+          id: randomUUID(),
+          name: normalizeLinkedSourceName(value.name) || "Notion",
+          kind: "notion",
+          path: "",
+          enabled: true,
+          ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
+          createdAt: now(),
+        });
+      }
+      if (value.kind === "mcp") {
+        const server =
+          (deps.mcpServers?.() ?? []).find((entry) => entry.id === value.mcpServerId) ?? null;
+        const searchProblem = mcpLinkedAccessProblem(server, value.searchTool, "search");
+        if (searchProblem) return { error: searchProblem.problem };
+        if (value.readTool) {
+          const readProblem = mcpLinkedAccessProblem(server, value.readTool, "read");
+          if (readProblem) return { error: readProblem.problem };
+        }
+        const existing = settings.sources.find(
+          (entry) =>
+            entry.kind === "mcp" &&
+            entry.mcpServerId === value.mcpServerId &&
+            entry.searchTool === value.searchTool,
+        );
+        if (existing) return { error: `That tool is already linked as "${existing.name}".` };
+        return save({
+          id: randomUUID(),
+          name: normalizeLinkedSourceName(value.name) || normalizeLinkedSourceName(server?.name),
+          kind: "mcp",
+          path: "",
+          mcpServerId: value.mcpServerId,
+          searchTool: value.searchTool,
+          ...(value.readTool ? { readTool: value.readTool } : {}),
+          enabled: true,
+          ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
+          createdAt: now(),
+        });
+      }
       // The location comes from the native picker in main, never from the renderer.
       const picked = await deps.pickPath(value.kind);
       if (!picked) return { cancelled: true };
@@ -208,6 +320,7 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       if (problem) return { error: problem };
       const real = await realOrResolved(picked);
       for (const existing of settings.sources) {
+        if (!existing.path) continue;
         if ((await realOrResolved(existing.path)) === real) {
           return { error: `That location is already linked as "${existing.name}".` };
         }
@@ -241,13 +354,22 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       const workspaceIds = value.workspaceIds ?? current.workspaceIds ?? [];
       const pinInPrompt =
         current.kind === "markdown_file" && (value.pinInPrompt ?? current.pinInPrompt === true);
-      const { workspaceIds: _oldIds, pinInPrompt: _oldPin, ...rest } = current;
+      const allowInChannels =
+        isLinkedMemoryRemoteKind(current.kind) &&
+        (value.allowInChannels ?? current.allowInChannels === true);
+      const {
+        workspaceIds: _oldIds,
+        pinInPrompt: _oldPin,
+        allowInChannels: _oldChannels,
+        ...rest
+      } = current;
       const next: LinkedMemorySourceSetting = {
         ...rest,
         name,
         enabled: value.enabled ?? current.enabled,
         ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
         ...(pinInPrompt ? { pinInPrompt: true } : {}),
+        ...(allowInChannels ? { allowInChannels: true } : {}),
       };
       return { source: deps.registry().status(replaceSetting(next)) };
     },
@@ -298,7 +420,14 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
           })),
         };
       } catch (error) {
-        return { error: error instanceof Error ? error.message : String(error) };
+        // Remote errors may echo the query or a token: redacted and capped.
+        return {
+          error: isLinkedMemoryRemoteKind(source.kind)
+            ? cleanLinkedRemoteError(error)
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        };
       }
     },
 
@@ -311,6 +440,9 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
         throw new Error(
           "A Git repository is searched from CoWork's own copy; open it on its host.",
         );
+      }
+      if (isLinkedMemoryRemoteKind(setting.kind)) {
+        throw new Error("A remote source has nothing to open here.");
       }
       // Checked again: the location may have been swapped (for a link or an app) since it was
       // linked, and opening a folder must never launch something.
@@ -347,6 +479,7 @@ export function setupLinkedMemoryHandlers(deps: LinkedMemoryIpcDeps): void {
   // Refresh rescans a whole folder.
   rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_REFRESH, RATE_LIMIT_CONFIGS.limited);
   rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, RATE_LIMIT_CONFIGS.standard);
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS, RATE_LIMIT_CONFIGS.standard);
   const handlers = createLinkedMemoryIpcHandlers(deps);
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, (_event, raw) => handler(raw));

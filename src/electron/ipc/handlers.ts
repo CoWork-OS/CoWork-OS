@@ -702,6 +702,8 @@ import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
 import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
 import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
 import { linkedMemoryCheckoutRoot, removeLinkedGitCheckout } from "../memory/linked/linked-git";
+import { mcpLinkedServerViews } from "../memory/linked/linked-mcp-bridge";
+import { notionConnected } from "../memory/linked/NotionLinkedSource";
 import { LinkedMemorySettingsManager } from "../settings/linked-memory-settings";
 import { setupAgentImportHandlers } from "./agent-import-handlers";
 import { setupStorageHandlers } from "./storage-handlers";
@@ -12026,6 +12028,9 @@ export async function setupIpcHandlers(
     removeGitCheckout: (sourceId) => removeLinkedGitCheckout(linkedMemoryCheckoutRoot(), sourceId),
     pathContext: () => ({ memoryRepoRoot: MemoryRepoService.get()?.root ?? null }),
     memoryFolderReady: () => MemoryRepoService.get()?.isReady() === true,
+    // Remote sources reuse the Notion integration and the configured MCP servers.
+    notionConnected: () => notionConnected(NotionSettingsManager.loadSettings()),
+    mcpServers: () => mcpLinkedServerViews(),
   });
 
   // Import a Hermes or OpenClaw home (Settings > Import, onboarding). The home folder is

@@ -3,19 +3,25 @@
  * `linked-memory` settings row. Paths are validated in main before they are saved
  * (src/electron/memory/linked/linked-memory-paths.ts); this module only keeps the stored
  * shape sane. A Git source keeps its remote URL and branch, checked again here with the
- * remote rules, and no path: its checkout folder is derived from its id.
+ * remote rules, and no path: its checkout folder is derived from its id. A remote source
+ * (Notion, an MCP server) has no path either: an `mcp` source keeps the server id and the
+ * names of its mapped search and read tools (write-like names refused), a `notion` source
+ * keeps nothing beyond its name. Neither ever stores a key or token: Notion's key stays in
+ * the Notion integration's own settings, an MCP server's auth in the MCP settings.
  */
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import {
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
   LINKED_MEMORY_SOURCE_KINDS,
+  isLinkedMemoryRemoteKind,
   type LinkedMemorySettings,
   type LinkedMemorySourceKind,
   type LinkedMemorySourceSetting,
 } from "../../shared/linked-memory-types";
 import { createLogger } from "../utils/logger";
 import { linkedGitBranchProblem, linkedGitRemoteProblem } from "../memory/linked/linked-git";
+import { linkedMcpServerIdProblem, linkedMcpToolNameProblem } from "../memory/linked/linked-remote";
 
 const logger = createLogger("LinkedMemorySettings");
 const CATEGORY = "linked-memory";
@@ -36,12 +42,14 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
   const id = typeof entry.id === "string" ? entry.id.trim().slice(0, 64) : "";
   const kind = entry.kind as LinkedMemorySourceKind;
   const isGit = kind === "git";
+  const isRemote = isLinkedMemoryRemoteKind(kind);
+  const hasPath = !isGit && !isRemote;
   const sourcePath =
-    !isGit && typeof entry.path === "string" ? entry.path.trim().slice(0, 1024) : "";
+    hasPath && typeof entry.path === "string" ? entry.path.trim().slice(0, 1024) : "";
   const name = normalizeLinkedSourceName(entry.name);
   if (!id || !/^[A-Za-z0-9-]+$/.test(id) || !name) return null;
   if (!(LINKED_MEMORY_SOURCE_KINDS as readonly string[]).includes(kind)) return null;
-  if (!isGit && !sourcePath) return null;
+  if (hasPath && !sourcePath) return null;
   let git: { remoteUrl: string; branch?: string } | null = null;
   if (isGit) {
     const remoteUrl = typeof entry.remoteUrl === "string" ? entry.remoteUrl.trim() : "";
@@ -50,6 +58,19 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
       return null;
     }
     git = { remoteUrl, ...(branch ? { branch } : {}) };
+  }
+  let mcp: { mcpServerId: string; searchTool: string; readTool?: string } | null = null;
+  if (kind === "mcp") {
+    const { mcpServerId, searchTool, readTool } = entry;
+    if (linkedMcpServerIdProblem(mcpServerId) || linkedMcpToolNameProblem(searchTool)) {
+      return null;
+    }
+    if (readTool !== undefined && linkedMcpToolNameProblem(readTool)) return null;
+    mcp = {
+      mcpServerId: mcpServerId as string,
+      searchTool: searchTool as string,
+      ...(typeof readTool === "string" ? { readTool } : {}),
+    };
   }
   const workspaceIds = Array.isArray(entry.workspaceIds)
     ? entry.workspaceIds
@@ -64,6 +85,8 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
     kind,
     path: sourcePath,
     ...git,
+    ...mcp,
+    ...(isRemote && entry.allowInChannels === true ? { allowInChannels: true } : {}),
     enabled: entry.enabled !== false,
     ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
     ...(kind === "markdown_file" && entry.pinInPrompt === true ? { pinInPrompt: true } : {}),
@@ -72,11 +95,13 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
   };
 }
 
-/** What makes two sources the same: the location, or the remote and branch of a Git source. */
+/** What makes two sources the same: the location, a Git remote and branch, or a service. */
 function locationKey(source: LinkedMemorySourceSetting): string {
-  return source.kind === "git"
-    ? `git:${source.remoteUrl ?? ""}#${source.branch ?? ""}`
-    : `path:${source.path}`;
+  if (source.kind === "git") return `git:${source.remoteUrl ?? ""}#${source.branch ?? ""}`;
+  // One Notion source per profile: it searches the whole connected workspace.
+  if (source.kind === "notion") return "notion:";
+  if (source.kind === "mcp") return `mcp:${source.mcpServerId ?? ""}#${source.searchTool ?? ""}`;
+  return `path:${source.path}`;
 }
 
 /** Known fields only, duplicates (id or location) dropped, at most the maximum count. */

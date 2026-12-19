@@ -478,6 +478,8 @@ export class MemoryTools {
         lanes: lanesForScopes(scopes),
         ...(kinds.length > 0 ? { kinds } : {}),
         surface: "tool",
+        // Remote linked sources stay off for gateway channel tasks unless they opt in.
+        ...(this.fromGatewayChannel() ? { fromGatewayChannel: true } : {}),
         detail: full ? "full" : "index",
         ...(ids.length > 0 ? { ids } : {}),
         limit,
@@ -1512,6 +1514,17 @@ export class MemoryTools {
       );
     } catch {
       return false;
+    }
+  }
+
+  /** Whether this task came from a gateway channel (Slack, Telegram, ...), owner or not. */
+  private fromGatewayChannel(): boolean {
+    try {
+      const origin = this.daemon.getTask?.(this.taskId)?.agentConfig?.originChannel;
+      return typeof origin === "string" && origin.length > 0;
+    } catch {
+      // Unknown origin: treat it as a channel, so remote sources stay off.
+      return true;
     }
   }
 

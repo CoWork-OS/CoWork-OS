@@ -6,12 +6,15 @@ import {
   type LinkedMemoryAddRequest,
   type LinkedMemoryAddResult,
   type LinkedMemoryListResult,
+  type LinkedMemoryMcpServerChoice,
+  type LinkedMemoryMcpServersResult,
   type LinkedMemorySourceKind,
   type LinkedMemorySourceStatus,
   type LinkedMemoryTestSearchHit,
   type LinkedMemoryTestSearchRequest,
   type LinkedMemoryTestSearchResult,
   type LinkedMemoryUpdateRequest,
+  isLinkedMemoryRemoteKind,
 } from "../../../shared/linked-memory-types";
 import { formatRelative } from "./memory-knowledge-model";
 
@@ -46,6 +49,7 @@ export type LinkedMemoryApi = {
     request: LinkedMemoryTestSearchRequest,
   ) => Promise<LinkedMemoryTestSearchResult>;
   openLinkedMemorySource?: (data: { id: string }) => Promise<{ success: true }>;
+  listLinkedMemoryMcpServers?: () => Promise<LinkedMemoryMcpServersResult>;
 };
 
 export type LinkedMemoryFeedback = { tone: "success" | "error"; text: string } | null;
@@ -76,10 +80,19 @@ export function linkedSourceStatusLine(
   now = Date.now(),
 ): { tone: "success" | "warning" | "neutral"; text: string } {
   if (!source.enabled || source.state === "off") return { tone: "neutral", text: "Off" };
+  if (source.state === "not_connected") {
+    return { tone: "warning", text: source.problem || "Not connected." };
+  }
   if (source.state === "indexing") return { tone: "neutral", text: "Indexing…" };
   if (source.state === "cloning") return { tone: "neutral", text: "Cloning the repository…" };
   if (source.state === "error") {
     return { tone: "warning", text: source.problem || "This source cannot be read." };
+  }
+  if (isLinkedMemoryRemoteKind(source.kind)) {
+    const searched = source.lastIndexedAt
+      ? ` · last searched ${formatRelative(source.lastIndexedAt, now)}`
+      : "";
+    return { tone: "success", text: `Searched live${searched}` };
   }
   const what =
     source.kind === "markdown_file"
@@ -102,6 +115,7 @@ export function linkedSourceBadge(source: LinkedMemorySourceStatus): {
   label: string;
 } {
   if (!source.enabled || source.state === "off") return { tone: "neutral", label: "Off" };
+  if (source.state === "not_connected") return { tone: "warning", label: "Not connected" };
   if (source.state === "indexing") return { tone: "neutral", label: "Indexing" };
   if (source.state === "cloning") return { tone: "neutral", label: "Cloning" };
   if (source.state === "error") return { tone: "warning", label: "Check" };
@@ -120,9 +134,31 @@ export function linkedSourceSyncNote(source: LinkedMemorySourceStatus): string |
   return `Last pull failed: ${source.syncError}`;
 }
 
+/** A remote source whose last search or read failed, or null. */
+export function linkedSourceLastErrorNote(source: LinkedMemorySourceStatus): string | null {
+  if (!isLinkedMemoryRemoteKind(source.kind) || !source.lastError || !source.enabled) return null;
+  return `Last search failed: ${source.lastError}`;
+}
+
+/** The notice on a remote source: the search text leaves the device. */
+export function linkedRemoteNotice(service: string): string {
+  return `Searches send your query to ${service.trim() || "the service"}.`;
+}
+
+/** Where a remote source sends its searches, for the notice. */
+export function linkedSourceService(source: LinkedMemorySourceStatus): string | null {
+  if (!isLinkedMemoryRemoteKind(source.kind)) return null;
+  if (source.service) return source.service;
+  return source.kind === "notion" ? "Notion" : "the MCP server";
+}
+
 /** The second line under a source's name: its kind, and a Git source's remote and branch. */
 export function linkedSourceKindLine(source: LinkedMemorySourceStatus): string {
   const label = LINKED_MEMORY_KIND_LABELS[source.kind];
+  if (source.kind === "mcp") {
+    const tools = [source.searchTool, source.readTool].filter(Boolean).join(", ");
+    return [label, source.service, tools].filter(Boolean).join(" · ");
+  }
   if (source.kind !== "git" || !source.remoteUrl) return label;
   return `${label} · ${source.remoteUrl}${source.branch ? ` (${source.branch})` : ""}`;
 }
@@ -160,15 +196,24 @@ export interface LinkedGitAddInput {
   branch?: string;
 }
 
+/** What the add form sends for an MCP server: its id and the tools to call. */
+export interface LinkedMcpAddInput {
+  mcpServerId: string;
+  searchTool: string;
+  readTool?: string;
+}
+
 /**
  * Link a new source of `kind`. For a file, folder or vault main opens the picker (a cancelled
  * picker changes nothing); a Git repository sends its URL and optional branch, which main
- * checks before cloning.
+ * checks before cloning. Notion sends nothing else (main uses the Notion integration); an MCP
+ * server sends its id and the names of the tools to call, which main checks.
  */
 export async function addLinkedSource(
   api: LinkedMemoryApi,
   kind: LinkedMemorySourceKind,
   git?: LinkedGitAddInput,
+  mcp?: LinkedMcpAddInput,
 ): Promise<LinkedActionOutcome> {
   let request: LinkedMemoryAddRequest = { kind };
   if (kind === "git") {
@@ -176,6 +221,16 @@ export async function addLinkedSource(
     if (!remoteUrl) return { feedback: { tone: "error", text: "Enter the repository URL." } };
     const branch = git?.branch?.trim();
     request = { kind, remoteUrl, ...(branch ? { branch } : {}) };
+  }
+  if (kind === "mcp") {
+    if (!mcp?.mcpServerId) return { feedback: { tone: "error", text: "Choose an MCP server." } };
+    if (!mcp.searchTool) return { feedback: { tone: "error", text: "Choose a search tool." } };
+    request = {
+      kind,
+      mcpServerId: mcp.mcpServerId,
+      searchTool: mcp.searchTool,
+      ...(mcp.readTool ? { readTool: mcp.readTool } : {}),
+    };
   }
   try {
     const result = await api.addLinkedMemorySource(request);
@@ -278,6 +333,31 @@ export async function openLinkedSource(
     return null;
   } catch (error) {
     return { tone: "error", text: linkedMemoryErrorMessage(error, "Could not open the source.") };
+  }
+}
+
+export type LinkedMcpServersState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done"; servers: LinkedMemoryMcpServerChoice[] }
+  | { status: "error"; text: string };
+
+/** Load the configured MCP servers and their tools for the add form. */
+export async function loadLinkedMcpServers(api: LinkedMemoryApi): Promise<LinkedMcpServersState> {
+  if (!api.listLinkedMemoryMcpServers) {
+    return { status: "error", text: "Linking an MCP server needs the desktop app." };
+  }
+  try {
+    const result = await api.listLinkedMemoryMcpServers();
+    return { status: "done", servers: result.servers };
+  } catch (error) {
+    if (isUnsupportedHostError(error)) {
+      return { status: "error", text: "Linking an MCP server needs the desktop app." };
+    }
+    return {
+      status: "error",
+      text: linkedMemoryErrorMessage(error, "Could not list the MCP servers."),
+    };
   }
 }
 

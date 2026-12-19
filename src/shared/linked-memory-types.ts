@@ -4,13 +4,18 @@
  * the `linkedMemory:*` IPC payloads and results.
  */
 
-/** Kinds of linked source. Hosted memory presets are added by later changes. */
+/**
+ * Kinds of linked source. GBrain has no kind of its own: it is an `mcp` source with
+ * `preset: "gbrain"` (it is reached only through its MCP server).
+ */
 export const LINKED_MEMORY_SOURCE_KINDS = [
   "markdown_file",
   "folder",
   "obsidian",
   "git",
   "notion",
+  "supermemory",
+  "letta",
   "mcp",
 ] as const;
 export type LinkedMemorySourceKind = (typeof LINKED_MEMORY_SOURCE_KINDS)[number];
@@ -21,12 +26,41 @@ export type LinkedMemoryPickedKind = (typeof LINKED_MEMORY_PICKED_KINDS)[number]
  * Remote (live) kinds (docs/linked-memory-design.md §2.2): queried at recall time, so the
  * search text leaves the device. Never indexed or cached on disk.
  */
-export const LINKED_MEMORY_REMOTE_KINDS = ["notion", "mcp"] as const;
+export const LINKED_MEMORY_REMOTE_KINDS = ["notion", "supermemory", "letta", "mcp"] as const;
 export type LinkedMemoryRemoteKind = (typeof LINKED_MEMORY_REMOTE_KINDS)[number];
 
 export function isLinkedMemoryRemoteKind(kind: unknown): kind is LinkedMemoryRemoteKind {
   return (LINKED_MEMORY_REMOTE_KINDS as readonly unknown[]).includes(kind);
 }
+
+/**
+ * Hosted memory services reached with their own API key (docs/linked-memory-design.md step 4).
+ * The key is kept encrypted apart from the settings and never sent back to the renderer.
+ */
+export const LINKED_MEMORY_KEY_KINDS = ["supermemory", "letta"] as const;
+export type LinkedMemoryKeyKind = (typeof LINKED_MEMORY_KEY_KINDS)[number];
+
+export function isLinkedMemoryKeyKind(kind: unknown): kind is LinkedMemoryKeyKind {
+  return (LINKED_MEMORY_KEY_KINDS as readonly unknown[]).includes(kind);
+}
+
+/** Presets of the `mcp` kind: a known service reached through its MCP server. */
+export const LINKED_MEMORY_MCP_PRESETS = ["gbrain"] as const;
+export type LinkedMemoryMcpPreset = (typeof LINKED_MEMORY_MCP_PRESETS)[number];
+
+/** Longest API key (or vault reference such as `op://...`) accepted. */
+export const LINKED_MEMORY_API_KEY_MAX = 500;
+/** Longest Letta server URL accepted. */
+export const LINKED_MEMORY_BASE_URL_MAX = 300;
+/** Letta Cloud, the default Letta server. */
+export const LETTA_CLOUD_BASE_URL = "https://api.letta.com";
+/** Supermemory's API (search only is ever called). */
+export const SUPERMEMORY_API_BASE_URL = "https://api.supermemory.ai";
+/** A Supermemory namespace (formerly container tag), as its API accepts it. */
+export const SUPERMEMORY_NAMESPACE_PATTERN = /^[A-Za-z0-9_:-]{1,100}$/;
+/** A Letta agent id: `agent-` and a UUID. */
+export const LETTA_AGENT_ID_PATTERN =
+  /^agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Most linked sources per profile. */
 export const LINKED_MEMORY_MAX_SOURCES = 10;
@@ -63,6 +97,14 @@ export interface LinkedMemorySourceSetting {
   searchTool?: string;
   /** `mcp` only: the server's tool called to read one result in full. */
   readTool?: string;
+  /** `mcp` only: the known service behind the server (GBrain). A label; same rules apply. */
+  preset?: LinkedMemoryMcpPreset;
+  /** `supermemory` only: the namespace searched. */
+  namespace?: string;
+  /** `letta` only: the server (Letta Cloud or a self-hosted one), without a trailing slash. */
+  baseUrl?: string;
+  /** `letta` only: the agent whose archival memory is searched. */
+  agentId?: string;
   /**
    * Remote kinds only: also search this source in tasks that came from a gateway channel
    * (owner messages on Slack, Telegram, ...). Off by default.
@@ -109,6 +151,8 @@ export interface LinkedMemorySourceStatus extends LinkedMemorySourceSetting {
   service?: string;
   /** Remote kinds: why the last search or read failed (timeout, server error). */
   lastError?: string;
+  /** Key kinds: an API key (or vault reference) is stored. The key itself never leaves main. */
+  hasSecret?: boolean;
 }
 
 export interface LinkedMemoryListResult {
@@ -134,6 +178,16 @@ export interface LinkedMemoryAddRequest {
   searchTool?: string;
   /** `mcp` only: the server's tool that reads one result. */
   readTool?: string;
+  /** `mcp` only: the known service behind the server (GBrain). */
+  preset?: LinkedMemoryMcpPreset;
+  /** Key kinds (required there): the API key or a vault reference. Sent once, never returned. */
+  apiKey?: string;
+  /** `supermemory` only (required there): the namespace to search. */
+  namespace?: string;
+  /** `letta` only: the server; Letta Cloud when absent. */
+  baseUrl?: string;
+  /** `letta` only (required there): the agent whose archival memory is searched. */
+  agentId?: string;
 }
 
 export type LinkedMemoryAddResult =
@@ -149,6 +203,8 @@ export interface LinkedMemoryUpdateRequest {
   pinInPrompt?: boolean;
   /** Remote kinds only: also search in tasks from gateway channels. */
   allowInChannels?: boolean;
+  /** Key kinds only: replace the stored API key (or vault reference). Never returned. */
+  apiKey?: string;
 }
 
 export type LinkedMemoryActionResult = { source: LinkedMemorySourceStatus } | { error: string };
@@ -176,7 +232,14 @@ export const LINKED_MEMORY_KIND_LABELS: Record<LinkedMemorySourceKind, string> =
   obsidian: "Obsidian vault",
   git: "Git repository",
   notion: "Notion",
+  supermemory: "Supermemory",
+  letta: "Letta",
   mcp: "MCP server",
+};
+
+/** Label of an `mcp` preset in the UI. */
+export const LINKED_MEMORY_MCP_PRESET_LABELS: Record<LinkedMemoryMcpPreset, string> = {
+  gbrain: "GBrain",
 };
 
 /** One tool of an MCP server, as the add form offers it. Names and descriptions only. */

@@ -12,6 +12,12 @@
  * turned off or set to ask first, not write-like, has a text or id argument). The server list
  * for the add form carries ids, names and tool names and descriptions only: never a server's
  * command, URL, env, headers or auth.
+ *
+ * Hosted presets (step 4): Supermemory and Letta take the user's API key (or a vault reference
+ * such as `op://...`). It arrives only on add or on an explicit "Replace key" update, is
+ * zod-checked (bounded, no whitespace), stored encrypted in the linked memory secret store
+ * under the source id, and never returned: statuses carry `hasSecret` only. Remove deletes it.
+ * GBrain is an MCP source with `preset: "gbrain"`; every MCP rule above applies to it.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -26,6 +32,11 @@ import {
   LINKED_MEMORY_MCP_ID_MAX,
   LINKED_MEMORY_NAME_MAX,
   LINKED_MEMORY_PICKED_KINDS,
+  LINKED_MEMORY_API_KEY_MAX,
+  LINKED_MEMORY_BASE_URL_MAX,
+  LINKED_MEMORY_MCP_PRESETS,
+  LINKED_MEMORY_MCP_PRESET_LABELS,
+  LETTA_CLOUD_BASE_URL,
   type LinkedMemoryActionResult,
   type LinkedMemoryAddResult,
   type LinkedMemoryListResult,
@@ -34,8 +45,19 @@ import {
   type LinkedMemorySettings,
   type LinkedMemorySourceSetting,
   type LinkedMemoryTestSearchResult,
+  isLinkedMemoryKeyKind,
   isLinkedMemoryRemoteKind,
 } from "../../shared/linked-memory-types";
+import {
+  lettaAgentIdProblem,
+  lettaBaseUrlProblem,
+  lettaNeedsKey,
+  linkedApiKeyProblem,
+  normalizeLettaBaseUrl,
+  supermemoryNamespaceProblem,
+} from "../memory/linked/linked-hosted";
+import type { LinkedMemorySecretStore } from "../settings/linked-memory-secrets";
+import { createLogger } from "../utils/logger";
 import {
   linkedSourcePathProblem,
   type LinkedPathContext,
@@ -97,6 +119,41 @@ const LinkedMemoryAddNotionSchema = z
 
 const McpNameSchema = z.string().trim().min(1).max(LINKED_MEMORY_MCP_ID_MAX);
 
+/**
+ * An API key or vault reference: bounded, no whitespace (a reference must parse). The value
+ * never appears in a validation message.
+ */
+export const LinkedMemoryApiKeySchema = z
+  .string()
+  .min(1)
+  .max(LINKED_MEMORY_API_KEY_MAX)
+  .refine((value) => linkedApiKeyProblem(value) === null, {
+    message: "Enter a valid API key or vault reference",
+  });
+
+/** Supermemory: the key and the namespace to search. */
+const LinkedMemoryAddSupermemorySchema = z
+  .object({
+    kind: z.literal("supermemory"),
+    apiKey: LinkedMemoryApiKeySchema,
+    namespace: z.string().trim().min(1).max(100),
+    name: NameSchema,
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
+/** Letta: the server (Letta Cloud by default), the agent and the key. */
+const LinkedMemoryAddLettaSchema = z
+  .object({
+    kind: z.literal("letta"),
+    apiKey: LinkedMemoryApiKeySchema.optional(),
+    baseUrl: z.string().trim().min(1).max(LINKED_MEMORY_BASE_URL_MAX).optional(),
+    agentId: z.string().trim().min(1).max(64),
+    name: NameSchema,
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
 /** An MCP server: its id and the names of the tools to call; checked against its tool list. */
 const LinkedMemoryAddMcpSchema = z
   .object({
@@ -104,6 +161,7 @@ const LinkedMemoryAddMcpSchema = z
     mcpServerId: McpNameSchema,
     searchTool: McpNameSchema,
     readTool: McpNameSchema.optional(),
+    preset: z.enum(LINKED_MEMORY_MCP_PRESETS).optional(),
     name: NameSchema,
     workspaceIds: WorkspaceIdsSchema.optional(),
   })
@@ -113,6 +171,8 @@ export const LinkedMemoryAddRequestSchema = z.discriminatedUnion("kind", [
   LinkedMemoryAddPickedSchema,
   LinkedMemoryAddGitSchema,
   LinkedMemoryAddNotionSchema,
+  LinkedMemoryAddSupermemorySchema,
+  LinkedMemoryAddLettaSchema,
   LinkedMemoryAddMcpSchema,
 ]);
 
@@ -127,6 +187,8 @@ export const LinkedMemoryUpdateRequestSchema = z
     workspaceIds: WorkspaceIdsSchema.optional(),
     pinInPrompt: z.boolean().optional(),
     allowInChannels: z.boolean().optional(),
+    /** "Replace key" for Supermemory and Letta sources. */
+    apiKey: LinkedMemoryApiKeySchema.optional(),
   })
   .strict();
 
@@ -160,11 +222,28 @@ export interface LinkedMemoryIpcDeps {
   notionConnected?: () => boolean;
   /** Configured MCP servers with their state and tools (`mcpLinkedServerViews`). */
   mcpServers?: () => McpLinkedServerView[];
+  /** Encrypted store of hosted sources' API keys (`getLinkedMemorySecretStore`). */
+  secrets?: () => LinkedMemorySecretStore;
   checkRateLimit?: (channel: string) => void;
   now?: () => number;
 }
 
 type Handler = (raw: unknown) => Promise<unknown>;
+
+const logger = createLogger("LinkedMemoryIpc");
+
+/** Keys travel only over https: a Letta server on plain http (loopback) must run without one. */
+const LETTA_HTTPS_FOR_KEY =
+  "Use https to send an API key. A Letta server on this computer over http must run without one.";
+
+/** Delete a key whose source was not saved; a failure is logged, and the next save prunes it. */
+function dropKey(secrets: LinkedMemorySecretStore, id: string): void {
+  try {
+    secrets.delete(id);
+  } catch (error) {
+    logger.warn("Deleting an unused linked memory key failed:", cleanLinkedRemoteError(error));
+  }
+}
 
 function defaultRateLimit(channel: string): void {
   if (!rateLimiter.check(channel)) {
@@ -191,12 +270,36 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
   const limit = deps.checkRateLimit ?? defaultRateLimit;
   const now = deps.now ?? Date.now;
 
+  /**
+   * Drop stored keys of sources that are no longer in the saved settings (removed, or dropped
+   * by the normaliser as invalid). Runs only after a successful save, so a settings row that
+   * fails to load can never wipe keys. A failure is logged and retried at the next save.
+   */
+  const pruneSecrets = (saved: LinkedMemorySettings): void => {
+    const secrets = deps.secrets?.();
+    if (!secrets) return;
+    try {
+      secrets.prune(
+        saved.sources.filter((source) => isLinkedMemoryKeyKind(source.kind)).map((s) => s.id),
+      );
+    } catch (error) {
+      logger.warn("Pruning linked memory keys failed:", cleanLinkedRemoteError(error));
+    }
+  };
+
+  /** Save the settings, then prune keys no saved source uses. */
+  const persist = (settings: LinkedMemorySettings): LinkedMemorySettings => {
+    const saved = deps.saveSettings(settings);
+    pruneSecrets(saved);
+    return saved;
+  };
+
   const findSetting = (id: string): LinkedMemorySourceSetting | null =>
     deps.loadSettings().sources.find((source) => source.id === id) ?? null;
 
   const replaceSetting = (next: LinkedMemorySourceSetting): LinkedMemorySourceSetting => {
     const settings = deps.loadSettings();
-    const saved = deps.saveSettings({
+    const saved = persist({
       sources: settings.sources.map((source) => (source.id === next.id ? next : source)),
     });
     return saved.sources.find((source) => source.id === next.id) ?? next;
@@ -206,7 +309,7 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
   const save = (source: LinkedMemorySourceSetting): LinkedMemoryAddResult => {
     if (!source.name) return { error: "Give the source a name." };
     const settings = deps.loadSettings();
-    const saved = deps.saveSettings({ sources: [...settings.sources, source] });
+    const saved = persist({ sources: [...settings.sources, source] });
     const stored = saved.sources.find((entry) => entry.id === source.id);
     if (!stored) return { error: "The source could not be saved." };
     return { source: deps.registry().status(stored) };
@@ -265,7 +368,7 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
           createdAt: now(),
         };
         // Saving starts the source, which clones in the background.
-        const savedGit = deps.saveSettings({ sources: [...settings.sources, gitSource] });
+        const savedGit = persist({ sources: [...settings.sources, gitSource] });
         const storedGit = savedGit.sources.find((entry) => entry.id === gitSource.id);
         if (!storedGit) return { error: "The source could not be saved." };
         return { source: deps.registry().status(storedGit) };
@@ -283,6 +386,66 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
           ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
           createdAt: now(),
         });
+      }
+      if (value.kind === "supermemory" || value.kind === "letta") {
+        const secrets = deps.secrets?.();
+        if (!secrets) return { error: "API keys cannot be stored on this host." };
+        let hosted: Partial<LinkedMemorySourceSetting>;
+        let defaultName: string;
+        if (value.kind === "supermemory") {
+          const namespace = value.namespace.trim();
+          const problem = supermemoryNamespaceProblem(namespace);
+          if (problem) return { error: problem };
+          const existing = settings.sources.find(
+            (entry) => entry.kind === "supermemory" && entry.namespace === namespace,
+          );
+          if (existing) {
+            return { error: `That namespace is already linked as "${existing.name}".` };
+          }
+          hosted = { namespace };
+          defaultName = "Supermemory";
+        } else {
+          const rawBase = value.baseUrl?.trim() || LETTA_CLOUD_BASE_URL;
+          const problem = lettaBaseUrlProblem(rawBase) ?? lettaAgentIdProblem(value.agentId);
+          if (problem) return { error: problem };
+          const baseUrl = normalizeLettaBaseUrl(rawBase);
+          if (!value.apiKey && lettaNeedsKey(baseUrl)) return { error: "Enter the API key." };
+          if (value.apiKey && !baseUrl.startsWith("https:")) return { error: LETTA_HTTPS_FOR_KEY };
+          const agentId = value.agentId.trim();
+          const existing = settings.sources.find(
+            (entry) =>
+              entry.kind === "letta" && entry.baseUrl === baseUrl && entry.agentId === agentId,
+          );
+          if (existing) return { error: `That agent is already linked as "${existing.name}".` };
+          hosted = { baseUrl, agentId };
+          defaultName = "Letta";
+        }
+        const id = randomUUID();
+        // The key is stored before the source, so the source starts with it; a failed save
+        // removes it again.
+        try {
+          if (value.apiKey) secrets.set(id, value.apiKey);
+        } catch (error) {
+          logger.warn(`Storing the ${defaultName} key failed:`, cleanLinkedRemoteError(error));
+          return { error: "The API key could not be stored." };
+        }
+        try {
+          const result = save({
+            id,
+            name: normalizeLinkedSourceName(value.name) || defaultName,
+            kind: value.kind,
+            path: "",
+            ...hosted,
+            enabled: true,
+            ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
+            createdAt: now(),
+          });
+          if ("error" in result) dropKey(secrets, id);
+          return result;
+        } catch (error) {
+          dropKey(secrets, id);
+          throw error;
+        }
       }
       if (value.kind === "mcp") {
         const server =
@@ -302,12 +465,16 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
         if (existing) return { error: `That tool is already linked as "${existing.name}".` };
         return save({
           id: randomUUID(),
-          name: normalizeLinkedSourceName(value.name) || normalizeLinkedSourceName(server?.name),
+          name:
+            normalizeLinkedSourceName(value.name) ||
+            (value.preset ? LINKED_MEMORY_MCP_PRESET_LABELS[value.preset] : "") ||
+            normalizeLinkedSourceName(server?.name),
           kind: "mcp",
           path: "",
           mcpServerId: value.mcpServerId,
           searchTool: value.searchTool,
           ...(value.readTool ? { readTool: value.readTool } : {}),
+          ...(value.preset ? { preset: value.preset } : {}),
           enabled: true,
           ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
           createdAt: now(),
@@ -338,7 +505,7 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
         ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
         createdAt: now(),
       };
-      const saved = deps.saveSettings({ sources: [...settings.sources, source] });
+      const saved = persist({ sources: [...settings.sources, source] });
       const stored = saved.sources.find((entry) => entry.id === source.id);
       if (!stored) return { error: "The source could not be saved." };
       return { source: deps.registry().status(stored) };
@@ -349,8 +516,19 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       const value = validateInput(LinkedMemoryUpdateRequestSchema, raw, "linked memory update");
       const current = findSetting(value.id);
       if (!current) return { error: "That source is no longer linked." };
+      // Everything is checked before a replacement key is stored.
       const name = value.name === undefined ? current.name : normalizeLinkedSourceName(value.name);
       if (!name) return { error: "Give the source a name." };
+      const secrets = value.apiKey !== undefined ? deps.secrets?.() : undefined;
+      if (value.apiKey !== undefined) {
+        if (!isLinkedMemoryKeyKind(current.kind)) {
+          return { error: "This source does not use an API key." };
+        }
+        if (current.kind === "letta" && !(current.baseUrl ?? "").startsWith("https:")) {
+          return { error: LETTA_HTTPS_FOR_KEY };
+        }
+        if (!secrets) return { error: "API keys cannot be stored on this host." };
+      }
       const workspaceIds = value.workspaceIds ?? current.workspaceIds ?? [];
       const pinInPrompt =
         current.kind === "markdown_file" && (value.pinInPrompt ?? current.pinInPrompt === true);
@@ -371,7 +549,18 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
         ...(pinInPrompt ? { pinInPrompt: true } : {}),
         ...(allowInChannels ? { allowInChannels: true } : {}),
       };
-      return { source: deps.registry().status(replaceSetting(next)) };
+      if (value.apiKey !== undefined && secrets) {
+        try {
+          secrets.set(current.id, value.apiKey);
+        } catch (error) {
+          logger.warn("Replacing a linked memory key failed:", cleanLinkedRemoteError(error));
+          return { error: "The API key could not be stored." };
+        }
+      }
+      const saved = replaceSetting(next);
+      // Results fetched with the old key are dropped, and the last error with them.
+      if (value.apiKey !== undefined) await deps.registry().source(current.id)?.refresh();
+      return { source: deps.registry().status(saved) };
     },
 
     [IPC_CHANNELS.LINKED_MEMORY_REMOVE]: async (raw): Promise<{ success: true }> => {
@@ -381,8 +570,10 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       const setting = settings.sources.find((source) => source.id === value.id);
       if (setting) {
         const running = deps.registry().source(value.id);
-        // Only the link is removed; the user's files are never touched.
-        deps.saveSettings({ sources: settings.sources.filter((source) => source.id !== value.id) });
+        // Only the link is removed; the user's files are never touched. Saving prunes the
+        // source's stored key (a failed prune is retried at the next save). The service's
+        // data is untouched.
+        persist({ sources: settings.sources.filter((source) => source.id !== value.id) });
         if (setting.kind === "git") {
           // CoWork's own clone is deleted once its source has stopped (a clone or pull in
           // flight finishes first). The remote repository is untouched.

@@ -952,6 +952,20 @@ recall text holds a secret value. MCP calls go through `MCPClientManager.callSer
 the server's switch, connection, admin block, turned-off tools and approval mode are checked
 (`linked-mcp-bridge.ts`).
 
+Hosted memory services are remote sources too. Supermemory (`SupermemoryLinkedSource`) and
+Letta (`LettaLinkedSource`) are small native adapters that send only one documented search
+request each (Supermemory `POST /ns/{namespace}/search` in memories mode; Letta
+`GET /v1/agents/{agent_id}/archival-memory/search` on Letta Cloud or a self-hosted https
+server, http only on loopback). Their API keys, or vault references to them, are kept encrypted
+in the separate `linked-memory-secrets` row (`linked-memory-secrets.ts`), never in the settings
+row or an IPC response (statuses carry `hasSecret`), and are deleted with the source. Redirects
+are refused, keys go only over https, a response body is capped at 2 MB (counted in bytes and
+cancelled past the limit or the 4 s timer), a result is read only from the cache of an earlier
+search, a key echoed in an error is scrubbed before redaction, and errors that reach the agent
+carry only the service and HTTP status. Keys of sources no longer in the saved settings are
+pruned after each save. GBrain is an MCP source with `preset: "gbrain"`, under the
+MCP rules above. Nothing is written to any of them.
+
 Recall has a `linked` lane (weight 0.8, part of the `memory` tool scope), with refs
 `linked:<sourceId>:<file>#S<n>` that expand to the section read fresh. It runs only under the
 task's memory-repo access scope, like team repos. The `<cowork_memory_repo>` block lists the

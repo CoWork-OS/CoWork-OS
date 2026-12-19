@@ -17,8 +17,20 @@ secret rules in the recall lane), the remote cases in
 `src/electron/ipc/__tests__/linked-memory-handlers.test.ts` (zod refuses extra fields, the
 server list carries no config or secrets), the remote case in
 `src/electron/agent/tools/__tests__/memory-tools.test.ts` (remote hits recorded as untrusted)
-and `src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Steps 4-6 are
-proposals.
+and `src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Delivery step 4
+(hosted memory presets: Supermemory, Letta, GBrain) is implemented (2026-12-19), proven by
+`src/electron/memory/linked/__tests__/linked-hosted.test.ts` (Letta URL and agent id rules,
+namespace and key rules, settings that never hold a key, the encrypted key store round-trip,
+request method, URL, headers and body of both adapters through a fake fetch, timeout with
+abort, refused redirects, result normalisation and redaction, cache-only reads, a key echoed
+in an error body never surfacing, `hasSecret` in statuses, and the recall lane's channel,
+secret and provenance rules for these kinds), the hosted cases in
+`src/electron/ipc/__tests__/linked-memory-handlers.test.ts` (zod refuses extra fields and
+long, short or whitespace keys; the key is stored apart, never in add, list or update
+responses; Replace key; Remove deletes the key; GBrain preset) and the hosted cases in
+`src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx` (the three forms and the
+rows). The owner's sign-off is recorded in
+[supermemory-discontinuation.md](supermemory-discontinuation.md). Steps 5-6 are proposals.
 
 ### What step 1 does differently from the sections below
 
@@ -133,6 +145,54 @@ proposals.
   disconnected) or `error` (tool gone, turned off or refused), plus `lastError` from the last
   failed call. Refresh clears the cache and the error. Rows have no Open button; Test search
   works as for local sources.
+
+### What step 4 does differently
+
+- **APIs, as verified.** Supermemory's v3 and v4 routes shut down on 2026-12-31, so the adapter
+  uses API v5: `POST https://api.supermemory.ai/ns/{namespace}/search` with
+  `{ query, searchMode: "memories", limit }` and a bearer key. A namespace (formerly container
+  tag) is required in the path, so a Supermemory source keeps one; there is no optional
+  filter. Letta search is `GET {baseUrl}/v1/agents/{agent_id}/archival-memory/search` with
+  `query` and `top_k`, returning `{ results: [{ id, content, timestamp, tags }] }`. GBrain is
+  reached only through its MCP server (`gbrain serve` over stdio, or `https://gbrain.io/mcp`
+  with its own sign-in).
+- **Native adapters, not MCP.** Supermemory's hosted MCP server also writes, and Letta has no
+  official one, so both are small native adapters (`SupermemoryLinkedSource`,
+  `LettaLinkedSource` on `HostedLinkedSource`) that call only that one search request. A read
+  returns the item from the in-memory cache of an earlier search; no second endpoint is
+  called. Requests use `redirect: "error"` and fail on any 3xx or other-origin answer, so the
+  key never follows a redirect. One 4 s timer (an AbortController) covers headers and body;
+  the body is read in chunks counted in bytes, refused up front when its declared length is
+  over 2 MB and cancelled as soon as it passes 2 MB or the timer fires. The step 3 LRU, caps
+  and redaction apply. A failure keeps the server's message (scrubbed, redacted, capped) as
+  the row's `lastError`; what reaches the agent in `laneErrors` holds only the service name
+  and the HTTP status or CoWork's own words, never text the server wrote.
+- **GBrain as a preset.** No `gbrain` kind: an `mcp` source with `preset: "gbrain"` (a label).
+  The add form explains how to add the server in Settings > MCP Servers, offers only servers
+  whose id or name contains "gbrain", and pre-selects `query` or `search` when the server
+  offers it as a usable read-only tool. Every step 3 MCP rule applies unchanged.
+- **Secrets.** Not `remote.secretRef` in the settings row: the key (or a vault reference such
+  as `op://...`, read through the secret reference resolver at call time) is kept encrypted in
+  its own `linked-memory-secrets` row of `SecureSettingsRepository`, keyed by source id
+  (`src/electron/settings/linked-memory-secrets.ts`). It travels from the renderer only on add
+  and on "Replace key" (zod: 8 to 500 printable characters, no whitespace; a vault reference
+  must parse), is never returned (statuses carry `hasSecret`), never logged, and is scrubbed
+  from error text before the step 3 redaction. An update is fully checked before a
+  replacement key is stored. After every successful save of the settings, keys of sources no
+  longer in them (removed, or dropped by the normaliser as invalid) are pruned; a failed prune
+  is logged and retried at the next save. Keys are not pruned on load, so a settings row that
+  fails to load can never wipe them. The settings row keeps only the namespace, or the Letta
+  server URL and agent id; key-like fields there are dropped on load.
+- **Letta servers.** https, or http only for localhost, 127.0.0.1 and ::1; no credentials,
+  query or fragment in the URL; a path prefix is kept. The agent id must match
+  `agent-<uuid>` before it goes into the path, checked on save, on load and before each
+  request. Letta Cloud needs a key; a self-hosted server may run without one. A key is only
+  ever sent over https: a loopback server on plain http is linked without a key (add, Replace
+  key and the adapter all refuse one), since any local process could be listening on that
+  port.
+- **Privacy.** Unchanged from step 3: the new kinds are remote kinds, so they are skipped in
+  gateway-channel tasks unless the source opts in, and for recall text holding a secret value,
+  and their hits are untrusted `linked-memory://` input with provenance `remoteService`.
 
 **Goal.** Let people use the memory they already keep elsewhere, and let other agents use
 CoWork's memory:

@@ -13,6 +13,7 @@ import {
   linkedSourceSyncNote,
   linkedSourceTruncatedNote,
   removeLinkedSource,
+  replaceLinkedSourceKey,
   testSearchLinkedSource,
   updateLinkedSource,
   upsertLinkedSource,
@@ -531,5 +532,208 @@ describe("Linked remote sources", () => {
     });
     await addLinkedSource(host, "notion");
     expect(add).toHaveBeenLastCalledWith({ kind: "notion" });
+  });
+});
+
+describe("Linked hosted memory presets", () => {
+  const KEY = "sm_live_0123456789abcdefABCDEF";
+  const AGENT = "agent-0b9f8a1c-2d3e-4f50-8a6b-7c8d9e0f1a2b";
+  const hosted = (overrides: Partial<LinkedMemorySourceStatus> = {}) =>
+    source({
+      id: "sm-1",
+      name: "Memories",
+      kind: "supermemory",
+      path: "",
+      files: 0,
+      sections: 0,
+      namespace: "work_notes",
+      service: "Supermemory",
+      hasSecret: true,
+      lastIndexedAt: null,
+      ...overrides,
+    });
+
+  it("offers Supermemory, Letta and GBrain in the add menu", () => {
+    const html = view();
+    expect(html).toContain('<option value="supermemory">Supermemory</option>');
+    expect(html).toContain('<option value="letta">Letta</option>');
+    expect(html).toContain('<option value="gbrain">GBrain</option>');
+    expect(html.indexOf('value="gbrain"')).toBeLessThan(html.indexOf('value="mcp"'));
+  });
+
+  it("renders the Supermemory form with a masked key field and the notice", () => {
+    const html = view({ initialAddKind: "supermemory" });
+    expect(html).toContain('data-testid="linked-memory-supermemory-form"');
+    expect(html).toContain("Searches send your query to Supermemory.");
+    expect(html).toMatch(/type="password"[^>]*aria-label="Supermemory API key"/);
+    expect(html).toContain('aria-label="Supermemory namespace"');
+    expect(html).toMatch(/disabled=""[^>]*>Link Supermemory/);
+    expect(html).not.toContain(">Add…</button>");
+  });
+
+  it("renders the Letta form with Letta Cloud as the default server", () => {
+    const html = view({ initialAddKind: "letta" });
+    expect(html).toContain('data-testid="linked-memory-letta-form"');
+    expect(html).toContain("Searches send your query to Letta.");
+    expect(html).toMatch(/aria-label="Letta server URL"[^>]*value="https:\/\/api\.letta\.com"/);
+    expect(html).toContain('aria-label="Letta agent id"');
+    expect(html).toMatch(/type="password"[^>]*aria-label="Letta API key"/);
+  });
+
+  it("guides GBrain through its MCP server and pre-selects its search tool", () => {
+    const servers = {
+      status: "done" as const,
+      servers: [
+        { id: "wiki", name: "Wiki server", connected: true, tools: [] },
+        {
+          id: "gbrain",
+          name: "gbrain",
+          connected: true,
+          tools: [
+            { name: "query", searchable: true, readable: false },
+            { name: "put_page", searchable: false, readable: false, problem: "changes data" },
+          ],
+        },
+      ],
+    };
+    const none = view({
+      initialAddKind: "gbrain",
+      mcpServers: { status: "done", servers: [servers.servers[0]] },
+    });
+    expect(none).toContain('data-testid="linked-memory-gbrain-form"');
+    expect(none).toContain("gbrain serve");
+    expect(none).toContain("https://gbrain.io/mcp");
+    expect(none).toContain("No GBrain server is set up yet.");
+    const html = view({ initialAddKind: "gbrain", mcpServers: servers });
+    expect(html).not.toContain(">Wiki server</option>");
+    expect(html).toContain('<option value="gbrain" selected="">gbrain</option>');
+    expect(html).toContain('<option value="query" selected="">query</option>');
+    expect(html).toContain('<span class="linked-memory-tool-name">put_page</span>: changes data');
+    expect(html).toContain("Searches send your query to gbrain.");
+    expect(html).not.toMatch(/disabled=""[^>]*>Link GBrain/);
+  });
+
+  it("shows hosted rows with service, state, last error and Replace key, without Open", () => {
+    const html = view({
+      sources: [
+        hosted({ lastError: "Supermemory returned HTTP 401" }),
+        hosted({
+          id: "letta-1",
+          name: "Agent memory",
+          kind: "letta",
+          namespace: undefined,
+          baseUrl: "https://api.letta.com",
+          agentId: AGENT,
+          service: "Letta",
+          hasSecret: false,
+          state: "not_connected",
+          problem: "No Letta API key is stored. Use Replace key to add one.",
+        }),
+        source({
+          id: "g-1",
+          name: "GBrain",
+          kind: "mcp",
+          path: "",
+          preset: "gbrain",
+          mcpServerId: "gbrain",
+          searchTool: "query",
+          service: "gbrain",
+        }),
+      ],
+      onReplaceKey: vi.fn(),
+      onAllowInChannels: vi.fn(),
+    });
+    expect(html).toContain("Supermemory · work_notes");
+    expect(html).toContain("Searches send your query to Supermemory.");
+    expect(html).toContain("Last search failed: Supermemory returned HTTP 401");
+    expect(html).toContain("Letta · api.letta.com · " + AGENT);
+    expect(html).toContain("No Letta API key is stored.");
+    expect(html).toContain("No API key is stored.");
+    expect(html).toContain("GBrain · gbrain · query");
+    expect(html.match(/>Replace key<\/button>/g)).toHaveLength(2);
+    expect(html).not.toContain(">Open</button>");
+    expect(html).not.toContain(KEY);
+  });
+
+  it("never offers or sends a key for a Letta server on plain http", async () => {
+    const add = vi.fn(async () => ({ source: hosted() }));
+    const host = api({ addLinkedMemorySource: add });
+    expect(
+      (
+        await addLinkedSource(host, "letta", undefined, undefined, {
+          apiKey: KEY,
+          agentId: AGENT,
+          baseUrl: "http://localhost:8283",
+        })
+      ).feedback?.text,
+    ).toMatch(/^Use https to send an API key\./);
+    expect(add).not.toHaveBeenCalled();
+    const html = view({
+      sources: [
+        hosted({
+          id: "letta-local",
+          kind: "letta",
+          namespace: undefined,
+          baseUrl: "http://localhost:8283",
+          agentId: AGENT,
+          service: "Letta",
+          hasSecret: false,
+        }),
+      ],
+      onReplaceKey: vi.fn(),
+    });
+    expect(html).not.toContain(">Replace key</button>");
+    expect(html).not.toContain("No API key is stored.");
+  });
+
+  it("sends the key once on add and on Replace key, trimmed, and checks required fields", async () => {
+    const add = vi.fn(async () => ({ source: hosted() }));
+    const update = vi.fn(async () => ({ source: hosted() }));
+    const host = api({ addLinkedMemorySource: add, updateLinkedMemorySource: update });
+    expect(
+      (await addLinkedSource(host, "supermemory", undefined, undefined, { apiKey: "" })).feedback
+        ?.text,
+    ).toBe("Enter the API key.");
+    expect(
+      (await addLinkedSource(host, "letta", undefined, undefined, { apiKey: KEY })).feedback?.text,
+    ).toBe("Enter the agent id.");
+    expect(add).not.toHaveBeenCalled();
+    await addLinkedSource(host, "supermemory", undefined, undefined, {
+      apiKey: `  ${KEY}\n`,
+      namespace: " work_notes ",
+    });
+    expect(add).toHaveBeenLastCalledWith({
+      kind: "supermemory",
+      apiKey: KEY,
+      namespace: "work_notes",
+    });
+    await addLinkedSource(host, "letta", undefined, undefined, { apiKey: "", agentId: AGENT });
+    expect(add).toHaveBeenLastCalledWith({
+      kind: "letta",
+      agentId: AGENT,
+      baseUrl: "https://api.letta.com",
+    });
+    await addLinkedSource(host, "mcp", undefined, {
+      mcpServerId: "gbrain",
+      searchTool: "query",
+      preset: "gbrain",
+    });
+    expect(add).toHaveBeenLastCalledWith({
+      kind: "mcp",
+      mcpServerId: "gbrain",
+      searchTool: "query",
+      preset: "gbrain",
+    });
+
+    const replaced = await replaceLinkedSourceKey(host, hosted(), ` ${KEY} `);
+    expect(update).toHaveBeenCalledWith({ id: "sm-1", apiKey: KEY });
+    expect(replaced.feedback).toEqual({
+      tone: "success",
+      text: 'Replaced the key of "Memories".',
+    });
+    const removed = await removeLinkedSource(api(), hosted());
+    expect(removed.feedback?.text).toBe(
+      'Unlinked "Memories". Its stored key was deleted; nothing in Supermemory was changed.',
+    );
   });
 });

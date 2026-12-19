@@ -11,7 +11,10 @@ import type {
 import { LinkedMemorySettingsManager } from "../../settings/linked-memory-settings";
 import { createLogger } from "../../utils/logger";
 import type { LinkedPathContext } from "./linked-memory-paths";
-import { LocalNotesSource } from "./LocalNotesSource";
+import { LocalNotesSource, type LinkedNotesSource } from "./LocalNotesSource";
+import { GitNotesSource } from "./GitNotesSource";
+import { linkedMemoryCheckoutRoot } from "./linked-git";
+import type { GitRunner } from "../repo/memory-repo-git";
 import { MemoryRepoService } from "../repo/MemoryRepoService";
 
 const logger = createLogger("LinkedMemoryRegistry");
@@ -22,15 +25,28 @@ export interface LinkedMemoryRegistryDeps {
   pathContext?: () => LinkedPathContext;
   /** Watch linked folders for changes (default true). */
   watch?: boolean;
+  /** Where Git sources are cloned (default `<userData>/linked-memory`). */
+  checkoutRoot?: () => string;
+  /** Git runner for Git sources (default the hardened memory repo runner). */
+  git?: GitRunner;
+  /** Tests only: let Git sources clone a local fixture remote. */
+  allowLocalRemotesForTests?: boolean;
 }
 
 function sourceKey(setting: LinkedMemorySourceSetting): string {
-  return `${setting.id}|${setting.kind}|${setting.path}|${setting.name}`;
+  return [
+    setting.id,
+    setting.kind,
+    setting.path,
+    setting.name,
+    setting.remoteUrl ?? "",
+    setting.branch ?? "",
+  ].join("|");
 }
 
 export class LinkedMemoryRegistry {
   private static instance: LinkedMemoryRegistry | null = null;
-  private sources = new Map<string, { key: string; source: LocalNotesSource }>();
+  private sources = new Map<string, { key: string; source: LinkedNotesSource }>();
   private settings: LinkedMemorySettings | null = null;
   private version = 0;
   private readonly listeners = new Set<() => void>();
@@ -80,10 +96,10 @@ export class LinkedMemoryRegistry {
   }
 
   /** Enabled sources that apply to the workspace (all workspaces when none is given). */
-  sourcesFor(workspaceId: string | null | undefined): LocalNotesSource[] {
+  sourcesFor(workspaceId: string | null | undefined): LinkedNotesSource[] {
     this.ensureApplied();
     const settings = this.settings as LinkedMemorySettings;
-    const out: LocalNotesSource[] = [];
+    const out: LinkedNotesSource[] = [];
     for (const setting of settings.sources) {
       if (!setting.enabled) continue;
       const ids = setting.workspaceIds ?? [];
@@ -95,7 +111,7 @@ export class LinkedMemoryRegistry {
   }
 
   /** Sources marked "show in prompts" that apply to the workspace. */
-  pinnedFor(workspaceId: string | null | undefined): LocalNotesSource[] {
+  pinnedFor(workspaceId: string | null | undefined): LinkedNotesSource[] {
     const pinned = new Set(
       (this.settings?.sources ?? []).filter((s) => s.pinInPrompt).map((s) => s.id),
     );
@@ -103,7 +119,7 @@ export class LinkedMemoryRegistry {
   }
 
   /** The running source of a setting (enabled or not), or null. */
-  source(id: string): LocalNotesSource | null {
+  source(id: string): LinkedNotesSource | null {
     this.ensureApplied();
     return this.sources.get(id)?.source ?? null;
   }
@@ -144,10 +160,32 @@ export class LinkedMemoryRegistry {
     }
   }
 
+  private createSource(setting: LinkedMemorySourceSetting): LinkedNotesSource {
+    if (setting.kind === "git") {
+      return new GitNotesSource({
+        id: setting.id,
+        name: setting.name,
+        remoteUrl: setting.remoteUrl ?? "",
+        branch: setting.branch,
+        checkoutRoot: (this.deps.checkoutRoot ?? linkedMemoryCheckoutRoot)(),
+        git: this.deps.git,
+        allowLocalRemotesForTests: this.deps.allowLocalRemotesForTests,
+      });
+    }
+    return new LocalNotesSource({
+      id: setting.id,
+      name: setting.name,
+      kind: setting.kind,
+      path: setting.path,
+      pathContext: this.deps.pathContext,
+      watch: this.deps.watch,
+    });
+  }
+
   /** Keep unchanged sources (and their index), start new ones, stop removed ones. */
   private apply(settings: LinkedMemorySettings): void {
     this.settings = settings;
-    const next = new Map<string, { key: string; source: LocalNotesSource }>();
+    const next = new Map<string, { key: string; source: LinkedNotesSource }>();
     for (const setting of settings.sources) {
       if (!setting.enabled) continue;
       const key = sourceKey(setting);
@@ -156,14 +194,7 @@ export class LinkedMemoryRegistry {
         next.set(setting.id, existing);
         continue;
       }
-      const source = new LocalNotesSource({
-        id: setting.id,
-        name: setting.name,
-        kind: setting.kind,
-        path: setting.path,
-        pathContext: this.deps.pathContext,
-        watch: this.deps.watch,
-      });
+      const source = this.createSource(setting);
       next.set(setting.id, { key, source });
       source.warm();
     }

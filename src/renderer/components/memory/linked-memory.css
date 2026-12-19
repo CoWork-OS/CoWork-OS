@@ -50,3 +50,18 @@
 .linked-memory-notice {
   color: var(--color-text-secondary);
 }
+
+.linked-memory-kind {
+  overflow-wrap: anywhere;
+}
+
+.linked-memory-warning {
+  color: var(--color-warning);
+}
+
+.linked-memory-git-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}

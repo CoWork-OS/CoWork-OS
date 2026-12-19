@@ -77,6 +77,7 @@ export function linkedSourceStatusLine(
 ): { tone: "success" | "warning" | "neutral"; text: string } {
   if (!source.enabled || source.state === "off") return { tone: "neutral", text: "Off" };
   if (source.state === "indexing") return { tone: "neutral", text: "Indexing…" };
+  if (source.state === "cloning") return { tone: "neutral", text: "Cloning the repository…" };
   if (source.state === "error") {
     return { tone: "warning", text: source.problem || "This source cannot be read." };
   }
@@ -84,9 +85,14 @@ export function linkedSourceStatusLine(
     source.kind === "markdown_file"
       ? count(source.sections, "section", "sections")
       : count(source.files, "note", "notes");
-  const when = source.lastIndexedAt
-    ? ` · indexed ${formatRelative(source.lastIndexedAt, now)}`
-    : "";
+  const when =
+    source.kind === "git"
+      ? source.lastPulledAt
+        ? ` · pulled ${formatRelative(source.lastPulledAt, now)}`
+        : ""
+      : source.lastIndexedAt
+        ? ` · indexed ${formatRelative(source.lastIndexedAt, now)}`
+        : "";
   return { tone: "success", text: `${what}${when}` };
 }
 
@@ -97,6 +103,7 @@ export function linkedSourceBadge(source: LinkedMemorySourceStatus): {
 } {
   if (!source.enabled || source.state === "off") return { tone: "neutral", label: "Off" };
   if (source.state === "indexing") return { tone: "neutral", label: "Indexing" };
+  if (source.state === "cloning") return { tone: "neutral", label: "Cloning" };
   if (source.state === "error") return { tone: "warning", label: "Check" };
   return { tone: "success", label: "Ready" };
 }
@@ -107,12 +114,27 @@ export function linkedSourceTruncatedNote(source: LinkedMemorySourceStatus): str
   return `Only the first ${LINKED_MEMORY_MAX_FILES.toLocaleString("en-US")} notes are searched.`;
 }
 
+/** A Git source whose last pull failed (its previous copy is still searched), or null. */
+export function linkedSourceSyncNote(source: LinkedMemorySourceStatus): string | null {
+  if (source.kind !== "git" || !source.syncError || !source.enabled) return null;
+  return `Last pull failed: ${source.syncError}`;
+}
+
+/** The second line under a source's name: its kind, and a Git source's remote and branch. */
+export function linkedSourceKindLine(source: LinkedMemorySourceStatus): string {
+  const label = LINKED_MEMORY_KIND_LABELS[source.kind];
+  if (source.kind !== "git" || !source.remoteUrl) return label;
+  return `${label} · ${source.remoteUrl}${source.branch ? ` (${source.branch})` : ""}`;
+}
+
 export function isLinkedMemoryFull(sources: readonly LinkedMemorySourceStatus[]): boolean {
   return sources.length >= LINKED_MEMORY_MAX_SOURCES;
 }
 
 export function anyLinkedSourceIndexing(sources: readonly LinkedMemorySourceStatus[]): boolean {
-  return sources.some((source) => source.enabled && source.state === "indexing");
+  return sources.some(
+    (source) => source.enabled && (source.state === "indexing" || source.state === "cloning"),
+  );
 }
 
 /** Replace one source in the list by id (or append it when new). */
@@ -132,13 +154,31 @@ export interface LinkedActionOutcome {
   feedback: LinkedMemoryFeedback;
 }
 
-/** Link a new source of `kind`. Main opens the picker; a cancelled picker changes nothing. */
+/** What the add form sends for a Git repository. */
+export interface LinkedGitAddInput {
+  remoteUrl: string;
+  branch?: string;
+}
+
+/**
+ * Link a new source of `kind`. For a file, folder or vault main opens the picker (a cancelled
+ * picker changes nothing); a Git repository sends its URL and optional branch, which main
+ * checks before cloning.
+ */
 export async function addLinkedSource(
   api: LinkedMemoryApi,
   kind: LinkedMemorySourceKind,
+  git?: LinkedGitAddInput,
 ): Promise<LinkedActionOutcome> {
+  let request: LinkedMemoryAddRequest = { kind };
+  if (kind === "git") {
+    const remoteUrl = git?.remoteUrl.trim() ?? "";
+    if (!remoteUrl) return { feedback: { tone: "error", text: "Enter the repository URL." } };
+    const branch = git?.branch?.trim();
+    request = { kind, remoteUrl, ...(branch ? { branch } : {}) };
+  }
   try {
-    const result = await api.addLinkedMemorySource({ kind });
+    const result = await api.addLinkedMemorySource(request);
     if ("cancelled" in result) return { feedback: null };
     if ("error" in result) return { feedback: { tone: "error", text: result.error } };
     return {
@@ -198,10 +238,11 @@ export async function refreshLinkedSource(
   }
 }
 
-/** Unlink a source. The user's files stay where they are. */
+/** Unlink a source. The user's files stay where they are; a Git source's copy is deleted. */
 export async function removeLinkedSource(
   api: LinkedMemoryApi,
-  source: Pick<LinkedMemorySourceStatus, "id" | "name">,
+  source: Pick<LinkedMemorySourceStatus, "id" | "name"> &
+    Partial<Pick<LinkedMemorySourceStatus, "kind">>,
 ): Promise<LinkedActionOutcome> {
   try {
     await api.removeLinkedMemorySource({ id: source.id });
@@ -209,7 +250,10 @@ export async function removeLinkedSource(
       removedId: source.id,
       feedback: {
         tone: "success",
-        text: `Unlinked "${source.name}". Its files were not changed.`,
+        text:
+          source.kind === "git"
+            ? `Unlinked "${source.name}". CoWork's copy was deleted; the repository was not changed.`
+            : `Unlinked "${source.name}". Its files were not changed.`,
       },
     };
   } catch (error) {

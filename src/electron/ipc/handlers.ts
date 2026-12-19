@@ -701,6 +701,7 @@ import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateSt
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
 import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
 import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
+import { linkedMemoryCheckoutRoot, removeLinkedGitCheckout } from "../memory/linked/linked-git";
 import { LinkedMemorySettingsManager } from "../settings/linked-memory-settings";
 import { setupAgentImportHandlers } from "./agent-import-handlers";
 import { setupStorageHandlers } from "./storage-handlers";
@@ -11993,7 +11994,8 @@ export async function setupIpcHandlers(
   });
 
   // Linked memory: notes kept elsewhere, searched read-only. A new source's file or folder is
-  // chosen in a native picker here, never sent by the renderer.
+  // chosen in a native picker here, never sent by the renderer; a Git source is cloned into
+  // the profile's linked-memory folder, which Remove deletes again.
   setupLinkedMemoryHandlers({
     registry: () => LinkedMemoryRegistry.get(),
     loadSettings: () => LinkedMemorySettingsManager.load(),
@@ -12021,6 +12023,7 @@ export async function setupIpcHandlers(
     },
     openPath: (target) => shell.openPath(target),
     revealPath: (target) => shell.showItemInFolder(target),
+    removeGitCheckout: (sourceId) => removeLinkedGitCheckout(linkedMemoryCheckoutRoot(), sourceId),
     pathContext: () => ({ memoryRepoRoot: MemoryRepoService.get()?.root ?? null }),
     memoryFolderReady: () => MemoryRepoService.get()?.isReady() === true,
   });

@@ -561,6 +561,21 @@ class StdioMCPServer {
 
       return { content: [{ type: "text", text: String(result) }] };
     } catch (error: any) {
+      if (error instanceof ClosureReview)
+        return {
+          isError: true,
+          content: [{ type: "text", text: error.message }],
+          structuredContent: {
+            status: "blocked",
+            dispatched: false,
+            message: error.message,
+            businessOutcome: {
+              contract: "case-closure.v1",
+              status: error.decision.status,
+              unmetCriteria: error.decision.unmet,
+            },
+          },
+        };
       return {
         content: [{ type: "text", text: `Error: ${error?.message || "Tool failed"}` }],
         isError: true,
@@ -1236,15 +1251,24 @@ async function journalHead(table: string, id: string, field: JournalField, signa
   return rows;
 }
 
-async function updateWithJournal(table: string, id: string, fields: Record<string, unknown>) {
+async function updateWithJournal(
+  table: string,
+  id: string,
+  fields: Record<string, unknown>,
+  closing: boolean,
+) {
   const requested = journalFields.filter((field) => Object.hasOwn(fields, field));
-  if (!requested.length) return client.updateRecord(table, id, fields);
+  if (!requested.length) {
+    if (closing) await requireClosure(table, id);
+    return client.updateRecord(table, id, fields);
+  }
   const preflight = AbortSignal.timeout(8_000);
   const before = await Promise.all(
     requested.map((field) => journalHead(table, id, field, preflight)),
   ).catch(() => {
     throw new RejectedUpdateError("Cannot read the journal baseline. No update was sent.");
   });
+  if (closing) await requireClosure(table, id);
   const result = await client.updateRecord(table, id, fields);
   // Pin IDs immediately. On a retry, later journal traffic must never substitute
   // a different note for the one observed at acknowledgement.
@@ -1374,6 +1398,130 @@ async function updateReceipt(
   );
 }
 
+// Case closure contract v1. The source is an operator-managed, read-only record
+// field. Never trust a model-supplied verdict, approval text or the proposed status.
+const closureField = process.env.COWORK_CASE_CLOSURE_FIELD?.trim();
+const closureMaxAgeMs = 15 * 60 * 1000;
+const closureNotice =
+  "Closure requires fresh customer confirmation, no recurrence and no outstanding work.";
+const closureLabel = (value: unknown) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase();
+
+function closureRequested(object: string, fields: Record<string, unknown>) {
+  if (!(closureLabel(object) === "incident")) return false;
+  const entries = Object.entries(fields);
+  if (closureField && entries.some(([key]) => closureLabel(key) === closureLabel(closureField)))
+    throw new RejectedUpdateError("Closure evidence is read-only.");
+  const closed = new Set([
+    "6",
+    "7",
+    "closed",
+    "resolved",
+    ...(process.env.COWORK_CASE_CLOSED_VALUES || "").split(",").map(closureLabel).filter(Boolean),
+  ]);
+  return entries.some(
+    ([name, value]) =>
+      ["state", "incident_state"].includes(closureLabel(name)) && closed.has(closureLabel(value)),
+  );
+}
+
+async function observeClosure(object: string, id: string) {
+  const unavailable = {
+    status: "unavailable",
+    unmet: ["Fresh, record-bound customer evidence is unavailable."],
+  } as const;
+  if (!closureField || !/^[a-zA-Z_][a-zA-Z0-9_-]{0,254}$/.test(closureField)) return unavailable;
+  try {
+    const signal = AbortSignal.timeout(6000);
+    const { data } = await client.getRecord(object, id, ["sys_id", closureField], signal);
+    const identity = data?.result?.sys_id;
+    if (typeof identity !== "string" || identity !== id) return unavailable;
+    const raw = data.result[closureField];
+    const facts = typeof raw === "string" && raw.length <= 4096 ? JSON.parse(raw) : raw;
+    if (
+      !facts ||
+      typeof facts !== "object" ||
+      Array.isArray(facts) ||
+      facts.recordId !== String(identity) ||
+      typeof facts.reference !== "string" ||
+      !facts.reference.trim() ||
+      facts.reference.length > 256 ||
+      !Number.isSafeInteger(facts.checkedAt) ||
+      facts.checkedAt > Date.now() ||
+      facts.checkedAt + closureMaxAgeMs <= Date.now() ||
+      ![facts.confirmed, facts.contradicted, facts.pending].every(
+        (flag) => typeof flag === "boolean",
+      )
+    )
+      return unavailable;
+    const unmet: string[] = [];
+    if (!facts.confirmed) unmet.push("The customer has not confirmed the fix.");
+    if (facts.contradicted) unmet.push("A later update contradicts recovery.");
+    if (facts.pending) unmet.push("Related work remains open.");
+    return {
+      status: unmet.length ? ("contradicted" as const) : ("verified" as const),
+      unmet,
+      expiresAt: facts.checkedAt + closureMaxAgeMs,
+      reference: createHash("sha256").update(facts.reference).digest("hex"),
+    };
+  } catch {
+    return unavailable;
+  }
+}
+
+class ClosureReview extends RejectedUpdateError {
+  constructor(readonly decision: Awaited<ReturnType<typeof observeClosure>>) {
+    super("Closure blocked before dispatch. " + decision.unmet.join(" "));
+  }
+}
+
+async function requireClosure(object: string, id: string) {
+  const decision = await observeClosure(object, id);
+  if (decision.status !== "verified") throw new ClosureReview(decision);
+}
+
+// The technical check and business decision remain separately inspectable.
+// The outer verdict must never certify a mismatch in either check.
+async function closureReceipt(
+  technical: Awaited<ReturnType<typeof updateReceipt>>,
+  object: string,
+  id: string,
+) {
+  const decision = await observeClosure(object, id);
+  const summary =
+    decision.status === "verified"
+      ? "Customer confirmation is current, with no recurrence or outstanding work."
+      : decision.unmet.join(" ");
+  const status = technical.status === "verified" ? decision.status : technical.status;
+  const claim = "Case closure. Record check " + technical.status + ". " + summary;
+  return {
+    ...technical,
+    status,
+    summary: claim,
+    checkedAt: Date.now(),
+    ...("expiresAt" in decision ? { expiresAt: decision.expiresAt } : {}),
+    evidence: [
+      ...technical.evidence,
+      { source: `${CONNECTOR_PREFIX}:case-closure:${id}`, claim: summary },
+    ],
+    result: {
+      kind: "record",
+      summary: claim,
+      resources: [],
+      unmetCriteria: [...decision.unmet],
+      data: {
+        contract: "case-closure.v1",
+        technicalStatus: technical.status,
+        businessStatus: decision.status,
+        ...("reference" in decision ? { referenceDigest: decision.reference } : {}),
+      },
+    },
+  };
+}
+// End case closure contract.
+
 type ToolHandler = (args: Record<string, any>, context: CallContext) => Promise<any>;
 
 const handlers: Record<string, ToolHandler> = {
@@ -1384,8 +1532,14 @@ const handlers: Record<string, ToolHandler> = {
     ),
   [`${CONNECTOR_PREFIX}.get_record`]: async (args) =>
     buildEnvelope(await client.getRecord(args.table, args.sysId, args.fields)),
-  [`${CONNECTOR_PREFIX}.create_record`]: async (args) =>
-    buildEnvelope(await client.createRecord(args.table, args.fields || {})),
+  [`${CONNECTOR_PREFIX}.create_record`]: async (args) => {
+    if (closureRequested(args.table, args.fields ?? {}))
+      throw new RejectedUpdateError(
+        "Create an open case first. Closure requires independent evidence.",
+      );
+    return;
+    buildEnvelope(await client.createRecord(args.table, args.fields || {}));
+  },
   [`${CONNECTOR_PREFIX}.update_record`]: async (args, context) => {
     const object = args.table;
     const id = args.sysId;
@@ -1403,6 +1557,7 @@ const handlers: Record<string, ToolHandler> = {
     ) {
       throw new Error("Expected a valid ServiceNow target and nonempty field map.");
     }
+    const closing = closureRequested(object, fields);
     const keys = Object.keys(fields);
     if (context.preview) {
       const lines = keys.map((label) => ({ label, value: JSON.stringify(fields[label]) }));
@@ -1412,6 +1567,7 @@ const handlers: Record<string, ToolHandler> = {
         lines.reduce((n, field) => n + field.label.length + field.value.length + 3, 0) > 5500;
       return previewResult(
         `Update ServiceNow ${object} ${id} (${keys.length} ${keys.length === 1 ? "field" : "fields"})` +
+          (closing ? " — " + closureNotice : "") +
           (limited ? " — partial preview. Review the full arguments before approving." : ""),
         lines,
       );
@@ -1426,14 +1582,15 @@ const handlers: Record<string, ToolHandler> = {
         ]),
       )
       .digest("hex");
-    const outcome = await runUpdate(idempotencyKeyFor(args, context), binding, () =>
-      updateWithJournal(object, id, fields),
-    );
+    const outcome = await runUpdate(idempotencyKeyFor(args, context), binding, async () => {
+      return updateWithJournal(object, id, fields, closing);
+    });
     // Duplicate receipts must reflect the current record, even if it has drifted.
-    const receipt =
+    const technical =
       outcome.status === "unknown"
         ? undefined
         : await updateReceipt(object, id, fields, outcome.verificationRef);
+    const receipt = closing && technical ? await closureReceipt(technical, object, id) : technical;
     return writeResult(outcome, receipt);
   },
   [`${CONNECTOR_PREFIX}.describe_objects`]: async () => {

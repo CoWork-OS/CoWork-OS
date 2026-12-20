@@ -59,7 +59,7 @@ const cases: Scenario[] = [
     id: "ab42",
     idArg: "sysId",
     fieldArg: "fields",
-    fields: { short_description: "Synthetic resolution", state: "6" },
+    fields: { short_description: "Synthetic resolution", state: "3" },
     method: "PATCH",
     path: "/table/incident/ab42",
     query: "sysparm_fields=sys_id,short_description,state",
@@ -73,7 +73,7 @@ const cases: Scenario[] = [
     id: "42",
     idArg: "id",
     fieldArg: "ticket",
-    fields: { status: "solved", priority: "low" },
+    fields: { status: "pending", priority: "low" },
     method: "PUT",
     path: "/tickets/42.json",
     body: (ticket) => ({ ticket }),
@@ -86,7 +86,7 @@ const cases: Scenario[] = [
     id: "500000000000042",
     idArg: "id",
     fieldArg: "fields",
-    fields: { Status: "Closed", Priority: "Low" },
+    fields: { Status: "Escalated", Priority: "Low" },
     method: "PATCH",
     path: "/sobjects/Case/500000000000042",
     query: "fields=Id,Status,Priority",
@@ -406,7 +406,7 @@ describe.each(cases)("$tool persistent reservations", (c) => {
 describe("independent append evidence", () => {
   const z = cases[3];
   const comment = { body: "Synthetic private body", public: false };
-  const ticket = { status: "solved", comment };
+  const ticket = { status: "pending", comment };
   const audit = { id: 71, ticket_id: 42, events: [{ type: "Comment", id: 12, ...comment }] };
   it.each([
     "valid",
@@ -460,7 +460,7 @@ describe("independent append evidence", () => {
   const n = cases[2];
   const author = "integration";
   const timestamp = "2026-01-02 12:00:00";
-  const snapshot = { sys_id: n.id, sys_updated_by: author, sys_updated_on: timestamp, state: "6" };
+  const snapshot = { sys_id: n.id, sys_updated_by: author, sys_updated_on: timestamp, state: "3" };
   const note = (element: string, hex: string) => ({
     sys_id: hex.repeat(32),
     name: "incident",
@@ -477,7 +477,7 @@ describe("independent append evidence", () => {
       const { fetchMock, call } = await fixture(n);
       const previous = note(field, "a"),
         next = note(field, "b");
-      const fields = { state: "6", [field]: next.value };
+      const fields = { state: "3", [field]: next.value };
       fetchMock
         .mockResolvedValueOnce(sn([previous]))
         .mockResolvedValueOnce(sn(snapshot))
@@ -518,7 +518,7 @@ describe("independent append evidence", () => {
     const { fetchMock, call } = await fixture(n);
     const first = note("comments", "a"),
       second = note("work_notes", "b");
-    const fields = { comments: first.value, work_notes: second.value, state: "6" };
+    const fields = { comments: first.value, work_notes: second.value, state: "3" };
     for (const data of [[], [], snapshot, [first], [second], snapshot, first, second])
       fetchMock.mockResolvedValueOnce(sn(data));
     expect(parseWriteReceipt(await call({ fields }))?.status).toBe("verified");

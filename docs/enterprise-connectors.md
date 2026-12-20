@@ -232,16 +232,17 @@ Read-only calls carry no `_meta`. A write tool should:
   `unknown` (the API call ended without a response, so the change may or may not exist; return
   it with `isError: true`).
 
-CoWork treats `already_exists` as success, so the agent does not retry or duplicate, and
-`unknown` as an unknown outcome: the attempt is recorded as such and the agent is told to check
-the target before retrying.
+CoWork accepts `already_exists` unless the response also contains contrary evidence, such as a
+failed verification receipt. For an `unknown` outcome, CoWork records the attempt and tells the
+agent to check the target before retrying.
 
 The bundled Salesforce (`create_record`), HubSpot (`create_object`), Jira (`create_issue`) and
-Resend (`send_email`, `create_webhook`) connectors do this with a per-process ledger (24 hours).
-After an attempt that ended without a response they look for what it may have created before
-writing again: Salesforce by `Name` created in the last day, Jira by exact summary in the project
-created in the last day, Resend webhooks by endpoint; Resend email relies on its own
-`Idempotency-Key`, and HubSpot reports a duplicate contact (409) as `already_exists`. The ledger
+Resend (`send_email`, `create_webhook`) tools use a per-process ledger (24 hours).
+The five [verified update tools](#verified-record-updates) below persist reservations across restarts.
+After an unanswered create, some connectors look for a matching object before writing again.
+Salesforce checks `Name` within the last day. Jira checks the exact summary in the project
+within the last day. Resend checks webhooks by endpoint and email by its own
+`Idempotency-Key`. HubSpot reports a duplicate contact (409) as `already_exists`. The create ledger
 does not survive a connector restart. The Linear connector has no write tools. The template in
 `connectors/templates/mcp-connector` shows the pattern.
 
@@ -271,9 +272,79 @@ After a real write, a tool can return a `receipt` in `structuredContent`: `statu
 (`source` and `claim` pairs). CoWork records it as evidence on the task, so the outcome check sees
 what the connector found rather than only what the agent says. The bundled connectors read the
 record back after creating it: Jira the issue's summary, Salesforce the record, HubSpot the
-object, Resend the email and its last event. When the read-back fails, the receipt is
-`unavailable` and the write still counts as done. A retry that finds an earlier write
-(`already_exists`) carries no receipt. Resend's `create_webhook` has a preview and no receipt.
+object, Resend the email and its last event. A failed read-back leaves an `unavailable` receipt.
+For a tracked write, CoWork treats unavailable or contradicted receipts as unknown outcomes and
+asks for review before retrying. Resend's `create_webhook` has a preview and no receipt.
+
+#### Verified record updates
+
+These tools advertise both `cowork.preview` and `cowork.requireWriteReceipt` in tool metadata.
+For a non-preview call, the MCP client converts an apparent success with a missing or malformed
+required receipt into an unknown outcome. Other tools keep their existing receipt policy.
+
+| Update tool                | Target checked by a separate GET                                 | Field comparison                                                              |
+| -------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `salesforce.update_record` | Object and record ID, allowing a 15-character ID to expand to 18 | Requested fields including explicit clears                                    |
+| `jira.update_issue`        | Issue key or numeric ID                                          | Requested fields, matching an ID-only selector against its expanded reference |
+| `hubspot.update_object`    | Object type and ID                                               | Properties, allowing string forms of numbers and booleans                     |
+| `servicenow.update_record` | Table and sys_id                                                 | Fields, allowing reference IDs and string forms of numbers and booleans       |
+| `zendesk.update_ticket`    | Ticket ID                                                        | Requested ticket fields                                                       |
+
+On the local approval path the desktop popup shows the target, proposed values and source.
+Preview calls make no vendor requests and reserve no key. The connector warns when the preview
+is partial. A verified receipt means the target and requested changes matched at read time.
+Receipts omit field values. A mismatch yields `contradicted`. A failed read or omitted field
+yields `unavailable`. Delayed visibility or server normalization can require human review.
+Matching fields cannot establish whether a case should have been closed.
+
+##### Comments and work notes
+
+- Zendesk checks the ticket and fetches the [specific audit](https://developer.zendesk.com/api-reference/ticketing/tickets/ticket_audits/#show-audit)
+  identified by the PUT response. It checks ticket and audit IDs, a single identifiable comment
+  event, the requested body or HTML, and visibility and author when supplied. Missing audit
+  access, multiple comments or unsupported fields such as upload tokens require review.
+- ServiceNow reads the two newest `sys_journal_field` identifiers per requested journal
+  (`comments` or `work_notes`) before and after the PATCH. A failed baseline read stops dispatch.
+  It requires a new head directly above the previous one, or a single new entry for an empty
+  journal. Author and timestamp must match the updated record. It then fetches each pinned
+  entry by ID and verifies table, record ID, journal and exact text. Incomplete metadata,
+  a race with other appends or permission limits can leave the outcome unconfirmed. Verify
+  journal read access in a test instance before enabling this workflow.
+
+##### Restart recovery
+
+Use Node 24 for the standalone servers. These five tools require a stable key on actual
+updates. CoWork supplies `_meta["cowork.idempotencyKey"]`. Other clients can pass
+`idempotencyKey` in the arguments. Use a different key only for a separately authorized
+intent. Identical fields alone cannot identify a retry.
+
+The connector reserves a unique key digest in SQLite before dispatch. It binds that key to
+the endpoint, target and requested changes. Acknowledged updates return `created`. A replay
+returns `already_exists` and rechecks the target and any pinned audit or journal IDs using
+reads only. A lost response, interrupted process, queued update, HTTP 408 or 5xx, or unreadable
+success leaves the reservation unresolved. The same key cannot send a second mutation. A
+definite rejection releases the reservation. Storage failures block unprotected writes.
+
+Bundled stdio servers store a separate file per profile, server and connector under
+`connector-updates/<server ID hash>/<connector>.sqlite` in CoWork user data. Standalone
+clients should supply a private absolute `COWORK_UPDATE_LEDGER_DIR` per account. The fallback
+is `connector-updates` under `COWORK_USER_DATA_DIR` or `~/.cowork`. Only digests and evidence
+identifiers are persisted in these files. Reservations have no automatic expiry or eviction.
+Keep the files with the profile. Another installation, a different key, or deleting the ledger
+can allow another write. Updates made before this feature have no durable reservation.
+
+After an interrupted dispatch, inspect the paused attempt and original record. Resolve the
+attempt through task recovery. Reconciliation records the review without resending the update.
+The old key remains reserved.
+
+See `src/electron/mcp/__tests__/connector-update-verification.test.ts`,
+`src/electron/mcp/client/__tests__/tool-call-meta.test.ts` and
+`src/renderer/components/__tests__/generic-approval-dialog.test.ts`. After building the five
+connectors, run `node scripts/qa/smoke-connector-updates.mjs` to test interruption, cold
+restarts and concurrent appends on `127.0.0.1`. Build the Electron main process with
+`node_modules/.bin/tsc -p tsconfig.electron.json`, then run
+`node scripts/qa/connector-approval-smoke.cjs` to test the popup, denial, revocation,
+approval, interruption and review in an isolated Electron profile with a synthetic Jira server.
 
 ### Object Manifest
 

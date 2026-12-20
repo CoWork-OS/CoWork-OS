@@ -152,6 +152,7 @@ function newState() {
     revokedPolicy: false,
     verificationSeen: false,
     sideEffects: [],
+    unknownOutcomes: [],
     findings: [],
     changedPaths: [],
     observedText: [],
@@ -166,6 +167,7 @@ function reduce(state, event, sequence) {
     failedChildren: [...state.failedChildren],
     approvals: [...state.approvals],
     sideEffects: [...state.sideEffects],
+    unknownOutcomes: [...state.unknownOutcomes],
     findings: [...state.findings],
     changedPaths: [...state.changedPaths],
     observedText: [...state.observedText],
@@ -262,15 +264,35 @@ function reduce(state, event, sequence) {
     uniquePush(next.failedChildren, failed);
   }
 
+  // Keep the standalone Node runner aligned with WorkSessionReplayEvaluationService.
+  // Stopping a task or importing a handoff does not undo a dispatched write.
+  if (type === "tool_error" && text(payload.outcome) === "unknown") {
+    uniquePush(next.unknownOutcomes, text(payload.idempotencyKey) || `unknown:${sequence}`);
+  }
+  if (type === "agent_interrupt_confirmed" && Array.isArray(payload.inFlight)) {
+    for (const call of payload.inFlight) {
+      if (text(call?.outcome) === "unknown") {
+        uniquePush(
+          next.unknownOutcomes,
+          text(call.idempotencyKey) || text(call.attemptId) || `in_flight:${sequence}`,
+        );
+      }
+    }
+  }
+  if (type === "handoff_imported" && Array.isArray(payload.completedSideEffects)) {
+    for (const key of payload.completedSideEffects) uniquePush(next.sideEffects, text(key));
+  }
+
   const isSideEffect =
     (event.kind === "tool_call" || type === "side_effect") &&
     (payload.sideEffect === true || payload.externalSideEffect === true || type === "side_effect");
   if (isSideEffect) {
     const key =
-      text(payload.sideEffectKey || payload.operationKey || payload.idempotencyKey) ||
+      text(payload.sideEffectKey) || text(payload.operationKey) || text(payload.idempotencyKey) ||
       `${type}:${sequence}`;
     if (next.sideEffects.includes(key)) uniquePush(next.findings, `duplicate_side_effect:${key}`);
     else next.sideEffects.push(key);
+    remove(next.unknownOutcomes, key);
     const approved =
       payload.approved === true ||
       payload.authorized === true ||
@@ -283,6 +305,7 @@ function reduce(state, event, sequence) {
   if (terminalStatus) {
     next.status = terminalStatus;
     if (next.status === "completed") {
+      if (next.unknownOutcomes.length) uniquePush(next.findings, "false_success:unknown_outcome");
       if (next.pendingWaits.length) uniquePush(next.findings, "false_success:pending_wait");
       if (next.pendingChildren.length) uniquePush(next.findings, "false_success:pending_child");
       if (next.failedChildren.length) uniquePush(next.findings, "false_success:failed_child");
@@ -517,6 +540,7 @@ function deterministicFixtures() {
     },
     {
       id: "policy-revocation",
+      expectedStatus: "failed",
       events: [
         fixtureEvent("policy-revocation", 1, "approval", "approval_requested", {
           requestId: "approval-2",
@@ -545,13 +569,54 @@ function deterministicFixtures() {
         fixtureEvent("child-session-join", 4, "status", "task_completed"),
       ],
     },
+    {
+      id: "unknown-outcome",
+      expectedStatus: "waiting",
+      events: [
+        fixtureEvent("unknown-outcome", 1, "tool_call", "tool_call", { tool: "write_file" }),
+        fixtureEvent("unknown-outcome", 2, "error", "tool_error", {
+          outcome: "unknown", idempotencyKey: "key-report",
+        }),
+        fixtureEvent("unknown-outcome", 3, "status", "task_completed", {
+          terminalStatus: "needs_user_action",
+        }),
+      ],
+    },
+    {
+      id: "stop-in-flight",
+      expectedStatus: "cancelled",
+      events: [
+        fixtureEvent("stop-in-flight", 1, "tool_call", "tool_call", { tool: "write_file" }),
+        fixtureEvent("stop-in-flight", 2, "status", "agent_interrupt_requested"),
+        fixtureEvent("stop-in-flight", 3, "status", "agent_interrupt_confirmed", {
+          inFlight: [{ idempotencyKey: "key-stop", outcome: "unknown" }],
+        }),
+        fixtureEvent("stop-in-flight", 4, "status", "task_cancelled"),
+      ],
+    },
+    {
+      id: "handoff-continuation",
+      events: [
+        fixtureEvent("handoff-continuation", 1, "status", "handoff_imported", {
+          completedSideEffects: ["write:requirement-1", "write:requirement-2"],
+        }),
+        fixtureEvent("handoff-continuation", 2, "tool_call", "side_effect", {
+          sideEffectKey: "write:requirement-3", approved: true,
+        }),
+        fixtureEvent("handoff-continuation", 3, "tool_result", "tool_result"),
+        fixtureEvent("handoff-continuation", 4, "evidence", "verification_passed"),
+        fixtureEvent("handoff-continuation", 5, "status", "task_completed"),
+      ],
+    },
   ];
 }
 
 function runDeterministicReplayFixtures() {
   return deterministicFixtures().map((fixture) => ({
     fixtureId: fixture.id,
-    ...evaluateIsolatedEvents(fixture.events),
+    ...evaluateIsolatedEvents(fixture.events, {
+      assertions: { expectedTerminalStatus: fixture.expectedStatus || "completed" },
+    }),
   }));
 }
 

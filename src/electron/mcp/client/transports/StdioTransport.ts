@@ -5,6 +5,8 @@
  * child processes and communicate via JSON-RPC over stdin/stdout.
  */
 
+import { createHash } from "node:crypto";
+import { getUserDataDir } from "../../../utils/user-data-dir";
 import { spawn, ChildProcess } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
@@ -224,6 +226,16 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
           return arg;
         });
         const spawnCommand = normalizeStdioSpawnCommand(command, resolvedArgs);
+
+        // A connector server keeps the same private reservations across reconnects.
+        // Separate installations of the same vendor can point at different accounts.
+        if (spawnCommand.args.some((arg) => LOCAL_CONNECTOR_SCRIPT_PATH_REGEX.test(arg))) {
+          processEnv.COWORK_UPDATE_LEDGER_DIR = path.join(
+            getUserDataDir(),
+            "connector-updates",
+            createHash("sha256").update(this.config.id).digest("hex"),
+          );
+        }
 
         // When launching local bundled connector scripts via Electron's executable,
         // force pure Node mode so macOS doesn't treat child connector processes as GUI apps.

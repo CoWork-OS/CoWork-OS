@@ -1,3 +1,9 @@
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import * as readline from "readline";
 
 // ==================== MCP Types ====================
@@ -97,6 +103,8 @@ type RequestResult = {
   nextCursor?: string;
 };
 
+class UnconfirmedUpdateError extends Error {}
+
 class HubSpotClient {
   constructor(private config: HubSpotConfig) {}
 
@@ -116,6 +124,7 @@ class HubSpotClient {
     objectType: string,
     objectId: string,
     properties?: string[],
+    signal?: AbortSignal,
   ): Promise<RequestResult> {
     const params = new URLSearchParams();
     if (properties && properties.length > 0) {
@@ -125,6 +134,9 @@ class HubSpotClient {
     return this.requestJson(
       "GET",
       `crm/v3/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(objectId)}${query ? `?${query}` : ""}`,
+      undefined,
+      0,
+      signal,
     );
   }
 
@@ -162,6 +174,7 @@ class HubSpotClient {
     path: string,
     body?: any,
     refreshAttempt = 0,
+    signal?: AbortSignal,
   ): Promise<RequestResult> {
     const start = Date.now();
     const url = `${this.getBaseUrl()}/${path.replace(/^\//, "")}`;
@@ -174,6 +187,7 @@ class HubSpotClient {
         "User-Agent": "CoWork-HubSpot-Connector/0.1.0",
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     });
 
     const durationMs = Date.now() - start;
@@ -181,17 +195,30 @@ class HubSpotClient {
 
     if (res.status === 401 && this.canRefresh() && refreshAttempt < 1) {
       await this.refreshAccessToken();
-      return this.requestJson(method, path, body, refreshAttempt + 1);
+      return this.requestJson(method, path, body, refreshAttempt + 1, signal);
     }
 
+    // A queued request can still run later, even if a GET already shows the requested values.
+    if (method === "PATCH" && res.status === 202) {
+      throw new UnconfirmedUpdateError("Update queued without final confirmation.");
+    }
     if (!res.ok) {
+      if (method === "PATCH" && (res.status === 408 || res.status >= 500)) {
+        throw new UnconfirmedUpdateError("Update response was inconclusive.");
+      }
       const message = await res.text();
+      if (method === "PATCH") throw new RejectedUpdateError(message || "Update rejected.");
       throw new Error(message || `HubSpot API error (${res.status})`);
     }
 
     let data: any = null;
     if (res.status !== 204) {
-      data = await res.json();
+      try {
+        data = await res.json();
+      } catch (error) {
+        if (method === "PATCH") throw new UnconfirmedUpdateError("Unreadable update response.");
+        throw error;
+      }
     }
 
     const nextCursor = data?.paging?.next?.after;
@@ -274,7 +301,7 @@ type ToolProvider = {
 //   created         the write ran now;
 //   already_exists  an earlier attempt with this key made the change, so it was not made again;
 //   unknown         the API call ended without a response: the change may or may not exist.
-// The ledger lives in this connector process for 24 hours. It covers a retry after CoWork lost
+// The create ledger lives in this connector process for 24 hours. It covers a retry after CoWork lost
 // the response; it does not survive a connector restart.
 
 const IDEMPOTENCY_META_KEY = "cowork.idempotencyKey";
@@ -311,6 +338,7 @@ function isNoResponseError(error: any): boolean {
   if (/^(ENOTFOUND|ECONNREFUSED|EAI_AGAIN|CERT_|ERR_TLS|UNABLE_TO)/.test(code)) return false;
   return (
     error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
     /fetch failed|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|other side closed/i.test(
       `${error?.message ?? ""} ${code}`,
     )
@@ -376,6 +404,79 @@ class IdempotencyLedger {
 }
 
 const ledger = new IdempotencyLedger();
+
+// Durable update reservations. Keep this block identical in the five standalone servers.
+// A committed NULL reference means "possibly dispatched". Never expire or steal that key.
+class RejectedUpdateError extends Error {}
+
+async function runUpdate(
+  key: string | undefined,
+  binding: string,
+  write: () => Promise<RequestResult & { verificationRef?: string }>,
+): Promise<WriteOutcome & { verificationRef?: string }> {
+  if (!key) throw new Error("Update requires a stable idempotency key.");
+  const digest = createHash("sha256").update(key).digest("hex");
+  const directory =
+    process.env.COWORK_UPDATE_LEDGER_DIR ||
+    join(process.env.COWORK_USER_DATA_DIR || join(homedir(), ".cowork"), "connector-updates");
+  const unknown = {
+    status: "unknown" as const,
+    message: "Update unconfirmed. Check the original record before retrying.",
+  };
+  let db: DatabaseSync | undefined;
+  try {
+    if (!isAbsolute(directory)) throw new Error("Expected an absolute ledger directory");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    db = new DatabaseSync(join(directory, CONNECTOR_PREFIX + ".sqlite"));
+    db.prepare("PRAGMA busy_timeout = 2000").get();
+    db.prepare("PRAGMA synchronous = FULL").run();
+    if (db.prepare("PRAGMA synchronous").get()?.synchronous !== 2)
+      throw new Error("Durable commits unavailable");
+    db.prepare(`CREATE TABLE IF NOT EXISTS updates (
+      digest TEXT PRIMARY KEY, binding TEXT NOT NULL, reference TEXT
+    ) WITHOUT ROWID`).run();
+    // Each statement commits separately. No database lock is held during network IO.
+    const claim = db
+      .prepare("INSERT INTO updates (digest,binding) VALUES (?,?) ON CONFLICT(digest) DO NOTHING")
+      .run(digest, binding);
+    if (!claim.changes) {
+      const row = db.prepare("SELECT binding,reference FROM updates WHERE digest=?").get(digest);
+      if (!row || row.binding !== binding) {
+        throw new RejectedUpdateError("This key belongs to a different update.");
+      }
+      return typeof row.reference === "string"
+        ? { status: "already_exists", verificationRef: row.reference }
+        : unknown;
+    }
+    let result;
+    try {
+      result = await write();
+    } catch (error) {
+      // Only a definitive rejection can release a reservation. Connection loss,
+      // cancellation and process death must leave the pending row in place.
+      if (error instanceof RejectedUpdateError) {
+        db.prepare("DELETE FROM updates WHERE digest=? AND reference IS NULL").run(digest);
+        throw error;
+      }
+      return unknown;
+    }
+    const reference = result.verificationRef ?? "";
+    const ack = db
+      .prepare("UPDATE updates SET reference=? WHERE digest=? AND binding=? AND reference IS NULL")
+      .run(reference, digest, binding);
+    if (ack.changes !== 1) return unknown;
+    return { status: "created", result, verificationRef: reference };
+  } catch (error) {
+    if (error instanceof RejectedUpdateError) throw error;
+    return {
+      ...unknown,
+      message: "Could not confirm the durable update state. Check the record before retrying.",
+    };
+  } finally {
+    db?.close();
+  }
+}
+// End durable update reservations.
 
 // ==================== Preview and receipts ====================
 //
@@ -449,7 +550,7 @@ function writeResult(outcome: WriteOutcome, envelope: (result: any) => any, rece
   return {
     ...envelope(outcome.result),
     status: outcome.status,
-    ...(receipt && outcome.status === "created" ? { receipt } : {}),
+    ...(receipt ? { receipt } : {}),
     ...(outcome.status === "already_exists"
       ? {
           message:
@@ -842,6 +943,8 @@ const OBJECT_MANIFEST = {
     {
       name: `${CONNECTOR_PREFIX}.update_object`,
       effect: "update",
+      preview: true,
+      receipt: true,
       risk: "external_write",
       objectArg: "objectType",
       recordIdArg: "id",
@@ -922,10 +1025,15 @@ const tools: MCPTool[] = [
   },
   {
     name: `${CONNECTOR_PREFIX}.update_object`,
+    _meta: { ...PREVIEW_TOOL_META, "cowork.requireWriteReceipt": true },
     description: "Update a CRM object",
     inputSchema: {
       type: "object",
       properties: {
+        idempotencyKey: {
+          type: "string",
+          description: "Stable update key when the host does not supply one",
+        },
         objectType: {
           type: "string",
           description: "Object type (e.g., contacts, companies, deals)",
@@ -955,6 +1063,54 @@ const config: HubSpotConfig = {
 };
 
 const client = new HubSpotClient(config);
+
+/** Only the independent GET can verify an update. Field values stay out of task evidence. */
+async function updateReceipt(object: string, id: string, fields: Record<string, unknown>) {
+  const keys = Object.keys(fields);
+  const receipt = (status: "verified" | "contradicted" | "unavailable", claim: string) => ({
+    status,
+    summary: `HubSpot ${object} ${id}: ${claim}`,
+    checkedAt: Date.now(),
+    evidence: [{ source: `hubspot:${object}:${id}`, claim }],
+  });
+  const readBack = async (signal: AbortSignal) => {
+    const { data } = await client.getObject(object, id, keys, signal);
+    return { identity: data?.id, values: data?.properties };
+  };
+  const observed = await readBack(AbortSignal.timeout(10_000)).catch(() => null);
+  const identity = observed?.identity;
+  if (!(typeof identity === "string" && identity.length) && !Number.isSafeInteger(identity)) {
+    return receipt("unavailable", "Read-back did not identify the record.");
+  }
+  if (String(identity) !== id)
+    return receipt("contradicted", "Read-back identified a different record.");
+  const record = observed?.values;
+  if (!record || typeof record !== "object" || Array.isArray(record))
+    return receipt("unavailable", "Read-back omitted requested fields.");
+  let missing = false;
+  for (const key of keys) {
+    if (!Object.hasOwn(record, key)) {
+      missing = true;
+      continue;
+    }
+    const expected = fields[key];
+    const actual = record[key];
+    // These APIs commonly expose numeric and boolean property values as strings.
+    if (
+      (typeof expected === "boolean" || typeof expected === "number") &&
+      actual === String(expected)
+    )
+      continue;
+    if (!isDeepStrictEqual(actual, expected)) {
+      return receipt("contradicted", "Read-back differs from the requested fields.");
+    }
+  }
+  if (missing) return receipt("unavailable", "Read-back omitted requested fields.");
+  return receipt(
+    "verified",
+    `Read-back matched ${keys.length} requested ${keys.length === 1 ? "field" : "fields"}.`,
+  );
+}
 
 type ToolHandler = (args: Record<string, any>, context: CallContext) => Promise<any>;
 
@@ -1013,9 +1169,54 @@ const handlers: Record<string, ToolHandler> = {
       : undefined;
     return writeResult(outcome, (result) => buildEnvelope(result), receipt);
   },
-  [`${CONNECTOR_PREFIX}.update_object`]: async (args) => {
-    const result = await client.updateObject(args.objectType, args.id, args.properties || {});
-    return buildEnvelope(result);
+  [`${CONNECTOR_PREFIX}.update_object`]: async (args, context) => {
+    const object = args.objectType;
+    const id = args.id;
+    const fields = args.properties;
+    if (
+      typeof object !== "string" ||
+      !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,254}$/.test(object) ||
+      typeof id !== "string" ||
+      !/^[A-Za-z0-9_-]{1,255}$/.test(id) ||
+      !fields ||
+      typeof fields !== "object" ||
+      Array.isArray(fields) ||
+      !Object.keys(fields).length ||
+      Object.keys(fields).some(
+        (key) => !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(key) || key === "hs_object_id",
+      )
+    ) {
+      throw new Error("Expected a valid HubSpot target and nonempty field map.");
+    }
+    const keys = Object.keys(fields);
+    if (context.preview) {
+      const lines = keys.map((label) => ({ label, value: JSON.stringify(fields[label]) }));
+      const limited =
+        lines.length > 40 ||
+        lines.some(({ label, value }) => label.length > 80 || value.length > 1000) ||
+        lines.reduce((n, field) => n + field.label.length + field.value.length + 3, 0) > 5500;
+      return previewResult(
+        `Update HubSpot ${object} ${id} (${keys.length} ${keys.length === 1 ? "field" : "fields"})` +
+          (limited ? " — partial preview. Review the full arguments before approving." : ""),
+        lines,
+      );
+    }
+    const binding = createHash("sha256")
+      .update(
+        JSON.stringify([config.baseUrl, object, id, keys.sort().map((key) => [key, fields[key]])]),
+      )
+      .digest("hex");
+    const outcome = await runUpdate(idempotencyKeyFor(args, context), binding, () =>
+      client.updateObject(object, id, fields),
+    );
+    // Duplicate receipts must reflect the current record, even if it has drifted.
+    const receipt =
+      outcome.status === "unknown" ? undefined : await updateReceipt(object, id, fields);
+    return writeResult(
+      outcome,
+      (result) => (result ? buildEnvelope(result) : { ok: true }),
+      receipt,
+    );
   },
   [`${CONNECTOR_PREFIX}.describe_objects`]: async () => ({
     content: [{ type: "text", text: JSON.stringify(OBJECT_MANIFEST) }],

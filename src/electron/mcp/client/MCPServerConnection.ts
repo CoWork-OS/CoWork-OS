@@ -22,12 +22,14 @@ import {
   MCP_IDEMPOTENCY_META_KEY,
   MCP_METHODS,
   MCP_PREVIEW_META_KEY,
+  MCP_REQUIRE_WRITE_RECEIPT_META_KEY,
   JSONRPCNotification,
   JSONRPCResponse,
   JSONRPCRequest,
   MCPToolCallOptions,
 } from "../types";
 import { StdioTransport } from "./transports/StdioTransport";
+import { parseWriteReceipt } from "../write-preview";
 import { legacyOnlyServers } from "./legacy-only-servers";
 import { SSETransport } from "./transports/SSETransport";
 import { WebSocketTransport } from "./transports/WebSocketTransport";
@@ -406,7 +408,24 @@ export class MCPServerConnection extends EventEmitter {
         { beforeSend, signal: options.signal },
       );
 
-      return redactMcpCallResult(result as MCPCallResult);
+      const reply = redactMcpCallResult(result as MCPCallResult);
+      // A connector that promises verification cannot fall back to a text-only
+      // success. Preserve real negative receipts for the task evidence recorder.
+      if (
+        !options.preview &&
+        tool._meta?.[MCP_REQUIRE_WRITE_RECEIPT_META_KEY] === true &&
+        !reply?.isError &&
+        !parseWriteReceipt(reply)
+      ) {
+        const message =
+          "Missing or invalid update receipt. Check the original record before retrying.";
+        return {
+          isError: true,
+          content: [{ type: "text", text: message }],
+          structuredContent: { status: "unknown", message },
+        };
+      }
+      return reply;
     } catch (error: Any) {
       logger.error("Tool call failed:", error);
       throw new Error(`Tool ${name} failed: ${error.message}`);

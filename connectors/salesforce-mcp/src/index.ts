@@ -1,3 +1,9 @@
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import * as readline from "readline";
 
 // ==================== MCP Types ====================
@@ -107,6 +113,8 @@ type RequestResult = {
   nextCursor?: string;
 };
 
+class UnconfirmedUpdateError extends Error {}
+
 class SalesforceClient {
   private config: SalesforceConfig;
 
@@ -133,12 +141,21 @@ class SalesforceClient {
     );
   }
 
-  async getRecord(objectName: string, recordId: string, fields?: string[]): Promise<RequestResult> {
+  async getRecord(
+    objectName: string,
+    recordId: string,
+    fields?: string[],
+    signal?: AbortSignal,
+  ): Promise<RequestResult> {
     const query =
       fields && fields.length > 0 ? `?fields=${encodeURIComponent(fields.join(","))}` : "";
     return this.requestJson(
       "GET",
       `sobjects/${encodeURIComponent(objectName)}/${encodeURIComponent(recordId)}${query}`,
+      undefined,
+      false,
+      0,
+      signal,
     );
   }
 
@@ -209,14 +226,29 @@ class SalesforceClient {
     const rateLimit = parseRateLimit(res.headers.get("sforce-limit-info"));
     const vendorRequestId = res.headers.get("sforce-request-id") || undefined;
 
+    // A queued request can still run later, even if a GET already shows the requested values.
+    if (method === "PATCH" && res.status === 202) {
+      throw new UnconfirmedUpdateError("Update queued without final confirmation.");
+    }
     if (!res.ok) {
+      if (method === "PATCH" && (res.status === 408 || res.status >= 500)) {
+        throw new UnconfirmedUpdateError(
+          `Salesforce did not confirm the update (HTTP ${res.status}).`,
+        );
+      }
       const message = await this.extractErrorMessage(res);
+      if (method === "PATCH") throw new RejectedUpdateError(message || "Update rejected.");
       throw new Error(message);
     }
 
     let data: any = null;
     if (res.status !== 204) {
-      data = await res.json();
+      try {
+        data = await res.json();
+      } catch (error) {
+        if (method === "PATCH") throw new UnconfirmedUpdateError("Unreadable update response.");
+        throw error;
+      }
     }
 
     const nextCursor = data?.nextRecordsUrl;
@@ -389,7 +421,7 @@ type ToolProvider = {
 //   created         the write ran now;
 //   already_exists  an earlier attempt with this key made the change, so it was not made again;
 //   unknown         the API call ended without a response: the change may or may not exist.
-// The ledger lives in this connector process for 24 hours. It covers a retry after CoWork lost
+// The create ledger lives in this connector process for 24 hours. It covers a retry after CoWork lost
 // the response; it does not survive a connector restart.
 
 const IDEMPOTENCY_META_KEY = "cowork.idempotencyKey";
@@ -426,6 +458,7 @@ function isNoResponseError(error: any): boolean {
   if (/^(ENOTFOUND|ECONNREFUSED|EAI_AGAIN|CERT_|ERR_TLS|UNABLE_TO)/.test(code)) return false;
   return (
     error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
     /fetch failed|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|other side closed/i.test(
       `${error?.message ?? ""} ${code}`,
     )
@@ -491,6 +524,79 @@ class IdempotencyLedger {
 }
 
 const ledger = new IdempotencyLedger();
+
+// Durable update reservations. Keep this block identical in the five standalone servers.
+// A committed NULL reference means "possibly dispatched". Never expire or steal that key.
+class RejectedUpdateError extends Error {}
+
+async function runUpdate(
+  key: string | undefined,
+  binding: string,
+  write: () => Promise<RequestResult & { verificationRef?: string }>,
+): Promise<WriteOutcome & { verificationRef?: string }> {
+  if (!key) throw new Error("Update requires a stable idempotency key.");
+  const digest = createHash("sha256").update(key).digest("hex");
+  const directory =
+    process.env.COWORK_UPDATE_LEDGER_DIR ||
+    join(process.env.COWORK_USER_DATA_DIR || join(homedir(), ".cowork"), "connector-updates");
+  const unknown = {
+    status: "unknown" as const,
+    message: "Update unconfirmed. Check the original record before retrying.",
+  };
+  let db: DatabaseSync | undefined;
+  try {
+    if (!isAbsolute(directory)) throw new Error("Expected an absolute ledger directory");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    db = new DatabaseSync(join(directory, CONNECTOR_PREFIX + ".sqlite"));
+    db.prepare("PRAGMA busy_timeout = 2000").get();
+    db.prepare("PRAGMA synchronous = FULL").run();
+    if (db.prepare("PRAGMA synchronous").get()?.synchronous !== 2)
+      throw new Error("Durable commits unavailable");
+    db.prepare(`CREATE TABLE IF NOT EXISTS updates (
+      digest TEXT PRIMARY KEY, binding TEXT NOT NULL, reference TEXT
+    ) WITHOUT ROWID`).run();
+    // Each statement commits separately. No database lock is held during network IO.
+    const claim = db
+      .prepare("INSERT INTO updates (digest,binding) VALUES (?,?) ON CONFLICT(digest) DO NOTHING")
+      .run(digest, binding);
+    if (!claim.changes) {
+      const row = db.prepare("SELECT binding,reference FROM updates WHERE digest=?").get(digest);
+      if (!row || row.binding !== binding) {
+        throw new RejectedUpdateError("This key belongs to a different update.");
+      }
+      return typeof row.reference === "string"
+        ? { status: "already_exists", verificationRef: row.reference }
+        : unknown;
+    }
+    let result;
+    try {
+      result = await write();
+    } catch (error) {
+      // Only a definitive rejection can release a reservation. Connection loss,
+      // cancellation and process death must leave the pending row in place.
+      if (error instanceof RejectedUpdateError) {
+        db.prepare("DELETE FROM updates WHERE digest=? AND reference IS NULL").run(digest);
+        throw error;
+      }
+      return unknown;
+    }
+    const reference = result.verificationRef ?? "";
+    const ack = db
+      .prepare("UPDATE updates SET reference=? WHERE digest=? AND binding=? AND reference IS NULL")
+      .run(reference, digest, binding);
+    if (ack.changes !== 1) return unknown;
+    return { status: "created", result, verificationRef: reference };
+  } catch (error) {
+    if (error instanceof RejectedUpdateError) throw error;
+    return {
+      ...unknown,
+      message: "Could not confirm the durable update state. Check the record before retrying.",
+    };
+  } finally {
+    db?.close();
+  }
+}
+// End durable update reservations.
 
 // ==================== Preview and receipts ====================
 //
@@ -564,7 +670,7 @@ function writeResult(outcome: WriteOutcome, envelope: (result: any) => any, rece
   return {
     ...envelope(outcome.result),
     status: outcome.status,
-    ...(receipt && outcome.status === "created" ? { receipt } : {}),
+    ...(receipt ? { receipt } : {}),
     ...(outcome.status === "already_exists"
       ? {
           message:
@@ -876,14 +982,18 @@ const tools: MCPTool[] = [
   },
   {
     name: `${CONNECTOR_PREFIX}.update_record`,
-    description: "Update a Salesforce record",
+    _meta: { ...PREVIEW_TOOL_META, "cowork.requireWriteReceipt": true },
+    description: "Update a Salesforce record and check the requested fields by reading it back",
     inputSchema: {
       type: "object",
       properties: {
         object: { type: "string", description: "Salesforce object name (e.g., Account)" },
         id: { type: "string", description: "Salesforce record id" },
         fields: { type: "object", description: "Field map for update" },
-        idempotencyKey: { type: "string", description: "Optional idempotency key (best-effort)" },
+        idempotencyKey: {
+          type: "string",
+          description: "Stable update key when the host does not supply one",
+        },
         requestId: { type: "string", description: "Optional request id for tracing" },
       },
       required: ["object", "id", "fields"],
@@ -1226,6 +1336,8 @@ const SALESFORCE_MANIFEST_TOOLS: ManifestTool[] = [
     risk: "external_write",
     objectArg: "object",
     recordIdArg: "id",
+    preview: true,
+    receipt: true,
   },
 ];
 
@@ -1444,6 +1556,48 @@ async function describeSalesforceObjects(): Promise<ObjectManifest> {
   return salesforceManifest(SALESFORCE_OBJECTS);
 }
 
+/** Check only the requested fields. Do not copy customer values into task evidence. */
+async function updateReceipt(object: string, id: string, fields: Record<string, unknown>) {
+  const keys = Object.keys(fields);
+  const receipt = (status: "verified" | "contradicted" | "unavailable", claim: string) => ({
+    status,
+    summary: `Salesforce ${object} ${id}: ${claim}`,
+    checkedAt: Date.now(),
+    evidence: [{ source: `salesforce:${object}:${id}`, claim }],
+  });
+  let record: Record<string, unknown> | null;
+  try {
+    const read = await client.getRecord(object, id, ["Id", ...keys], AbortSignal.timeout(10_000));
+    record = read.data;
+  } catch {
+    return receipt("unavailable", "Update acknowledged but read-back failed.");
+  }
+  if (!record || typeof record.Id !== "string" || !record.Id) {
+    return receipt("unavailable", "Read-back did not identify the record.");
+  }
+  // Salesforce may expand a case-sensitive 15-character ID to its 18-character form.
+  if (
+    record.Id !== id &&
+    !(id.length === 15 && record.Id.length === 18 && record.Id.startsWith(id))
+  ) {
+    return receipt("contradicted", "Read-back identified a different record.");
+  }
+  let missing = false;
+  for (const key of keys) {
+    if (!Object.hasOwn(record, key)) missing = true;
+    else if (!isDeepStrictEqual(record[key], fields[key])) {
+      return receipt("contradicted", "Read-back differs from the requested fields.");
+    }
+  }
+  if (missing) {
+    return receipt("unavailable", "Read-back omitted requested fields.");
+  }
+  return receipt(
+    "verified",
+    `Read-back matched ${keys.length} requested ${keys.length === 1 ? "field" : "fields"}.`,
+  );
+}
+
 type ToolHandler = (args: Record<string, any>, context: CallContext) => Promise<any>;
 
 const handlers: Record<string, ToolHandler> = {
@@ -1508,12 +1662,57 @@ const handlers: Record<string, ToolHandler> = {
       : undefined;
     return writeResult(outcome, (result) => buildEnvelope(result, args.requestId), receipt);
   },
-  [`${CONNECTOR_PREFIX}.update_record`]: async (args) => {
-    const warnings = args.idempotencyKey
-      ? ["Salesforce does not natively support idempotency keys; handled best-effort."]
-      : [];
-    const result = await client.updateRecord(args.object, args.id, args.fields || {});
-    return buildEnvelope(result, args.requestId, warnings);
+  [`${CONNECTOR_PREFIX}.update_record`]: async (args, context) => {
+    const { object, id, fields } = args;
+    if (
+      typeof object !== "string" ||
+      !/^[A-Za-z][A-Za-z0-9_]{0,254}$/.test(object) ||
+      typeof id !== "string" ||
+      !/^[A-Za-z0-9]{1,18}$/.test(id) ||
+      !fields ||
+      typeof fields !== "object" ||
+      Array.isArray(fields) ||
+      !Object.keys(fields).length ||
+      Object.keys(fields).some((key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || /^id$/i.test(key))
+    ) {
+      throw new Error("Expected a Salesforce object, record ID and nonempty field map.");
+    }
+    const keys = Object.keys(fields);
+    if (context.preview) {
+      const lines = keys.map((label) => ({ label, value: JSON.stringify(fields[label]) }));
+      const limited =
+        lines.length > 40 ||
+        lines.some(({ label, value }) => label.length > 80 || value.length > 1000) ||
+        lines.reduce((n, field) => n + field.label.length + field.value.length + 3, 0) > 5500;
+      return previewResult(
+        `Update Salesforce ${object} ${id} (${keys.length} ${keys.length === 1 ? "field" : "fields"})` +
+          (limited ? " — partial preview. Review the full arguments before approving." : ""),
+        lines,
+      );
+    }
+    // Bind explicit keys too, without retaining customer field values in the ledger.
+    const binding = createHash("sha256")
+      .update(
+        JSON.stringify([
+          config.instanceUrl,
+          object,
+          id,
+          keys.sort().map((key) => [key, fields[key]]),
+        ]),
+      )
+      .digest("hex");
+    const outcome = await runUpdate(idempotencyKeyFor(args, context), binding, () =>
+      client.updateRecord(object, id, fields),
+    );
+    // Re-check acknowledged duplicates too. A failed read must never become
+    // a successful task just because the next call returned already_exists.
+    const receipt =
+      outcome.status === "unknown" ? undefined : await updateReceipt(object, id, fields);
+    return writeResult(
+      outcome,
+      (result) => (result ? buildEnvelope(result, args.requestId) : { ok: true }),
+      receipt,
+    );
   },
   [`${CONNECTOR_PREFIX}.describe_objects`]: async () => {
     const manifest = await describeSalesforceObjects();

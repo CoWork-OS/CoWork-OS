@@ -7,6 +7,8 @@ import { codexComputerUseAppConsent, isCodexComputerUseServer } from "../codex-c
  */
 
 import { EventEmitter } from "events";
+import { connectorPauseStore } from "../connector-pause";
+import { resolveMcpToolPolicy } from "../resolve-tool-policy";
 import { mcpReadReviewRoute } from "../configuration-authority";
 import {
   MCPServerConfig,
@@ -108,6 +110,7 @@ export class MCPServerConnection extends EventEmitter {
   private transport: MCPTransport | null = null;
   /** `config` with vault references resolved, for the current connection only. */
   private transportConfig: MCPServerConfig | null = null;
+  private currentConfig: () => MCPServerConfig | undefined;
   private connectedReadReviewRoute?: string;
   private status: MCPConnectionStatus = "disconnected";
   private serverInfo: MCPServerInfo | null = null;
@@ -130,17 +133,19 @@ export class MCPServerConnection extends EventEmitter {
   private intentionalDisconnect = false;
   private subscribedResourceUris = new Set<string>();
   private toolCallQueue: Promise<void> = Promise.resolve();
-  private activeToolCall: MCPToolCallOptions | null = null;
+  private activeToolCall: (MCPToolCallOptions & { name: string }) | null = null;
 
   constructor(
     config: MCPServerConfig,
     options: {
+      currentConfig?: () => MCPServerConfig | undefined;
       maxReconnectAttempts?: number;
       reconnectDelayMs?: number;
     } = {},
   ) {
     super();
     this.config = config;
+    this.currentConfig = options.currentConfig ?? (() => this.config);
     this.maxReconnectAttempts = options.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 1000;
   }
@@ -345,6 +350,11 @@ export class MCPServerConnection extends EventEmitter {
     args: Record<string, Any> = {},
     options: MCPToolCallOptions = {},
   ): Promise<MCPCallResult> {
+    // Pin admission before queueing. Prior approvals cannot be revived by a pause/resume.
+    options = {
+      ...options,
+      pauseRevision: options.pauseRevision ?? connectorPauseStore().revision(),
+    };
     // Stdio elicitation has no reliable parent request ID. Serialize calls so an
     // approval can only reach the task that owns the currently executing call.
     if (this.config.transport !== "stdio") return this.executeToolCall(name, args, options);
@@ -354,7 +364,7 @@ export class MCPServerConnection extends EventEmitter {
       release = resolve;
     });
     await previous;
-    const context = { ...options };
+    const context = { ...options, name };
     this.activeToolCall = context;
     try {
       if (context.signal?.aborted) throw new Error("MCP tool call cancelled");
@@ -380,9 +390,34 @@ export class MCPServerConnection extends EventEmitter {
       throw new Error(`Tool ${name} not found on server ${this.config.name}`);
     }
 
+    const guard = connectorPauseStore().track(
+      {
+        workspaceId: options.workspaceId,
+        serverId: this.config.id,
+        tool: name,
+        taskId: options.taskId,
+        attemptId: options.attemptId,
+      },
+      options.pauseRevision ?? 0,
+      () => {
+        const server = this.currentConfig();
+        const current = this.tools.find((t) => t.name === name);
+        if (
+          !server ||
+          !current ||
+          server.id !== this.config.id ||
+          !this.hasReadReviewRoute(server.reviewedReadOnlyRoute)
+        )
+          return undefined;
+        return resolveMcpToolPolicy({ ...current, serverToolName: name }, server).reviewedReadOnly
+          ? server.reviewedReadOnlyRoute
+          : undefined;
+      },
+    );
     const transport = this.transport;
     const beforeSend = async () => {
       if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+      guard.assertCurrent();
       await options.beforeSend?.();
       if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
       if (
@@ -394,6 +429,8 @@ export class MCPServerConnection extends EventEmitter {
     };
     await beforeSend();
 
+    guard.assertCurrent();
+    let returned = false;
     logger.debug(`Calling tool ${name} on ${this.config.name}`);
 
     try {
@@ -405,7 +442,7 @@ export class MCPServerConnection extends EventEmitter {
           arguments: args,
           ...(meta ? { _meta: meta } : {}),
         },
-        { beforeSend, signal: options.signal },
+        { beforeSend, signal: options.signal, dispatch: guard.dispatch },
       );
 
       const reply = redactMcpCallResult(result as MCPCallResult);
@@ -425,10 +462,16 @@ export class MCPServerConnection extends EventEmitter {
           structuredContent: { status: "unknown", message },
         };
       }
+      // A response (including a refusal) ends transport uncertainty. It never proves a write.
+      returned =
+        !!reply &&
+        (reply.structuredContent as { status?: string } | undefined)?.status !== "unknown";
       return reply;
     } catch (error: Any) {
       logger.error("Tool call failed:", error);
       throw new Error(`Tool ${name} failed: ${error.message}`);
+    } finally {
+      guard.finish(returned);
     }
   }
 
@@ -735,7 +778,18 @@ export class MCPServerConnection extends EventEmitter {
         ) {
           result = { action: "cancel" };
         } else if (result.action === "accept") {
-          result = { action: "accept", content: {} };
+          const sendResponse = transport.sendResponse.bind(transport);
+          const response = connectorPauseStore().authorize(
+            { workspaceId: context.workspaceId, serverId: this.config.id, tool: context.name },
+            context.pauseRevision ?? 0,
+            () =>
+              sendResponse({
+                jsonrpc: "2.0",
+                id: request.id,
+                result: { action: "accept", content: {} },
+              }),
+          );
+          return response;
         }
       } catch {
         result = { action: "cancel" };

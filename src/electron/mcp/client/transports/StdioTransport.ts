@@ -11,6 +11,7 @@ import { spawn, ChildProcess } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
 import {
+  type MCPTransportRequestOptions,
   MCPTransport,
   MCPServerConfig,
   JSONRPCRequest,
@@ -404,7 +405,11 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
   /**
    * Send a JSON-RPC request and wait for response
    */
-  async sendRequest(method: string, params?: Record<string, Any>): Promise<Any> {
+  async sendRequest(
+    method: string,
+    params?: Record<string, Any>,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<Any> {
     if (!this.connected || !this.process?.stdin?.writable) {
       throw new Error(
         this.lastCloseError ? `Not connected: ${this.lastCloseError.message}` : "Not connected",
@@ -445,7 +450,10 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
 
       try {
         const message = JSON.stringify(request) + "\n";
-        this.process!.stdin!.write(message);
+        if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+        const send = () => this.process!.stdin!.write(message);
+        if (options.dispatch) options.dispatch(send);
+        else send();
       } catch (error) {
         this.pendingRequests.delete(id);
         clearTimeout(timeout);

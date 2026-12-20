@@ -31,6 +31,21 @@ Benefits:
 - Works with existing CoWork MCP settings, registry, and tool discovery.
 - Avoids duplicate surfaces where native integrations are the better default.
 
+## Emergency pause for MCP writes
+
+In the desktop app select the affected workspace and open **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Choose **All MCP servers** or a single server, select the reason and click **Pause writes**. A visible pause shows the actor, time and revision. Check the workspace name before taking action.
+
+The pause applies to active and future MCP tool calls sharing that profile. It covers the agent registry, workflow MCP steps, background server calls and delegated MCP tools. Calls without a known workspace are held if any matching pause exists. Known unrelated workspaces continue. Direct APIs (including native integrations), shell, browser actions and independently launched clients are outside this control.
+
+- CoWork checks admission before agent approval and checks again at the actual stdio, WebSocket, SSE or streamable HTTP handoff, including redirects and retries. The committed pause and the handoff use the same local SQLite writer lock. No network response is awaited under that lock.
+- Writes, previews and unclassified operations stop. A read needs an explicit pre-existing review for the server's original tool name and the same connected route. A name or server hint alone is insufficient. New reviews during the pause cannot extend the exception list. Other policies still apply.
+- Review dispatched calls before taking further action. An in-flight operation may finish. A reply is separate from verification. If the sending process exits without a reply, check the destination. For a linked task, use **Review task** and record the result through existing task recovery. For other calls, reconcile directly with the service. No automatic reversal or replay occurs.
+- **Resume writes** requires a main-window request, the current pause revision and explicit confirmation in the native dialog. The local desktop operator is the authority. Another pause can supersede an open dialog. Each overlapping pause must be lifted separately. Start a fresh request for any work that still needs to run.
+
+The profile journal `connector-pause.sqlite` stores scope, actor, reason, time, revisions, reviewed routes and call identifiers. It omits tool arguments, customer payloads and responses. A pause persists across restarts. A local operator with filesystem access must protect the profile like the main database.
+
+The [transport tests](../src/electron/mcp/__tests__/connector-pause.test.ts) and [desktop authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts) cover these rules. With Electron, Jira and Salesforce compiled, run `node scripts/qa/connector-pause-smoke.cjs` and `node scripts/qa/connector-approval-smoke.cjs` for the desktop drills. Both use temporary profiles and synthetic services bound to `127.0.0.1`. The pause drill supplies the native dialog answers.
+
 ## Connector Mentions In The Composer
 
 The main message composer exposes connected/configured connectors through the grouped `@` menu under **Integrations**. The menu is resolved from local state only, so typing `@` does not run connector health checks or network discovery.

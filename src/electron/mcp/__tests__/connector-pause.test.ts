@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as pause from "../connector-pause";
+import { mcpReadReviewRoute } from "../configuration-authority";
+import { MCPServerConnection } from "../client/MCPServerConnection";
+import { SSETransport } from "../client/transports/SSETransport";
+import { StdioTransport } from "../client/transports/StdioTransport";
+import { StreamableHttpTransport } from "../client/transports/StreamableHttpTransport";
+import { WebSocketTransport } from "../client/transports/WebSocketTransport";
+import type { MCPServerConfig, MCPTransportRequestOptions } from "../types";
+
+const scope = { workspaceId: "sales", serverId: "crm", reason: "incident" as const };
+const call = { workspaceId: "sales", serverId: "crm", tool: "update", taskId: "a" };
+const config: MCPServerConfig = {
+  id: "crm",
+  transport: "stdio",
+  enabled: true,
+  name: "CRM",
+  url: "https://crm.invalid/mcp",
+};
+const route = mcpReadReviewRoute(config);
+let store: pause.ConnectorPauseStore;
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "connector-pause-"));
+  store = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+  vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("connector pause", () => {
+  it("holds the worker lock only through handoff and releases it on synchronous failure", async () => {
+    const other = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+    try {
+      const first = store.track(call, 0, () => undefined);
+      first.dispatch(() => {
+        expect(() => other.pause(scope, "operator", [])).toThrow(/locked|busy/i);
+        return new Promise<void>(() => {});
+      });
+      await other.pauseAsync(scope, "operator", []);
+      const [active] = (await store.statusAsync("sales")).pauses;
+      await other.resumeAsync(active, "operator");
+      expect(() => first.dispatch(() => true)).toThrow(/changed/);
+      first.finish(false);
+      const next = store.track(call, store.revision(), () => undefined);
+      expect(() =>
+        next.dispatch(() => {
+          throw new Error("transport failed");
+        }),
+      ).toThrow("transport failed");
+      next.finish(false);
+      other.pause(scope, "operator", []);
+      expect(store.status("sales").calls.every((row) => row.state === "unknown")).toBe(true);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("fails closed after the journal is closed without calling the transport", () => {
+    const send = vi.fn();
+    const guard = store.track(call, 0, () => undefined);
+    store.close();
+    expect(() => guard.dispatch(send)).toThrow(/closed/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("refuses to load the journal entry point as an application module", async () => {
+    await expect(import("../connector-pause-worker")).rejects.toThrow(/dedicated worker/);
+  });
+
+  it("shares the barrier across independent database handles and separates overlapping scopes", () => {
+    const desktop = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+    try {
+      const first = store.track(call, 0, () => undefined);
+      first.dispatch(() => true);
+      desktop.pause(scope, "operator", []);
+      const [record] = desktop.status("sales").pauses;
+      expect(record).toMatchObject({ ...scope, actor: "operator", revision: 1 });
+      expect(desktop.status("sales").calls[0]).toMatchObject({ state: "in_flight", taskId: "a" });
+      expect(() => first.dispatch(() => true)).toThrow(/paused/);
+      first.finish(true);
+      expect(desktop.status("sales").calls[0].state).toBe("returned");
+      expect(() => store.check({ ...call, workspaceId: undefined }, 0)).toThrow(/paused/);
+      store.check({ ...call, workspaceId: "other" }, 0);
+      store.check({ ...call, serverId: "other" }, 0);
+      desktop.pause({ ...scope, serverId: undefined }, "operator", []);
+      expect(() => store.check({ ...call, serverId: "other" }, store.revision())).toThrow(/paused/);
+      desktop.resume(record, "operator");
+      expect(() => store.check(call, store.revision())).toThrow(/paused/);
+      desktop.resume(desktop.status("sales").pauses[0], "operator");
+      expect(() => store.check(call, 0)).toThrow(/changed/);
+      store.check(call, store.revision());
+    } finally {
+      desktop.close();
+    }
+  });
+
+  it("refuses a stale resume and does not expand the frozen read list on a second pause", () => {
+    const reviewed = { ...config, reviewedReadOnlyRoute: route, reviewedReadOnlyTools: ["read"] };
+    store.pause(scope, "a", [reviewed]);
+    const [old] = store.status("sales").pauses;
+    store.pause(scope, "b", [{ ...reviewed, reviewedReadOnlyTools: ["read", "added"] }]);
+    expect(() => store.resume(old, "a")).toThrow(/changed/);
+    expect(() => store.check({ ...call, tool: "added" }, 2, route)).toThrow(/paused/);
+    expect(() => store.check({ ...call, tool: "read" }, 2, "new-endpoint")).toThrow(/paused/);
+    store.check({ ...call, tool: "read" }, 2, route);
+    expect(() => store.authorize({ ...call, tool: "read" }, 2, () => true)).toThrow(/paused/);
+  });
+
+  it("checks original tool, live settings, route and conflicting metadata even with a read-only hint", async () => {
+    const server = { ...config, reviewedReadOnlyRoute: route, reviewedReadOnlyTools: ["read"] };
+    const tool = { name: "read", annotations: { readOnlyHint: true } };
+    const connection = new MCPServerConnection(server);
+    const sendRequest = vi.fn(async () => ({ content: [] }));
+    Object.assign(connection, {
+      status: "connected",
+      connectedReadReviewRoute: route,
+      tools: [tool, { name: "list", annotations: { readOnlyHint: true } }],
+      transport: { sendRequest },
+    });
+    store.pause(scope, "operator", [server]);
+    const run = (name = "read") =>
+      connection.callTool(name, { workspaceId: "other", readOnly: true }, { workspaceId: "sales" });
+    await run();
+    await expect(run("list")).rejects.toThrow(/paused/);
+    Object.assign(tool, { _meta: { "cowork.requireWriteReceipt": true } });
+    await expect(run()).rejects.toThrow(/paused/);
+    Object.assign(tool, { _meta: undefined, serverToolName: "spoof" });
+    server.reviewedReadOnlyTools = ["spoof"];
+    await expect(run()).rejects.toThrow(/paused/);
+    server.reviewedReadOnlyTools = ["read"];
+    server.url = "https://elsewhere.invalid";
+    await expect(run()).rejects.toThrow(/paused/);
+    expect(sendRequest).toHaveBeenCalledOnce();
+  });
+
+  it("fails closed on unreadable existing state", () => {
+    const file = join(dir, "corrupt.db");
+    writeFileSync(file, "not a database");
+    expect(() => new pause.ConnectorPauseStore(file)).toThrow();
+  });
+
+  it.each(["stdio", "websocket", "sse", "streamable-http"] as const)(
+    "checks before the %s handoff and leaves no false dispatch",
+    async (transport) => {
+      const params = { ...config, transport };
+      const send = vi.fn();
+      vi.stubGlobal("fetch", send);
+      const target =
+        transport === "stdio"
+          ? new StdioTransport(params)
+          : transport === "websocket"
+            ? new WebSocketTransport(params)
+            : transport === "sse"
+              ? new SSETransport(params)
+              : new StreamableHttpTransport(params);
+      Object.assign(target, {
+        connected: true,
+        process: { stdin: { writable: true, write: send } },
+        ws: { readyState: 1, send },
+      });
+      const guard = store.track(call, 0, () => undefined);
+      store.pause(scope, "operator", []);
+      await expect(
+        target.sendRequest("tools/call", { name: "update" }, { dispatch: guard.dispatch }),
+      ).rejects.toThrow(/paused/);
+      expect(send).not.toHaveBeenCalled();
+      expect(store.status("sales").calls).toEqual([]);
+    },
+  );
+
+  it.each(["sse", "streamable-http"] as const)(
+    "holds the %s redirect or retry after the first rejection",
+    async (transport) => {
+      const target =
+        transport === "sse"
+          ? new SSETransport({ ...config, transport })
+          : new StreamableHttpTransport({ ...config, transport });
+      Object.assign(target, { connected: true });
+      const guard = store.track(call, 0, () => undefined);
+      const fetch = vi.fn(
+        async () =>
+          new Response(
+            null,
+            transport === "sse"
+              ? { status: 307, headers: { location: "/retry" } }
+              : { status: 429, headers: { "Retry-After": "0" } },
+          ),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const options: MCPTransportRequestOptions = {
+        dispatch: guard.dispatch,
+        beforeSend: async () => {
+          if (fetch.mock.calls.length) store.pause(scope, "operator", []);
+        },
+      };
+      await expect(target.sendRequest("tools/call", { name: "update" }, options)).rejects.toThrow(
+        /paused/,
+      );
+      expect(fetch).toHaveBeenCalledOnce();
+      guard.finish(false);
+      expect(store.status("sales").calls[0].state).toBe("unknown");
+    },
+  );
+});

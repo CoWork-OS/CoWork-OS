@@ -541,6 +541,8 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "glm-5.3-flash-uncensored",
       "kimi-k3.1-pro-uncensored",
       "qwen4-35b-uncensored",
+      "deepseek-v4.1-flash-1214",
+      "kimi-k3.1-pro-turbo",
     ],
     apiKeyLabel: "Scrokroad API Key",
     apiKeyPlaceholder: "sk_sr_live_...",

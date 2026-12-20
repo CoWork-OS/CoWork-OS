@@ -1,3 +1,8 @@
+import {
+  assertExternalActionCurrent,
+  withExternalAction,
+  externalRoute,
+} from "../runtime/external-action";
 import type { ToolAttemptTracker } from "../runtime/tool-attempts";
 import { resolveToolEffect } from "../runtime/tool-effect";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
@@ -3555,6 +3560,7 @@ export class ToolRegistry {
       }
 
       try {
+        assertExternalActionCurrent();
         // An approval wait may outlive a pause or definition revision.
         await this.assertResponsibilityPolicy(
           context.request.name,
@@ -3581,6 +3587,7 @@ export class ToolRegistry {
             readToolAttempt(context.request.runtime),
           );
         }
+        assertExternalActionCurrent();
         const result =
           computer.isSelected() && isEnvironmentTool(context.request.name)
             ? await computer.execute(
@@ -3662,15 +3669,36 @@ export class ToolRegistry {
     return [policyMiddleware];
   }
 
+  private withActionPause<T>(
+    name: string,
+    input: unknown,
+    runtime: Record<string, unknown> | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const route = externalRoute(name, input);
+    if (!route || (toolBoundaryClass(name) === undefined && this.getMcpServerName?.(name)))
+      return run();
+    return withExternalAction(
+      {
+        workspaceId: this.workspace?.id,
+        taskId: this.taskId,
+        attemptId: readToolAttempt(runtime)?.attemptId,
+        tool: name,
+        route,
+      },
+      run,
+    );
+  }
+
   private executeWithRegisteredHandler(
     name: string,
     input: Any,
     runtime?: Record<string, unknown>,
   ): Promise<Any> {
-    const handler = composeToolMiddleware(
-      (context: ToolExecutionContext) => this.handlerRegistry.execute(name, context),
-      this.executionMiddlewares,
-    );
+    const handler = composeToolMiddleware((context: ToolExecutionContext) => {
+      assertExternalActionCurrent();
+      return this.handlerRegistry.execute(name, context);
+    }, this.executionMiddlewares);
     return handler({
       request: {
         name,
@@ -5974,25 +6002,32 @@ ${skillDescriptions}`;
     input = snapshotToolInput(input);
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
-    await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(this, name, input, runtime);
-    // Agent tool calls come through here: the workspace's approved lifecycle hooks run around
-    // both kinds of handler (the inner executeTool doesn't run them again).
-    const execute = async (
-      callRuntime: Record<string, unknown> | undefined,
-    ): Promise<{ result: Any; policyTrace?: Any }> => {
-      if (this.handlerRegistry.has(name)) {
-        return await this.executeWithRegisteredHandler(name, input, callRuntime);
-      }
-      return { result: await this.executeTool(name, input, callRuntime) };
-    };
-    if (runtime?.__lifecycleHooksWrapped === true || !getLifecycleHooksService())
-      return execute(runtime);
-    return this.runWithLifecycleHooks(
-      name,
-      input,
-      () => execute({ ...runtime, __lifecycleHooksWrapped: true }),
-      (execution) => execution?.result,
-    );
+    return ToolRegistry.prototype.withActionPause.call(this, name, input, runtime, async () => {
+      await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(
+        this,
+        name,
+        input,
+        runtime,
+      );
+      // Agent tool calls come through here: the workspace's approved lifecycle hooks run around
+      // both kinds of handler (the inner executeTool doesn't run them again).
+      const execute = async (
+        callRuntime: Record<string, unknown> | undefined,
+      ): Promise<{ result: Any; policyTrace?: Any }> => {
+        if (this.handlerRegistry.has(name)) {
+          return await this.executeWithRegisteredHandler(name, input, callRuntime);
+        }
+        return { result: await this.executeTool(name, input, callRuntime) };
+      };
+      if (runtime?.__lifecycleHooksWrapped === true || !getLifecycleHooksService())
+        return execute(runtime);
+      return this.runWithLifecycleHooks(
+        name,
+        input,
+        () => execute({ ...runtime, __lifecycleHooksWrapped: true }),
+        (execution) => execution?.result,
+      );
+    }) as Promise<{ result: Any; policyTrace?: Any }>;
   }
 
   /**
@@ -6157,6 +6192,16 @@ ${skillDescriptions}`;
     input = snapshotToolInput(input);
     const selectedComputer = this.environmentController?.();
     if (selectedComputer?.isSelected()) input = selectedComputer.normalizeInput(name, input);
+    return ToolRegistry.prototype.withActionPause.call(this, name, input, _runtime, () =>
+      ToolRegistry.prototype.executeAdmittedTool.call(this, name, input, _runtime),
+    );
+  }
+
+  private async executeAdmittedTool(
+    name: string,
+    input: Any,
+    _runtime?: Record<string, unknown>,
+  ): Promise<Any> {
     await ToolRegistry.prototype.assertApplicationRecoveryBoundary.call(
       this,
       name,
@@ -6318,7 +6363,8 @@ ${skillDescriptions}`;
     if (computer.isSelected() && !computer.supports(name))
       throw new Error(`Tool "${name}" is unavailable on the selected computer.`);
     if (computer.isSelected() && name === "run_command" && isEnvironmentTool(name)) {
-      await tracker?.authorizeShellDispatch(readToolAttempt(_runtime));
+      await this.attemptSource?.()?.authorizeShellDispatch(readToolAttempt(_runtime));
+      assertExternalActionCurrent();
     }
     if (computer.isSelected() && isEnvironmentTool(name))
       return computer.execute(

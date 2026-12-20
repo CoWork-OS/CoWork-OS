@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as pause from "../../../mcp/connector-pause";
+
+// Each test removes its simulated profile. Give its SQLite journal the same lifetime.
+beforeEach(() => {
+  const store = new pause.ConnectorPauseStore(":memory:");
+  const spy = vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+  return () => {
+    spy.mockRestore();
+    store.close();
+  };
+});
 
 const { testUserDataDir } = vi.hoisted(() => ({
   testUserDataDir: `/tmp/cowork-shell-session-manager-test-${process.pid}-${Date.now()}`,
@@ -41,6 +53,59 @@ async function waitForProcessExit(pid: number, timeoutMs: number): Promise<void>
 }
 
 describe("shell-session-manager", () => {
+  it.skipIf(process.platform === "win32")(
+    "invalidates a pending shell command and holds later input until resume",
+    async () => {
+      await mkdir(testUserDataDir, { recursive: true });
+      const manager = ShellSessionManager.getInstance();
+      const store = pause.connectorPauseStore();
+      const workspaceId = randomUUID(),
+        taskId = randomUUID();
+      const marker = testUserDataDir + "/blocked";
+      const fallbackRunner = vi.fn();
+      const command = {
+        taskId,
+        workspaceId,
+        workspacePath: testUserDataDir,
+        command: "echo allowed",
+        timeoutMs: 10000,
+        fallbackRunner,
+      };
+      const suspend = () => store.pause({ workspaceId, reason: "incident" }, "operator", []);
+      const resume = () => store.resume(store.status(workspaceId).pauses[0], "operator");
+      try {
+        await manager.runCommand(command);
+        const session = manager.getSessionInfo(taskId, workspaceId)!;
+        suspend();
+        await expect(
+          manager.writeToSession(session.id, "echo blocked > '" + marker + "'\n"),
+        ).rejects.toThrow(/writes paused/);
+        resume();
+        const beforeExecute = vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockImplementationOnce(async () => {
+            suspend();
+            resume();
+          });
+        await expect(
+          manager.runCommand({
+            ...command,
+            command: "echo blocked > '" + marker + "'",
+            beforeExecute,
+          }),
+        ).rejects.toThrow(/writes paused/);
+        expect((await manager.runCommand(command)).stdout).toBe("allowed");
+        await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+        expect(fallbackRunner).not.toHaveBeenCalled();
+      } finally {
+        const session = manager.getSessionInfo(taskId, workspaceId);
+        if (session) await manager.stopSessionById(session.id);
+        await rm(testUserDataDir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "rechecks authority after persistent setup before sending command bytes",
     async () => {

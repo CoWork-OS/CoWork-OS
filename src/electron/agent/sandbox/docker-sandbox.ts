@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 /**
  * Docker Sandbox Implementation
  *
@@ -228,9 +229,11 @@ export class DockerSandbox implements ISandbox {
       let killed = false;
       let timedOut = false;
 
-      const proc = spawn("docker", dockerArgs, {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      const proc = dispatchExternal(() =>
+        spawn("docker", dockerArgs, {
+          stdio: ["pipe", "pipe", "pipe"],
+        }),
+      );
       opts.onProcess?.(proc);
 
       const timeoutHandle = setTimeout(() => {
@@ -296,9 +299,11 @@ export class DockerSandbox implements ISandbox {
       .join(" ");
     dockerArgs.push(this.config.image, "/bin/sh", "-c", fullCommand);
 
-    const proc = spawn("docker", dockerArgs, {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const proc = dispatchExternal(() =>
+      spawn("docker", dockerArgs, {
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
     opts.onProcess?.(proc);
 
     let cleaned = false;
@@ -387,9 +392,11 @@ export class DockerSandbox implements ISandbox {
 
     // Pull the image
     return new Promise((resolve, reject) => {
-      const proc = spawn("docker", ["pull", this.config.image], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const proc = dispatchExternal(() =>
+        spawn("docker", ["pull", this.config.image], {
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      );
 
       const timeout = setTimeout(() => {
         proc.kill();

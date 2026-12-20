@@ -13,7 +13,7 @@ import type { MCPServerConfig } from "./types";
 import { mcpReadReviewRoute } from "./configuration-authority";
 
 const changed =
-  "Connector writes paused or authorization changed. Check outstanding calls and request fresh approval after resume. Do not retry automatically.";
+  "External writes paused or authorization changed. Check outstanding calls and request fresh approval after resume. Do not retry automatically.";
 
 type Snapshot = Pick<ConnectorPauseStatus, "pauses" | "calls">;
 type Reply = { value?: unknown; error?: string };

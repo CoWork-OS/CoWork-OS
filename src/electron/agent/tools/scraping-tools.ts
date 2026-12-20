@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import { spawn, type ChildProcess } from "child_process";
 import * as path from "path";
 import { Workspace } from "../../../shared/types";
@@ -546,10 +547,12 @@ export class ScrapingTools {
 
       const bridgePath = path.resolve(__dirname, "..", "..", "scraping", "scrapling-bridge.py");
 
-      const child: ChildProcess = spawn(pythonPath, [bridgePath], {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: buildScrapingBridgeEnvironment(),
-      });
+      const child: ChildProcess = dispatchExternal(() =>
+        spawn(pythonPath, [bridgePath], {
+          stdio: ["pipe", "pipe", "pipe"],
+          env: buildScrapingBridgeEnvironment(),
+        }),
+      );
 
       let stdout = "";
       let stderr = "";

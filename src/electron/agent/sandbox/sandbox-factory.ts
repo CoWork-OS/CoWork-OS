@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 /**
  * Sandbox Factory
  *
@@ -156,19 +157,23 @@ export class NoSandbox implements ISandbox {
       const shell = process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh";
       const proc =
         args.length > 0
-          ? spawn(command, args, {
-              cwd,
-              shell: false,
-              stdio: ["pipe", "pipe", "pipe"],
-            })
-          : spawn(
-              shell,
-              process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command],
-              {
+          ? dispatchExternal(() =>
+              spawn(command, args, {
                 cwd,
                 shell: false,
                 stdio: ["pipe", "pipe", "pipe"],
-              },
+              }),
+            )
+          : dispatchExternal(() =>
+              spawn(
+                shell,
+                process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command],
+                {
+                  cwd,
+                  shell: false,
+                  stdio: ["pipe", "pipe", "pipe"],
+                },
+              ),
             );
       options.onProcess?.(proc);
 
@@ -231,12 +236,14 @@ export class NoSandbox implements ISandbox {
     env.HOME ||= process.env.HOME;
     env.TMPDIR ||= process.env.TMPDIR;
 
-    const proc = spawn(command, args, {
-      cwd,
-      env,
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const proc = dispatchExternal(() =>
+      spawn(command, args, {
+        cwd,
+        env,
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
     options.onProcess?.(proc);
     return { process: proc, cleanup: () => undefined };
   }

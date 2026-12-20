@@ -84,12 +84,12 @@ export function setupConnectorPauseHandlers(deps: {
     if (confirming) throw new Error("A resume confirmation is already open.");
     const label = request.serverId
       ? (current.servers.find((s) => s.id === request.serverId)?.name ?? request.serverId)
-      : "All MCP servers";
+      : "All external writes, including MCP, native integrations, APIs, shell and browser actions";
     confirming = true;
     try {
       const answer = await dialog.showMessageBox(trusted(event), {
         type: "warning",
-        message: "Resume connector writes?",
+        message: "Resume external writes?",
         detail: [
           target.name,
           label,

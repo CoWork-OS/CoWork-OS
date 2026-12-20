@@ -1,3 +1,4 @@
+import { dispatchExternal, assertExternalActionCurrent } from "../agent/runtime/external-action";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -444,6 +445,7 @@ export class ExecutionEnvironmentController {
     }
     const mutating = !READ_TOOLS.has(name);
     try {
+      assertExternalActionCurrent();
       // Authority may have narrowed while another task held this physical computer's lease.
       this.assertPolicy(binding.selection);
       this.assertCommandPolicy(name, input);
@@ -465,12 +467,8 @@ export class ExecutionEnvironmentController {
           300,
           Number(input.timeout_seconds || (input.timeout ? input.timeout / 1000 : 60)),
         );
-      const result = await this.getBackend(binding).request(
-        binding,
-        name,
-        request,
-        operation,
-        operationSignal,
+      const result = await dispatchExternal(() =>
+        this.getBackend(binding).request(binding, name, request, operation, operationSignal),
       );
       if (typeof result?.process_id === "string") {
         binding.processIds ??= [];

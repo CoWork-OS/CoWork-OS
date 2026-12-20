@@ -9662,6 +9662,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "hopscotch",
   "bf16",
   "cheaperinference",
+  "scrokroad",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

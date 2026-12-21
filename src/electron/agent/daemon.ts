@@ -103,6 +103,7 @@ import {
 } from "../../shared/approval-draft-presentation";
 import { isCodexComputerUseServer } from "../mcp/codex-computer-use";
 import { MCPSettingsManager } from "../mcp/settings";
+import { connectorPauseStore } from "../mcp/connector-pause";
 import { CanvasManager } from "../canvas/canvas-manager";
 import {
   AnnotationRepository,
@@ -3214,6 +3215,10 @@ export class AgentDaemon extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
+    // Import destination receipts before queued agents can restart.
+    if (process.env.COWORK_RECORD_AUDIT) {
+      connectorPauseStore().startRecordMonitor(() => MCPSettingsManager.loadSettings().servers);
+    }
     // Recover journalled operations even when no model executor is currently running.
     this.getApplicationExecutionService();
     // Before recovery logs any event: the projection backend is fixed for the run.

@@ -254,7 +254,8 @@ export function IncidentRecovery({
                       ? latest.decision
                       : undefined;
                   const outstanding = incidentOutstanding(row, target);
-                  const position = row.affected?.find((item) => item.record === target)?.position;
+                  const { position, contradiction } =
+                    row.affected?.find((item) => item.record === target) ?? {};
                   const decision = (value: IncidentDecision) => (
                     <button
                       type="button"
@@ -267,9 +268,10 @@ export function IncidentRecovery({
                   );
                   return (
                     <article key={row.member + "-" + target} className="incident-entry">
-                      {incident.trigger?.member === row.member && (
-                        <strong>Triggered this pause</strong>
-                      )}
+                      {incident.trigger?.member === row.member &&
+                        (!row.affected?.length || contradiction) && (
+                          <strong>Triggered this pause</strong>
+                        )}
                       <strong>
                         #{row.member} · {name(row.serverId)} · {row.tool}
                       </strong>
@@ -289,9 +291,11 @@ export function IncidentRecovery({
                         {row.state !== row.atPause ? " → " + stateLabels[row.state] : ""}
                       </p>
                       <strong>
-                        {row.audit === "confirmed" && row.outcome === "unverified"
-                          ? "Record changes confirmed"
-                          : incidentOutcomes[row.outcome]}{" "}
+                        {contradiction
+                          ? triggerLabels[contradiction]
+                          : row.audit === "confirmed" && row.outcome === "unverified"
+                            ? "Record changes confirmed"
+                            : incidentOutcomes[row.outcome]}{" "}
                         · {row.pending ? "Awaiting review" : "Reviewed"}
                       </strong>
                       {row.audit && (

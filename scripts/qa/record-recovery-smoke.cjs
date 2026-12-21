@@ -14,12 +14,27 @@ function launch() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-record-drill-"));
   try {
     require("./incident-recovery-drill.cjs").build(root);
-    for (const phase of ["write", "correct", "restart", "recover", "verified"]) {
+    const automatic = process.argv.includes("--automatic");
+    const phases = automatic
+      ? ["write", "offline", "resumed"]
+      : ["write", "correct", "restart", "recover", "verified"];
+    for (const phase of phases) {
+      if (phase === "offline") {
+        // The destination finishes publication while no CoWork process is alive.
+        const delivery = path.join(root, "delivery");
+        for (const file of fs.readdirSync(delivery))
+          if (file.endsWith(".pending"))
+            fs.renameSync(
+              path.join(delivery, file),
+              path.join(delivery, file.replace(".pending", "")),
+            );
+      }
       const result = spawnSync(require("electron"), [__filename, phase, root], {
         stdio: "inherit",
         timeout: 90000,
         env: {
           PATH: process.env.PATH,
+          AUTOMATIC_DRILL: automatic ? "yes" : "no",
           HOME: root,
           TMPDIR: os.tmpdir(),
           PLAYWRIGHT_BROWSERS_PATH:
@@ -34,7 +49,12 @@ function launch() {
       if (result.error) throw result.error;
       assert.equal(result.status, 0, phase);
     }
-    console.log("PASS affected records and approved cross-agent correction across four restarts");
+    if (automatic)
+      console.log(
+        "PASS shell, browser and API containment with late delivery and two cold restarts",
+      );
+    else
+      console.log("PASS affected records and approved cross-agent correction across four restarts");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -85,6 +105,7 @@ async function drill(root, phase) {
   const save = () => fs.writeFileSync(file, JSON.stringify(state));
   const keys = crypto.generateKeyPairSync("ed25519");
   state.publicKey ??= keys.publicKey.export({ format: "pem", type: "spki" });
+  const automatic = process.env.AUTOMATIC_DRILL === "yes";
   const traffic = [];
   const service = require("node:http").createServer(async (req, res) => {
     const target = new URL(req.url, origin);
@@ -119,6 +140,52 @@ async function drill(root, phase) {
         records.push({ type: "issue", id: state.second.id });
       }
       save();
+      if (automatic) {
+        const planned = { summary: "Correct" };
+        const changes =
+          route === "browser"
+            ? [
+                {
+                  type: "issue",
+                  id: state.issue.id,
+                  expected: planned,
+                  observed: planned,
+                  closure: { confirmed: true, contradicted: true, pending: false },
+                },
+              ]
+            : [
+                {
+                  type: "issue",
+                  id: state.issue.id,
+                  expected: planned,
+                  observed: state.issue.fields,
+                },
+              ];
+        if (route === "api")
+          changes.unshift({
+            type: "issue",
+            id: state.second.id,
+            expected: { summary: "Reviewed" },
+            observed: { summary: state.second.summary },
+          });
+        require("./destination-receipt.cjs").publish(
+          directory,
+          keys.privateKey,
+          actionId,
+          origin,
+          route,
+          changes,
+        );
+        if (route === "api") {
+          const file = path.join(directory, actionId + ".json");
+          fs.renameSync(file, file + ".pending");
+          console.log("PASS API committed, stopping before acknowledgement and receipt delivery");
+          require("electron").app.exit(0);
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" }).end('{"success":true}');
+        return;
+      }
       const payload = Buffer.from(
         JSON.stringify({
           version: 1,
@@ -318,7 +385,79 @@ async function drill(root, phase) {
   }
   const second = { id: "1843", fields: { summary: "Correct second" } };
   const correction = { id: "OPS-42", fields: { summary: "Correct" } };
+  async function checkPause(route, kind) {
+    let pause;
+    for (let i = 0; i < 200; i++) {
+      [pause] = (await ipc("getConnectorPauseStatus")).pauses;
+      if (pause) break;
+      await delay(20);
+    }
+    assert.equal(pause?.trigger.kind, kind);
+    const incident = await report();
+    const [row] = incident.entries;
+    assert.equal(row.member, pause.trigger.member);
+    assert.equal(row.serverId, "@agent/" + route);
+    assert.equal(row.affected.filter((r) => r.contradiction === kind).length, 1);
+    assert.ok(row.taskId);
+    if (route === "api") {
+      assert.equal(row.affected.length, 2);
+      assert.equal(row.affected[1].contradiction, kind);
+      await inspect(
+        '[...document.querySelectorAll("button")].find(b=>b.textContent==="Review incidents").click()',
+      );
+      for (
+        let i = 0;
+        i < 150 && !(await inspect('document.body.innerText.includes("Triggered this pause")'));
+        i++
+      )
+        await delay(20);
+      assert.equal(await inspect('document.querySelectorAll(".incident-entry").length'), 4);
+      assert.equal(
+        await inspect(
+          '[...document.querySelectorAll(".incident-entry")].filter(e=>e.innerText.includes("Triggered this pause")).length',
+        ),
+        1,
+      );
+    }
+    await execute("mcp_jira.update_issue", correction, "Unrelated connector", "paused");
+    assert.deepEqual(traffic, []);
+    console.log(
+      "PASS automatic",
+      route,
+      kind,
+      "blocked another connector, revision",
+      pause.revision,
+    );
+    assert.equal(
+      (await ipc("resumeConnectorWrites", { revision: pause.revision })).pauses.length,
+      0,
+    );
+    return pause.revision;
+  }
   try {
+    if (automatic && phase !== "write") {
+      assert.deepEqual(state.changes, ["shell", "browser", "api"]);
+      if (phase === "offline") {
+        // Must be present from daemon startup, independent of any renderer review.
+        const [pause] = require(built("mcp/connector-pause"))
+          .connectorPauseStore()
+          .status(workspace.id).pauses;
+        assert.equal(pause.trigger.kind, "record_mismatch");
+        state.finalRevision = await checkPause("api", "record_mismatch");
+        save();
+      } else {
+        const status = await ipc("getConnectorPauseStatus");
+        assert.deepEqual(status.pauses, []);
+        assert.equal((await report()).incident.revision, state.finalRevision);
+        assert.equal(
+          require(built("mcp/connector-pause")).connectorPauseStore().revision(),
+          state.finalRevision + 1,
+        );
+        assert.deepEqual(traffic, []);
+        console.log("PASS retained receipts caused no second pause or replay after resume");
+      }
+      return;
+    }
     if (phase === "write") {
       browser = await require("playwright").chromium.launch({ headless: true });
       page = await browser.newPage();
@@ -326,11 +465,12 @@ async function drill(root, phase) {
         new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
       );
       await page.goto(origin);
-      await execute(
-        "http_request",
-        { url: origin + "/api", method: "POST", body: "synthetic" },
-        "API operator",
-      );
+      if (!automatic)
+        await execute(
+          "http_request",
+          { url: origin + "/api", method: "POST", body: "synthetic" },
+          "API operator",
+        );
       await execute(
         "run_command",
         {
@@ -338,16 +478,27 @@ async function drill(root, phase) {
         },
         "Shell operator",
       );
+      if (automatic) await checkPause("shell", "record_mismatch");
       await execute(
         "browser_click",
         { selector: "#submit", force_headless: true },
         "Browser operator",
       );
       await page.waitForFunction(() => document.title === "Recorded", null, { timeout: 5000 });
+      if (automatic) {
+        await checkPause("browser", "closure_contradiction");
+        await browser.close();
+        await execute(
+          "http_request",
+          { url: origin + "/api", method: "POST", body: "synthetic" },
+          "API operator",
+        );
+        throw new Error("Missing simulated crash");
+      }
       assert.deepEqual(state.changes, ["api", "shell", "browser"]);
       await ipc("pauseConnectorWrites", { reason: "incident" });
       save();
-      console.log("PASS interrupted before first receipt import");
+      console.log("PASS interrupted before first operator review");
     } else {
       const before = await report();
       assert.equal(before.total, 3);

@@ -142,6 +142,7 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
     parent &&
     parent.scope.workspaceId === scope.workspaceId &&
     parent.scope.taskId === scope.taskId &&
+    parent.scope.route === scope.route &&
     parent.scope.tool === scope.tool
   ) {
     parent.guard.assertCurrent();
@@ -149,8 +150,7 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
   }
   const store = connectorPauseStore();
   const revision = parent?.revision ?? store.revision();
-  const audit =
-    scope.workspaceId && scope.route !== "native" ? recordBinding(scope.workspaceId) : undefined;
+  const audit = scope.workspaceId ? recordBinding(scope.workspaceId, scope.route) : undefined;
   const guard = store.track(
     { ...scope, audit, serverId: "@agent/" + scope.route },
     revision,
@@ -233,11 +233,22 @@ export function dispatchExternal<T>(submit: () => T): T {
 }
 
 export function externalFetch(...args: Parameters<typeof fetch>): ReturnType<typeof fetch> {
-  if (!active.getStore()) return fetch(...args);
+  const context = active.getStore();
+  if (!context) return fetch(...args);
+  const [resource, init] = args;
+  let request = init;
+  if (context.audit && (context.scope.route === "api" || context.scope.route === "native")) {
+    const original = resource instanceof Request ? resource : undefined;
+    request = auditedRequest(new URL(original?.url ?? String(resource)), {
+      ...init,
+      method: init?.method ?? original?.method,
+      headers: init?.headers ?? original?.headers,
+    });
+  }
   // A native fetch must not silently repeat a mutation on a redirect. The direct HTTP
   // tool follows approved redirects explicitly and re-enters the gate on each hop.
   return dispatchExternal(() =>
-    fetch(args[0], { ...args[1], redirect: args[1]?.redirect === "manual" ? "manual" : "error" }),
+    fetch(resource, { ...request, redirect: request?.redirect === "manual" ? "manual" : "error" }),
   );
 }
 
@@ -255,15 +266,24 @@ export function browserActionBinding(url: () => string) {
     return { origin: context.audit.origin, actionId: context.audit.actionId };
 }
 
+export function outboundActionId(url: URL, method?: string) {
+  const context = active.getStore();
+  if (
+    context?.audit &&
+    (context.scope.route === "api" || context.scope.route === "native") &&
+    url.origin === context.audit.origin &&
+    /^(PUT|POST|DELETE|PATCH)$/i.test(method ?? "")
+  )
+    return context.audit.actionId;
+}
+
 export function auditedRequest(url: URL, request: RequestInit) {
   const context = active.getStore();
-  if (context?.scope.route !== "api" || !context.audit) return request;
+  if (!context?.audit || (context.scope.route !== "api" && context.scope.route !== "native"))
+    return request;
   const headers = new Headers(request.headers);
   headers.delete("X-CoWork-Action-Id");
-  if (
-    url.origin === context.audit.origin &&
-    /^(PUT|POST|DELETE|PATCH)$/i.test(request.method ?? "")
-  )
-    headers.set("X-CoWork-Action-Id", context.audit.actionId);
+  const id = outboundActionId(url, request.method);
+  if (id) headers.set("X-CoWork-Action-Id", id);
   return { ...request, headers };
 }

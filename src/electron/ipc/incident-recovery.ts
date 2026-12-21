@@ -1,3 +1,4 @@
+import { triggerLabels } from "../../shared/connector-pause";
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
@@ -185,9 +186,11 @@ export function setupIncidentRecovery(deps: {
           ...(row.receiptId && affected?.position
             ? [`Destination receipt ${row.receiptId} · Entry ${affected.position}`]
             : []),
-          row.audit === "confirmed"
-            ? "Destination confirmed this record changed"
-            : incidentOutcomes[row.outcome],
+          affected?.contradiction
+            ? triggerLabels[affected.contradiction]
+            : row.audit === "confirmed"
+              ? "Destination confirmed this record changed"
+              : incidentOutcomes[row.outcome],
           ...(subsequent ? ["Later attempt · " + incidentOutcomes[subsequent.outcome]] : []),
           decision === "investigate"
             ? "Track this for follow-up. Use the normal approval process for any correction."

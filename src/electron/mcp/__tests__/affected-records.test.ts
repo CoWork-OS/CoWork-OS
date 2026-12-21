@@ -9,6 +9,7 @@ import { recordBinding } from "../affected-records";
 import { pilotCaseKey } from "../pilot-case";
 import {
   withExternalAction,
+  externalFetch,
   auditedRequest,
   auditShellEnvironment,
   browserActionBinding,
@@ -207,5 +208,235 @@ describe("destination-attested affected records", () => {
     expect(recordBinding("other")).toBeUndefined();
     configure({ origin: "http://crm.example" });
     expect(recordBinding(workspaceId)).toBeUndefined();
+  });
+  it("uses separate trusted origins per route and rejects ambiguous configuration", () => {
+    const api = { ...config, directory, routes: ["api", "browser"] };
+    const native = { ...config, directory, routes: ["native"], origin: "https://pages.example" };
+    vi.stubEnv("COWORK_RECORD_AUDIT", JSON.stringify([api, native]));
+    expect(recordBinding(workspaceId, "api")?.origin).toBe(origin);
+    expect(recordBinding(workspaceId, "browser")?.origin).toBe(origin);
+    expect(recordBinding(workspaceId, "native")?.origin).toBe(native.origin);
+    expect(recordBinding(workspaceId, "shell")).toBeUndefined();
+    vi.stubEnv("COWORK_RECORD_AUDIT", JSON.stringify([api, native, native]));
+    expect(recordBinding(workspaceId, "native")).toBeUndefined();
+    expect(recordBinding(workspaceId, "api")?.origin).toBe(origin);
+  });
+
+  it("strips supplied headers and scopes native mutations to the trusted origin", async () => {
+    const seen: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+      seen.push(init);
+      return Response.json({});
+    });
+    try {
+      await withExternalAction(
+        { workspaceId, route: "native", tool: "notion_action" },
+        async () => {
+          const headers = { "X-CoWork-Action-Id": "forged", Authorization: "fixture" };
+          await externalFetch(new Request(origin, { method: "POST", headers }));
+          await externalFetch(origin, { method: "GET", headers });
+          await externalFetch("https://elsewhere.example", { method: "POST", headers });
+        },
+      );
+      const ids = seen.map((init) => new Headers(init.headers).get("X-CoWork-Action-Id"));
+      expect(ids).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/), null, null]);
+      expect(new Headers(seen[0].headers).get("authorization")).toBe("fixture");
+      expect(seen[0].redirect).toBe("error");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  const expectedDigest = "1".repeat(64),
+    observedDigest = "2".repeat(64);
+  const mismatch = { type: "issue", id: "1842", expectedDigest, observedDigest };
+  function activeCall(route: "native" | "api" | "browser" | "shell") {
+    const audit = recordBinding(workspaceId, route)!;
+    const call = store.track(
+      { workspaceId, serverId: "@agent/" + route, tool: "action", taskId: route, audit },
+      store.revision(),
+      () => undefined,
+    );
+    call.dispatch(() => true);
+    const committedAt = Date.now();
+    const publish = (patch = {}, key = signer.privateKey) => {
+      const bytes = Buffer.from(
+        JSON.stringify({
+          version: 2,
+          route,
+          origin,
+          actionId: audit.actionId,
+          accountId,
+          committedAt,
+          checkedAt: Date.now(),
+          records: [mismatch],
+          ...patch,
+        }),
+      );
+      writeFileSync(
+        join(directory, audit.actionId + ".json"),
+        JSON.stringify({
+          payload: bytes.toString("base64url"),
+          signature: sign(null, bytes, key).toString("base64url"),
+        }),
+      );
+    };
+    return { publish, call, committedAt };
+  }
+  it.each(["native", "api", "browser", "shell"] as const)(
+    "contains %s once even after a timeout, resume and cold restart",
+    async (route) => {
+      const { call, publish } = activeCall(route);
+      const desktop = open();
+      try {
+        publish();
+        call.finish(false);
+        const [pause] = desktop.status(workspaceId).pauses;
+        expect(pause.trigger?.kind).toBe("record_mismatch");
+        const incident = (await desktop.incident({ workspaceId }))!;
+        expect(incident.entries[0]).toMatchObject({
+          state: "unknown",
+          serverId: "@agent/" + route,
+          member: pause.trigger?.member,
+        });
+        const ids = [incident.entries[0].id];
+        const saved = (await desktop.affectedRecords(workspaceId, ids)).get(ids[0]);
+        expect(saved?.findings).toEqual([{ position: 1, kind: "record_mismatch" }]);
+        expect(JSON.stringify(saved)).not.toContain(expectedDigest);
+        expect(JSON.stringify(saved)).not.toContain(observedDigest);
+        expect(desktop.status("unrelated").pauses).toEqual([]);
+        desktop.resume(pause, "operator");
+        store.close();
+        store = open();
+        store.startRecordMonitor(() => []);
+        await store.affectedRecords(workspaceId, ids);
+        expect(store.revision()).toBe(2);
+        expect(store.status(workspaceId).pauses).toEqual([]);
+      } finally {
+        desktop.close();
+      }
+    },
+  );
+
+  it("publishes one automatic pause when two workers import the same late comparison", async () => {
+    const { call, publish } = activeCall("api");
+    call.finish(false);
+    store.pause({ workspaceId, reason: "maintenance" }, "operator", []);
+    const id = (await store.incident({ workspaceId }))!.entries[0].id;
+    const other = open();
+    try {
+      publish();
+      const sets = await Promise.all([
+        store.affectedRecords(workspaceId, [id]),
+        other.affectedRecords(workspaceId, [id]),
+      ]);
+      for (const result of sets)
+        expect(result.get(id)?.findings?.[0]?.kind).toBe("record_mismatch");
+      const [pause] = store.status(workspaceId).pauses;
+      expect(pause.revision).toBe(2);
+      expect(pause.trigger?.kind).toBe("record_mismatch");
+      other.resume(pause, "operator");
+      store.startRecordMonitor(() => []);
+      expect(store.revision()).toBe(3);
+      expect(store.status(workspaceId).pauses).toEqual([]);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("detects a late closure failure before another agent's next handoff and blocks stale resume", async () => {
+    const waiting = store.track(
+      { workspaceId, serverId: "mail", tool: "send" },
+      0,
+      () => undefined,
+    );
+    const { call, publish } = activeCall("browser");
+    call.finish(true);
+    const send = vi.fn();
+    const matched = { ...mismatch, observedDigest: expectedDigest };
+    publish({
+      records: [
+        matched,
+        {
+          ...matched,
+          id: "1843",
+          closure: {
+            referenceDigest: "3".repeat(64),
+            confirmed: true,
+            pending: true,
+            contradicted: false,
+          },
+        },
+      ],
+    });
+    expect(() => waiting.dispatch(send)).toThrow(/paused/);
+    expect(send).not.toHaveBeenCalled();
+    const [pause] = store.status(workspaceId).pauses;
+    expect(pause.trigger?.kind).toBe("closure_contradiction");
+    const id = (await store.incident({ workspaceId }))!.entries[0].id;
+    expect((await store.affectedRecords(workspaceId, [id])).get(id)?.findings).toEqual([
+      { position: 2, kind: "closure_contradiction" },
+    ]);
+    store.resume(pause, "operator");
+    const late = activeCall("native");
+    late.call.finish(true);
+    store.pause({ workspaceId, reason: "incident" }, "operator", []);
+    const [manual] = store.status(workspaceId).pauses;
+    late.publish();
+    expect(() => store.resume(manual, "operator")).toThrow(/changed/);
+    expect(store.status(workspaceId).pauses[0].trigger?.kind).toBe("record_mismatch");
+  });
+
+  it("ignores incomplete, replayed, forged and misbound comparisons until a complete signed receipt arrives", async () => {
+    const { call, publish, committedAt } = activeCall("api");
+    call.finish(true);
+    const check = () => {
+      const next = store.track({ workspaceId, tool: "write", serverId: "crm" }, 0, () => undefined);
+      next.finish(false);
+      expect(store.revision()).toBe(0);
+    };
+    publish({}, generateKeyPairSync("ed25519").privateKey);
+    check();
+    for (const patch of [
+      { checkedAt: committedAt - 1 },
+      { checkedAt: Date.now() + 100000 },
+      { route: "native" },
+      { actionId: randomUUID() },
+      { accountId: "other" },
+      { origin: "https://wrong.example" },
+      { records: [mismatch, { ...mismatch, id: "01842" }] },
+      { records: [mismatch, { ...mismatch, id: "1843", observedDigest: "short" }] },
+      { records: [{ ...mismatch, closure: { contradicted: true } }] },
+      { records: [{ ...mismatch, kind: "record_mismatch" }] },
+    ]) {
+      publish(patch);
+      check();
+    }
+    publish();
+    store.startRecordMonitor(() => []);
+    expect(store.revision()).toBe(1);
+  });
+
+  it("accepts a signed matching comparison and current positive closure without a pause", async () => {
+    const { call, publish } = activeCall("shell");
+    publish({
+      records: [
+        {
+          ...mismatch,
+          observedDigest: expectedDigest,
+          closure: {
+            confirmed: true,
+            pending: false,
+            contradicted: false,
+            referenceDigest: "9".repeat(64),
+          },
+        },
+      ],
+    });
+    call.finish(true);
+    expect(store.revision()).toBe(0);
+    store.pause({ workspaceId, reason: "maintenance" }, "operator", []);
+    const id = (await store.incident({ workspaceId }))!.entries[0].id;
+    expect((await store.affectedRecords(workspaceId, [id])).get(id)?.findings).toEqual([]);
   });
 });

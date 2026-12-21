@@ -1,4 +1,4 @@
-import { dispatchExternal } from "../../agent/runtime/external-action";
+import { dispatchExternal, outboundActionId } from "../../agent/runtime/external-action";
 import { createHmac } from "crypto";
 import { lookup } from "dns/promises";
 import { request } from "https";
@@ -54,6 +54,7 @@ export async function executeSignedWebhook(
     60_000,
   );
   const pinned = addresses[0];
+  const actionId = outboundActionId(endpoint, method);
   await input.beforeSend?.();
   input.signal?.throwIfAborted();
 
@@ -72,6 +73,7 @@ export async function executeSignedWebhook(
             "Content-Type": "application/json; charset=utf-8",
             "Content-Length": String(Buffer.byteLength(body, "utf8")),
             "User-Agent": "CoWork-OS-Automation-Studio/1",
+            ...(actionId ? { "X-CoWork-Action-Id": actionId } : {}),
             "X-CoWork-Timestamp": timestamp,
             "X-CoWork-Signature": `sha256=${signature}`,
             "X-CoWork-Idempotency-Key": input.idempotencyKey,

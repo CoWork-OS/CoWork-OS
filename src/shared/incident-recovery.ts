@@ -1,4 +1,4 @@
-import type { ConnectorPause, ConnectorPauseStatus } from "./connector-pause";
+import type { ConnectorPause, ConnectorPauseStatus, IncidentTrigger } from "./connector-pause";
 
 export const incidentDecisions = {
   investigate: "Correction required",
@@ -39,6 +39,7 @@ export type IncidentEvidence = {
   affected?: Array<{
     record: string;
     position?: number;
+    contradiction?: IncidentTrigger["kind"];
     subsequent?: IncidentEvidence["subsequent"];
   }>;
   outcome: keyof typeof incidentOutcomes;

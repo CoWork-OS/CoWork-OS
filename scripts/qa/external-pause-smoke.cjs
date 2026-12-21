@@ -20,6 +20,7 @@ function launch() {
         stdio: "inherit",
         timeout: 60000,
         env: {
+          AUTOMATIC_DRILL: process.argv.includes("--automatic") ? "yes" : "no",
           HOME: root,
           PATH: process.env.PATH,
           TMPDIR: os.tmpdir(),
@@ -79,6 +80,11 @@ async function drill(root, stage) {
   const reply = Promise.withResolvers();
   let reads = 0;
   let delayNotion = false;
+  const automatic = process.env.AUTOMATIC_DRILL === "yes";
+  let nativeId;
+  const keys = require("node:crypto").generateKeyPairSync("ed25519");
+  const directory = path.join(root, "intake");
+  fs.mkdirSync(directory, { recursive: true });
   const http = require("node:http").createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -90,6 +96,10 @@ async function drill(root, stage) {
       assert.equal(JSON.parse(body).parent.page_id, "synthetic-parent");
       calls.notion_action++;
       if (delayNotion) {
+        if (automatic) {
+          nativeId = req.headers["x-cowork-action-id"];
+          assert.match(nativeId || "", /^[a-f0-9-]{36}$/);
+        }
         sent.resolve();
         await reply.promise;
       }
@@ -122,6 +132,16 @@ async function drill(root, stage) {
     notionVersion: "2025-09-03",
     timeoutMs: 4000,
   });
+  if (automatic && stage === "pause")
+    process.env.COWORK_RECORD_AUDIT = JSON.stringify([
+      {
+        workspaceId: primary.id,
+        origin,
+        accountId: "qa",
+        directory,
+        publicKey: keys.publicKey.export({ format: "pem", type: "spki" }),
+      },
+    ]);
   const daemon = new AgentDaemon(db, { startupRecovery: stage !== "pause" });
   await daemon.initialize();
   const win = new BrowserWindow({
@@ -280,6 +300,13 @@ async function drill(root, stage) {
     const report = await ipc("getIncidentReport");
     const rows = report.entries;
     assert.equal(rows.length, 5);
+    if (automatic) {
+      assert.equal(report.incident.trigger.kind, "record_mismatch");
+      assert.equal(rows[0].member, report.incident.trigger.member);
+      assert.equal(rows[0].tool, "notion_action");
+      assert.equal(rows[0].affected[0].contradiction, "record_mismatch");
+      console.log("PASS automatic native trigger and record", stage);
+    }
     assert.deepEqual(
       new Set(rows.map((r) => r.serverId)),
       new Set(["@agent/api", "@agent/browser", "@agent/shell", "@agent/native"]),
@@ -314,8 +341,36 @@ async function drill(root, stage) {
     await Promise.race([admitted, hold.ready.promise]);
     assert.equal(hold.pending.size, 4);
     const start = performance.now();
-    const snapshot = await ipc("pauseConnectorWrites", { reason: "incident" });
-    console.log("Pause IPC acknowledged in", Math.ceil(performance.now() - start), "ms");
+    let snapshot;
+    if (automatic) {
+      require("./destination-receipt.cjs").publish(
+        directory,
+        keys.privateKey,
+        nativeId,
+        origin,
+        "native",
+        [
+          {
+            type: "page",
+            id: "42",
+            expected: { parent: "synthetic-parent" },
+            observed: { parent: "wrong-parent" },
+          },
+        ],
+      );
+      for (let i = 0; i < 200; i++) {
+        snapshot = await status();
+        if (snapshot.pauses.length) break;
+        await delay();
+      }
+      assert.equal(snapshot.pauses[0]?.trigger.kind, "record_mismatch");
+      console.log(
+        "PASS automatic pause while Notion awaited its response and four agents awaited approval",
+      );
+    } else {
+      snapshot = await ipc("pauseConnectorWrites", { reason: "incident" });
+    }
+    console.log("Pause observed in", Math.ceil(performance.now() - start), "ms");
     assert.equal(snapshot.pauses.length, 1);
     assert.equal(snapshot.pauses[0].serverId, undefined);
     const flight = snapshot.calls.find(

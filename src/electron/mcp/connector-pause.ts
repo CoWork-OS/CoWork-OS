@@ -1,5 +1,12 @@
 import type { TriggerEvidence } from "./incident-trigger";
-import { collectRecords, type BoundCall } from "./affected-records";
+import { createLogger } from "../utils/logger";
+import {
+  receiptLookup,
+  type BoundCall,
+  type PendingCall,
+  type RecordSet,
+  type ManifestContents,
+} from "./affected-records";
 import type { IncidentQuery, IncidentAction } from "../../shared/incident-recovery";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -28,6 +35,8 @@ function unpack<T>(reply: Reply): T {
 export class ConnectorPauseStore {
   private readonly worker: Worker;
   private closed = false;
+  private timer?: ReturnType<typeof setInterval>;
+  private pauseServers: () => MCPServerConfig[] = () => [];
   constructor(file: string) {
     const extension = __filename.endsWith(".ts") ? "ts" : "js";
     this.worker = new Worker(join(__dirname, "connector-pause-worker." + extension), {
@@ -50,6 +59,7 @@ export class ConnectorPauseStore {
   }
 
   private stop() {
+    if (this.timer) clearInterval(this.timer);
     this.closed = true;
     void this.worker.terminate();
   }
@@ -147,9 +157,11 @@ export class ConnectorPauseStore {
     return this.request<void>(this.pauseRequest(request, actor, servers));
   }
   resume(request: ConnectorResumeRequest, actor: string) {
+    this.reconcileRecords(request.workspaceId);
     this.sync({ op: "resume", request, actor });
   }
   resumeAsync(request: ConnectorResumeRequest, actor: string) {
+    this.reconcileRecords(request.workspaceId);
     return this.request<void>({ op: "resume", request, actor });
   }
   status(workspaceId: string) {
@@ -158,10 +170,95 @@ export class ConnectorPauseStore {
   statusAsync(workspaceId: string) {
     return this.request<Snapshot>({ op: "status", workspaceId });
   }
-  affectedRecords(workspaceId: string, ids: string[]) {
-    return collectRecords(workspaceId, ids, (id, receipt) =>
-      this.request<BoundCall | undefined>({ op: "record", workspaceId, id, receipt }),
-    );
+  startRecordMonitor(servers: () => MCPServerConfig[]) {
+    this.pauseServers = servers;
+    if (!process.env.COWORK_RECORD_AUDIT || this.timer || this.closed) return;
+    this.reconcileRecords();
+    this.timer = setInterval(() => {
+      try {
+        this.reconcileRecords();
+      } catch {
+        createLogger("ConnectorPause").warn(
+          "Could not reconcile destination receipts. Will retry.",
+        );
+      }
+    }, 1000);
+    this.timer.unref();
+  }
+
+  private accepted(workspaceId: string, id: string, found: RecordSet): JournalRequest {
+    let reviews: ReturnType<ConnectorPauseStore["reviews"]> = [];
+    if (found.findings?.length) {
+      try {
+        reviews = this.triggerReviews(this.pauseServers());
+      } catch {
+        // Fail closed without read exceptions if the settings store is unavailable.
+      }
+    }
+    return {
+      op: "record",
+      workspaceId,
+      id,
+      receipt: { actionId: found.actionId!, found, reviews },
+    };
+  }
+
+  private reconcileRecords(workspaceId?: string) {
+    if (!process.env.COWORK_RECORD_AUDIT) return;
+    const lookup = receiptLookup();
+    const groups = new Map<
+      string,
+      Map<string, { row: PendingCall; receipt: NonNullable<ReturnType<typeof lookup>> }>
+    >();
+    for (const row of this.sync<PendingCall[]>({
+      op: "pending",
+      workspaceId: workspaceId || undefined,
+    })) {
+      const receipt = lookup(row.workspaceId, row);
+      if (!receipt) continue;
+      let group = groups.get(receipt.directory);
+      if (!group) groups.set(receipt.directory, (group = new Map()));
+      group.set(row.actionId, { row, receipt });
+    }
+    for (const [directory, group] of groups) {
+      const published = this.sync<string[]>({
+        op: "published",
+        directory,
+        actions: [...group.keys()],
+      });
+      for (const action of published) {
+        const { row, receipt } = group.get(action)!;
+        const found = receipt.verify(
+          this.sync<ManifestContents>({ op: "manifest", file: receipt.file }),
+        );
+        if (found.status === "confirmed")
+          this.sync(this.accepted(row.workspaceId, row.callId, found));
+      }
+    }
+  }
+
+  async affectedRecords(workspaceId: string, ids: string[]) {
+    const lookup = receiptLookup();
+    const out = new Map<string, RecordSet>();
+    for (const id of ids) {
+      const row = await this.request<BoundCall | undefined>({ op: "record", workspaceId, id });
+      if (!row) continue;
+      let saved: RecordSet | undefined = row.result ? JSON.parse(row.result) : undefined;
+      const receipt = lookup(workspaceId, row);
+      if (saved?.status !== "conflict" && receipt) {
+        const found = receipt.verify(
+          await this.request<ManifestContents>({ op: "manifest", file: receipt.file }),
+        );
+        if (found.status === "confirmed") {
+          const current = await this.request<BoundCall | undefined>(
+            this.accepted(workspaceId, id, found),
+          );
+          if (current?.result) saved = JSON.parse(current.result);
+        } else if (!saved) saved = found;
+      }
+      out.set(id, saved ?? { status: "waiting", keys: [] });
+    }
+    return out;
   }
   incident(query: IncidentQuery) {
     return this.request<IncidentSnapshot>({ op: "incident", query });
@@ -189,6 +286,7 @@ export class ConnectorPauseStore {
     route?: string,
     reserve?: string,
   ): T {
+    this.reconcileRecords(call.workspaceId);
     this.sync({ op: "acquire", call, revision, route, reserve });
     try {
       return send();
@@ -202,6 +300,7 @@ export class ConnectorPauseStore {
   // Commit an outstanding record before handing bytes to the OS, even if this process
   // dies during the send. Recheck under the same writer lock used for pause and resume.
   track(call: Call, revision: number, review: () => string | undefined) {
+    this.reconcileRecords(call.workspaceId);
     const id = randomUUID();
     let sent = false;
     let dispatchedAt: number | undefined;
@@ -243,6 +342,7 @@ export class ConnectorPauseStore {
             trigger,
             reviews: trigger ? this.triggerReviews(servers) : undefined,
           });
+        if (sent && call.audit && call.workspaceId) this.reconcileRecords(call.workspaceId);
       },
     };
   }

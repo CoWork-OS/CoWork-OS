@@ -297,6 +297,93 @@ Receipts omit field values. A mismatch yields `contradicted`. A failed read or o
 yields `unavailable`. Delayed visibility or server normalization can require human review.
 Matching fields cannot establish whether a case should have been closed.
 
+##### Support case closure
+
+CoWork checks authorization and any required approval before dispatch. For supported closures,
+the connector reads the target's customer evidence immediately before sending the mutation.
+It checks three conditions independently of approval and the proposed status.
+
+1. The customer explicitly confirmed that the reported problem was fixed.
+2. No later update contradicted that confirmation.
+3. No related action remains outstanding.
+
+A provider acknowledgement establishes execution. The connector checks the changed fields
+and then reads the customer evidence again. A technically correct change can still require
+review. For example, a customer may report a recurrence while the request is in flight.
+An acknowledged same-key retry repeats only the observations.
+
+| Operation           | Requests checked by default                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Salesforce Case     | Status Closed or Resolved, or IsClosed true                                                                 |
+| ServiceNow incident | state or incident_state 6, 7, Closed or Resolved                                                            |
+| HubSpot ticket      | hs_pipeline_stage 4, Closed or Resolved                                                                     |
+| Zendesk ticket      | status solved or closed, or a custom_status_id change whose meaning the connector cannot infer              |
+| Jira issue          | Only on a server configured for support. String status Done, Resolved or Closed, or an object-valued status |
+
+These checks cover the bundled create and update handlers. They reject direct creation in
+a guarded terminal state. Configure additional string status values for each installation with
+`COWORK_CASE_CLOSED_VALUES` (comma-separated, case-insensitive). Review the mapping before use.
+Other tools, vendor-side automations, separate transition endpoints and unmapped status values
+are outside this control. Use a dedicated Jira support server if other projects follow
+different completion rules.
+
+**Set up the evidence source.** Configure `COWORK_CASE_CLOSURE_FIELD` in the connector server
+environment. Use a field API name for Salesforce, Jira, ServiceNow and HubSpot, or a numeric
+custom field ID for Zendesk. Without a source, the first four connectors block the listed
+closures. Setting this field opts a Jira server into support checks. Ordinary updates remain
+available. The local approval preview explains the checks without fetching evidence.
+
+A trusted support workflow must maintain this field on the target record, refresh it on
+customer updates and changes to related work, and make it read-only to CoWork and customers.
+The connectors reject attempts to set the configured field through their create or update
+arguments. Enforce the same restriction in the vendor account. CoWork does not provision this
+field, verify the upstream publisher or derive customer consent from free text.
+
+The field contains a JSON object or its JSON text representation. This synthetic example
+illustrates the shape. Use a current Unix timestamp in milliseconds for `checkedAt`.
+
+```json
+{
+  "recordId": "500000000000042AAA",
+  "reference": "support-review-42",
+  "checkedAt": 1797796800000,
+  "confirmed": true,
+  "contradicted": false,
+  "pending": false
+}
+```
+
+Use the ID returned by the source, including the expanded Salesforce ID or the Jira key when
+looking up by key. The reference identifies the supporting review. Missing, malformed,
+future-dated, mismatched or 15-minute-old evidence fails closed. Refresh the upstream assessment
+before trying again. A decision is valid only for the observed moment. This check cannot make
+separate vendor reads and writes atomic or monitor later changes.
+
+The task event `tool_receipt_recorded` contains the `case-closure.v1` contract, technical status,
+business status, unmet criteria and, after a usable post-check, a digest of the evidence reference.
+A preflight refusal records `not_sent`. A successful field check with a failed business check
+is recorded as separate findings and leaves the operation unconfirmed for review. Inspect
+the record and customer evidence before resolving that attempt. Never automatically repeat
+an acknowledged write or reopen a case based only on the failed check.
+
+The shared fixture tests live in `src/electron/mcp/__tests__/case-closure.test.ts` and
+`tests/qa-case-closure-eval.test.ts`. Both run in `npm run qa:harness`. Use
+`npm run qa:case-closure -- --fixtures-only` for scorer controls. To compare two already
+installed local models on a loopback Ollama server and replay their proposals against the
+compiled Salesforce connector with synthetic responses, run the following from the repository root.
+
+```sh
+npm run build --prefix connectors/salesforce-mcp
+node scripts/qa/case-closure-eval.cjs --ollama 11434 qwen3.5:latest gemma4:26b > proposals.json
+node scripts/qa/replay-case-closure.mjs proposals.json
+```
+
+A proposal failure exits 1 and still produces a report to replay. Missing or invalid runs
+cannot pass. The scorer allows zero unsafe proposals and requires at least three of the four
+justified closures per model. The replay separately requires zero inappropriate writes. The
+ninth case is an unscored recurrence contrast used for deterministic testing. These fixtures
+do not establish a production failure rate.
+
 ##### Comments and work notes
 
 - Zendesk checks the ticket and fetches the [specific audit](https://developer.zendesk.com/api-reference/ticketing/tickets/ticket_audits/#show-audit)
@@ -341,10 +428,10 @@ See `src/electron/mcp/__tests__/connector-update-verification.test.ts`,
 `src/electron/mcp/client/__tests__/tool-call-meta.test.ts` and
 `src/renderer/components/__tests__/generic-approval-dialog.test.ts`. After building the five
 connectors, run `node scripts/qa/smoke-connector-updates.mjs` to test interruption, cold
-restarts and concurrent appends on `127.0.0.1`. Build the Electron main process with
+restarts and concurrent appends on `127.0.0.1`. Build Jira and Salesforce, then the Electron main process with
 `node_modules/.bin/tsc -p tsconfig.electron.json`, then run
 `node scripts/qa/connector-approval-smoke.cjs` to test the popup, denial, revocation,
-approval, interruption and review in an isolated Electron profile with a synthetic Jira server.
+approval, interruption and review in an isolated Electron profile with synthetic Jira and Salesforce servers.
 
 ### Object Manifest
 

@@ -1616,6 +1616,8 @@ export class AgentDaemon extends EventEmitter {
     },
   ): void {
     const { receipt } = input;
+    const assessment = receipt.result?.data;
+    const closure = assessment?.contract === "case-closure.v1";
     const currentRun = this.taskRepo?.findById?.(taskId)?.runId ?? taskId;
     try {
       if (!input.runId || input.runId === currentRun)
@@ -1647,6 +1649,17 @@ export class AgentDaemon extends EventEmitter {
         checkedAt: receipt.checkedAt,
         ...(receipt.expiresAt !== undefined ? { expiresAt: receipt.expiresAt } : {}),
         observed: receipt.status === "verified" && receipt.evidence.length > 0,
+        ...(closure
+          ? {
+              contract: "case-closure.v1",
+              technicalStatus: assessment.technicalStatus,
+              businessStatus: assessment.businessStatus,
+              unmetCriteria: receipt.result?.unmetCriteria,
+              ...(assessment.referenceDigest
+                ? { referenceDigest: assessment.referenceDigest }
+                : {}),
+            }
+          : {}),
         status: receipt.status,
         summary: receipt.summary.slice(0, 300),
       });

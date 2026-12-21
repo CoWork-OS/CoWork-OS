@@ -7,7 +7,7 @@ import { parseWritePreview, parseWriteReceipt, renderWritePreview } from "../wri
 
 const name = "salesforce.update_record";
 const id = "500000000000042";
-const args = { object: "Case", id, fields: { Status: "Closed", Priority: "High" } };
+const args = { object: "Case", id, fields: { Status: "Escalated", Priority: "High" } };
 const meta = { "cowork.idempotencyKey": "attempt-42" };
 const success = () => new Response(null, { status: 204 });
 const matching = () => Response.json({ Id: id + "AAA", ...args.fields });
@@ -45,11 +45,11 @@ describe("Salesforce update evidence", () => {
         _meta: { "cowork.preview": true, "cowork.requireWriteReceipt": true },
       }),
     );
-    const input = { ...args, fields: { Status: "Closed", Reason: null, Description: "" } };
+    const input = { ...args, fields: { Status: "Escalated", Reason: null, Description: "" } };
     const preview = parseWritePreview(await call(input, { ...meta, "cowork.preview": true }));
     const text = renderWritePreview(preview!);
     expect(text).toContain("Case " + id);
-    expect(text).toContain('Status: "Closed"');
+    expect(text).toContain('Status: "Escalated"');
     expect(text).toContain("Reason: null");
     expect(text).toContain('Description: ""');
     expect(fetchMock).not.toHaveBeenCalled();
@@ -69,7 +69,7 @@ describe("Salesforce update evidence", () => {
       evidence: [{ source: "salesforce:Case:" + id }],
     });
     expect(normalizeMcpWriteOutcome(result).success).toBe(true);
-    expect(JSON.stringify(receipt)).not.toContain("Closed");
+    expect(JSON.stringify(receipt)).not.toContain("Escalated");
     expect(fetchMock.mock.calls.map(([, request]) => request.method)).toEqual(["PATCH", "GET"]);
     const [url, patch] = fetchMock.mock.calls[0];
     expect(url).toMatch(new RegExp("/sobjects/Case/" + id + "$"));
@@ -80,7 +80,7 @@ describe("Salesforce update evidence", () => {
   it.each([
     ["different status", { Id: id, Status: "Working", Priority: "High" }, "contradicted"],
     ["different case", { Id: "500000000000043", ...args.fields }, "contradicted"],
-    ["omitted field", { Id: id, Status: "Closed" }, "unavailable"],
+    ["omitted field", { Id: id, Status: "Escalated" }, "unavailable"],
     ["missing identity", { ...args.fields }, "unavailable"],
     ["read denied", null, "unavailable"],
   ])("keeps a successful PATCH unconfirmed on %s, including on retry", async (_, data, status) => {
@@ -106,7 +106,7 @@ describe("Salesforce update evidence", () => {
       .mockResolvedValueOnce(Response.json({}, { status: 403 }))
       .mockResolvedValueOnce(matching());
     expect(parseWriteReceipt(await call())?.status).toBe("unavailable");
-    const retry = await call({ ...args, fields: { Priority: "High", Status: "Closed" } });
+    const retry = await call({ ...args, fields: { Priority: "High", Status: "Escalated" } });
     expect(retry.structuredContent.status).toBe("already_exists");
     expect(parseWriteReceipt(retry)?.status).toBe("verified");
     expect((await call({ ...args, id: "500000000000043" })).isError).toBe(true);

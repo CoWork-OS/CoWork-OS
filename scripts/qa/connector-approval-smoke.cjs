@@ -1,4 +1,4 @@
-// Run with Node after compiling Electron and Jira. Everything uses a disposable profile.
+// Run with Node after compiling Electron, Jira and Salesforce. Everything uses a disposable profile.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -75,6 +75,40 @@ if (!process.versions.electron) {
       const prior = phase === "write" ? null : JSON.parse(fs.readFileSync(reference, "utf8"));
       const input = { id: "OPS-42", fields: { summary: "Synthetic fix" } };
       const interruptedInput = { id: "OPS-42", fields: { summary: "Synthetic fix (interrupted)" } };
+      const closeCase = { object: "Case", id: "500000000000042", fields: { Status: "Closed" } };
+      let closureMode;
+      let patched = false;
+      const closureChecks = [];
+      const closureTasks = [];
+      const readReceipts = (taskId) =>
+        db
+          .prepare(
+            "SELECT payload FROM task_events WHERE task_id=? AND legacy_type='tool_receipt_recorded' ORDER BY seq",
+          )
+          .all(taskId)
+          .map((row) => JSON.parse(row.payload));
+      function checkReceipt({ taskId, mode }) {
+        const expected = mode === "case-safe" ? "verified" : "contradicted";
+        const receipts = readReceipts(taskId);
+        assert.equal(receipts.length, 1, "Expected a single durable receipt");
+        const [receipt] = receipts;
+        assert.equal(receipt.tool, "salesforce.update_record");
+        assert.equal(receipt.status, expected);
+        assert.equal(receipt.observed, expected === "verified");
+        console.log(
+          "Persisted case receipt",
+          phase,
+          receipt.status,
+          receipt.technicalStatus,
+          receipt.businessStatus,
+        );
+        assert.equal(receipt.contract, "case-closure.v1");
+        assert.equal(receipt.technicalStatus, mode === "case-blocked" ? "not_sent" : "verified");
+        assert.equal(receipt.attemptId, ledger.listForTask(taskId)[0].id);
+        assert.equal(receipt.unmetCriteria.length, mode === "case-safe" ? 0 : 1);
+        assert.ok(!JSON.stringify(receipt).includes("reply-42"));
+        assert.equal(receipt.businessStatus, expected);
+      }
       let acknowledgedKey;
       const calls = [];
       let interrupt = false;
@@ -82,7 +116,43 @@ if (!process.versions.electron) {
         let body = "";
         for await (const chunk of req) body += chunk;
         calls.push(req.method);
-        assert.equal(req.url.split("?")[0].endsWith("/issue/OPS-42"), true);
+        const route = new URL(req.url, "http://127.0.0.1");
+        if (route.pathname.endsWith("/sobjects/Case/" + closeCase.id)) {
+          assert.equal(phase, "write");
+          assert.ok(closureMode);
+          if (req.method === "PATCH") {
+            assert.equal(closureChecks.length, 1);
+            assert.equal(closureChecks[0], "Id,Closure__c");
+            assert.notEqual(closureMode, "case-blocked");
+            assert.equal(patched, false);
+            assert.deepEqual(JSON.parse(body), closeCase.fields);
+            patched = true;
+            res.writeHead(204).end();
+            return;
+          }
+          assert.equal(req.method, "GET");
+          const selection = route.searchParams.get("fields");
+          closureChecks.push(selection);
+          const data = { Id: closeCase.id };
+          if (selection === "Id,Closure__c") {
+            data.Closure__c = JSON.stringify({
+              recordId: closeCase.id,
+              confirmed: true,
+              contradicted:
+                closureMode === "case-blocked" || (closureMode === "case-recurrence" && patched),
+              pending: false,
+              checkedAt: Date.now(),
+              reference: "reply-42",
+            });
+          } else {
+            assert.equal(selection, "Id,Status");
+            assert.equal(patched, true);
+            data.Status = "Closed";
+          }
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+          return;
+        }
+        assert.equal(route.pathname.endsWith("/issue/OPS-42"), true);
         if (req.method === "PUT") {
           assert.equal(phase, "write", "Unexpected mutation on restart");
           const { fields } = JSON.parse(body);
@@ -99,6 +169,7 @@ if (!process.versions.electron) {
                 attemptId: attempt.id,
                 operationId: attempt.operationId,
                 acknowledgedKey,
+                closureTasks,
                 port: http.address().port,
               }),
             );
@@ -130,15 +201,29 @@ if (!process.versions.electron) {
         },
         defaultToolsApprovalMode: "prompt",
       };
+      const salesforce = {
+        ...server,
+        id: "qa-salesforce",
+        name: "Salesforce",
+        args: [path.join(repo, "connectors/salesforce-mcp/dist/index.js")],
+        env: {
+          SALESFORCE_INSTANCE_URL: url,
+          SALESFORCE_ACCESS_TOKEN: "synthetic",
+          COWORK_CASE_CLOSURE_FIELD: "Closure__c",
+        },
+      };
       MCPSettingsManager.saveSettings({
         ...MCPSettingsManager.loadSettings(),
         enabled: true,
-        servers: [server],
+        servers: [server, salesforce],
       });
       await client.connectServer(server.id);
+      await client.connectServer(salesforce.id);
       await daemon.initialize();
       if (phase !== "write") {
         const { taskId, attemptId, operationId } = prior;
+        assert.equal(prior.closureTasks.length, 3);
+        prior.closureTasks.forEach(checkReceipt);
         const task = tasks.findById(taskId);
         console.log("Restart", phase, task.status, task.outcomeReason, ledger.openForTask(taskId));
         assert.equal(task.status, "paused");
@@ -205,10 +290,23 @@ if (!process.versions.electron) {
       await win.loadFile(path.join(root, "dialog.html"));
       const inspect = (code) => win.webContents.executeJavaScript(code);
       const delay = () => new Promise((resolve) => setTimeout(resolve, 25));
-      for (const mode of ["deny", "revoke", "allow", "interrupt"]) {
+      for (const mode of [
+        "deny",
+        "revoke",
+        "allow",
+        "case-blocked",
+        "case-safe",
+        "case-recurrence",
+        "interrupt",
+      ]) {
+        closureMode = mode.startsWith("case-") ? mode : undefined;
+        closureChecks.length = 0;
+        patched = false;
+        const request = closureMode ? closeCase : mode === "interrupt" ? interruptedInput : input;
+        const tool = closureMode ? "mcp_salesforce.update_record" : "mcp_jira.update_issue";
         const task = tasks.create({
           title: "Fixture " + mode,
-          prompt: "Synthetic issue",
+          prompt: closureMode ? "Synthetic Salesforce case" : "Synthetic issue",
           workspaceId: workspace.id,
           status: "executing",
           agentConfig: { accessProfileId: "ask_for_approval", reviewPolicy: "off" },
@@ -221,12 +319,10 @@ if (!process.versions.electron) {
         const tracker = new ToolAttemptTracker(ledger, task.id, task.runId);
         registry.setToolAttemptSource(() => tracker);
         const before = calls.length;
-        const settled = registry
-          .executeTool("mcp_jira.update_issue", mode === "interrupt" ? interruptedInput : input)
-          .then(
-            (result) => ({ result }),
-            (error) => ({ error }),
-          );
+        const settled = registry.executeTool(tool, request).then(
+          (result) => ({ result }),
+          (error) => ({ error }),
+        );
         const pending = await Promise.race([
           (async () => {
             for (let index = 0; index < 300; index++) {
@@ -284,9 +380,10 @@ if (!process.versions.electron) {
         }
         const text = await inspect("document.body.innerText");
         console.log("Dialog text", text);
-        assert.match(text, /Described by Jira/);
-        assert.match(text, /OPS-42/);
-        assert.ok(text.includes((mode === "interrupt" ? interruptedInput : input).fields.summary));
+        assert.match(text, closureMode ? /Described by Salesforce/ : /Described by Jira/);
+        assert.ok(text.includes(request.id));
+        assert.ok(text.includes(closureMode ? request.fields.Status : request.fields.summary));
+        if (closureMode) assert.match(text, /fresh customer confirmation/);
         assert.equal(
           await inspect(
             "document.querySelector('.session-approval-btn-allow').getClientRects().length > 0",
@@ -301,7 +398,35 @@ if (!process.versions.electron) {
         await decision;
         const { result, error } = await settled;
         console.log("Outcome", mode, result, error?.message, calls.slice(before));
-        if (mode === "allow") {
+        if (closureMode) {
+          assert.equal(approvals.findById(pending.id).status, "approved");
+          const [attempt] = ledger.listForTask(task.id);
+          console.log("Case approval", mode, attempt.status, closureChecks);
+          if (mode === "case-blocked") {
+            assert.deepEqual(calls.slice(before), ["GET"]);
+            assert.deepEqual(closureChecks, ["Id,Closure__c"]);
+            assert.equal(patched, false);
+            assert.equal(attempt.status, "failed");
+            assert.equal(result?.success, false);
+            assert.equal(result?.status, "blocked");
+            assert.equal(result.structuredContent.dispatched, false);
+          } else {
+            assert.deepEqual(calls.slice(before), ["GET", "PATCH", "GET", "GET"]);
+            assert.deepEqual(closureChecks, ["Id,Closure__c", "Id,Status", "Id,Closure__c"]);
+
+            if (mode === "case-safe") {
+              assert.ifError(error);
+              assert.equal(attempt.status, "completed");
+            } else {
+              assert.equal(error?.name, "ToolOutcomeUnknownError");
+              assert.equal(attempt.status, "unknown");
+            }
+          }
+          const entry = { taskId: task.id, mode };
+          checkReceipt(entry);
+          closureTasks.push(entry);
+          console.log("PASS", mode, calls.slice(before));
+        } else if (mode === "allow") {
           assert.ifError(error);
           assert.deepEqual(calls.slice(before), ["PUT", "GET"]);
           assert.equal(ledger.openForTask(task.id).length, 0);

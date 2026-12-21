@@ -1,0 +1,276 @@
+/**
+ * Linked memory IPC (linkedMemory:*, docs/linked-memory-design.md §4): list, add, update,
+ * remove, refresh, test search and open a linked source. The renderer never sends a path: a
+ * new source's file or folder is chosen in a native picker in main and checked with
+ * `linkedSourcePathProblem` before it is saved. Payloads are validated with zod.
+ */
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { ipcMain } from "electron";
+import { z } from "zod";
+import { IPC_CHANNELS } from "../../shared/types";
+import {
+  LINKED_MEMORY_MAX_SOURCES,
+  LINKED_MEMORY_NAME_MAX,
+  LINKED_MEMORY_SOURCE_KINDS,
+  type LinkedMemoryActionResult,
+  type LinkedMemoryAddResult,
+  type LinkedMemoryListResult,
+  type LinkedMemorySettings,
+  type LinkedMemorySourceKind,
+  type LinkedMemorySourceSetting,
+  type LinkedMemoryTestSearchResult,
+} from "../../shared/linked-memory-types";
+import {
+  linkedSourcePathProblem,
+  type LinkedPathContext,
+} from "../memory/linked/linked-memory-paths";
+import type { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
+import { redactSensitiveMarkdownContent } from "../memory/markdown-index-sql";
+import { normalizeLinkedSourceName } from "../settings/linked-memory-settings";
+import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
+import { validateInput } from "../utils/validation";
+
+const SourceIdSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, { message: "Invalid source id" });
+const WorkspaceIdsSchema = z.array(z.string().min(1).max(128)).max(200);
+
+export const LinkedMemoryAddRequestSchema = z
+  .object({
+    kind: z.enum(LINKED_MEMORY_SOURCE_KINDS),
+    name: z
+      .string()
+      .max(LINKED_MEMORY_NAME_MAX * 2)
+      .optional(),
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
+export const LinkedMemoryUpdateRequestSchema = z
+  .object({
+    id: SourceIdSchema,
+    name: z
+      .string()
+      .max(LINKED_MEMORY_NAME_MAX * 2)
+      .optional(),
+    enabled: z.boolean().optional(),
+    workspaceIds: WorkspaceIdsSchema.optional(),
+    pinInPrompt: z.boolean().optional(),
+  })
+  .strict();
+
+export const LinkedMemoryIdRequestSchema = z.object({ id: SourceIdSchema }).strict();
+
+export const LinkedMemoryTestSearchRequestSchema = z
+  .object({ id: SourceIdSchema, query: z.string().trim().min(1).max(300) })
+  .strict();
+
+const NoArgsSchema = z.undefined();
+
+export interface LinkedMemoryIpcDeps {
+  registry: () => Pick<LinkedMemoryRegistry, "getSettings" | "source" | "status" | "statuses">;
+  loadSettings: () => LinkedMemorySettings;
+  saveSettings: (settings: LinkedMemorySettings) => LinkedMemorySettings;
+  /** Native picker in main: a file for `markdown_file`, a folder otherwise; null when cancelled. */
+  pickPath: (kind: LinkedMemorySourceKind) => Promise<string | null>;
+  /** `shell.openPath`: resolves to an error message, or "" on success. */
+  openPath: (target: string) => Promise<string>;
+  /** `shell.showItemInFolder`, for a linked file. */
+  revealPath?: (target: string) => void;
+  pathContext?: () => LinkedPathContext;
+  /** Whether the memory folder is on and ready (linked memory is searched only then). */
+  memoryFolderReady: () => boolean;
+  checkRateLimit?: (channel: string) => void;
+  now?: () => number;
+}
+
+type Handler = (raw: unknown) => Promise<unknown>;
+
+function defaultRateLimit(channel: string): void {
+  if (!rateLimiter.check(channel)) {
+    const resetSec = Math.ceil(rateLimiter.getResetTime(channel) / 1000);
+    throw new Error(`Rate limit exceeded. Try again in ${resetSec} seconds.`);
+  }
+}
+
+async function realOrResolved(target: string): Promise<string> {
+  try {
+    return await fs.realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+function snippet(text: string, max = 220): string {
+  const value = redactSensitiveMarkdownContent(text).replace(/\s+/g, " ").trim();
+  return value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value;
+}
+
+/** The handlers by channel, independent of Electron (tests call them directly). */
+export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record<string, Handler> {
+  const limit = deps.checkRateLimit ?? defaultRateLimit;
+  const now = deps.now ?? Date.now;
+
+  const findSetting = (id: string): LinkedMemorySourceSetting | null =>
+    deps.loadSettings().sources.find((source) => source.id === id) ?? null;
+
+  const replaceSetting = (next: LinkedMemorySourceSetting): LinkedMemorySourceSetting => {
+    const settings = deps.loadSettings();
+    const saved = deps.saveSettings({
+      sources: settings.sources.map((source) => (source.id === next.id ? next : source)),
+    });
+    return saved.sources.find((source) => source.id === next.id) ?? next;
+  };
+
+  return {
+    [IPC_CHANNELS.LINKED_MEMORY_LIST]: async (raw): Promise<LinkedMemoryListResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_LIST);
+      validateInput(NoArgsSchema, raw, "linked memory list");
+      return { sources: deps.registry().statuses(), memoryFolderReady: deps.memoryFolderReady() };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_ADD]: async (raw): Promise<LinkedMemoryAddResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_ADD);
+      const value = validateInput(LinkedMemoryAddRequestSchema, raw, "linked memory add");
+      const settings = deps.loadSettings();
+      if (settings.sources.length >= LINKED_MEMORY_MAX_SOURCES) {
+        return { error: `You can link up to ${LINKED_MEMORY_MAX_SOURCES} sources.` };
+      }
+      // The location comes from the native picker in main, never from the renderer.
+      const picked = await deps.pickPath(value.kind);
+      if (!picked) return { cancelled: true };
+      const problem = await linkedSourcePathProblem(picked, value.kind, deps.pathContext?.() ?? {});
+      if (problem) return { error: problem };
+      const real = await realOrResolved(picked);
+      for (const existing of settings.sources) {
+        if ((await realOrResolved(existing.path)) === real) {
+          return { error: `That location is already linked as "${existing.name}".` };
+        }
+      }
+      const name =
+        normalizeLinkedSourceName(value.name) ||
+        normalizeLinkedSourceName(path.basename(real).replace(/\.(md|markdown|txt)$/i, "")) ||
+        "Linked notes";
+      const source: LinkedMemorySourceSetting = {
+        id: randomUUID(),
+        name,
+        kind: value.kind,
+        path: path.resolve(picked),
+        enabled: true,
+        ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
+        createdAt: now(),
+      };
+      const saved = deps.saveSettings({ sources: [...settings.sources, source] });
+      const stored = saved.sources.find((entry) => entry.id === source.id);
+      if (!stored) return { error: "The source could not be saved." };
+      return { source: deps.registry().status(stored) };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_UPDATE]: async (raw): Promise<LinkedMemoryActionResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_UPDATE);
+      const value = validateInput(LinkedMemoryUpdateRequestSchema, raw, "linked memory update");
+      const current = findSetting(value.id);
+      if (!current) return { error: "That source is no longer linked." };
+      const name = value.name === undefined ? current.name : normalizeLinkedSourceName(value.name);
+      if (!name) return { error: "Give the source a name." };
+      const workspaceIds = value.workspaceIds ?? current.workspaceIds ?? [];
+      const pinInPrompt =
+        current.kind === "markdown_file" && (value.pinInPrompt ?? current.pinInPrompt === true);
+      const { workspaceIds: _oldIds, pinInPrompt: _oldPin, ...rest } = current;
+      const next: LinkedMemorySourceSetting = {
+        ...rest,
+        name,
+        enabled: value.enabled ?? current.enabled,
+        ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
+        ...(pinInPrompt ? { pinInPrompt: true } : {}),
+      };
+      return { source: deps.registry().status(replaceSetting(next)) };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_REMOVE]: async (raw): Promise<{ success: true }> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_REMOVE);
+      const value = validateInput(LinkedMemoryIdRequestSchema, raw, "linked memory remove");
+      const settings = deps.loadSettings();
+      if (settings.sources.some((source) => source.id === value.id)) {
+        // Only the link is removed; the user's files are never touched.
+        deps.saveSettings({ sources: settings.sources.filter((source) => source.id !== value.id) });
+      }
+      return { success: true };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_REFRESH]: async (raw): Promise<LinkedMemoryActionResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_REFRESH);
+      const value = validateInput(LinkedMemoryIdRequestSchema, raw, "linked memory refresh");
+      const setting = findSetting(value.id);
+      if (!setting) return { error: "That source is no longer linked." };
+      const source = deps.registry().source(value.id);
+      if (source) await source.refresh();
+      return { source: deps.registry().status(setting) };
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH]: async (
+      raw,
+    ): Promise<LinkedMemoryTestSearchResult> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH);
+      const value = validateInput(LinkedMemoryTestSearchRequestSchema, raw, "linked memory search");
+      const source = deps.registry().source(value.id);
+      if (!source) return { error: "Turn the source on to search it." };
+      try {
+        const hits = await source.search(value.query, 5);
+        return {
+          hits: hits.map((hit) => ({
+            file: hit.file,
+            title: hit.section.title,
+            snippet: snippet(hit.section.text),
+          })),
+        };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+
+    [IPC_CHANNELS.LINKED_MEMORY_OPEN]: async (raw): Promise<{ success: true }> => {
+      limit(IPC_CHANNELS.LINKED_MEMORY_OPEN);
+      const value = validateInput(LinkedMemoryIdRequestSchema, raw, "linked memory open");
+      const setting = findSetting(value.id);
+      if (!setting) throw new Error("That source is no longer linked.");
+      // Checked again: the location may have been swapped (for a link or an app) since it was
+      // linked, and opening a folder must never launch something.
+      const problem = await linkedSourcePathProblem(
+        setting.path,
+        setting.kind,
+        deps.pathContext?.() ?? {},
+      );
+      if (problem) throw new Error(problem);
+      if (setting.kind !== "markdown_file" && /\.app$/i.test(setting.path)) {
+        throw new Error("That folder is an app and is not opened.");
+      }
+      // The stored location is opened in Finder (a file is revealed, never run).
+      if (setting.kind === "markdown_file" && deps.revealPath) {
+        deps.revealPath(setting.path);
+        return { success: true };
+      }
+      const target = setting.kind === "markdown_file" ? path.dirname(setting.path) : setting.path;
+      const error = await deps.openPath(target);
+      if (error) throw new Error(error);
+      return { success: true };
+    },
+  };
+}
+
+export function setupLinkedMemoryHandlers(deps: LinkedMemoryIpcDeps): void {
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_LIST, RATE_LIMIT_CONFIGS.standard);
+  // Add opens a picker; remove and open change settings or open Finder: one button each.
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_ADD, RATE_LIMIT_CONFIGS.limited);
+  // Switches and renames save settings; a few clicks in a row are normal.
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_UPDATE, { maxRequests: 30, windowMs: 60_000 });
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_REMOVE, RATE_LIMIT_CONFIGS.limited);
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_OPEN, RATE_LIMIT_CONFIGS.limited);
+  // Refresh rescans a whole folder.
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_REFRESH, RATE_LIMIT_CONFIGS.limited);
+  rateLimiter.configure(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, RATE_LIMIT_CONFIGS.standard);
+  const handlers = createLinkedMemoryIpcHandlers(deps);
+  for (const [channel, handler] of Object.entries(handlers)) {
+    ipcMain.handle(channel, (_event, raw) => handler(raw));
+  }
+}

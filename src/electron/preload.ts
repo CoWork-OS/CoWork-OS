@@ -190,6 +190,15 @@ import type {
   MemoryRepoStatusReport,
 } from "../shared/memory-repo-types";
 import type {
+  LinkedMemoryActionResult,
+  LinkedMemoryAddRequest,
+  LinkedMemoryAddResult,
+  LinkedMemoryListResult,
+  LinkedMemoryTestSearchRequest,
+  LinkedMemoryTestSearchResult,
+  LinkedMemoryUpdateRequest,
+} from "../shared/linked-memory-types";
+import type {
   PactAuthorizationSignIn,
   PactAuthorizationView,
   PactBusinessView,
@@ -4651,6 +4660,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
   }) => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_REPO_KEEP_ENTRY, data),
   // Main opens the folder picker; no path is sent from here.
   importMemoryRepoFolder: () => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_REPO_IMPORT_FOLDER),
+  // Linked memory: main opens the file or folder picker; no path is sent from here.
+  listLinkedMemorySources: () => ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_LIST),
+  addLinkedMemorySource: (request: LinkedMemoryAddRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_ADD, request),
+  updateLinkedMemorySource: (request: LinkedMemoryUpdateRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_UPDATE, request),
+  removeLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_REMOVE, data),
+  refreshLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_REFRESH, data),
+  testSearchLinkedMemorySource: (request: LinkedMemoryTestSearchRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, request),
+  openLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_OPEN, data),
   // Hermes / OpenClaw import: main resolves the home folder; only the source is sent.
   detectAgentImports: () => ipcRenderer.invoke(IPC_CHANNELS.AGENT_IMPORT_DETECT),
   previewAgentImport: (request: { source: AgentImportSource; withSecrets?: boolean }) =>
@@ -8765,6 +8788,17 @@ export interface ElectronAPI {
     target: MemoryRepoKeepTarget;
   }) => Promise<MemoryRepoEntryActionResult>;
   importMemoryRepoFolder: () => Promise<MemoryRepoImportResult>;
+  listLinkedMemorySources: () => Promise<LinkedMemoryListResult>;
+  addLinkedMemorySource: (request: LinkedMemoryAddRequest) => Promise<LinkedMemoryAddResult>;
+  updateLinkedMemorySource: (
+    request: LinkedMemoryUpdateRequest,
+  ) => Promise<LinkedMemoryActionResult>;
+  removeLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
+  refreshLinkedMemorySource: (data: { id: string }) => Promise<LinkedMemoryActionResult>;
+  testSearchLinkedMemorySource: (
+    request: LinkedMemoryTestSearchRequest,
+  ) => Promise<LinkedMemoryTestSearchResult>;
+  openLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
   detectAgentImports: () => Promise<AgentImportDetection[]>;
   previewAgentImport: (request: {
     source: AgentImportSource;

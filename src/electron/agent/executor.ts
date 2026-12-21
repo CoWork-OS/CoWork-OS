@@ -471,7 +471,10 @@ import {
 } from "./skill-invocation-utils";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
-import { initialUntrustedSourcesForTask } from "./security/untrusted-content-source";
+import {
+  initialUntrustedSourcesForTask,
+  linkedMemorySource,
+} from "./security/untrusted-content-source";
 import {
   compactContextWithJev,
   createConfiguredJevProvider,
@@ -9721,7 +9724,7 @@ ${transcript}
   ): Promise<MemoryRepoContextBlock | null> {
     if (!decision.layers.memoryRepo) return null;
     try {
-      return await getMemoryRepoContext().build({
+      const block = await getMemoryRepoContext().build({
         workspaceId: this.workspace?.id ?? null,
         botId: this.task.assignedAgentRoleId ?? null,
         // One user-derived query for every prompt surface, including the pinned block
@@ -9731,6 +9734,11 @@ ${transcript}
           .join("\n")
           .slice(0, 4000),
       });
+      // Pinned linked notes may hold text copied from elsewhere (docs/linked-memory-design.md).
+      for (const name of block?.linkedPinned ?? []) {
+        this.runtime.recordSensitiveSourceRead(linkedMemorySource(name, null, "linked_memory_pin"));
+      }
+      return block;
     } catch (error) {
       logger.warn("[Executor] Memory repo block build failed:", (error as Error)?.message ?? error);
       return null;

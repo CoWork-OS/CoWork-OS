@@ -12,9 +12,16 @@ import type {
 
 /**
  * Lanes recall can fuse; `memory` is memory_items, `repo` the memory repo's markdown entries
- * (docs/memory-repo-phase1-design.md §6.3), the others are existing stores.
+ * (docs/memory-repo-phase1-design.md §6.3), `linked` the user's linked notes, read-only
+ * (docs/linked-memory-design.md §3.1), the others are existing stores.
  */
-export type MemoryRecallLane = "memory" | "repo" | "archive" | "conversations" | "knowledge";
+export type MemoryRecallLane =
+  | "memory"
+  | "repo"
+  | "archive"
+  | "conversations"
+  | "knowledge"
+  | "linked";
 
 /** Where a request comes from; drives privacy and channel rules in the injection policy. */
 export type MemorySurface =

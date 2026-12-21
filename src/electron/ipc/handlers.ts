@@ -701,6 +701,9 @@ import { configuredImageSearch } from "../answer-surfaces/web-image-search";
 import { AnswerImageService } from "../answer-surfaces/AnswerImageService";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
+import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
+import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
+import { LinkedMemorySettingsManager } from "../settings/linked-memory-settings";
 import { setupAgentImportHandlers } from "./agent-import-handlers";
 import { setupStorageHandlers } from "./storage-handlers";
 import { setupPactHandlers } from "./pact-handlers";
@@ -12002,6 +12005,39 @@ export async function setupIpcHandlers(
           : await dialog.showOpenDialog(options);
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
+  });
+
+  // Linked memory: notes kept elsewhere, searched read-only. A new source's file or folder is
+  // chosen in a native picker here, never sent by the renderer.
+  setupLinkedMemoryHandlers({
+    registry: () => LinkedMemoryRegistry.get(),
+    loadSettings: () => LinkedMemorySettingsManager.load(),
+    saveSettings: (settings) => LinkedMemorySettingsManager.save(settings),
+    pickPath: async (kind) => {
+      const options: Electron.OpenDialogOptions =
+        kind === "markdown_file"
+          ? {
+              properties: ["openFile"],
+              title: "Link a Markdown file",
+              buttonLabel: "Link",
+              filters: [{ name: "Markdown or text", extensions: ["md", "markdown", "txt"] }],
+            }
+          : {
+              properties: ["openDirectory"],
+              title: kind === "obsidian" ? "Link an Obsidian vault" : "Link a folder of notes",
+              buttonLabel: "Link",
+            };
+      const owner = BrowserWindow.getFocusedWindow() ?? getMainWindow();
+      const result =
+        owner && !owner.isDestroyed()
+          ? await dialog.showOpenDialog(owner, options)
+          : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    openPath: (target) => shell.openPath(target),
+    revealPath: (target) => shell.showItemInFolder(target),
+    pathContext: () => ({ memoryRepoRoot: MemoryRepoService.get()?.root ?? null }),
+    memoryFolderReady: () => MemoryRepoService.get()?.isReady() === true,
   });
 
   // Import a Hermes or OpenClaw home (Settings > Import, onboarding). The home folder is

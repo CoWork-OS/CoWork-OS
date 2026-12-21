@@ -920,6 +920,25 @@ are never linked from `MEMORY.md`, never shown in What CoWork knows, never read 
 are removed when their root task is deleted. See
 [memory-repo-phase5-design.md](memory-repo-phase5-design.md) §2.
 
+## 7b. Linked memory (notes kept elsewhere)
+
+Up to 10 linked sources (`linked-memory` settings row, `LinkedMemorySettingsManager`): a
+Markdown file, a folder of notes or an Obsidian vault, each optionally limited to some
+workspaces. `LinkedMemoryRegistry` keeps one read-only `LocalNotesSource` per enabled source:
+notes are parsed into heading sections (front matter title, tags and aliases included,
+Obsidian links read as text) and indexed in memory, rescanned after a change or every five
+minutes. Paths come from a native picker in main and are checked by
+`linkedSourcePathProblem` (no root, home, protected locations, `.git` or `.cowork/policy`,
+symlinks or the memory folder).
+
+Recall has a `linked` lane (weight 0.8, part of the `memory` tool scope), with refs
+`linked:<sourceId>:<file>#S<n>` that expand to the section read fresh. It runs only under the
+task's memory-repo access scope, like team repos. The `<cowork_memory_repo>` block lists the
+sources that apply and the text of Markdown files the user pinned (800 tokens shared). Nothing
+is written to a linked source. Linked text counts as external input: a recalled hit or pinned
+file records an untrusted `linked-memory://` source, so a later memory write goes to the inbox.
+See [linked-memory-design.md](linked-memory-design.md).
+
 ## 8. Gaps and next steps
 
 1. Done for prompts (§4a), the Memory Hub layer preview (§5a) and the mailbox prompt

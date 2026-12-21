@@ -1,3 +1,4 @@
+import { incidentTrigger, updateTarget } from "../incident-trigger";
 import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,7 +195,12 @@ describe.each(cases)("$tool", (c) => {
             ? Response.json({}, { status: 403 })
             : Response.json(reason === "no identity" ? {} : data),
         );
+      const sentAt = Date.now();
       const result = await call();
+      const target = updateTarget(c.tool, { ...c.target, [c.idArg]: c.id });
+      expect(incidentTrigger(target, result, parseWriteReceipt(result), sentAt)?.kind).toBe(
+        ["mismatch", "wrong target"].includes(reason) ? "record_mismatch" : undefined,
+      );
       expect(parseWriteReceipt(result)?.status).toBe(
         ["mismatch", "wrong target"].includes(reason) ? "contradicted" : "unavailable",
       );

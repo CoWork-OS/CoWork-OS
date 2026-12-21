@@ -31,6 +31,7 @@ import {
   MCPToolCallOptions,
 } from "../types";
 import { StdioTransport } from "./transports/StdioTransport";
+import { incidentTrigger, updateTarget, type TriggerEvidence } from "../incident-trigger";
 import { parseWriteReceipt } from "../write-preview";
 import { legacyOnlyServers } from "./legacy-only-servers";
 import { SSETransport } from "./transports/SSETransport";
@@ -110,6 +111,7 @@ export class MCPServerConnection extends EventEmitter {
   private transport: MCPTransport | null = null;
   /** `config` with vault references resolved, for the current connection only. */
   private transportConfig: MCPServerConfig | null = null;
+  private pauseServers: () => MCPServerConfig[];
   private currentConfig: () => MCPServerConfig | undefined;
   private connectedReadReviewRoute?: string;
   private status: MCPConnectionStatus = "disconnected";
@@ -138,6 +140,7 @@ export class MCPServerConnection extends EventEmitter {
   constructor(
     config: MCPServerConfig,
     options: {
+      pauseServers?: () => MCPServerConfig[];
       currentConfig?: () => MCPServerConfig | undefined;
       maxReconnectAttempts?: number;
       reconnectDelayMs?: number;
@@ -145,6 +148,7 @@ export class MCPServerConnection extends EventEmitter {
   ) {
     super();
     this.config = config;
+    this.pauseServers = options.pauseServers ?? (() => [this.config]);
     this.currentConfig = options.currentConfig ?? (() => this.config);
     this.maxReconnectAttempts = options.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 1000;
@@ -432,6 +436,10 @@ export class MCPServerConnection extends EventEmitter {
 
     guard.assertCurrent();
     let returned = false;
+    let trigger: TriggerEvidence | undefined;
+    const requiresReceipt =
+      !options.preview && tool._meta?.[MCP_REQUIRE_WRITE_RECEIPT_META_KEY] === true;
+    const target = requiresReceipt && options.workspaceId ? updateTarget(name, args) : undefined;
     logger.debug(`Calling tool ${name} on ${this.config.name}`);
 
     try {
@@ -447,14 +455,10 @@ export class MCPServerConnection extends EventEmitter {
       );
 
       const reply = redactMcpCallResult(result as MCPCallResult);
+      const receipt = requiresReceipt ? parseWriteReceipt(reply) : undefined;
       // A connector that promises verification cannot fall back to a text-only
       // success. Preserve real negative receipts for the task evidence recorder.
-      if (
-        !options.preview &&
-        tool._meta?.[MCP_REQUIRE_WRITE_RECEIPT_META_KEY] === true &&
-        !reply?.isError &&
-        !parseWriteReceipt(reply)
-      ) {
+      if (requiresReceipt && !reply?.isError && !receipt) {
         const message =
           "Missing or invalid update receipt. Check the original record before retrying.";
         return {
@@ -467,12 +471,24 @@ export class MCPServerConnection extends EventEmitter {
       returned =
         !!reply &&
         (reply.structuredContent as { status?: string } | undefined)?.status !== "unknown";
+      if (target) trigger = incidentTrigger(target, reply, receipt, guard.dispatchedAt);
       return reply;
     } catch (error: Any) {
       logger.error("Tool call failed:", error);
       throw new Error(`Tool ${name} failed: ${error.message}`);
     } finally {
-      guard.finish(returned);
+      let servers: MCPServerConfig[] = [];
+      if (trigger) {
+        try {
+          servers = this.pauseServers();
+        } catch {
+          // A settings lookup failure must never prevent containment.
+          logger.warn(
+            "Pausing external writes without read exceptions. Connector settings unavailable.",
+          );
+        }
+      }
+      guard.finish(returned, trigger, servers);
     }
   }
 

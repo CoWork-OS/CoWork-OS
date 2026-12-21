@@ -30,7 +30,7 @@ function launch() {
       path.join(root, "drill.html"),
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'self\'"><link rel="stylesheet" href="drill.css"><main></main><script src="drill.js"></script>',
     );
-    for (const phase of ["pause", "resume", "interrupt", "recover"]) {
+    for (const phase of ["pause", "resume", "automatic", "automatic-restart", "interrupt", "recover"]) {
       const child = spawnSync(require("electron"), [__filename, phase, root], {
         stdio: "inherit",
         timeout: 45000,
@@ -94,7 +94,8 @@ async function drill(root, phase) {
       let body = "";
       for await (const chunk of req) body += chunk;
       records.set(key, JSON.parse(body).fields);
-      if (key === "OPS-1" || key === "OPS-8") {
+      if (key === "OPS-90") records.set(key, { summary: "Destination changed this" });
+      if (key === "OPS-1" || key === "OPS-8" || key === "OPS-90") {
         received.resolve();
         await release.promise;
       }
@@ -142,6 +143,7 @@ async function drill(root, phase) {
     },
   });
   setupConnectorPauseHandlers({
+    db: db.getDatabase(),
     getMainWindow: () => win,
     findWorkspace: async (id) => workspaces.findById(id),
   });
@@ -156,6 +158,8 @@ async function drill(root, phase) {
     assert.equal(options.defaultId, cancel);
     assert.equal(options.cancelId, cancel);
     assert.ok(options.detail.includes("qa-primary"));
+    if (phase === "automatic-restart")
+      assert.match(options.detail, /Automatic pause.*destination record.*jira.update_issue/);
     console.log("Native confirmation", confirm ? "confirmed" : "cancelled", options.message);
     return { response: confirm ? resume : cancel, checkboxChecked: false };
   };
@@ -355,6 +359,47 @@ async function drill(root, phase) {
     console.log("PASS pre-pause consent remains invalid after resume");
     await verified(update(7));
     assert.deepEqual(calls, ["PUT OPS-7", "GET OPS-7"]);
+  } else if (phase === "automatic") {
+    const first = update(90);
+    await received.promise;
+    const queued = blocked(update(91));
+    assert.deepEqual((await status()).pauses, []);
+    release.resolve();
+    assert.equal((await first).structuredContent.receipt.status, "contradicted");
+    await queued;
+    const [pause] = (await status()).pauses;
+    assert.equal(pause.trigger.kind, "record_mismatch");
+    assert.equal(pause.trigger.tool, tool);
+    assert.equal(pause.workspaceId, workspaceId);
+    assert.equal(pause.serverId, undefined);
+    await blocked(update(92));
+    assert.deepEqual(calls, ["PUT OPS-90", "GET OPS-90"]);
+    const read = await client.callTool("jira.get_issue", { id: "OPS-90" }, { workspaceId });
+    assert.ok(!read.isError);
+    await verified(update(93, otherId));
+    assert.deepEqual(calls, ["PUT OPS-90", "GET OPS-90", "GET OPS-90", "PUT OPS-93", "GET OPS-93"]);
+    fs.writeFileSync(priorFile, JSON.stringify({ port, revision: pause.revision, trigger: pause.trigger }));
+    console.log("PASS automatic pause blocked queued and fresh agents, preserved reviewed reads and other workspace");
+  } else if (phase === "automatic-restart") {
+    const [pause] = (await status()).pauses;
+    assert.equal(pause.revision, prior.revision);
+    assert.deepEqual(pause.trigger, prior.trigger);
+    await blocked(update(94));
+    await waitFor(() => inspect('document.body.innerText.includes("Automatic pause")'), "Missing trigger");
+    await click("Review incidents");
+    await waitFor(() => inspect('document.querySelector(".incident-entry")?.innerText.includes("Triggered this pause")'), "Missing trigger call");
+    const report = await inspect(`window.electronAPI.getIncidentReport({workspaceId:"${workspaceId}"})`);
+    assert.equal(report.entries[0].member, pause.trigger.member);
+    assert.equal(report.entries[0].tool, tool);
+    await click("Resume writes");
+    await waitFor(() => prompts === 1, "Missing cancel prompt");
+    await blocked(update(95));
+    confirm = true;
+    await click("Resume writes");
+    await waitFor(async () => !(await status()).pauses.length, "Missing confirmed resume");
+    assert.equal(prompts, 2);
+    assert.deepEqual(calls, []);
+    console.log("PASS automatic pause and trigger survived restart, cancelled resume, confirmed resume, no replay");
   } else if (phase === "interrupt") {
     assert.equal((await status()).pauses.length, 0);
     assert.deepEqual(calls, []);

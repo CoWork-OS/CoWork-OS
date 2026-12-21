@@ -1,3 +1,4 @@
+import { incidentTrigger, updateTarget } from "../incident-trigger";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,9 +166,14 @@ describe.each(providers)("$service business acceptance", (p) => {
 
   it("keeps a successful technical read distinct from a recurrence, including after reload", async () => {
     const { call, proof, approved, mutations } = await setup(p);
+    const sentAt = Date.now();
+    const target = updateTarget(p.vendor + "." + p.name, p.target);
     approved(proof({ contradicted: true }));
     const result = await call();
     expect(result.structuredContent.status).toBe("created");
+    expect(incidentTrigger(target, result, parseWriteReceipt(result), sentAt)?.kind).toBe(
+      "closure_contradiction",
+    );
     expect(parseWriteReceipt(result)).toMatchObject({
       status: "contradicted",
       result: { data: { technicalStatus: "verified", businessStatus: "contradicted" } },
@@ -185,6 +191,9 @@ describe.each(providers)("$service business acceptance", (p) => {
       .mockResolvedValueOnce(again.proof({ pending: true }));
     const duplicate = await again.call();
     expect(duplicate.structuredContent.status).toBe("already_exists");
+    expect(
+      incidentTrigger(target, duplicate, parseWriteReceipt(duplicate), sentAt),
+    ).toBeUndefined();
     expect(parseWriteReceipt(duplicate)?.result?.unmetCriteria).toEqual([
       "Related work remains open.",
     ]);

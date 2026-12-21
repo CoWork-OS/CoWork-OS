@@ -1,3 +1,4 @@
+import type { TriggerEvidence } from "./incident-trigger";
 import { collectRecords, type BoundCall } from "./affected-records";
 import type { IncidentQuery, IncidentAction } from "../../shared/incident-recovery";
 import { randomUUID } from "node:crypto";
@@ -113,20 +114,30 @@ export class ConnectorPauseStore {
     actor: string,
     servers: MCPServerConfig[],
   ): JournalRequest {
-    const reviews = servers
+    return { op: "pause", request, actor, reviews: this.reviews(servers, request.serverId) };
+  }
+  private reviews(servers: MCPServerConfig[], serverId?: string) {
+    return servers
       .filter(
         (s) =>
           s.enabled &&
           s.reviewedReadOnlyRoute === mcpReadReviewRoute(s) &&
-          (!request.serverId || request.serverId === s.id),
+          (!serverId || serverId === s.id),
       )
       .map((s) => ({
         id: s.id,
         route: s.reviewedReadOnlyRoute!,
         tools: s.reviewedReadOnlyTools ?? [],
       }));
+  }
 
-    return { op: "pause", request, actor, reviews };
+  private triggerReviews(servers: MCPServerConfig[]) {
+    try {
+      return this.reviews(servers);
+    } catch {
+      // Invalid settings must never prevent an automatic pause.
+      return [];
+    }
   }
 
   pause(request: ConnectorPauseRequest, actor: string, servers: MCPServerConfig[]) {
@@ -193,11 +204,15 @@ export class ConnectorPauseStore {
   track(call: Call, revision: number, review: () => string | undefined) {
     const id = randomUUID();
     let sent = false;
+    let dispatchedAt: number | undefined;
     let closed = false;
     const assertCurrent = () => this.check(call, revision, review());
     assertCurrent();
     return {
       assertCurrent,
+      get dispatchedAt() {
+        return dispatchedAt;
+      },
       dispatch: <T>(send: () => T): T => {
         if (closed) throw new Error("Connector call has ended.");
         const route = review();
@@ -206,16 +221,28 @@ export class ConnectorPauseStore {
           call,
           revision,
           () => {
-            if (!route) sent = true;
+            if (!route) {
+              sent = true;
+              dispatchedAt ??= Date.now();
+            }
             return send();
           },
           route,
           !sent && !route ? id : undefined,
         );
       },
-      finish: (returned: boolean) => {
+      finish: (returned: boolean, trigger?: TriggerEvidence, servers: MCPServerConfig[] = []) => {
+        if (closed) return;
         closed = true;
-        if (sent) this.sync({ op: "finish", id, returned, preview: call.preview });
+        if (sent)
+          this.sync({
+            op: "finish",
+            id,
+            returned,
+            preview: call.preview,
+            trigger,
+            reviews: trigger ? this.triggerReviews(servers) : undefined,
+          });
       },
     };
   }

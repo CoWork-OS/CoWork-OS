@@ -165,6 +165,11 @@ export const STORAGE_UNITS = {
     "markDispatched",
     { readonly: false },
   ),
+  toolAttempt_bindPilotCase: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "bindPilotCase",
+    { readonly: false },
+  ),
   toolAttempt_bindJob: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "bindJob", {
     readonly: false,
   }),

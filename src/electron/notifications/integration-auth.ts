@@ -158,7 +158,7 @@ function sanitizeReason(reason?: string): string | undefined {
     .replace(/\s+/g, " ")
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[redacted]")
     .replace(/\b(access|refresh|id)[_-]?token=([^&\s]+)/gi, "$1_token=[redacted]")
-    .replace(/\b(sk-[A-Za-z0-9]{12,})\b/g, "[redacted-token]")
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, "[redacted-token]")
     // Redact JWT-shaped tokens (three base64url segments separated by dots)
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted-jwt]")
     // Redact long hex/base64 strings that look like API keys or tokens

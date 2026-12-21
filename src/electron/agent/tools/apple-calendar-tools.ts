@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import * as os from "os";
@@ -411,12 +412,14 @@ export class AppleCalendarTools {
     const args = lines.flatMap((line) => ["-e", line]);
     args.push(...argv);
 
-    const { stdout, stderr } = await execFileAsync("osascript", args, {
-      timeout: APPLESCRIPT_TIMEOUT_MS,
-      maxBuffer: MAX_BUFFER,
-      env: process.env,
-      cwd: this.workspace.path,
-    });
+    const { stdout, stderr } = await dispatchExternal(() =>
+      execFileAsync("osascript", args, {
+        timeout: APPLESCRIPT_TIMEOUT_MS,
+        maxBuffer: MAX_BUFFER,
+        env: process.env,
+        cwd: this.workspace.path,
+      }),
+    );
 
     return (stdout || stderr || "").trim();
   }

@@ -1,3 +1,4 @@
+import { withExternalAction } from "../agent/runtime/external-action";
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
@@ -258,24 +259,28 @@ export class LifecycleHooksService {
       }
       for (const hook of hooks) {
         try {
-          const result = await sandbox.execute(
-            "/bin/sh",
-            [
-              "-c",
-              hook.command,
-              "cowork-hook",
-              event,
-              context.toolName ?? "",
-              context.filePath ?? "",
-              toolSubject(context.toolInput),
-            ],
-            {
-              cwd: workspace.path,
-              timeout: hook.timeoutSeconds * 1000,
-              maxOutputSize: MAX_HOOK_OUTPUT_BYTES,
-              allowNetwork: false,
-              envPassthrough: ["PATH", "HOME", "USER", "LANG", "TMPDIR"],
-            },
+          const result = await withExternalAction(
+            { workspaceId: workspace.id, tool: "lifecycle_hook", route: "shell" },
+            () =>
+              sandbox!.execute(
+                "/bin/sh",
+                [
+                  "-c",
+                  hook.command,
+                  "cowork-hook",
+                  event,
+                  context.toolName ?? "",
+                  context.filePath ?? "",
+                  toolSubject(context.toolInput),
+                ],
+                {
+                  cwd: workspace.path,
+                  timeout: hook.timeoutSeconds * 1000,
+                  maxOutputSize: MAX_HOOK_OUTPUT_BYTES,
+                  allowNetwork: false,
+                  envPassthrough: ["PATH", "HOME", "USER", "LANG", "TMPDIR"],
+                },
+              ),
           );
           const output =
             `${result.stdout || ""}${result.stderr ? `\n${result.stderr}` : ""}`.trim();

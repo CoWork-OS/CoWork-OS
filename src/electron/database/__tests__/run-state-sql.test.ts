@@ -584,6 +584,37 @@ describe("run decisions and intent persistence", () => {
     }
   });
 
+  it("immutably binds an active attempt and preserves its scoped digests through reopen", async () => {
+    const task = create();
+    const tool = "mcp_jira.update_issue";
+    const attempt = { ...intent(task, "pilot"), toolName: tool };
+    ledger.begin(attempt);
+    const repo = new ToolAttemptRepository(manager.getDatabase());
+    const bind = (key: string, issue?: string, run = task.runId!, owner = task.id, name = tool) =>
+      repo.bindPilotCase(attempt.id, owner, run, name, key, issue);
+    const key = digest("OPS-42"),
+      issue = digest("1842");
+    expect(await bind("OPS-42")).toBe(false);
+    expect(await bind(key, undefined, "wrong")).toBe(false);
+    expect(await bind(key, undefined, task.runId!, "other")).toBe(false);
+    expect(await bind(key, undefined, task.runId!, task.id, "other")).toBe(false);
+    expect(await bind(key)).toBe(true);
+    expect(await bind(issue)).toBe(false);
+    expect(await bind(key, issue)).toBe(true);
+    expect(await bind(key, issue)).toBe(true);
+    expect(await bind(key, key)).toBe(false);
+    ledger.finish(attempt.id, "completed", Date.now());
+    expect(await bind(key, issue)).toBe(false);
+    manager.close();
+    open();
+    expect(
+      manager
+        .getDatabase()
+        .prepare("SELECT pilot_case_key,pilot_issue_key FROM tool_attempts WHERE id=?")
+        .get(attempt.id),
+    ).toEqual({ pilot_case_key: key, pilot_issue_key: issue });
+  });
+
   it("upgrades pre-run rows idempotently without discarding unknown effects", () => {
     const db = new Sqlite(":memory:");
     try {
@@ -598,7 +629,11 @@ describe("run decisions and intent persistence", () => {
         run_revision: 0,
         status: "cancelled",
       });
-      expect(db.prepare("SELECT id,status FROM tool_attempts").get()).toEqual({
+      expect(
+        db.prepare("SELECT id,status,pilot_case_key,pilot_issue_key FROM tool_attempts").get(),
+      ).toEqual({
+        pilot_case_key: null,
+        pilot_issue_key: null,
         id: "a",
         status: "unknown",
       });

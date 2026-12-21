@@ -1,3 +1,4 @@
+import { externalFetch } from "../agent/runtime/external-action";
 /**
  * Dropbox API helpers
  */
@@ -60,7 +61,7 @@ export async function dropboxRequest(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await externalFetch(url, {
       method: options.method,
       headers,
       body: JSON.stringify(options.body || {}),
@@ -123,7 +124,7 @@ export async function dropboxContentUpload(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await externalFetch(url, {
       method: "POST",
       headers,
       body: Buffer.from(opts.data),

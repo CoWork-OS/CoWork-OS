@@ -9020,6 +9020,12 @@ export const IPC_CHANNELS = {
   WATCHDOG_SAVE_SETTINGS: "watchdog:saveSettings",
 
   // MCP (Model Context Protocol)
+  INCIDENT_COVERAGE: "mcp:incidentCoverage",
+  INCIDENT_REPORT: "mcp:incidentReport",
+  INCIDENT_REVIEW: "mcp:incidentReview",
+  MCP_CONNECTOR_PAUSE_STATUS: "mcp:connectorPauseStatus",
+  MCP_PAUSE_CONNECTOR_WRITES: "mcp:pauseConnectorWrites",
+  MCP_RESUME_CONNECTOR_WRITES: "mcp:resumeConnectorWrites",
   MCP_GET_SETTINGS: "mcp:getSettings",
   MCP_SAVE_SETTINGS: "mcp:saveSettings",
   MCP_ADD_SERVER: "mcp:addServer",
@@ -9499,6 +9505,7 @@ export const IPC_CHANNELS = {
   WORKTREE_SAVE_SETTINGS: "worktree:saveSettings",
 
   // Usage Insights
+  USAGE_PILOT_REPORT: "usageInsights:pilotReport",
   USAGE_INSIGHTS_GET: "usageInsights:get",
   USAGE_INSIGHTS_EARLIEST: "usageInsights:earliest",
   // Daily Briefing
@@ -9669,6 +9676,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "atlara",
   "hopscotch",
   "bf16",
+  "cheaperinference",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

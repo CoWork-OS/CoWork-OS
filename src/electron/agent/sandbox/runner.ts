@@ -1,3 +1,4 @@
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * SandboxRunner - Secure execution environment for shell commands
  *
@@ -171,6 +172,7 @@ export class SandboxRunner {
 
     // Build minimal, safe environment
     const env = this.buildSafeEnvironment(opts.envPassthrough);
+    Object.assign(env, auditShellEnvironment());
 
     let proc: ChildProcess;
     const spawnOptions: SpawnOptions = {
@@ -186,8 +188,12 @@ export class SandboxRunner {
     const { profilePath, cleanup } = this.writeTempProfile();
     proc =
       args.length > 0
-        ? spawn("sandbox-exec", ["-f", profilePath, command, ...args], spawnOptions)
-        : spawn("sandbox-exec", ["-f", profilePath, "/bin/sh", "-c", command], spawnOptions);
+        ? dispatchExternal(() =>
+            spawn("sandbox-exec", ["-f", profilePath, command, ...args], spawnOptions),
+          )
+        : dispatchExternal(() =>
+            spawn("sandbox-exec", ["-f", profilePath, "/bin/sh", "-c", command], spawnOptions),
+          );
     proc.on("close", cleanup);
     proc.on("error", cleanup);
 

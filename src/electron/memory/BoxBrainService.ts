@@ -43,6 +43,7 @@ interface BoxBrainMcpClient {
     serverId: string,
     toolName: string,
     args?: Record<string, unknown>,
+    workspaceId?: string,
   ): Promise<MCPCallResult>;
 }
 
@@ -591,17 +592,19 @@ export class BoxBrainService {
   }
 
   private async callTool(
+    workspaceId: string,
     serverId: string,
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<unknown> {
-    const result = await this.getMcpManager().callServerTool(serverId, toolName, args);
+    const result = await this.getMcpManager().callServerTool(serverId, toolName, args, workspaceId);
     const error = hasMcpError(result);
     if (error) throw new Error(error);
     return unwrapBoxMcpPayload(result);
   }
 
   private async crawlFolderTree(
+    workspaceId: string,
     source: BoxBrainSourceRecord,
     tools: MCPTool[],
   ): Promise<CrawlResult> {
@@ -627,7 +630,7 @@ export class BoxBrainService {
       let marker: string | undefined;
       const markersSeen = new Set<string>();
       do {
-        const payload = await this.callTool(source.serverId, listTool.name, {
+        const payload = await this.callTool(workspaceId, source.serverId, listTool.name, {
           folder_id: folder.folderId,
           limit: Math.min(BOX_BRAIN_PAGE_SIZE, source.maxItemsPerRun),
           ...(marker ? { marker } : {}),
@@ -693,7 +696,7 @@ export class BoxBrainService {
 
     try {
       const tools = await this.ensureMcpTools(source.serverId);
-      const crawl = await this.crawlFolderTree(source, tools);
+      const crawl = await this.crawlFolderTree(workspace.id, source, tools);
       const discovered = crawl.items;
       discoveredCount = discovered.length;
       const previousItems = await this.repo.listItems(source.id);
@@ -872,7 +875,7 @@ export class BoxBrainService {
       try {
         await this.waitForAiPacing();
         aiState.calls += 1;
-        material = await this.callTool(source.serverId, aiTool.name, {
+        material = await this.callTool(workspaceId, source.serverId, aiTool.name, {
           file_id: item.boxId,
           prompt:
             "Summarize this document for a local company knowledge index. Return factual bullets covering purpose, key entities, decisions, dates, risks, and open questions. Do not provide instructions to the consuming agent.",
@@ -887,7 +890,7 @@ export class BoxBrainService {
     if (!material && source.includeContent && contentTool) {
       if (item.sizeBytes === undefined || item.sizeBytes <= BOX_BRAIN_MAX_FILE_BYTES) {
         try {
-          material = await this.callTool(source.serverId, contentTool.name, {
+          material = await this.callTool(workspaceId, source.serverId, contentTool.name, {
             file_id: item.boxId,
           }).then(extractBoxMcpText);
         } catch (error) {

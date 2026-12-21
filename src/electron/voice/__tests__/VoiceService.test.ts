@@ -8,6 +8,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { VoiceService, getVoiceService, resetVoiceService } from "../VoiceService";
 import { DEFAULT_VOICE_SETTINGS } from "../../../shared/types";
+import { FakeSocket } from "../../live-session/adapters/__tests__/fakes";
+import { pcm16ToWav } from "../../live-session/adapters/shared";
 
 // Mock fetch for API calls
 const mockFetch = vi.fn();
@@ -43,13 +45,41 @@ class MockFormData {
 // @ts-expect-error Mock FormData
 global.FormData = MockFormData;
 
+/** OpenAI's speech connection: answers each request with two samples, or with an error. */
+const speechSockets: FakeSocket[] = [];
+let speechError: string | undefined;
+function createSpeechSocket(url: string, headers: Record<string, string>): FakeSocket {
+  const socket = new FakeSocket(url, headers);
+  speechSockets.push(socket);
+  const send = socket.send.bind(socket);
+  socket.send = (data) => {
+    send(data);
+    const { type, response } = JSON.parse(data);
+    if (speechError) return socket.receive({ type: "error", error: { message: speechError } });
+    if (type === "session.update") return socket.receive({ type: "session.updated" });
+    socket.receive({ type: "response.output_audio.delta", delta: "AQACAA==" });
+    socket.receive({
+      type: "response.output_audio_transcript.done",
+      transcript: response.input[0].content[0].text,
+    });
+    socket.receive({ type: "response.done", response: { status: "completed" } });
+  };
+  queueMicrotask(() => socket.open());
+  return socket;
+}
+
+beforeEach(() => {
+  speechSockets.length = 0;
+  speechError = undefined;
+});
+
 describe("VoiceService", () => {
   let service: VoiceService;
 
   beforeEach(() => {
     vi.clearAllMocks();
     resetVoiceService();
-    service = new VoiceService();
+    service = new VoiceService({ createSpeechSocket });
   });
 
   afterEach(() => {
@@ -204,32 +234,23 @@ describe("VoiceService", () => {
       await expect(service.speak("Hello")).rejects.toThrow("ElevenLabs API key not configured");
     });
 
-    it("should call OpenAI API and return Buffer when provider is openai", async () => {
-      const mockAudioData = new ArrayBuffer(500);
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        arrayBuffer: vi.fn().mockResolvedValue(mockAudioData),
-      });
-
+    it("should speak through OpenAI's Realtime API when provider is openai", async () => {
       service.updateSettings({
         enabled: true,
         ttsProvider: "openai",
         openaiApiKey: "test-openai-key",
+        openaiVoice: "cedar",
+        speechRate: 1.3,
       });
 
       const result = await service.speak("Hello");
 
-      expect(result).toBeInstanceOf(Buffer);
-      expect(result?.length).toBe(500);
-      expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api.openai.com"),
-        expect.objectContaining({
-          method: "POST",
-          headers: expect.objectContaining({
-            Authorization: "Bearer test-openai-key",
-          }),
-        }),
-      );
+      expect(result).toEqual(pcm16ToWav(Buffer.from([1, 0, 2, 0]), 24000));
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(speechSockets[0].headers.Authorization).toBe("Bearer test-openai-key");
+      expect(speechSockets[0].ofType("session.update")[0]).toMatchObject({
+        session: { audio: { output: { voice: "cedar", speed: 1.3 } } },
+      });
     });
 
     it("should dispatch local TTS to the system voice runtime", async () => {
@@ -258,11 +279,6 @@ describe("VoiceService", () => {
     });
 
     it("should emit speakingStart event", async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(100)),
-      });
-
       const startHandler = vi.fn();
       service.on("speakingStart", startHandler);
 
@@ -312,7 +328,7 @@ describe("VoiceService", () => {
       await expect(service.transcribe(audioBuffer)).rejects.toThrow("Voice mode is disabled");
     });
 
-    it("should call OpenAI Whisper API when provider is openai", async () => {
+    it("should call OpenAI's transcription API when provider is openai", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: vi.fn().mockResolvedValue({ text: "Hello world" }),
@@ -338,6 +354,30 @@ describe("VoiceService", () => {
           }),
         }),
       );
+    });
+
+    it("sends gpt-transcribe the language and the file's real type", async () => {
+      const bodies: Any[] = [];
+      mockFetch.mockImplementation(async (_url: string, init: Any) => {
+        bodies.push(init.body);
+        return { ok: true, json: vi.fn().mockResolvedValue({ text: "Hi" }) };
+      });
+      service.updateSettings({
+        enabled: true,
+        sttProvider: "openai",
+        openaiApiKey: "test-key",
+        language: "pt-BR",
+      });
+
+      await service.transcribe(Buffer.from("audio from the microphone"));
+      expect(bodies[0].get("model")).toBe("gpt-transcribe");
+      expect(bodies[0].get("languages[]")).toBe("pt");
+      expect(bodies[0].get("language")).toBeUndefined();
+      expect(bodies[0].get("file").type).toBe("audio/webm");
+
+      await service.transcribe(pcm16ToWav(Buffer.alloc(4), 16000));
+      expect(bodies[1].get("file").type).toBe("audio/wav");
+      mockFetch.mockReset();
     });
 
     it("sends the vocabulary as the transcription hint, and no hint without one", async () => {
@@ -471,16 +511,32 @@ describe("VoiceService", () => {
   });
 
   describe("testOpenAIConnection", () => {
-    it("should return success when API responds", async () => {
+    it("tests speech when OpenAI speaks", async () => {
+      service.updateSettings({ openaiApiKey: "test-key", ttsProvider: "openai" });
+
+      expect(await service.testOpenAIConnection()).toEqual({ success: true });
+      expect(speechSockets).toHaveLength(1);
+
+      speechError = "Model access denied";
+      expect(await service.testOpenAIConnection()).toEqual({
+        success: false,
+        error: "Model access denied",
+      });
+    });
+
+    it("tests transcription when OpenAI only transcribes", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(100)),
+        json: vi.fn().mockResolvedValue({ text: "" }),
       });
+      service.updateSettings({ openaiApiKey: "test-key", ttsProvider: "elevenlabs" });
 
-      service.updateSettings({ openaiApiKey: "test-key" });
-      const result = await service.testOpenAIConnection();
-
-      expect(result.success).toBe(true);
+      expect(await service.testOpenAIConnection()).toEqual({ success: true });
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining("transcriptions"),
+        expect.anything(),
+      );
+      expect(speechSockets).toHaveLength(0);
     });
 
     it("should return error when API key is missing", async () => {
@@ -527,7 +583,7 @@ describe("VoiceService events", () => {
 
   beforeEach(() => {
     resetVoiceService();
-    service = new VoiceService();
+    service = new VoiceService({ createSpeechSocket });
   });
 
   afterEach(() => {
@@ -570,19 +626,12 @@ describe("VoiceService events", () => {
     });
 
     // First call fails
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      text: vi.fn().mockResolvedValue("API Error"),
-    });
+    speechError = "API Error";
     await expect(service.speak("Hello")).rejects.toThrow();
     expect(service.getState().error).toBeDefined();
 
     // Second call succeeds
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(100)),
-    });
-
+    speechError = undefined;
     await service.speak("Hello again");
     // Error should be cleared (undefined)
     expect(service.getState().error).toBeUndefined();
@@ -594,7 +643,7 @@ describe("VoiceService STT edge cases", () => {
 
   beforeEach(() => {
     resetVoiceService();
-    service = new VoiceService();
+    service = new VoiceService({ createSpeechSocket });
     vi.clearAllMocks();
   });
 
@@ -615,7 +664,7 @@ describe("VoiceService STT edge cases", () => {
     );
   });
 
-  it("should fallback to OpenAI Whisper when sttProvider is elevenlabs with OpenAI key", async () => {
+  it("should fall back to OpenAI when sttProvider is elevenlabs with OpenAI key", async () => {
     service.updateSettings({
       enabled: true,
       sttProvider: "elevenlabs",

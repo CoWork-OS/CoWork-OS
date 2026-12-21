@@ -5674,7 +5674,7 @@ Skills:
 - generate_presentation: Generate PPTX presentations from structured slides
 - generate_epub: Generate EPUB ebooks from chapter content
 - generate_landing_page: Generate polished standalone HTML landing pages
-- generate_narration_audio: Generate MP3 narration from text using the configured voice service
+- generate_narration_audio: Generate narration audio (MP3 or WAV) from text using the configured voice service
 - organize_folder: Organize and structure files in folders
 - Skill: Invoke a skill by ID when one clearly matches the task. If a matching skill exists, call Skill before continuing with other tools or drafting the final answer. Pass "skill" as the canonical skill ID and "args" as the raw argument string.
 

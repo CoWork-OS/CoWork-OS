@@ -172,6 +172,28 @@ export class ToolAttemptStore {
     );
   }
 
+  /** Bind before handoff. A retry may repeat the exact binding, never replace it. */
+  bindPilotCase(
+    id: string,
+    taskId: string,
+    runId: string,
+    toolName: string,
+    key: string,
+    issueKey?: string,
+  ): boolean {
+    if (!/^[a-f0-9]{64}$/.test(key) || (issueKey !== undefined && !/^[a-f0-9]{64}$/.test(issueKey)))
+      return false;
+    return (
+      this.db
+        .prepare(`UPDATE tool_attempts SET pilot_case_key=?,pilot_issue_key=coalesce(pilot_issue_key,?)
+      WHERE id=? AND task_id=? AND run_id=? AND tool_name=? AND status='started'
+      AND (pilot_case_key IS NULL OR pilot_case_key=?)
+      AND (pilot_issue_key IS NULL OR pilot_issue_key=?)`)
+        .run(key, issueKey ?? null, id, taskId, runId, toolName, key, issueKey ?? null).changes ===
+      1
+    );
+  }
+
   /** The remote job key is opaque and stored only as a tool/provider-scoped digest.
    * Never reassign it to a new attempt, even if an old job completed. */
   bindJob(id: string, taskId: string, runId: string, toolName: string, jobHash: string): boolean {

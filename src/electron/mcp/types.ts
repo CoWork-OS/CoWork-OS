@@ -391,6 +391,10 @@ export interface MCPElicitationResult {
 }
 
 export interface MCPToolCallOptions {
+  /** Host-only provenance, never copied from tool arguments or exposed in _meta. */
+  workspaceId?: string;
+  taskId?: string;
+  pauseRevision?: number;
   /** Trusted caller gate after queueing, immediately before transport submission. */
   beforeSend?: () => Promise<void>;
   /**
@@ -409,13 +413,18 @@ export interface MCPToolCallOptions {
   signal?: AbortSignal;
 }
 
-export type MCPTransportRequestOptions = Pick<MCPToolCallOptions, "beforeSend" | "signal">;
+export type MCPTransportRequestOptions = Pick<MCPToolCallOptions, "beforeSend" | "signal"> & {
+  /** Wrap the synchronous transport handoff, including retries and redirects. */
+  dispatch?: <T>(send: () => T) => T;
+};
 
 /** `_meta` keys CoWork sends on `tools/call`; a connector reads them to deduplicate writes. */
 export const MCP_IDEMPOTENCY_META_KEY = "cowork.idempotencyKey";
 export const MCP_ATTEMPT_META_KEY = "cowork.attemptId";
 /** On a tool definition: the tool can describe a write. On a call: describe, do not act. */
 export const MCP_PREVIEW_META_KEY = "cowork.preview";
+/** A successful non-preview call must include a structured verification receipt. */
+export const MCP_REQUIRE_WRITE_RECEIPT_META_KEY = "cowork.requireWriteReceipt";
 /** On a tool definition: the tool returns the connector's object manifest (`object-manifest.ts`). */
 export const MCP_OBJECT_MANIFEST_META_KEY = "cowork.objectManifest";
 

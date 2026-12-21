@@ -9,6 +9,7 @@
 import { EventEmitter } from "events";
 import WebSocket from "ws";
 import {
+  type MCPTransportRequestOptions,
   MCPTransport,
   MCPServerConfig,
   JSONRPCRequest,
@@ -179,7 +180,11 @@ export class WebSocketTransport extends EventEmitter implements MCPTransport {
   /**
    * Send a JSON-RPC request and wait for response
    */
-  async sendRequest(method: string, params?: Record<string, Any>): Promise<Any> {
+  async sendRequest(
+    method: string,
+    params?: Record<string, Any>,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<Any> {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error("Not connected");
     }
@@ -201,7 +206,10 @@ export class WebSocketTransport extends EventEmitter implements MCPTransport {
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
       try {
-        this.ws!.send(JSON.stringify(request));
+        if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+        const send = () => this.ws!.send(JSON.stringify(request));
+        if (options.dispatch) options.dispatch(send);
+        else send();
       } catch (error) {
         this.pendingRequests.delete(id);
         clearTimeout(timeout);

@@ -24,6 +24,7 @@ vi.mock("../../../utils/google-workspace-auth", () => ({
 
 import { createRoutineWorkflowActionExecutor } from "../action-executor";
 import { RoutineWorkflowSecretStore } from "../secret-store";
+import * as pause from "../../../mcp/connector-pause";
 import * as signedWebhook from "../signed-webhook";
 import { routineStepAgentConfig, type RoutineStepAgentTask } from "../step-agent-config";
 
@@ -281,6 +282,37 @@ describe("Routine workflow action executor", () => {
     ).rejects.toThrow("different mailbox");
     expect(fetch).toHaveBeenCalledOnce();
     expect(createAgentTask).not.toHaveBeenCalled();
+  });
+
+  it("stops a Chat write during token acquisition and a paused webhook before signing", async () => {
+    const store = new pause.ConnectorPauseStore(":memory:");
+    vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+    const send = vi.spyOn(signedWebhook, "executeSignedWebhook");
+    auth.getToken.mockImplementationOnce(async () => {
+      store.pause({ workspaceId: "workspace-1", reason: "incident" }, "operator", []);
+      return "token-two";
+    });
+    const execute = createRoutineWorkflowActionExecutor({
+      stepAgentConfig,
+      createAgentTask: vi.fn(),
+      getTaskSnapshot: vi.fn(),
+    });
+    try {
+      await expect(
+        execute(googleStep("chat.notify", { spaceName: "spaces/ops", text: "Brief" })),
+      ).rejects.toThrow();
+      expect(auth.getToken).toHaveBeenCalled();
+      const step = googleStep("custom.webhook", {
+        secretRef: "fixture",
+        url: "https://hooks.example.invalid/action",
+      });
+      await expect(execute(step)).rejects.toThrow(/writes paused/);
+      expect(await execute({ ...step, dryRun: true })).toMatchObject({ preview: true });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
   });
 
   it("does not send a Chat message after cancellation while acquiring a token", async () => {

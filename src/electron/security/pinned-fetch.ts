@@ -1,3 +1,4 @@
+import { externalFetch, dispatchExternal } from "../agent/runtime/external-action";
 import { Agent as HttpAgent } from "http";
 import { Agent as HttpsAgent } from "https";
 import { promises as dns } from "dns";
@@ -103,7 +104,7 @@ export async function pinnedFetch(
     // Keep the global (EnvHttpProxyAgent) transport and its lenient DNS check.
     if (!explicitlyAllowedInternal) await assertResolvedHostAllowed(hostname);
     init.signal?.throwIfAborted();
-    return fetch(url, { ...init, redirect: "manual" });
+    return externalFetch(url, { ...init, redirect: "manual" });
   }
   const addresses = await resolvePinnedAddresses(url, init.signal || undefined, {
     allowLoopback,
@@ -111,7 +112,9 @@ export async function pinnedFetch(
   const agent = getPinnedAgent(endpoint, hostname, addresses);
   // The existing node-fetch alias's /node entry always uses the Node transport,
   // which supports a custom Agent. Native global fetch would ignore this option.
-  const response = await nodeFetch(url, { ...init, redirect: "manual", agent } as RequestInit);
+  const response = await dispatchExternal(() =>
+    nodeFetch(url, { ...init, redirect: "manual", agent } as RequestInit),
+  );
   const body = response.body as unknown as Readable | null;
   const noBody = init.method?.toUpperCase() === "HEAD" || [204, 205, 304].includes(response.status);
   if (noBody) body?.destroy();

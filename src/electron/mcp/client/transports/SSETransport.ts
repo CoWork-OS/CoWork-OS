@@ -9,6 +9,7 @@
 import { EventEmitter } from "events";
 import { EventSource } from "eventsource";
 import {
+  type MCPTransportRequestOptions,
   MCPTransport,
   MCPServerConfig,
   JSONRPCRequest,
@@ -26,13 +27,17 @@ async function fetchWithinOrigin(
   input: string | URL,
   init: RequestInit,
   credentialHeaders: Record<string, string>,
+  options: MCPTransportRequestOptions = {},
 ): Promise<Response> {
   const origin = new URL(String(input)).origin;
   let url = new URL(String(input));
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(credentialHeaders)) headers.set(name, value);
-    const response = await fetch(url, { ...init, headers, redirect: "manual" });
+    if (hop > 0) await options.beforeSend?.();
+    if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+    const send = () => fetch(url, { ...init, headers, redirect: "manual" });
+    const response = await (options.dispatch ? options.dispatch(send) : send());
     const location =
       response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
     if (!location) return response;
@@ -175,7 +180,11 @@ export class SSETransport extends EventEmitter implements MCPTransport {
   /**
    * Send a JSON-RPC request via HTTP POST and wait for response
    */
-  async sendRequest(method: string, params?: Record<string, Any>): Promise<Any> {
+  async sendRequest(
+    method: string,
+    params?: Record<string, Any>,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<Any> {
     if (!this.connected) {
       throw new Error("Not connected");
     }
@@ -197,7 +206,7 @@ export class SSETransport extends EventEmitter implements MCPTransport {
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
       // Send via HTTP POST
-      this.postMessage(request).catch((error) => {
+      this.postMessage(request, options).catch((error) => {
         this.pendingRequests.delete(id);
         clearTimeout(timeout);
         reject(error);
@@ -219,7 +228,10 @@ export class SSETransport extends EventEmitter implements MCPTransport {
   /**
    * Post a message to the server via HTTP
    */
-  private async postMessage(message: JSONRPCRequest | JSONRPCNotification): Promise<void> {
+  private async postMessage(
+    message: JSONRPCRequest | JSONRPCNotification,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<void> {
     const { url } = this.config;
     if (!url) {
       throw new Error("No URL configured");
@@ -245,6 +257,7 @@ export class SSETransport extends EventEmitter implements MCPTransport {
           signal: this.abortController.signal,
         },
         headers,
+        options,
       );
 
       if (!response.ok) {

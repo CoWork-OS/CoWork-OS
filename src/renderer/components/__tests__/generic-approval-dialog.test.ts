@@ -34,6 +34,29 @@ function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest
 }
 
 describe("GenericApprovalDialog", () => {
+  it.each(["Described by Jira", "Arguments"])(
+    "renders the %s connector preview as bounded literal text",
+    (label) => {
+      const html = renderToStaticMarkup(
+        React.createElement(GenericApprovalDialog, {
+          approval: makeApproval({
+            description: "Allow Jira update?",
+            details: {
+              tool: "mcp_jira.update_issue",
+              serverName: "Jira",
+              approvalPreview: { label, text: "OPS-42 <script>\n".padEnd(20000, "a") + "omitted" },
+            },
+          }),
+          onRespond: vi.fn(),
+        }),
+      );
+      expect(html).toContain(label);
+      expect(html).toContain("OPS-42 &lt;script&gt;");
+      expect(html).toContain("Preview truncated");
+      expect(html).not.toContain("omitted");
+    },
+  );
+
   function renderHandoff(tool: string, text?: string) {
     const external = tool === "spawn_agent";
     return renderToStaticMarkup(

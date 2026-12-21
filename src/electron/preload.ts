@@ -115,6 +115,11 @@ import { contextBridge, ipcRenderer } from "electron";
 import * as fs from "fs";
 import * as os from "os";
 import { randomBytes } from "crypto";
+import type {
+  ConnectorPauseRequest,
+  ConnectorResumeRequest,
+  ConnectorPauseStatus,
+} from "../shared/connector-pause";
 import { IPC_CHANNELS as SHARED_IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
 import type {
   SecurityFindingsResult,
@@ -3956,6 +3961,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSkillStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SKILL_REGISTRY_GET_STATUS),
 
   // MCP (Model Context Protocol) APIs
+  getIncidentCoverage: (input: { workspaceId: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_COVERAGE, input),
+  getIncidentReport: (input: import("../shared/incident-recovery").IncidentQuery) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REPORT, input),
+  reviewIncidentCall: (input: import("../shared/incident-recovery").IncidentAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REVIEW, input),
+  getConnectorPauseStatus: (input: { workspaceId: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_CONNECTOR_PAUSE_STATUS, input),
+  pauseConnectorWrites: (input: ConnectorPauseRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_PAUSE_CONNECTOR_WRITES, input),
+  resumeConnectorWrites: (input: ConnectorResumeRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_RESUME_CONNECTOR_WRITES, input),
   getMCPSettings: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SETTINGS),
   saveMCPSettings: (settings: Any) => ipcRenderer.invoke(IPC_CHANNELS.MCP_SAVE_SETTINGS, settings),
   addMCPServer: (config: Any) => ipcRenderer.invoke(IPC_CHANNELS.MCP_ADD_SERVER, config),
@@ -5216,6 +5233,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     periodDays?: number,
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_GET, workspaceId, periodDays, range),
+
+  getPilotReport: (request: import("../shared/pilot-report").PilotRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USAGE_PILOT_REPORT, request),
 
   getUsageInsightsEarliest: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_EARLIEST, workspaceId),
@@ -8012,6 +8032,18 @@ export interface ElectronAPI {
   ) => Promise<import("../shared/types").RetryQuarantinedImportResult>;
   removeQuarantinedImport: (recordId: string) => Promise<{ success: boolean; error?: string }>;
   // MCP (Model Context Protocol)
+  getIncidentCoverage: (input: {
+    workspaceId: string;
+  }) => Promise<import("../shared/incident-coverage").IncidentCoverage>;
+  getIncidentReport: (
+    input: import("../shared/incident-recovery").IncidentQuery,
+  ) => Promise<import("../shared/incident-recovery").IncidentReport | null>;
+  reviewIncidentCall: (
+    input: import("../shared/incident-recovery").IncidentAction,
+  ) => Promise<boolean>;
+  getConnectorPauseStatus: (input: { workspaceId: string }) => Promise<ConnectorPauseStatus>;
+  pauseConnectorWrites: (input: ConnectorPauseRequest) => Promise<ConnectorPauseStatus>;
+  resumeConnectorWrites: (input: ConnectorResumeRequest) => Promise<ConnectorPauseStatus>;
   getMCPSettings: () => Promise<MCPSettings>;
   saveMCPSettings: (settings: MCPSettings) => Promise<{ success: boolean }>;
   addMCPServer: (config: Omit<MCPServerConfig, "id">) => Promise<MCPServerConfig>;
@@ -9276,6 +9308,9 @@ export interface ElectronAPI {
     periodDays?: number,
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => Promise<Any>;
+  getPilotReport: (
+    request: import("../shared/pilot-report").PilotRequest,
+  ) => Promise<import("../shared/pilot-report").PilotSnapshot>;
   getUsageInsightsEarliest: (workspaceId: string) => Promise<number | null>;
 
   // CoWork Pulse

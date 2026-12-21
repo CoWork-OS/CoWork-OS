@@ -1,3 +1,4 @@
+import { dispatchExternal, outboundActionId } from "../../agent/runtime/external-action";
 import { createHmac } from "crypto";
 import { lookup } from "dns/promises";
 import { request } from "https";
@@ -53,65 +54,69 @@ export async function executeSignedWebhook(
     60_000,
   );
   const pinned = addresses[0];
+  const actionId = outboundActionId(endpoint, method);
   await input.beforeSend?.();
   input.signal?.throwIfAborted();
 
   return await new Promise<SignedWebhookResult>((resolve, reject) => {
-    const outbound = request(
-      {
-        protocol: "https:",
-        hostname: endpoint.hostname,
-        port: endpoint.port || 443,
-        path: `${endpoint.pathname}${endpoint.search}`,
-        method,
-        servername: endpoint.hostname,
-        headers: {
-          Accept: "application/json, text/plain;q=0.9, */*;q=0.5",
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Length": String(Buffer.byteLength(body, "utf8")),
-          "User-Agent": "CoWork-OS-Automation-Studio/1",
-          "X-CoWork-Timestamp": timestamp,
-          "X-CoWork-Signature": `sha256=${signature}`,
-          "X-CoWork-Idempotency-Key": input.idempotencyKey,
+    const outbound = dispatchExternal(() =>
+      request(
+        {
+          protocol: "https:",
+          hostname: endpoint.hostname,
+          port: endpoint.port || 443,
+          path: `${endpoint.pathname}${endpoint.search}`,
+          method,
+          servername: endpoint.hostname,
+          headers: {
+            Accept: "application/json, text/plain;q=0.9, */*;q=0.5",
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": String(Buffer.byteLength(body, "utf8")),
+            "User-Agent": "CoWork-OS-Automation-Studio/1",
+            ...(actionId ? { "X-CoWork-Action-Id": actionId } : {}),
+            "X-CoWork-Timestamp": timestamp,
+            "X-CoWork-Signature": `sha256=${signature}`,
+            "X-CoWork-Idempotency-Key": input.idempotencyKey,
+          },
+          lookup: (_hostname, _options, callback) => {
+            callback(null, pinned.address, pinned.family);
+          },
         },
-        lookup: (_hostname, _options, callback) => {
-          callback(null, pinned.address, pinned.family);
-        },
-      },
-      (response) => {
-        const status = response.statusCode || 0;
-        if (status >= 300 && status < 400) {
-          response.resume();
-          reject(new Error(`Webhook redirects are not allowed (HTTP ${status}).`));
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let received = 0;
-        response.on("data", (chunk: Buffer | string) => {
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          received += buffer.length;
-          if (received > MAX_RESPONSE_BYTES) {
-            response.destroy(new Error("Webhook response exceeds the 1 MiB limit."));
+        (response) => {
+          const status = response.statusCode || 0;
+          if (status >= 300 && status < 400) {
+            response.resume();
+            reject(new Error(`Webhook redirects are not allowed (HTTP ${status}).`));
             return;
           }
-          chunks.push(buffer);
-        });
-        response.on("error", reject);
-        response.on("end", () => {
-          const contentType = Array.isArray(response.headers["content-type"])
-            ? response.headers["content-type"][0]
-            : response.headers["content-type"];
-          const text = Buffer.concat(chunks).toString("utf8");
-          const parsedBody = parseResponseBody(text, contentType);
-          if (status < 200 || status >= 300) {
-            reject(
-              new Error(`Webhook responded with HTTP ${status}: ${summarizeBody(parsedBody)}`),
-            );
-            return;
-          }
-          resolve({ status, ok: true, body: parsedBody, contentType });
-        });
-      },
+          const chunks: Buffer[] = [];
+          let received = 0;
+          response.on("data", (chunk: Buffer | string) => {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            received += buffer.length;
+            if (received > MAX_RESPONSE_BYTES) {
+              response.destroy(new Error("Webhook response exceeds the 1 MiB limit."));
+              return;
+            }
+            chunks.push(buffer);
+          });
+          response.on("error", reject);
+          response.on("end", () => {
+            const contentType = Array.isArray(response.headers["content-type"])
+              ? response.headers["content-type"][0]
+              : response.headers["content-type"];
+            const text = Buffer.concat(chunks).toString("utf8");
+            const parsedBody = parseResponseBody(text, contentType);
+            if (status < 200 || status >= 300) {
+              reject(
+                new Error(`Webhook responded with HTTP ${status}: ${summarizeBody(parsedBody)}`),
+              );
+              return;
+            }
+            resolve({ status, ok: true, body: parsedBody, contentType });
+          });
+        },
+      ),
     );
     outbound.setTimeout(timeoutMs, () => {
       outbound.destroy(new Error(`Webhook request timed out after ${timeoutMs}ms.`));

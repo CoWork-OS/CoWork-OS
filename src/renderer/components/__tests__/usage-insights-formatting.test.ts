@@ -5,6 +5,7 @@ import {
   formatUsageCount,
   formatUsageTokens,
   pickBookComparison,
+  usageLineValue,
 } from "../usageInsightsFormatting";
 
 describe("formatUsageCount", () => {
@@ -51,5 +52,19 @@ describe("pickBookComparison", () => {
     expect(pickBookComparison(13_500)).toBe("You've used about 5% as many tokens as Moby-Dick.");
     expect(pickBookComparison(1_000)).toBe("You've used under 1% as many tokens as Moby-Dick.");
     expect(pickBookComparison(54_000)).not.toContain("more tokens than");
+  });
+});
+
+describe("work unit trend", () => {
+  const day = { costPerAwu: 2, tokensPerAwu: 750 };
+  it("leaves unverified and legacy days blank on the verified-cost line", () => {
+    expect(usageLineValue({ ...day, costPerVerifiedAwu: null }, "cost")).toBeNull();
+    expect(usageLineValue(day, "cost")).toBeNull();
+  });
+
+  it("preserves verified costs, including zero, and keeps tokens per completed unit", () => {
+    expect(usageLineValue({ ...day, costPerVerifiedAwu: 0 }, "cost")).toBe(0);
+    expect(usageLineValue({ ...day, costPerVerifiedAwu: 5 }, "cost")).toBe(5);
+    expect(usageLineValue(day, "tokens")).toBe(750);
   });
 });

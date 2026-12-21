@@ -309,6 +309,8 @@ export class MCPClientManager extends EventEmitter {
 
     // Create connection
     const connection = new MCPServerConnection(config, {
+      currentConfig: () => MCPSettingsManager.getServer(serverId),
+      pauseServers: () => MCPSettingsManager.loadSettings().servers,
       maxReconnectAttempts: settings.maxReconnectAttempts,
       reconnectDelayMs: settings.reconnectDelayMs,
     });
@@ -460,6 +462,10 @@ export class MCPClientManager extends EventEmitter {
     return this.toolServerMap.get(toolName) || null;
   }
 
+  hasConnectedServerRoute(serverId: string, route: string) {
+    return this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
+  }
+
   hasConnectedReadReviewRoute(toolName: string, route?: string): boolean {
     const serverId = this.getServerIdForTool(toolName);
     return !!serverId && this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
@@ -583,6 +589,7 @@ export class MCPClientManager extends EventEmitter {
     serverId: string,
     toolName: string,
     args: Record<string, Any> = {},
+    workspaceId?: string,
   ): Promise<MCPCallResult> {
     this.assertServerNotBlocked(serverId);
     // A tool the person turned off is refused here too, for background callers (Box Brain).
@@ -597,6 +604,7 @@ export class MCPClientManager extends EventEmitter {
 
     try {
       return await connection.callTool(toolName, args, {
+        workspaceId,
         beforeSend: this.policyCheckedBeforeSend(serverId),
       });
     } catch (error) {

@@ -18,8 +18,9 @@ import {
   usageInsightsRangeFromDates,
   type UsageInsightsDateRange,
 } from "../../shared/usageInsightsDates";
-import { formatUsageCount } from "./usageInsightsFormatting";
+import { formatUsageCount, usageLineValue } from "./usageInsightsFormatting";
 import { UsageInsightsLlmSection } from "./UsageInsightsLlmSection";
+import { PilotReport } from "./PilotReport";
 import { UsageInsightsOverview } from "./UsageInsightsOverview";
 import { UsageInsightsSessionsSection } from "./UsageInsightsSessionsSection";
 import {
@@ -620,8 +621,7 @@ export function UsageInsightsPanel({
   const awuDailyRows = (awu?.byDay || []).map((row) => ({
     ...row,
     label: formatDayLabel(row.dateKey),
-    lineValue:
-      awuLineMetric === "tokens" ? row.tokensPerAwu : (row.costPerVerifiedAwu ?? row.costPerAwu),
+    lineValue: usageLineValue(row, awuLineMetric),
   }));
   const activeOverviewData = overviewData?.workspaceId === workspaceId ? overviewData.data : null;
   const overview = activeOverviewData ?? (periodDays >= OVERVIEW_PERIOD_DAYS ? data : null);
@@ -776,6 +776,13 @@ export function UsageInsightsPanel({
         <p className="settings-description" role="alert">
           Choose valid dates covering at most 365 days.
         </p>
+      )}
+
+      {data && reportKey && (
+        <PilotReport
+          key={reportKey}
+          request={workspaceId === ALL_WORKSPACES ? null : { workspaceId, periodDays, range }}
+        />
       )}
 
       {/* Hero stats row */}
@@ -1123,6 +1130,12 @@ export function UsageInsightsPanel({
                   {awu.verifiedCount !== undefined ? "verified work units" : "work units"}
                 </span>
               </div>
+              {awu.verifiedCount !== undefined && awu.verifiedByContractCount !== undefined && (
+                <div className="insights-awu-comparison">
+                  {awu.verifiedByContractCount} verified by outcome contract ·{" "}
+                  {awu.verifiedCount - awu.verifiedByContractCount} by task status alone
+                </div>
+              )}
               {awu.verifiedCount !== undefined && (
                 <div className="insights-awu-comparison">
                   {awu.partialCount ?? 0} partial · {awu.needsUserActionCount ?? 0} needed action ·{" "}
@@ -1226,7 +1239,7 @@ export function UsageInsightsPanel({
                         const label = String(name ?? "");
                         if (label === "AWUs") return [String(numericValue), label];
                         if (label === "Tokens / AWU") return [formatTokens(numericValue), label];
-                        if (label === "Cost / AWU") {
+                        if (label === "Cost / verified unit") {
                           return [formatChartCurrency(numericValue), label];
                         }
                         return [String(value ?? ""), label];

@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 /**
  * Client for a Camofox browser server (github.com/jo-inc/camofox-browser) running on this
  * Mac. Camofox is a Firefox build that drives pages through a small REST API: one browser
@@ -340,13 +341,15 @@ export class CamofoxClient {
     if (token) headers.Authorization = `Bearer ${token}`;
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.options.origin}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: "error",
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+      response = await dispatchExternal(() =>
+        this.fetchImpl(`${this.options.origin}${path}`, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          redirect: "error",
+          signal: AbortSignal.timeout(this.timeoutMs),
+        }),
+      );
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new CamofoxApiError(

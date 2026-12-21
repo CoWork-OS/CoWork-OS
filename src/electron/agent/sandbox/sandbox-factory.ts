@@ -1,3 +1,4 @@
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * Sandbox Factory
  *
@@ -154,21 +155,29 @@ export class NoSandbox implements ISandbox {
       let timedOut = false;
 
       const shell = process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh";
+      const auditEnv = auditShellEnvironment();
+      const processEnv = auditEnv ? { env: { ...process.env, ...auditEnv } } : {};
       const proc =
         args.length > 0
-          ? spawn(command, args, {
-              cwd,
-              shell: false,
-              stdio: ["pipe", "pipe", "pipe"],
-            })
-          : spawn(
-              shell,
-              process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command],
-              {
+          ? dispatchExternal(() =>
+              spawn(command, args, {
                 cwd,
+                ...processEnv,
                 shell: false,
                 stdio: ["pipe", "pipe", "pipe"],
-              },
+              }),
+            )
+          : dispatchExternal(() =>
+              spawn(
+                shell,
+                process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command],
+                {
+                  cwd,
+                  ...processEnv,
+                  shell: false,
+                  stdio: ["pipe", "pipe", "pipe"],
+                },
+              ),
             );
       options.onProcess?.(proc);
 
@@ -227,16 +236,19 @@ export class NoSandbox implements ISandbox {
     for (const key of passthrough) {
       if (process.env[key]) env[key] = process.env[key];
     }
+    Object.assign(env, auditShellEnvironment());
     env.PATH ||= process.env.PATH || "/usr/local/bin:/usr/bin:/bin";
     env.HOME ||= process.env.HOME;
     env.TMPDIR ||= process.env.TMPDIR;
 
-    const proc = spawn(command, args, {
-      cwd,
-      env,
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const proc = dispatchExternal(() =>
+      spawn(command, args, {
+        cwd,
+        env,
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
     options.onProcess?.(proc);
     return { process: proc, cleanup: () => undefined };
   }

@@ -44,6 +44,38 @@ export function parseWritePreview(result: unknown): ApplicationPreparedChange | 
 /** The receipt of a write, when the connector returned a well-formed one. */
 export function parseWriteReceipt(result: unknown): ApplicationVerification | undefined {
   const content = structured(result);
+  // A pre-dispatch refusal is useful negative evidence. Keep it separate from
+  // a post-write receipt so it cannot make a rejected attempt look dispatched.
+  if (
+    content?.status === "blocked" &&
+    content.dispatched === false &&
+    (result as { isError?: boolean }).isError === true
+  ) {
+    const decision = content.businessOutcome as Record<string, unknown> | undefined;
+    if (
+      decision?.contract === "case-closure.v1" &&
+      (decision.status === "contradicted" || decision.status === "unavailable")
+    ) {
+      const refusal = ApplicationVerificationSchema.safeParse({
+        status: decision.status,
+        summary: content.message,
+        checkedAt: Date.now(),
+        evidence: [{ source: "case-closure.v1", claim: content.message }],
+        result: {
+          kind: "record",
+          summary: content.message,
+          resources: [],
+          unmetCriteria: decision.unmetCriteria,
+          data: {
+            contract: decision.contract,
+            technicalStatus: "not_sent",
+            businessStatus: decision.status,
+          },
+        },
+      });
+      return refusal.success ? refusal.data : undefined;
+    }
+  }
   if (!content || content.receipt === undefined) return undefined;
   const parsed = ApplicationVerificationSchema.safeParse(content.receipt);
   return parsed.success ? parsed.data : undefined;

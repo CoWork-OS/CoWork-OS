@@ -9,7 +9,7 @@
     "start": "node dist/index.js"
   },
   "devDependencies": {
-    "@types/node": "^20.11.30",
+    "@types/node": "^24.0.0",
     "typescript": "^5.7.3"
   }
 }

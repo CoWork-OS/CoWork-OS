@@ -1,6 +1,10 @@
 import { IncidentRecovery } from "./IncidentRecovery";
 import { useEffect, useRef, useState } from "react";
-import type { ConnectorPauseRequest, ConnectorPauseStatus } from "../../shared/connector-pause";
+import {
+  triggerLabels,
+  type ConnectorPauseRequest,
+  type ConnectorPauseStatus,
+} from "../../shared/connector-pause";
 import "./ConnectorWritePause.css";
 
 const routeNames = new Map([
@@ -71,6 +75,11 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
         browser actions across agents in this workspace. Select one MCP server to limit the pause to
         that server. Trusted reads and stop controls remain available. Work already sent can finish.
       </p>
+      <p className="settings-description">
+        CoWork automatically pauses the workspace when a supported update contradicts the request on
+        read-back or a confirmed change fails its case closure check. Review the incident before
+        resuming.
+      </p>
       {!status && <span role="status">Waiting for desktop pause status…</span>}
       {error && <span role="alert">{error}</span>}
       {status?.pauses.map((p) => (
@@ -78,6 +87,13 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
           <span role="status">
             <b>{name(p.serverId)} paused</b> · {p.reason.replaceAll("_", " ")} · {p.actor} ·{" "}
             {new Date(p.at).toLocaleString()} · #{p.revision}
+            {p.trigger && (
+              <>
+                <br />
+                Automatic pause · {triggerLabels[p.trigger.kind]} {p.trigger.tool} · Call #
+                {p.trigger.member}
+              </>
+            )}
           </span>
           <button
             className="button-secondary"

@@ -1,3 +1,4 @@
+import { triggerLabels } from "../../shared/connector-pause";
 import { useState } from "react";
 import {
   incidentDecisions,
@@ -153,6 +154,14 @@ export function IncidentRecovery({
                   {incident.reason.replaceAll("_", " ")}
                 </p>
                 <p>
+                  {incident.trigger && (
+                    <>
+                      <b>Automatic pause</b> · {triggerLabels[incident.trigger.kind]}{" "}
+                      {incident.trigger.tool} · Call #{incident.trigger.member} · Checked{" "}
+                      {time(incident.trigger.checkedAt)}
+                      <br />
+                    </>
+                  )}
                   {report.ended
                     ? `${report.ended.paused ? "Pause replaced" : "Scope resumed"} by ${report.ended.actor} at ${time(report.ended.at)}`
                     : "Pause active at last refresh"}
@@ -258,6 +267,9 @@ export function IncidentRecovery({
                   );
                   return (
                     <article key={row.member + "-" + target} className="incident-entry">
+                      {incident.trigger?.member === row.member && (
+                        <strong>Triggered this pause</strong>
+                      )}
                       <strong>
                         #{row.member} · {name(row.serverId)} · {row.tool}
                       </strong>

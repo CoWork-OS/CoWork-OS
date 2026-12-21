@@ -57,6 +57,27 @@ The profile journal `connector-pause.sqlite` stores scope, actor, reason, time, 
 
 See the [agent tests](../src/electron/agent/runtime/__tests__/external-action.test.ts), [MCP transport tests](../src/electron/mcp/__tests__/connector-pause.test.ts) and [desktop authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts). After compiling Electron, Jira and Salesforce, run `node scripts/qa/external-pause-smoke.cjs`, `node scripts/qa/connector-pause-smoke.cjs` and `node scripts/qa/connector-approval-smoke.cjs`. These desktop drills use temporary profiles and synthetic services on `127.0.0.1`. The pause drills supply native dialog answers. The external drill uses a local Notion fixture, a temporary shell counter and DOM clicks through a test browser driver.
 
+### Automatic pause after a verified contradiction
+
+CoWork automatically pauses all external writes in the affected workspace when a supported connector reports either of these results for a newly dispatched update.
+
+| Trigger | Required evidence |
+| --- | --- |
+| Record mismatch | The connector acknowledged the mutation. Its independent read-back contradicted the requested record identity or fields. |
+| Closure contradiction | Read-back confirmed the change. The subsequent `case-closure.v1` check for the same record returned a contradiction with unmet criteria, a reference digest and unexpired evidence. |
+
+This behavior is on by default for the receipt-required updates in Salesforce, Jira, HubSpot, ServiceNow and Zendesk. CoWork checks the configured connector's structured reply against the originating tool, destination reference and dispatch time. The connector and its evidence source are trusted. A configured server that imitates this contract could cause a pause. The trigger does not use model judgments, free text, counters or a replay of old task events.
+
+The workspace pause applies to all five paths in the table above. A shell, browser or direct API change receipt alone does not establish a contradiction. Previews, pre-dispatch refusals, missing or unavailable evidence, replies without a workspace, and duplicate checks that report `already_exists` do not start an automatic pause. Investigate uncertain results and use **Pause writes** whenever immediate containment is needed.
+
+1. In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, check the workspace, trigger, tool and call number beside **Automatic pause**.
+2. Open **Review incidents**. The first call is marked **Triggered this pause**. Inspect the source task, destination and other outstanding calls. A later contradiction from an already dispatched write creates a new revision. **Earlier pause** retains the preceding incident.
+3. Choose **Resume writes** only when ready to allow new work across that workspace. The confirmation shows the trigger and defaults to keeping the pause active. An older confirmation cannot clear a newer pause. Server-specific holds stay in effect. Any correction requires fresh authority.
+
+The local pause journal commits the triggering reply state, pause and incident together before the connector releases its queued work. The pause survives restart. A request already handed off can still finish. If the process stops before receiving and persisting the contradiction, use the outstanding-call recovery flow. There is no automatic replay or rollback.
+
+See the [trigger tests](../src/electron/mcp/__tests__/incident-trigger.test.ts), [five-connector read-back tests](../src/electron/mcp/__tests__/connector-update-verification.test.ts), [closure checks](../src/electron/mcp/__tests__/case-closure.test.ts), [Jira pause drill](../scripts/qa/connector-pause-smoke.cjs) and [Salesforce approval drill](../scripts/qa/connector-approval-smoke.cjs).
+
 ### Incident recovery
 
 In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.

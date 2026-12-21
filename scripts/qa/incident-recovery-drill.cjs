@@ -131,7 +131,20 @@ exports.run = async (root, phase, db, workspaceId, prior) => {
   );
   await wait('document.querySelectorAll(".incident-entry").length===2');
   await click("Earlier pause");
+  await wait('document.querySelector(".incident-review").innerText.includes("Automatic pause")');
+  await wait(target + '?.innerText.includes("Triggered this pause")');
+  const automatic = await inspect(
+    `window.electronAPI.getIncidentReport({workspaceId:location.hash.slice(1),revision:${report.previous}})`,
+  );
+  assert.equal(automatic.incident.trigger.kind, "closure_contradiction");
+  assert.equal(automatic.entries[0].taskId, mismatch.taskId);
+  assert.equal(automatic.entries[0].member, automatic.incident.trigger.member);
+  assert.equal(automatic.ended.paused, false);
+  console.log("PASS automatic incident linked the original contradicted task after restart", phase);
+  await click("Earlier pause");
   await wait('document.querySelector(".incident-review").innerText.includes("No calls to show")');
+  await click("Back");
+  await wait(target + '?.innerText.includes("Triggered this pause")');
   await click("Back");
   await wait(target + '?.innerText.includes("Correction required ·")');
   assert.equal((await query()).ended, undefined);

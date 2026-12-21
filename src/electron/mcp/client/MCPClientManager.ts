@@ -310,6 +310,7 @@ export class MCPClientManager extends EventEmitter {
     // Create connection
     const connection = new MCPServerConnection(config, {
       currentConfig: () => MCPSettingsManager.getServer(serverId),
+      pauseServers: () => MCPSettingsManager.loadSettings().servers,
       maxReconnectAttempts: settings.maxReconnectAttempts,
       reconnectDelayMs: settings.reconnectDelayMs,
     });

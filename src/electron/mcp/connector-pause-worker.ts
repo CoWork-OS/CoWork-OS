@@ -9,6 +9,7 @@ import type { MessagePort } from "node:worker_threads";
 import type { DatabaseSync as JournalDatabase } from "node:sqlite";
 import type {
   ConnectorPause,
+  IncidentTrigger,
   ConnectorPauseRequest,
   ConnectorPauseStatus,
   ConnectorResumeRequest,
@@ -49,7 +50,14 @@ export type JournalRequest =
   | { op: "resume"; request: ConnectorResumeRequest; actor: string }
   | { op: "status"; workspaceId: string }
   | { op: "check" | "acquire"; call: Call; revision: number; route?: string; reserve?: string }
-  | { op: "finish"; id: string; returned: boolean; preview?: boolean }
+  | {
+      op: "finish";
+      id: string;
+      returned: boolean;
+      preview?: boolean;
+      trigger?: Pick<IncidentTrigger, "kind" | "checkedAt">;
+      reviews?: Review[];
+    }
   | { op: "incident"; query: IncidentQuery }
   | {
       op: "review";
@@ -70,6 +78,11 @@ function initializeIncidents(db: JournalDatabase) {
     CREATE INDEX IF NOT EXISTS calls_retention ON calls(state,started);
     CREATE TABLE IF NOT EXISTS incident_start(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS incident_windows(revision INTEGER PRIMARY KEY,since INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS incident_triggers(
+      revision INTEGER PRIMARY KEY, member INTEGER UNIQUE NOT NULL, kind TEXT NOT NULL, checkedAt INTEGER NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_incident_trigger AFTER DELETE ON incident_windows
+      BEGIN DELETE FROM incident_triggers WHERE revision=OLD.revision; END;
     CREATE TABLE IF NOT EXISTS incident_members(
       member INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, callId TEXT NOT NULL, atPause TEXT NOT NULL
     );
@@ -87,6 +100,14 @@ function initializeIncidents(db: JournalDatabase) {
   db.prepare("INSERT OR IGNORE INTO incident_start VALUES(1,?)").run(Date.now());
 }
 
+function readTrigger(db: JournalDatabase, revision: number) {
+  return db
+    .prepare(`SELECT t.member,t.kind,t.checkedAt,c.tool FROM incident_triggers t
+    JOIN incident_members m ON m.member=t.member AND m.revision=t.revision
+    JOIN calls c ON c.id=m.callId WHERE t.revision=?`)
+    .get(revision) as IncidentTrigger | undefined;
+}
+
 // Freeze membership in the same transaction as the pause. A later write, even
 // in the very same millisecond, cannot appear in the earlier incident.
 function captureIncident(
@@ -95,6 +116,7 @@ function captureIncident(
   workspace: string,
   server: string,
   at: number,
+  trigger?: Pick<IncidentTrigger, "kind" | "checkedAt"> & { callId: string },
 ) {
   db.prepare("INSERT INTO incident_windows SELECT ?,max(at,?) FROM incident_start WHERE id=1").run(
     revision,
@@ -102,14 +124,23 @@ function captureIncident(
   );
   db.prepare(`INSERT INTO incident_members(revision,callId,atPause)
     SELECT ?,id,state FROM calls WHERE workspaceId=? AND (?='' OR serverId=?)
-    AND (started>=? OR state!='returned')
-    ORDER BY CASE state WHEN 'in_flight' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END,started DESC,rowid DESC`).run(
+    AND (started>=? OR state!='returned' OR id=?)
+    ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END, CASE state WHEN 'in_flight' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END,started DESC,rowid DESC`).run(
     revision,
     workspace,
     server,
     server,
     at - day,
+    trigger?.callId ?? null,
+    trigger?.callId ?? null,
   );
+  if (trigger) {
+    const saved = db
+      .prepare(`INSERT INTO incident_triggers(revision,member,kind,checkedAt)
+      SELECT revision, member, ?, ? FROM incident_members WHERE revision=? AND callId=?`)
+      .run(trigger.kind, trigger.checkedAt, revision, trigger.callId);
+    if (!saved.changes) throw new Error("Missing incident trigger call.");
+  }
 }
 
 // Never discard a live incident or the underlying outstanding-call ledger.
@@ -178,7 +209,11 @@ function readIncident(db: JournalDatabase, query: IncidentQuery) {
   for (const entry of entries)
     entry.reviews = reviews.all(entry.member) as unknown as StoredReview[];
   return {
-    incident: { ...scope, serverId: scope.serverId || undefined },
+    incident: {
+      ...scope,
+      serverId: scope.serverId || undefined,
+      trigger: readTrigger(db, scope.revision),
+    },
     since,
     ended: ended
       ? { at: Number(ended.at), actor: String(ended.actor), paused: !!ended.paused }
@@ -297,25 +332,32 @@ class Journal {
   }
 
   pause(request: ConnectorPauseRequest, actor: string, reviews: Review[]) {
-    this.locked(() => {
-      const { workspaceId, serverId = "", reason } = request;
-      // Reasserting an active pause invalidates a pending resume but cannot expand its read list.
-      const current = this.db
-        .prepare("SELECT reviews FROM current_pauses WHERE workspaceId=? AND serverId=?")
-        .get(workspaceId, serverId);
-      const at = Date.now();
-      const created = this.db
-        .prepare(
-          "INSERT INTO changes(workspaceId,serverId,paused,reason,actor,at,reviews) VALUES(?,?,1,?,?,?,?)",
-        )
-        .run(workspaceId, serverId, reason, actor, at, current?.reviews ?? JSON.stringify(reviews));
-      captureIncident(this.db, Number(created.lastInsertRowid), workspaceId, serverId, at);
-      this.db
-        .prepare(
-          `UPDATE calls SET observed=1 WHERE (workspaceId=? OR workspaceId='') AND (serverId=? OR ?='') AND state='in_flight'`,
-        )
-        .run(workspaceId, serverId, serverId);
-    });
+    this.locked(() => this.pauseLocked(request, actor, reviews));
+  }
+
+  private pauseLocked(
+    request: ConnectorPauseRequest,
+    actor: string,
+    reviews: Review[],
+    trigger?: Pick<IncidentTrigger, "kind" | "checkedAt"> & { callId: string },
+  ) {
+    const { workspaceId, serverId = "", reason } = request;
+    // Reasserting an active pause invalidates a pending resume but cannot expand its read list.
+    const current = this.db
+      .prepare("SELECT reviews FROM current_pauses WHERE workspaceId=? AND serverId=?")
+      .get(workspaceId, serverId);
+    const at = Date.now();
+    const created = this.db
+      .prepare(
+        "INSERT INTO changes(workspaceId,serverId,paused,reason,actor,at,reviews) VALUES(?,?,1,?,?,?,?)",
+      )
+      .run(workspaceId, serverId, reason, actor, at, current?.reviews ?? JSON.stringify(reviews));
+    captureIncident(this.db, Number(created.lastInsertRowid), workspaceId, serverId, at, trigger);
+    this.db
+      .prepare(
+        `UPDATE calls SET observed=1 WHERE (workspaceId=? OR workspaceId='') AND (serverId=? OR ?='') AND state='in_flight'`,
+      )
+      .run(workspaceId, serverId, serverId);
   }
 
   resume({ workspaceId, serverId = "", revision }: ConnectorResumeRequest, actor: string) {
@@ -345,7 +387,11 @@ class Journal {
       WHERE (workspaceId=? OR workspaceId='') AND (state!='returned' OR observed=1) ORDER BY started DESC`)
       .all(workspaceId) as unknown as (ConnectorPauseStatus["calls"][number] & { pid: number })[];
     return {
-      pauses: pauses.map((p) => ({ ...p, serverId: p.serverId || undefined })),
+      pauses: pauses.map((p) => ({
+        ...p,
+        serverId: p.serverId || undefined,
+        trigger: readTrigger(this.db, p.revision),
+      })),
       calls: rows.map(({ pid, ...entry }) => {
         if (entry.state === "in_flight" && pid !== process.pid) {
           try {
@@ -438,13 +484,25 @@ class Journal {
     this.db.exec("ROLLBACK");
   }
 
-  finish(id: string, returned: boolean, preview?: boolean) {
+  finish({ id, returned, preview, trigger, reviews }: Extract<JournalRequest, { op: "finish" }>) {
     this.locked(() => {
       if (preview && returned)
         this.db.prepare("DELETE FROM calls WHERE id=? AND observed=0").run(id);
       this.db
         .prepare("UPDATE calls SET state=? WHERE id=?")
         .run(returned ? "returned" : "unknown", id);
+      // Resolve the workspace from the dispatched call. Commit the reply, pause and
+      // incident together before another agent can acquire the handoff lock.
+      if (returned && trigger && !preview) {
+        const workspaceId = this.db
+          .prepare("SELECT workspaceId FROM calls WHERE id=?")
+          .get(id)?.workspaceId;
+        if (typeof workspaceId === "string" && workspaceId && workspaceId !== "__all__")
+          this.pauseLocked({ workspaceId, reason: "incident" }, "CoWork OS", reviews ?? [], {
+            ...trigger,
+            callId: id,
+          });
+      }
       const now = Date.now();
       if (now >= this.nextCleanup) {
         pruneIncidents(this.db, now);
@@ -479,7 +537,7 @@ function execute(q: JournalRequest) {
     case "release":
       return journal.release();
     case "finish":
-      return journal.finish(q.id, q.returned, q.preview);
+      return journal.finish(q);
     case "incident":
       return journal.incident(q.query);
     case "review":

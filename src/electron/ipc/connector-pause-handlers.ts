@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import { userInfo } from "node:os";
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
-import type { ConnectorPauseStatus } from "../../shared/connector-pause";
+import { triggerLabels, type ConnectorPauseStatus } from "../../shared/connector-pause";
 import { IPC_CHANNELS, type ToolAttempt } from "../../shared/types";
 import { connectorPauseStore } from "../mcp/connector-pause";
 import { MCPSettingsManager } from "../mcp/settings";
@@ -100,6 +100,11 @@ export function setupConnectorPauseHandlers(deps: {
           target.name,
           label,
           `Pause #${active.revision} by ${active.actor} (${active.reason})`,
+          ...(active.trigger
+            ? [
+                `Automatic pause · ${triggerLabels[active.trigger.kind]} ${active.trigger.tool} · Call #${active.trigger.member}`,
+              ]
+            : []),
           "Active agents can send new writes. Check outstanding calls first. Other pauses stay in effect.",
         ].join("\n"),
         buttons: ["Keep paused", "Resume writes"],

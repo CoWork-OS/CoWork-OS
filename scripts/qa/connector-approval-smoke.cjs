@@ -490,6 +490,28 @@ if (!process.versions.electron) {
               assert.equal(attempt.status, "unknown");
             }
           }
+          const gate = fromBuild("mcp/connector-pause").connectorPauseStore();
+          const active = gate.status(workspace.id).pauses;
+          if (mode === "case-recurrence") {
+            assert.equal(active.length, 1);
+            const [pause] = active;
+            assert.equal(pause.serverId, undefined);
+            assert.equal(pause.trigger.kind, "closure_contradiction");
+            const incident = await gate.incident({ workspaceId: workspace.id });
+            assert.equal(incident.entries[0].taskId, task.id);
+            assert.equal(incident.entries[0].member, pause.trigger.member);
+            assert.equal(incident.entries[0].attemptId, attempt.id);
+            const stopped = await client.callTool("jira.update_issue", input, {
+              workspaceId: workspace.id, taskId: "another-agent", idempotencyKey: "must-not-send",
+            }).catch(error => error);
+            assert.match(stopped.message ?? JSON.stringify(stopped), /paused/i);
+            assert.deepEqual(calls.slice(before), ["GET", "PATCH", "GET", "GET"]);
+            // This fixture continues with a different case. The pause drill covers native consent.
+            gate.resume(pause, "fixture");
+            console.log("PASS automatic closure pause linked the approved task and held a different connector");
+          } else {
+            assert.equal(active.length, 0, "A refusal or verified result must not trigger containment");
+          }
           const entry = { taskId: task.id, mode };
           checkReceipt(entry);
           closureTasks.push(entry);

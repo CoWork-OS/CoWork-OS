@@ -9020,6 +9020,7 @@ export const IPC_CHANNELS = {
   WATCHDOG_SAVE_SETTINGS: "watchdog:saveSettings",
 
   // MCP (Model Context Protocol)
+  INCIDENT_COVERAGE: "mcp:incidentCoverage",
   INCIDENT_REPORT: "mcp:incidentReport",
   INCIDENT_REVIEW: "mcp:incidentReview",
   MCP_CONNECTOR_PAUSE_STATUS: "mcp:connectorPauseStatus",

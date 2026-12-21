@@ -1,3 +1,4 @@
+import type { Comparison, CoverageFact } from "./coverage-facts";
 import type { TriggerEvidence } from "./incident-trigger";
 import { createLogger } from "../utils/logger";
 import {
@@ -170,6 +171,9 @@ export class ConnectorPauseStore {
   statusAsync(workspaceId: string) {
     return this.request<Snapshot>({ op: "status", workspaceId });
   }
+  coverageFacts(workspaceId: string, since: number, until: number) {
+    return this.request<CoverageFact[]>({ op: "coverage", workspaceId, since, until });
+  }
   startRecordMonitor(servers: () => MCPServerConfig[]) {
     this.pauseServers = servers;
     if (!process.env.COWORK_RECORD_AUDIT || this.timer || this.closed) return;
@@ -330,18 +334,27 @@ export class ConnectorPauseStore {
           !sent && !route ? id : undefined,
         );
       },
-      finish: (returned: boolean, trigger?: TriggerEvidence, servers: MCPServerConfig[] = []) => {
+      finish: (
+        returned: boolean,
+        trigger?: TriggerEvidence,
+        servers: MCPServerConfig[] = [],
+        comparison?: Comparison,
+      ) => {
         if (closed) return;
         closed = true;
-        if (sent)
-          this.sync({
+        if (
+          sent &&
+          !this.sync<boolean>({
             op: "finish",
+            comparison,
             id,
             returned,
             preview: call.preview,
             trigger,
             reviews: trigger ? this.triggerReviews(servers) : undefined,
-          });
+          })
+        )
+          createLogger("ConnectorPause").warn("Comparison unavailable for the coverage report.");
         if (sent && call.audit && call.workspaceId) this.reconcileRecords(call.workspaceId);
       },
     };

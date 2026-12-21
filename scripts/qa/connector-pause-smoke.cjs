@@ -30,7 +30,14 @@ function launch() {
       path.join(root, "drill.html"),
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'self\'"><link rel="stylesheet" href="drill.css"><main></main><script src="drill.js"></script>',
     );
-    for (const phase of ["pause", "resume", "automatic", "automatic-restart", "interrupt", "recover"]) {
+    for (const phase of [
+      "pause",
+      "resume",
+      "automatic",
+      "automatic-restart",
+      "interrupt",
+      "recover",
+    ]) {
       const child = spawnSync(require("electron"), [__filename, phase, root], {
         stdio: "inherit",
         timeout: 45000,
@@ -378,17 +385,68 @@ async function drill(root, phase) {
     assert.ok(!read.isError);
     await verified(update(93, otherId));
     assert.deepEqual(calls, ["PUT OPS-90", "GET OPS-90", "GET OPS-90", "PUT OPS-93", "GET OPS-93"]);
-    fs.writeFileSync(priorFile, JSON.stringify({ port, revision: pause.revision, trigger: pause.trigger }));
-    console.log("PASS automatic pause blocked queued and fresh agents, preserved reviewed reads and other workspace");
+    fs.writeFileSync(
+      priorFile,
+      JSON.stringify({ port, revision: pause.revision, trigger: pause.trigger }),
+    );
+    console.log(
+      "PASS automatic pause blocked queued and fresh agents, preserved reviewed reads and other workspace",
+    );
   } else if (phase === "automatic-restart") {
     const [pause] = (await status()).pauses;
     assert.equal(pause.revision, prior.revision);
     assert.deepEqual(pause.trigger, prior.trigger);
     await blocked(update(94));
-    await waitFor(() => inspect('document.body.innerText.includes("Automatic pause")'), "Missing trigger");
-    await click("Review incidents");
-    await waitFor(() => inspect('document.querySelector(".incident-entry")?.innerText.includes("Triggered this pause")'), "Missing trigger call");
-    const report = await inspect(`window.electronAPI.getIncidentReport({workspaceId:"${workspaceId}"})`);
+    await waitFor(
+      () => inspect('document.body.innerText.includes("Automatic pause")'),
+      "Missing trigger",
+    );
+    const coverage = (id) =>
+      inspect(`window.electronAPI.getIncidentCoverage({workspaceId:"${id}"})`);
+    const primary = await coverage(workspaceId);
+    const jira = primary.rows.find((r) => r.tool === tool);
+    assert.deepEqual(
+      [jira.state, jira.calls, jira.checks, jira.triggers, jira.incident],
+      ["verified", 3, 3, 1, pause.revision],
+      JSON.stringify(jira),
+    );
+    assert.ok(!primary.rows.some((r) => r.tool === "jira.get_issue"));
+    assert.doesNotMatch(JSON.stringify(primary), /synthetic|OPS-90|JIRA_ACCESS_TOKEN|127\.0\.0\.1/);
+    const other = (await coverage(otherId)).rows.find((r) => r.tool === tool);
+    assert.deepEqual(
+      [other.state, other.calls, other.checks, other.triggers],
+      ["checked", 2, 2, 0],
+    );
+    await click("Detection coverage");
+    const visible = (text) =>
+      inspect(
+        `[...document.querySelectorAll(".detection-row")].some(row=>row.innerText.includes(${JSON.stringify(text)}))`,
+      );
+    await waitFor(() => visible("Pause verified"), "No coverage after restart");
+    await inspect(
+      'document.querySelector(".detection-coverage select").value="review"; document.querySelector(".detection-coverage select").dispatchEvent(new Event("change",{bubbles:true}))',
+    );
+    await waitFor(
+      async () => !(await visible(tool)) && (await visible("Coverage gap")),
+      "Expected only unresolved coverage",
+    );
+    await inspect(
+      'document.querySelector(".detection-coverage select").value="verified"; document.querySelector(".detection-coverage select").dispatchEvent(new Event("change",{bubbles:true}))',
+    );
+    await click("Refresh coverage");
+    await waitFor(() => visible("3/3 calls checked"), "Missing comparisons");
+    await click("Review incident #" + pause.revision);
+    console.log("PASS Jira coverage, workspace isolation, filters and incident link after restart");
+    await waitFor(
+      () =>
+        inspect(
+          'document.querySelector(".incident-entry")?.innerText.includes("Triggered this pause")',
+        ),
+      "Missing trigger call",
+    );
+    const report = await inspect(
+      `window.electronAPI.getIncidentReport({workspaceId:"${workspaceId}"})`,
+    );
     assert.equal(report.entries[0].member, pause.trigger.member);
     assert.equal(report.entries[0].tool, tool);
     await click("Resume writes");
@@ -399,7 +457,9 @@ async function drill(root, phase) {
     await waitFor(async () => !(await status()).pauses.length, "Missing confirmed resume");
     assert.equal(prompts, 2);
     assert.deepEqual(calls, []);
-    console.log("PASS automatic pause and trigger survived restart, cancelled resume, confirmed resume, no replay");
+    console.log(
+      "PASS automatic pause and trigger survived restart, cancelled resume, confirmed resume, no replay",
+    );
   } else if (phase === "interrupt") {
     assert.equal((await status()).pauses.length, 0);
     assert.deepEqual(calls, []);

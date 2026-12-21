@@ -305,7 +305,20 @@ async function drill(root, stage) {
       assert.equal(rows[0].member, report.incident.trigger.member);
       assert.equal(rows[0].tool, "notion_action");
       assert.equal(rows[0].affected[0].contradiction, "record_mismatch");
-      console.log("PASS automatic native trigger and record", stage);
+      const coverage = await ipc("getIncidentCoverage");
+      const notion = coverage.rows.find((r) => r.tool === "notion_action");
+      if (stage === "pause") {
+        assert.deepEqual(
+          [notion.integration, notion.state, notion.calls, notion.checks, notion.triggers],
+          ["Notion", "partial", 2, 1, 1],
+          JSON.stringify(notion),
+        );
+        assert.equal(notion.incident, report.incident.revision);
+      } else {
+        assert.equal(notion.state, "gap");
+        assert.equal(notion.checks, 0);
+      }
+      console.log("PASS automatic native trigger and record with coverage", stage);
     }
     assert.deepEqual(
       new Set(rows.map((r) => r.serverId)),

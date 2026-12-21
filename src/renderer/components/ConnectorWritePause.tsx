@@ -155,7 +155,12 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
           </button>
         </div>
       )}
-      <IncidentRecovery workspaceId={workspaceId} name={name} onOpenTask={onOpenTask} />
+      <IncidentRecovery
+        pauseKey={status?.pauses.map((p) => p.revision).join(",") ?? ""}
+        workspaceId={workspaceId}
+        name={name}
+        onOpenTask={onOpenTask}
+      />
       {status && status.calls.length > 0 && (
         <details open>
           <summary>Review dispatched calls ({status.calls.length})</summary>

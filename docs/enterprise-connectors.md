@@ -78,6 +78,27 @@ The local pause journal commits the triggering reply state, pause and incident t
 
 See the [trigger tests](../src/electron/mcp/__tests__/incident-trigger.test.ts), [five-connector read-back tests](../src/electron/mcp/__tests__/connector-update-verification.test.ts), [closure checks](../src/electron/mcp/__tests__/case-closure.test.ts), [Jira pause drill](../scripts/qa/connector-pause-smoke.cjs) and [Salesforce approval drill](../scripts/qa/connector-approval-smoke.cjs).
 
+### Incident detection coverage
+
+Select a workspace in **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Open **Detection coverage** under the emergency pause. Search by integration, tool or route. Select **Needs review** to see gaps, partial coverage and untested operations. Use **Review incident** to open the latest linked automatic pause for that operation. Checking coverage reads local state. It never makes a test write or connects to a destination.
+
+| Status | What the desktop observed in the last 24 hours | Operator action |
+| --- | --- | --- |
+| Pause verified | All counted calls have accepted comparisons and at least one of these calls triggered a recorded automatic pause. | Open the linked incident. Check the trigger, affected records and current pause status. |
+| Checks observed | Every counted call has an accepted comparison. None triggered a pause. | Use an isolated drill to test the contradiction path. |
+| Untested | A supported detector or receipt configuration is present with no recent calls. | Verify the destination in a disposable workspace. |
+| Partial coverage | Some calls lack an accepted comparison. | Check uncertain dispatches, late receipts and configuration changes. |
+| Coverage gap | The detector is unavailable, the route changed or no calls could be verified despite recent activity. | Follow the row's diagnostic. Review writes manually until evidence is available. |
+| Inactive | The tool was disabled, blocked by policy or reviewed as a read after earlier activity. | Recheck coverage if the operation is enabled again. |
+
+The window uses dispatch time across agents in the selected workspace on this profile. Counts refer to guarded calls, including uncertain or in-flight calls. A multi-record comparison counts once. Previews, recognized duplicate acknowledgements and verified pre-dispatch refusals are excluded. Explicitly reviewed MCP reads are exempt. A server read hint alone cannot remove a tool from review. Operations with no comparable historical evidence remain visible as gaps. A manual pause or membership in someone else's incident never earns a verified pause.
+
+The inventory includes configured MCP servers, enabled native Notion, Box, Dropbox, OneDrive, SharePoint, Gmail, Calendar and Drive tools, and observed external tools. Shell, browser, API and other native activity are grouped by tool. A tool can reach multiple destinations, so a verified row applies only to the observed calls and current evidence binding. The panel cannot attest to unobserved destinations, work outside the journal or a different profile.
+
+For [signed comparisons](#signed-comparisons-for-automatic-containment), configure exactly one trusted producer per workspace and route. Version 1 receipts identify affected records only. Use version 2 for comparison evidence. The panel refreshes every 30 seconds while mounted and on pause changes. **Refresh coverage** reads the latest journal state after the receipt monitor runs.
+
+See the [coverage tests](../src/electron/mcp/__tests__/incident-coverage.test.ts) and [desktop restart drill](../scripts/qa/connector-pause-smoke.cjs).
+
 ### Incident recovery
 
 In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.

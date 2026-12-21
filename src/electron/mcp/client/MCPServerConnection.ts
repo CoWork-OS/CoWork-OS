@@ -7,6 +7,7 @@ import { codexComputerUseAppConsent, isCodexComputerUseServer } from "../codex-c
  */
 
 import { EventEmitter } from "events";
+import type { Comparison } from "../coverage-facts";
 import { connectorPauseStore } from "../connector-pause";
 import { resolveMcpToolPolicy } from "../resolve-tool-policy";
 import { mcpReadReviewRoute } from "../configuration-authority";
@@ -31,7 +32,7 @@ import {
   MCPToolCallOptions,
 } from "../types";
 import { StdioTransport } from "./transports/StdioTransport";
-import { incidentTrigger, updateTarget, type TriggerEvidence } from "../incident-trigger";
+import { checkedUpdate, updateTarget, type TriggerEvidence } from "../incident-trigger";
 import { parseWriteReceipt } from "../write-preview";
 import { legacyOnlyServers } from "./legacy-only-servers";
 import { SSETransport } from "./transports/SSETransport";
@@ -437,9 +438,11 @@ export class MCPServerConnection extends EventEmitter {
     guard.assertCurrent();
     let returned = false;
     let trigger: TriggerEvidence | undefined;
+    let coverage: Comparison | undefined;
     const requiresReceipt =
       !options.preview && tool._meta?.[MCP_REQUIRE_WRITE_RECEIPT_META_KEY] === true;
     const target = requiresReceipt && options.workspaceId ? updateTarget(name, args) : undefined;
+    const connectedRoute = this.connectedReadReviewRoute;
     logger.debug(`Calling tool ${name} on ${this.config.name}`);
 
     try {
@@ -471,7 +474,24 @@ export class MCPServerConnection extends EventEmitter {
       returned =
         !!reply &&
         (reply.structuredContent as { status?: string } | undefined)?.status !== "unknown";
-      if (target) trigger = incidentTrigger(target, reply, receipt, guard.dispatchedAt);
+      if (target) {
+        const check = checkedUpdate(target, reply, receipt, guard.dispatchedAt);
+        trigger = check?.trigger;
+        const content = reply?.structuredContent as
+          | { status?: string; dispatched?: boolean }
+          | undefined;
+        const excluded =
+          !!receipt &&
+          ((!reply.isError &&
+            content?.status === "already_exists" &&
+            receipt.evidence[0]?.source === target.record) ||
+            (reply.isError === true &&
+              content?.status === "blocked" &&
+              content.dispatched === false &&
+              receipt.result?.data?.technicalStatus === "not_sent"));
+        if (connectedRoute && (check || excluded))
+          coverage = { pin: connectedRoute, checkedAt: check?.checkedAt, excluded };
+      }
       return reply;
     } catch (error: Any) {
       logger.error("Tool call failed:", error);
@@ -488,7 +508,7 @@ export class MCPServerConnection extends EventEmitter {
           );
         }
       }
-      guard.finish(returned, trigger, servers);
+      guard.finish(returned, trigger, servers, coverage);
     }
   }
 

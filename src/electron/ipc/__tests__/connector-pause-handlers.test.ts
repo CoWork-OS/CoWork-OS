@@ -49,6 +49,24 @@ afterEach(() => {
 });
 
 describe("desktop pause authority", () => {
+  it("limits coverage to one known workspace and the desktop main frame", async () => {
+    for (const source of [
+      { ...event, sender: {} },
+      { ...event, senderFrame: {} },
+    ]) {
+      await expect(
+        invoke(channels.INCIDENT_COVERAGE, { workspaceId: "sales" }, source),
+      ).rejects.toThrow(/desktop/);
+    }
+    for (const input of [
+      { workspaceId: "__all__" },
+      { workspaceId: "missing" },
+      { workspaceId: "sales", serverId: "server" },
+      { workspaceId: "sales", since: 0 },
+    ]) {
+      await expect(invoke(channels.INCIDENT_COVERAGE, input)).rejects.toThrow();
+    }
+  });
   it("denies other windows and child frames and rejects forged actors or scopes", async () => {
     for (const source of [
       { ...event, sender: {} },

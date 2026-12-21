@@ -1,3 +1,4 @@
+import type { Comparison, CoverageFact } from "./coverage-facts";
 import type { RecordBinding, RecordSet, PendingCall } from "./affected-records";
 import type {
   IncidentQuery,
@@ -45,6 +46,7 @@ export type JournalRequest =
       id: string;
       receipt?: { actionId: string; found: RecordSet; reviews: Review[] };
     }
+  | { op: "coverage"; workspaceId: string; since: number; until: number }
   | { op: "pending"; workspaceId?: string }
   | { op: "published"; directory: string; actions: string[] }
   | { op: "manifest"; file: string }
@@ -59,6 +61,7 @@ export type JournalRequest =
       returned: boolean;
       preview?: boolean;
       trigger?: Pick<IncidentTrigger, "kind" | "checkedAt">;
+      comparison?: Comparison;
       reviews?: Review[];
     }
   | { op: "incident"; query: IncidentQuery }
@@ -291,6 +294,37 @@ function readFileBounded(file: string) {
   }
 }
 
+function initializeCoverage(db: JournalDatabase) {
+  // No payloads, record IDs or configuration values. Follow call retention.
+  db.exec(`CREATE TABLE IF NOT EXISTS detection_checks(
+    callId TEXT PRIMARY KEY, pin TEXT NOT NULL, checkedAt INTEGER, excluded INTEGER NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS clear_detection_checks AFTER DELETE ON calls
+    BEGIN DELETE FROM detection_checks WHERE callId=OLD.id; END;`);
+}
+
+// One row per call before aggregation. An action can appear in many incident
+// windows and one signed comparison can cover multiple records.
+function readCoverageFacts(db: JournalDatabase, workspaceId: string, since: number, until: number) {
+  return db
+    .prepare(`WITH observations AS (
+    SELECT c.serverId,c.tool,coalesce(a.pin,d.pin) AS pin,
+      json_extract(a.result,'$.status') AS audit,
+      coalesce(json_extract(a.result,'$.checkedAt'),d.checkedAt) AS checked,
+      (SELECT t.revision FROM incident_members m JOIN incident_triggers t
+        ON t.member=m.member AND t.revision=m.revision WHERE m.callId=c.id) AS revision
+    FROM calls c
+    LEFT JOIN affected_records a ON a.callId=c.id
+    LEFT JOIN detection_checks d ON d.callId=c.id
+    WHERE c.workspaceId=? AND c.started BETWEEN ? AND ?
+      AND c.tool NOT LIKE 'Preview · %' AND coalesce(d.excluded,0)=0
+  )
+  SELECT serverId,tool,pin,audit,count(*) AS calls,count(checked) AS checks,
+    max(checked) AS lastChecked,count(revision) AS triggers,max(revision) AS incident
+    FROM observations GROUP BY serverId,tool,pin,audit`)
+    .all(workspaceId, since, until) as CoverageFact[];
+}
+
 class Journal {
   private nextCleanup = 0;
   private db: JournalDatabase;
@@ -313,6 +347,10 @@ class Journal {
     `);
     initializeIncidents(this.db);
     initAffectedRecords(this.db);
+    initializeCoverage(this.db);
+  }
+  coverage(workspaceId: string, since: number, until: number) {
+    return readCoverageFacts(this.db, workspaceId, since, until);
   }
   pending(workspaceId?: string) {
     return this.db
@@ -536,7 +574,14 @@ class Journal {
     this.db.exec("ROLLBACK");
   }
 
-  finish({ id, returned, preview, trigger, reviews }: Extract<JournalRequest, { op: "finish" }>) {
+  finish({
+    id,
+    returned,
+    preview,
+    trigger,
+    reviews,
+    comparison,
+  }: Extract<JournalRequest, { op: "finish" }>) {
     this.locked(() => {
       if (preview && returned)
         this.db.prepare("DELETE FROM calls WHERE id=? AND observed=0").run(id);
@@ -561,6 +606,19 @@ class Journal {
         this.nextCleanup = now + 3600000;
       }
     });
+    // Commit containment before optional metrics. Even a failed insert that
+    // rolls back its entire transaction cannot undo the workspace pause.
+    if (returned && !preview && comparison) {
+      try {
+        this.db
+          .prepare(`INSERT INTO detection_checks(callId,pin,checkedAt,excluded)
+          SELECT id,?,?,? FROM calls WHERE id=? AND workspaceId<>''`)
+          .run(comparison.pin, comparison.checkedAt ?? null, Number(!!comparison.excluded), id);
+      } catch {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
@@ -572,6 +630,8 @@ function execute(q: JournalRequest) {
   }
   if (!journal) throw new Error("Pause journal unavailable.");
   switch (q.op) {
+    case "coverage":
+      return journal.coverage(q.workspaceId, q.since, q.until);
     case "pending":
       return journal.pending(q.workspaceId);
     case "published": {

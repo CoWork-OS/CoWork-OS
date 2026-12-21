@@ -142,7 +142,7 @@ if (!process.versions.electron) {
                 closureMode === "case-blocked" || (closureMode === "case-recurrence" && patched),
               pending: false,
               checkedAt: Date.now(),
-              reference: "reply-42",
+              reference: "reply-42-" + closureTasks.length,
             });
           } else {
             assert.equal(selection, "Id,Status");
@@ -157,7 +157,7 @@ if (!process.versions.electron) {
           assert.equal(phase, "write", "Unexpected mutation on restart");
           const { fields } = JSON.parse(body);
           assert.deepEqual(fields, interrupt ? interruptedInput.fields : input.fields);
-          fs.writeFileSync(stateFile, JSON.stringify({ key: "OPS-42", fields }));
+          fs.writeFileSync(stateFile, JSON.stringify({ key: "OPS-42", id: "1842", fields }));
           if (interrupt) {
             const { taskId } = JSON.parse(fs.readFileSync(reference, "utf8"));
             const [attempt] = ledger.openForTask(taskId);
@@ -222,9 +222,40 @@ if (!process.versions.electron) {
       await daemon.initialize();
       if (phase !== "write") {
         const { taskId, attemptId, operationId } = prior;
-        assert.equal(prior.closureTasks.length, 3);
+        assert.equal(prior.closureTasks.length, 5);
         prior.closureTasks.forEach(checkReceipt);
         const task = tasks.findById(taskId);
+        const { readPilotReport } = fromBuild("database/pilot-report");
+        const pilot = readPilotReport(db, task.workspaceId, Date.now() - 86400000, Date.now());
+        console.log("Pilot report", phase, pilot.workflows);
+        const sf = pilot.workflows.find((row) => row.tool === "salesforce.update_record");
+        assert.equal(sf.intents, 5);
+        assert.equal(sf.cases, 2);
+        assert.equal(sf.blocked, 0);
+        assert.equal(sf.closures, 1);
+        assert.equal(sf.mismatched, 1);
+        const jira = pilot.workflows.find((row) => row.tool === "jira.update_issue");
+        assert.equal(jira.cases, 1);
+        const { pilotCaseKey } = fromBuild("mcp/pilot-case");
+        const alias = db
+          .prepare(
+            "SELECT pilot_case_key,pilot_issue_key FROM tool_attempts WHERE idempotency_key=? AND status='completed'",
+          )
+          .get(prior.acknowledgedKey);
+        assert.equal(
+          alias.pilot_case_key,
+          pilotCaseKey(task.workspaceId, server, "jira.update_issue", input),
+        );
+        assert.equal(
+          alias.pilot_issue_key,
+          pilotCaseKey(task.workspaceId, server, "jira.update_issue", { id: "1842" }),
+        );
+        assert.ok(!JSON.stringify(pilot).includes(alias.pilot_issue_key));
+        console.log("PASS Jira key and numeric id persisted privately", phase);
+        assert.equal(jira.confirmed, 0);
+        assert.equal(jira.unknown, phase === "resolved" ? 0 : 1);
+        assert.equal(jira.manualObserved, phase === "resolved" ? 1 : 0);
+        assert.equal(pilot.costPerClosure, null);
         console.log("Restart", phase, task.status, task.outcomeReason, ledger.openForTask(taskId));
         assert.equal(task.status, "paused");
         const ref = { taskId, runId: task.runId ?? taskId, runRevision: task.runRevision ?? 0 };
@@ -299,9 +330,12 @@ if (!process.versions.electron) {
         "case-blocked",
         "case-safe",
         "case-recurrence",
+        "case-safe",
+        "case-safe",
         "interrupt",
       ]) {
         closureMode = mode.startsWith("case-") ? mode : undefined;
+        if (closureTasks.length >= 3) closeCase.id = "500000000000043";
         closureChecks.length = 0;
         patched = false;
         const request = closureMode ? closeCase : mode === "interrupt" ? interruptedInput : input;
@@ -442,6 +476,21 @@ if (!process.versions.electron) {
           const entry = { taskId: task.id, mode };
           checkReceipt(entry);
           closureTasks.push(entry);
+          const report = fromBuild("database/pilot-report").readPilotReport(
+            db,
+            task.workspaceId,
+            Date.now() - 86400000,
+            Date.now(),
+          );
+          const counts = report.workflows.find((row) => row.tool === "salesforce.update_record");
+          assert.equal(counts.cases, closureTasks.length > 3 ? 2 : 1);
+          assert.equal(counts.closures, [0, 1, 0, 1, 1][closureTasks.length - 1]);
+          console.log(
+            "Salesforce tasks / cases / closures",
+            closureTasks.length,
+            counts.cases,
+            counts.closures,
+          );
           console.log("PASS", mode, calls.slice(before));
         } else if (mode === "allow") {
           assert.ifError(error);

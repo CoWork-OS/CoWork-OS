@@ -5205,6 +5205,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_GET, workspaceId, periodDays, range),
 
+  getPilotReport: (request: import("../shared/pilot-report").PilotRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USAGE_PILOT_REPORT, request),
+
   getUsageInsightsEarliest: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_EARLIEST, workspaceId),
 
@@ -9256,6 +9259,9 @@ export interface ElectronAPI {
     periodDays?: number,
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => Promise<Any>;
+  getPilotReport: (
+    request: import("../shared/pilot-report").PilotRequest,
+  ) => Promise<import("../shared/pilot-report").PilotSnapshot>;
   getUsageInsightsEarliest: (workspaceId: string) => Promise<number | null>;
 
   // CoWork Pulse

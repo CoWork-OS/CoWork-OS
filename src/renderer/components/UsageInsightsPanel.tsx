@@ -20,6 +20,7 @@ import {
 } from "../../shared/usageInsightsDates";
 import { formatUsageCount, usageLineValue } from "./usageInsightsFormatting";
 import { UsageInsightsLlmSection } from "./UsageInsightsLlmSection";
+import { PilotReport } from "./PilotReport";
 import { UsageInsightsOverview } from "./UsageInsightsOverview";
 import { UsageInsightsSessionsSection } from "./UsageInsightsSessionsSection";
 import {
@@ -775,6 +776,13 @@ export function UsageInsightsPanel({
         <p className="settings-description" role="alert">
           Choose valid dates covering at most 365 days.
         </p>
+      )}
+
+      {data && reportKey && (
+        <PilotReport
+          key={reportKey}
+          request={workspaceId === ALL_WORKSPACES ? null : { workspaceId, periodDays, range }}
+        />
       )}
 
       {/* Hero stats row */}

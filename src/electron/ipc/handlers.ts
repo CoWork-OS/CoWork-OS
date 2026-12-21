@@ -569,6 +569,7 @@ import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { getAwarenessService } from "../awareness/AwarenessService";
 import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { setupPilotReportHandlers } from "./pilot-report-handlers";
 import { setupConnectorPauseHandlers } from "./connector-pause-handlers";
 import { MCPSettingsManager } from "../mcp/settings";
 import { mcpReadReviewRoute } from "../mcp/configuration-authority";
@@ -10840,6 +10841,12 @@ export async function setupIpcHandlers(
   );
 
   // Usage Insights
+  setupPilotReportHandlers({
+    db,
+    getMainWindow,
+    findWorkspace: async (id) => workspaceRepo.findById(id),
+    checkRateLimit,
+  });
   ipcMain.handle(
     IPC_CHANNELS.USAGE_INSIGHTS_GET,
     async (_, workspaceId: string, periodDays?: number, rawRange?: unknown) => {

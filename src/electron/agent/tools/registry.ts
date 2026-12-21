@@ -154,6 +154,7 @@ import type { LLMTool, LLMToolPromptRenderContext } from "../llm/types";
 import { SearchProviderFactory } from "../search";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { MCPSettingsManager } from "../../mcp/settings";
+import { pilotCaseKey } from "../../mcp/pilot-case";
 import {
   canAskPersonToConnect,
   connectorSignInKind,
@@ -7291,6 +7292,8 @@ ${skillDescriptions}`;
       const toolAttempt = readToolAttempt(runtime);
       const tracker = this.attemptSource?.();
       const identity = tracker?.identity(toolAttempt);
+      const caseKey = pilotCaseKey(this.workspace.id, admittedConfiguration, mcpToolName, input);
+      if (caseKey && toolAttempt) await tracker?.bindPilotCase(name, toolAttempt, caseKey);
       const result = await mcpManager.callTool(mcpToolName, input, {
         workspaceId: this.workspace.id,
         taskId: this.taskId,
@@ -7393,6 +7396,20 @@ ${skillDescriptions}`;
       // A write's receipt (ids, read-back) becomes evidence for the task (WP13).
       const receipt = parseWriteReceipt(result);
       if (receipt && (verdict.success || receipt.status !== "verified")) {
+        // Jira accepts both a mutable issue key and an immutable numeric id.
+        const issueId = receipt.result?.data?.pilotIssueId;
+        if (
+          caseKey &&
+          toolAttempt &&
+          mcpToolName === "jira.update_issue" &&
+          typeof issueId === "string" &&
+          /^\d{1,32}$/.test(issueId)
+        ) {
+          const canonical = pilotCaseKey(this.workspace.id, admittedConfiguration, mcpToolName, {
+            id: issueId,
+          });
+          if (canonical) await tracker?.bindPilotCase(name, toolAttempt, caseKey, canonical);
+        }
         this.daemon.recordToolReceipt?.(this.taskId, {
           tool: mcpToolName,
           serverName: routedServer?.name,

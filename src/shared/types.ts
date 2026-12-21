@@ -9494,6 +9494,7 @@ export const IPC_CHANNELS = {
   WORKTREE_SAVE_SETTINGS: "worktree:saveSettings",
 
   // Usage Insights
+  USAGE_PILOT_REPORT: "usageInsights:pilotReport",
   USAGE_INSIGHTS_GET: "usageInsights:get",
   USAGE_INSIGHTS_EARLIEST: "usageInsights:earliest",
   // Daily Briefing

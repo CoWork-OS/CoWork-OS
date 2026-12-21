@@ -1130,16 +1130,28 @@ const client = new JiraClient(config);
 /** Only the independent GET can verify an update. Field values stay out of task evidence. */
 async function updateReceipt(id: string, fields: Record<string, unknown>) {
   const keys = Object.keys(fields);
+  let pilotIssueId: string | undefined;
   const receipt = (status: "verified" | "contradicted" | "unavailable", claim: string) => ({
     status,
     summary: `Jira issue ${id}: ${claim}`,
     checkedAt: Date.now(),
     evidence: [{ source: `jira:issue:${id}`, claim }],
+    ...(pilotIssueId
+      ? {
+          result: {
+            kind: "record",
+            summary: claim,
+            resources: [],
+            unmetCriteria: [],
+            data: { pilotIssueId },
+          },
+        }
+      : {}),
   });
   const readBack = async (signal: AbortSignal) => {
     const { data } = await client.getIssue(id, keys, signal);
     const identity = /^\d+$/.test(id) ? data?.id : data?.key;
-    return { identity, values: data?.fields };
+    return { identity, issueId: data?.id, values: data?.fields };
   };
   const observed = await readBack(AbortSignal.timeout(10_000)).catch(() => null);
   const identity = observed?.identity;
@@ -1148,6 +1160,13 @@ async function updateReceipt(id: string, fields: Record<string, unknown>) {
   }
   if (String(identity) !== id)
     return receipt("contradicted", "Read-back identified a different record.");
+  const immutable = observed?.issueId;
+  if (
+    (typeof immutable === "string" || Number.isSafeInteger(immutable)) &&
+    /^\d{1,32}$/.test(String(immutable))
+  ) {
+    pilotIssueId = String(immutable);
+  }
   const record = observed?.values;
   if (!record || typeof record !== "object" || Array.isArray(record))
     return receipt("unavailable", "Read-back omitted requested fields.");
@@ -1295,6 +1314,7 @@ async function closureReceipt(
       unmetCriteria: [...decision.unmet],
       data: {
         contract: "case-closure.v1",
+        ...technical.result?.data,
         technicalStatus: technical.status,
         businessStatus: decision.status,
         ...("reference" in decision ? { referenceDigest: decision.reference } : {}),

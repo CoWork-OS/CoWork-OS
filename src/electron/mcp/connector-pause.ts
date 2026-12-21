@@ -1,3 +1,4 @@
+import { collectRecords, type BoundCall } from "./affected-records";
 import type { IncidentQuery, IncidentAction } from "../../shared/incident-recovery";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -145,6 +146,11 @@ export class ConnectorPauseStore {
   }
   statusAsync(workspaceId: string) {
     return this.request<Snapshot>({ op: "status", workspaceId });
+  }
+  affectedRecords(workspaceId: string, ids: string[]) {
+    return collectRecords(workspaceId, ids, (id, receipt) =>
+      this.request<BoundCall | undefined>({ op: "record", workspaceId, id, receipt }),
+    );
   }
   incident(query: IncidentQuery) {
     return this.request<IncidentSnapshot>({ op: "incident", query });

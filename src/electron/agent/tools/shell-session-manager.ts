@@ -1,4 +1,8 @@
-import { dispatchExternal, withExternalAction } from "../runtime/external-action";
+import {
+  dispatchExternal,
+  withExternalAction,
+  auditShellEnvironment,
+} from "../runtime/external-action";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
@@ -958,6 +962,7 @@ export class ShellSessionManager {
         : path.resolve(session.snapshot.cwd || request.workspacePath, request.cwd)
       : session.snapshot.cwd || request.workspacePath;
     const heredocMarker = `__COWORK_CMD_${commandId.replace(/[^a-zA-Z0-9]/g, "_")}__`;
+    const actionId = auditShellEnvironment()?.COWORK_ACTION_ID;
     const wrapper = [
       "set +e",
       `cd ${quoteForPosixShell(normalizePathForShell(targetCwd))}`,
@@ -965,10 +970,13 @@ export class ShellSessionManager {
       request.command,
       heredocMarker,
       ")",
+      ...(actionId ? [`export COWORK_ACTION_ID=${quoteForPosixShell(actionId)}`] : []),
       // The shell's stdin carries this wrapper; an agent command reading stdin
       // would consume it and hang, so it gets an empty stdin instead.
       request.scope === "tab" ? 'eval "$__COWORK_COMMAND"' : 'eval "$__COWORK_COMMAND" </dev/null',
       "__cowork_exit_code=$?",
+      // Never retain an action id in the next command's environment snapshot.
+      ...(actionId ? ["unset COWORK_ACTION_ID"] : []),
       "printf '\\n__COWORK_STATE_START__\\n'",
       "printf '__COWORK_CWD__:%s\\n' \"$(pwd -P)\"",
       "printf '__COWORK_ALIASES_START__\\n'",

@@ -61,9 +61,9 @@ See the [agent tests](../src/electron/agent/runtime/__tests__/external-action.te
 
 In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.
 
-1. Filter by current agent role, source task, local case reference or pending review. Each row represents a dispatched call. Multiple calls can concern a single record. The linked case count includes attempted and blocked updates, so it cannot establish how many customers experienced a change. Counts and filters other than total calls apply to the current page of up to 200 calls.
+1. Filter by current agent role, source task, local case reference or pending review. Each row represents a dispatched call or one confirmed record within a multi-record call. Multiple calls can concern a single record. The linked case count includes attempted and blocked updates, so it cannot establish how many customers experienced a change. Counts and filters other than total calls apply to the current page of up to 200 calls.
 2. Compare the state at pause with the reply, matched receipt and task outcome. **Open task** takes you to the source for target details and outstanding change reconciliation. Check the destination independently. Calls from native integrations, direct requests, shell and browser actions may lack a case link.
-3. Choose **Correction required** to flag a call for follow-up. If a change is needed, request it through the normal approval process, respecting the pause. The latest subsequent task attempt on a linked case is shown separately. A later success cannot clear the original incident automatically.
+3. Choose **Correction required** to flag a call for follow-up. If a change is needed, request it through the normal approval process, respecting the pause. Later task attempts on a linked case appear separately, with outstanding attempts shown first. A later success cannot clear the original incident automatically.
 4. After checking the destination, confirm **Correction checked manually** or **No correction needed** in the desktop dialog. The profile keeps the operator, time and decision. An outstanding linked attempt must be reconciled first. Changes to the displayed evidence can reopen the review. These decisions never confer authority, send a write, alter the original verification result, resolve a task or resume an agent.
 
 The journal captures calls started within 24 hours before the pause, plus earlier in-flight and uncertain calls in that workspace and scope. Completed previews and trusted read exceptions are excluded. This interval starts no earlier than the journal upgrade. Calls without workspace identity cannot be attributed to an incident. Existing pauses remain enforced after upgrade, but earlier incidents cannot be reconstructed retroactively. A review links cases using the [pilot identity rules](features.md#case-closure-pilot). Case references are local aliases. Task and receipt details depend on the retained task history.
@@ -71,6 +71,57 @@ The journal captures calls started within 24 hours before the pause, plus earlie
 Active incident membership persists across restarts. Closed or replaced incident details are eligible for cleanup after 30 days, during subsequent call completion. A call shared with an active incident remains available. The separate pause audit and outstanding-call ledger retain their own history.
 
 The [desktop incident drill](../scripts/qa/incident-recovery-drill.cjs) runs inside [connector approval and recovery](../scripts/qa/connector-approval-smoke.cjs). The [external path drill](../scripts/qa/external-pause-smoke.cjs), [journal tests](../src/electron/mcp/__tests__/incident-journal.test.ts) and [authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts) cover scoped capture, concurrency, manual decisions, isolation and restart.
+
+### Affected records for shell, browser and API actions
+
+For destinations you operate, configure one trusted receipt producer per workspace. A confirmed match means that the producer attests to a committed change. Correctness still requires comparing the resulting fields with the approved intent. A URL, successful exit, HTTP response or click alone supplies no such evidence.
+
+Set `COWORK_RECORD_AUDIT` in the desktop or daemon launch environment before dispatch. Supply a JSON array with up to 100 entries and exactly one matching workspace. Replace the illustrative key with an Ed25519 SPKI public key in PEM format.
+
+```json
+[{
+  "workspaceId": "workspace-uuid",
+  "origin": "https://issues.example.org",
+  "accountId": "support-production",
+  "tool": "jira.update_issue",
+  "directory": "/srv/cowork-audit/receipts",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"
+}]
+```
+
+Use a canonical HTTPS origin without a trailing slash. HTTP is allowed only on 127.0.0.1 for drills. Protect the absolute receipt directory outside agent workspaces. Allow the desktop to read it and restrict publication to the trusted producer. The producer keeps its private key outside CoWork. Keep launch configuration consistent across processes. Identity, origin, provider and public key are pinned at dispatch. Changing any of them prevents importing outstanding receipts under the new configuration. Missing, invalid or ambiguous configuration leaves actions without a binding.
+
+For a matching connector, set its `COWORK_PILOT_ACCOUNT_ID` to the same unique account ID. The optional `tool` selects the pilot identity rules. For Jira use `jira.update_issue` with type `issue` and the numeric ID, for Zendesk use `zendesk.update_ticket` with type `ticket` and the numeric ID. Use the object name and 15 or 18 character ID for `salesforce.update_record`, the object type and ID for `hubspot.update_object`, and the table and sys_id for `servicenow.update_record`. Omit `tool` for case-sensitive type and ID matching within the workspace, origin and account. Generic records do not automatically link to later MCP attempts.
+
+**Propagate the action ID** through the approved operation. It is a correlation value and grants no permissions.
+
+| Route | How to connect the destination |
+| --- | --- |
+| API | Policy-checked POST, PUT, PATCH and DELETE requests to the configured origin carry `X-CoWork-Action-Id`. Each redirect hop is checked separately. |
+| Shell | Forward `COWORK_ACTION_ID` from the command to the cooperating service. Keep the ID scoped to this invocation. |
+| Browser | On supported Playwright click, fill and key press paths, forward the trusted target event's `coworkActionId` from the configured origin. The application must send it with the corresponding mutation. |
+
+**Publish one final receipt per action** from an authenticated destination audit log. Enforce one-use IDs, determine the route and account independently, and aggregate all committed changes before publication. Retain the ordered list for operator lookup. Never sign caller-supplied record lists or infer changes from tool output. Use synchronized clocks. A delayed delivery may arrive after a restart. The signed commit time must fall between dispatch and inspection, in Unix milliseconds.
+
+```json
+{"version":1,"actionId":"10000000-0000-4000-8000-000000000001","route":"api","origin":"https://issues.example.org","accountId":"support-production","committedAt":1797800000000,"records":[{"type":"issue","id":"1842"},{"type":"issue","id":"1843"}]}
+```
+
+Use route `shell`, `browser` or `api` and 1–100 records. Each type and ID is a string of 1–255 ASCII letters, digits, underscores or hyphens. A type cannot start with a hyphen. Provider rules can be stricter. The final envelope must fit in 65,536 bytes. For example, on the trusted Node.js producer, encode a validated final manifest as follows.
+
+```js
+const bytes = Buffer.from(JSON.stringify(manifest), "utf8");
+const envelope = JSON.stringify({
+  payload: bytes.toString("base64url"),
+  signature: require("node:crypto").sign(null, bytes, privateKey).toString("base64url"),
+});
+```
+
+Publish the envelope atomically as `<actionId>.json` without overwriting an existing file. Receipts contain readable record IDs. Apply access controls and retain them until import. **Refresh incident** checks each bound action on the page. A missing or invalid receipt supplies no new matches. Two different valid manifests detected for the same action block attribution and final review. The journal caches scoped digests and receipt references so previously verified links survive removal of the intake files. A repeated ID within a receipt points to its first entry.
+
+**Review each affected record** using the receipt ID and one-based entry number to find the original audit entry. The panel omits raw customer IDs. An outstanding linked attempt takes priority over later finished work. Use immutable IDs for corrective writes. An interrupted Jira write using only a project key may have no verified mapping to the numeric issue. Inspect the destination independently before resolving uncertainty. Review decisions remain separate for each call and record. A changed receipt or later evidence can reopen review. Unsupported destinations and actions without receipts still require manual investigation.
+
+The [five-launch desktop drill](../scripts/qa/record-recovery-smoke.cjs) demonstrates the integration. Compile Electron and the Jira connector and install Playwright Chromium before running `node scripts/qa/record-recovery-smoke.cjs`. Its synthetic service listens only on 127.0.0.1.
 
 ## Connector Mentions In The Composer
 

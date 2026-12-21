@@ -1,6 +1,9 @@
 import { useState } from "react";
 import {
   incidentDecisions,
+  incidentRecords,
+  incidentOutstanding,
+  recordPending,
   incidentOutcomes,
   type IncidentDecision,
   type IncidentEntry,
@@ -36,7 +39,10 @@ export function IncidentRecovery({
   const [selectedTask, setTask] = useState("");
   const [open, setOpen] = useState(false);
   const current = pages.at(-1) ?? {};
-  async function load(stack: Page[], review?: { row: IncidentEntry; decision: IncidentDecision }) {
+  async function load(
+    stack: Page[],
+    review?: { row: IncidentEntry; decision: IncidentDecision; target?: string },
+  ) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -48,6 +54,7 @@ export function IncidentRecovery({
           member: review.row.member,
           version: review.row.version,
           decision: review.decision,
+          record: review.target,
         });
       }
       const next = await window.electronAPI.getIncidentReport({ workspaceId, ...stack.at(-1) });
@@ -68,16 +75,36 @@ export function IncidentRecovery({
     }
   }
   const rows = report?.entries ?? [];
-  const cases = new Set(rows.flatMap((r) => (r.record ? [r.record] : [])));
+  const cases = new Set(rows.flatMap(incidentRecords));
   const tasks = new Map(rows.flatMap((r) => (r.taskId ? [[r.taskId, r.agent] as const] : [])));
   const roles = new Set(rows.flatMap((r) => (r.agent ? [r.agent] : [])));
   const pending = rows.filter((r) => r.pending).length;
   const visible = rows.filter(
     (r) =>
       (!pendingOnly || r.pending) &&
-      (!record || r.record === record) &&
+      (!record || incidentRecords(r).includes(record)) &&
       (!role || r.agent === role) &&
       (!selectedTask || r.taskId === selectedTask),
+  );
+  const cards = visible.flatMap<{ row: IncidentEntry; target?: string }>((row) =>
+    row.affected?.length
+      ? row.affected
+          .filter(
+            (item) =>
+              (!record || item.record === record) &&
+              (!pendingOnly || recordPending(row, item.record)),
+          )
+          .map((item) => ({
+            target: item.record,
+            row: {
+              ...row,
+              record: item.record,
+              subsequent: item.subsequent,
+              pending: recordPending(row, item.record),
+              reviews: row.reviews.filter((r) => r.record === item.record),
+            },
+          }))
+      : [{ row, target: undefined }],
   );
   const incident = report?.incident;
   return (
@@ -141,7 +168,10 @@ export function IncidentRecovery({
                 <span>{tasks.size} tasks</span>
                 <span>{roles.size} agent roles</span>
                 <span>{cases.size} linked cases</span>
-                <span>{rows.filter((row) => !row.record).length} calls without case links</span>
+                <span>
+                  {rows.filter((row) => !incidentRecords(row).length).length} calls without case
+                  links
+                </span>
                 <strong>{pending} awaiting review</strong>
               </div>
               {report.total > rows.length && (
@@ -207,27 +237,27 @@ export function IncidentRecovery({
                 write, resolve a task or resume agents.
               </p>
               <div className="incident-list">
-                {!visible.length && <p>No calls to show.</p>}
-                {visible.map((row) => {
+                {!cards.length && <p>No calls to show.</p>}
+                {cards.map(({ row, target }) => {
                   const latest = row.reviews.at(-1);
                   const last =
                     latest?.current || latest?.decision === "investigate"
                       ? latest.decision
                       : undefined;
-                  const outstanding =
-                    row.unresolved || row.subsequent?.unresolved || row.state === "in_flight";
+                  const outstanding = incidentOutstanding(row, target);
+                  const position = row.affected?.find((item) => item.record === target)?.position;
                   const decision = (value: IncidentDecision) => (
                     <button
                       type="button"
                       className="button-secondary"
                       disabled={busy || !!error}
-                      onClick={() => void load(pages, { row, decision: value })}
+                      onClick={() => void load(pages, { row, decision: value, target })}
                     >
                       {incidentDecisions[value]}
                     </button>
                   );
                   return (
-                    <article key={row.member} className="incident-entry">
+                    <article key={row.member + "-" + target} className="incident-entry">
                       <strong>
                         #{row.member} · {name(row.serverId)} · {row.tool}
                       </strong>
@@ -235,16 +265,46 @@ export function IncidentRecovery({
                         {row.taskId
                           ? `${row.agent} · Task ${row.taskId.slice(0, 8)}`
                           : "No linked task"}{" "}
-                        · {row.record ? "Case " + row.record.slice(0, 12) : "No linked case"}
+                        ·{" "}
+                        {row.record
+                          ? "Case " + row.record.slice(0, 12)
+                          : row.affected?.length
+                            ? row.affected.length + " affected records"
+                            : "No linked case"}
                       </p>
                       <p>
                         {time(row.started)} · {stateLabels[row.atPause]} at pause
                         {row.state !== row.atPause ? " → " + stateLabels[row.state] : ""}
                       </p>
                       <strong>
-                        {incidentOutcomes[row.outcome]} ·{" "}
-                        {row.pending ? "Awaiting review" : "Reviewed"}
+                        {row.audit === "confirmed" && row.outcome === "unverified"
+                          ? "Record changes confirmed"
+                          : incidentOutcomes[row.outcome]}{" "}
+                        · {row.pending ? "Awaiting review" : "Reviewed"}
                       </strong>
+                      {row.audit && (
+                        <p>
+                          {
+                            {
+                              confirmed: "Destination confirmed the records changed",
+                              waiting: "Awaiting a signed destination receipt",
+                              invalid: "Invalid destination receipt. Check the original system.",
+                              conflict: "Conflicting signed receipts. Record attribution withheld.",
+                            }[row.audit]
+                          }
+                          {row.committedAt && " · " + time(row.committedAt)}
+                        </p>
+                      )}
+                      {row.receiptId && position && (
+                        <p>
+                          Destination receipt <code>{row.receiptId}</code> · Entry {position}
+                        </p>
+                      )}
+                      {row.affected && row.affected.length > 1 && (
+                        <p>
+                          This call changed {row.affected.length} records. Review each separately.
+                        </p>
+                      )}
                       {row.finishedAt && <p>Attempt finished {time(row.finishedAt)}</p>}
                       {row.contradictedBeforeReview && (
                         <p>
@@ -253,8 +313,10 @@ export function IncidentRecovery({
                       )}
                       {row.subsequent && (
                         <p>
-                          Latest attempt after pause · {time(row.subsequent.at)} ·{" "}
-                          {incidentOutcomes[row.subsequent.outcome]}{" "}
+                          {row.subsequent.unresolved
+                            ? "Outstanding attempt"
+                            : "Latest attempt after pause"}{" "}
+                          · {time(row.subsequent.at)} · {incidentOutcomes[row.subsequent.outcome]}{" "}
                           {onOpenTask && (
                             <button
                               className="button-secondary"

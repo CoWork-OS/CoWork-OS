@@ -6,6 +6,8 @@ import type Database from "better-sqlite3";
 import { IPC_CHANNELS } from "../../shared/types";
 import {
   incidentDecisions,
+  incidentOutstanding,
+  recordPending,
   incidentOutcomes,
   type IncidentEntry,
   type IncidentReport,
@@ -31,20 +33,33 @@ const action = z
     workspaceId,
     revision: number,
     member: number,
+    record: z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .optional(),
     version: z.string().regex(/^[a-f0-9]{64}$/),
     decision: z.enum(["investigate", "no_change", "corrected"]),
   })
   .strict();
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-async function snapshot(db: Database.Database, request: IncidentQuery) {
+async function snapshot(db: Database.Database, request: IncidentQuery, selected?: string) {
   const journal = await connectorPauseStore().incident(request);
   if (!journal) return null;
   const { entries, ...window } = journal;
+  const affected = await connectorPauseStore().affectedRecords(
+    request.workspaceId,
+    entries.map((row) => row.id),
+  );
   const args = {
     workspaceId: request.workspaceId,
     pausedAt: journal.incident.at,
-    calls: entries.map(({ tool, taskId, attemptId }) => ({ tool, taskId, attemptId })),
+    calls: entries.map(({ id, tool, taskId, attemptId }) => ({
+      tool,
+      taskId,
+      attemptId,
+      affected: affected.get(id),
+    })),
   };
   const reader = await getReportingReader();
   const evidence = reader
@@ -65,15 +80,26 @@ async function snapshot(db: Database.Database, request: IncidentQuery) {
       }
       const hash = digest([call.id, state, verified]);
       const lastReview = call.reviews.at(-1)?.id ?? 0;
-      versions.set(call.member, { evidence: hash, lastReview, state: call.state });
+      const forRecord = (ref?: string) =>
+        ref
+          ? digest([
+              call.id,
+              state,
+              { ...verified, affected: verified.affected?.filter((item) => item.record === ref) },
+            ])
+          : hash;
+      versions.set(call.member, { evidence: forRecord(selected), lastReview, state: call.state });
+      const latestByRecord = new Map(call.reviews.map((r) => [r.reference ?? undefined, r.id]));
       const reviews = call.reviews.map((r) => ({
         actor: r.actor,
         decision: r.decision,
         at: r.at,
-        current: r.id === lastReview && hash === r.evidence,
+        record: r.reference ?? undefined,
+        current:
+          latestByRecord.get(r.reference ?? undefined) === r.id &&
+          forRecord(r.reference ?? undefined) === r.evidence,
       }));
-      const latest = reviews.at(-1);
-      return {
+      const entry: IncidentEntry = {
         member: call.member,
         serverId: call.serverId,
         tool: call.tool,
@@ -83,13 +109,12 @@ async function snapshot(db: Database.Database, request: IncidentQuery) {
         ...verified,
         version: digest([hash, lastReview]),
         reviews,
-        pending:
-          state === "in_flight" ||
-          !!verified.unresolved ||
-          !!verified.subsequent?.unresolved ||
-          !latest?.current ||
-          latest.decision === "investigate",
+        pending: true,
       };
+      entry.pending = entry.affected?.length
+        ? entry.affected.some((item) => recordPending(entry, item.record))
+        : recordPending(entry);
+      return entry;
     }),
   };
   return { report, versions };
@@ -119,19 +144,26 @@ export function setupIncidentRecovery(deps: {
     const { workspaceId, revision, member, decision, version } = request;
     const check = async () => {
       const workspace = await lookup(event, workspaceId);
-      const result = await snapshot(db, { workspaceId, revision, after: member - 1 });
+      const result = await snapshot(
+        db,
+        { workspaceId, revision, after: member - 1 },
+        request.record,
+      );
       trusted(event);
       const row = result?.report.entries[0];
       if (!result || !row || row.member !== member || row.version !== version)
         throw new Error("Incident changed. Refresh before reviewing.");
-      const last = row.reviews.at(-1);
+      if (
+        row.affected?.length
+          ? !row.affected.some((item) => item.record === request.record)
+          : !!request.record
+      )
+        throw new Error("Select an affected record for this call.");
+      const last = row.reviews.filter((r) => r.record === request.record).at(-1);
       if (last?.current && decision === last.decision) throw new Error("Review already recorded.");
       if (decision === "corrected" && last?.decision !== "investigate")
         throw new Error("Flag the correction before checking it.");
-      if (
-        decision !== "investigate" &&
-        (row.state === "in_flight" || row.unresolved || row.subsequent?.unresolved)
-      )
+      if (decision !== "investigate" && incidentOutstanding(row, request.record))
         throw new Error("Check the outstanding task first.");
       return { workspace, row, binding: result.versions.get(member)! };
     };
@@ -139,17 +171,24 @@ export function setupIncidentRecovery(deps: {
     confirming = true;
     try {
       const { workspace, row } = await check();
+      const affected = row.affected?.find((item) => item.record === request.record);
+      const subsequent = affected?.subsequent ?? row.subsequent;
       const answer = await dialog.showMessageBox(trusted(event), {
         type: "warning",
         message: incidentDecisions[decision] + "?",
         detail: [
           workspace.name,
           `Incident #${revision} · Call #${member} · ${row.tool}`,
-          row.record ? `Case ${row.record.slice(0, 12)}` : "No linked case",
-          incidentOutcomes[row.outcome],
-          ...(row.subsequent
-            ? ["Later attempt · " + incidentOutcomes[row.subsequent.outcome]]
+          (request.record ?? row.record)
+            ? "Case " + (request.record ?? row.record)!.slice(0, 12)
+            : "No linked case",
+          ...(row.receiptId && affected?.position
+            ? [`Destination receipt ${row.receiptId} · Entry ${affected.position}`]
             : []),
+          row.audit === "confirmed"
+            ? "Destination confirmed this record changed"
+            : incidentOutcomes[row.outcome],
+          ...(subsequent ? ["Later attempt · " + incidentOutcomes[subsequent.outcome]] : []),
           decision === "investigate"
             ? "Track this for follow-up. Use the normal approval process for any correction."
             : "Confirm you independently checked the destination. This records your judgment only.",

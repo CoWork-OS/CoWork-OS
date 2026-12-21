@@ -1,4 +1,4 @@
-import { dispatchExternal } from "../runtime/external-action";
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * Sandbox Factory
  *
@@ -155,11 +155,14 @@ export class NoSandbox implements ISandbox {
       let timedOut = false;
 
       const shell = process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh";
+      const auditEnv = auditShellEnvironment();
+      const processEnv = auditEnv ? { env: { ...process.env, ...auditEnv } } : {};
       const proc =
         args.length > 0
           ? dispatchExternal(() =>
               spawn(command, args, {
                 cwd,
+                ...processEnv,
                 shell: false,
                 stdio: ["pipe", "pipe", "pipe"],
               }),
@@ -170,6 +173,7 @@ export class NoSandbox implements ISandbox {
                 process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command],
                 {
                   cwd,
+                  ...processEnv,
                   shell: false,
                   stdio: ["pipe", "pipe", "pipe"],
                 },
@@ -232,6 +236,7 @@ export class NoSandbox implements ISandbox {
     for (const key of passthrough) {
       if (process.env[key]) env[key] = process.env[key];
     }
+    Object.assign(env, auditShellEnvironment());
     env.PATH ||= process.env.PATH || "/usr/local/bin:/usr/bin:/bin";
     env.HOME ||= process.env.HOME;
     env.TMPDIR ||= process.env.TMPDIR;

@@ -1,3 +1,4 @@
+import type { RecordBinding } from "./affected-records";
 import type {
   IncidentQuery,
   IncidentAction,
@@ -31,11 +32,18 @@ export type Call = {
   taskId?: string;
   attemptId?: string;
   preview?: boolean;
+  audit?: RecordBinding;
 };
 export type Review = { id: string; route: string; tools: string[] };
 type PauseRow = { reviews: string };
 
 export type JournalRequest =
+  | {
+      op: "record";
+      workspaceId: string;
+      id: string;
+      receipt?: { actionId: string; encoded: string };
+    }
   | { op: "open" | "close" | "revision" | "release" }
   | { op: "pause"; request: ConnectorPauseRequest; actor: string; reviews: Review[] }
   | { op: "resume"; request: ConnectorResumeRequest; actor: string }
@@ -71,6 +79,9 @@ function initializeIncidents(db: JournalDatabase) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, member INTEGER NOT NULL, actor TEXT NOT NULL,
       at INTEGER NOT NULL, decision TEXT NOT NULL, evidence TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS incident_review_records(reviewId INTEGER PRIMARY KEY,reference TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS clear_review_records AFTER DELETE ON incident_reviews
+      BEGIN DELETE FROM incident_review_records WHERE reviewId=OLD.id; END;
     CREATE INDEX IF NOT EXISTS incident_decisions ON incident_reviews(member,id);
   `);
   db.prepare("INSERT OR IGNORE INTO incident_start VALUES(1,?)").run(Date.now());
@@ -118,6 +129,7 @@ function pruneIncidents(db: JournalDatabase, now: number) {
 }
 
 type StoredReview = {
+  reference?: string | null;
   id: number;
   member: number;
   actor: string;
@@ -160,7 +172,9 @@ function readIncident(db: JournalDatabase, query: IncidentQuery) {
     .all(row.revision, workspaceId, after, incidentPageSize + 1) as unknown as JournalEntry[];
   const more = entries.length > incidentPageSize;
   if (more) entries.pop();
-  const reviews = db.prepare("SELECT * FROM incident_reviews WHERE member=? ORDER BY id");
+  const reviews = db.prepare(
+    "SELECT r.*,x.reference FROM incident_reviews r LEFT JOIN incident_review_records x ON x.reviewId=r.id WHERE r.member=? ORDER BY r.id",
+  );
   for (const entry of entries)
     entry.reviews = reviews.all(entry.member) as unknown as StoredReview[];
   return {
@@ -201,6 +215,18 @@ function recordIncidentReview(
       lastReview,
     );
   if (!result.changes) throw new Error("Incident changed. Refresh before reviewing.");
+  if (request.record)
+    db.prepare("INSERT INTO incident_review_records VALUES(?,?)").run(
+      result.lastInsertRowid,
+      request.record,
+    );
+}
+
+function initAffectedRecords(db: JournalDatabase) {
+  db.exec(`CREATE TABLE IF NOT EXISTS affected_records(
+    callId TEXT PRIMARY KEY, actionId TEXT UNIQUE NOT NULL, pin TEXT NOT NULL, result TEXT
+  ); CREATE TRIGGER IF NOT EXISTS clear_affected_records AFTER DELETE ON calls
+    BEGIN DELETE FROM affected_records WHERE callId=OLD.id; END;`);
 }
 
 class Journal {
@@ -224,6 +250,20 @@ class Journal {
       );
     `);
     initializeIncidents(this.db);
+    initAffectedRecords(this.db);
+  }
+  record({ workspaceId, id, receipt }: Extract<JournalRequest, { op: "record" }>) {
+    if (receipt) {
+      this.db
+        .prepare(`UPDATE affected_records SET result=CASE WHEN result IS NULL OR result=? THEN ?
+        ELSE '{"status":"conflict","keys":[]}' END WHERE callId=? AND actionId=?
+        AND EXISTS(SELECT 1 FROM calls WHERE id=callId AND workspaceId=?)`)
+        .run(receipt.encoded, receipt.encoded, id, receipt.actionId, workspaceId);
+    }
+    return this.db
+      .prepare(`SELECT a.actionId,a.pin,a.result,c.serverId,c.started FROM affected_records a
+      JOIN calls c ON c.id=a.callId WHERE c.workspaceId=? AND c.id=?`)
+      .get(workspaceId, id);
   }
   incident(query: IncidentQuery) {
     this.db.exec("BEGIN");
@@ -352,20 +392,28 @@ class Journal {
   // same writer lock as pause/resume before checking the revision one last time.
   acquire(call: Call, revision: number, route?: string, id?: string) {
     if (id) {
-      this.db
-        .prepare(
-          "INSERT INTO calls(id,workspaceId,serverId,taskId,attemptId,tool,started,pid,state) VALUES(?,?,?,?,?,?,?,?,'in_flight')",
-        )
-        .run(
-          id,
-          call.workspaceId ?? "",
-          call.serverId,
-          call.taskId ?? null,
-          call.attemptId ?? null,
-          call.preview ? "Preview · " + call.tool : call.tool,
-          Date.now(),
-          process.pid,
-        );
+      const reserve = () => {
+        this.db
+          .prepare(
+            "INSERT INTO calls(id,workspaceId,serverId,taskId,attemptId,tool,started,pid,state) VALUES(?,?,?,?,?,?,?,?,'in_flight')",
+          )
+          .run(
+            id,
+            call.workspaceId ?? "",
+            call.serverId,
+            call.taskId ?? null,
+            call.attemptId ?? null,
+            call.preview ? "Preview · " + call.tool : call.tool,
+            Date.now(),
+            process.pid,
+          );
+        if (call.audit)
+          this.db
+            .prepare("INSERT INTO affected_records(callId,actionId,pin) VALUES(?,?,?)")
+            .run(id, call.audit.actionId, call.audit.pin);
+      };
+      if (call.audit) this.locked(reserve);
+      else reserve();
     }
     try {
       this.db.exec("BEGIN IMMEDIATE");
@@ -414,6 +462,8 @@ function execute(q: JournalRequest) {
   }
   if (!journal) throw new Error("Pause journal unavailable.");
   switch (q.op) {
+    case "record":
+      return journal.record(q);
     case "pause":
       return journal.pause(q.request, q.actor, q.reviews);
     case "resume":

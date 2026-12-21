@@ -1,4 +1,4 @@
-import { dispatchExternal } from "../runtime/external-action";
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * macOS Sandbox Implementation
  *
@@ -198,6 +198,7 @@ export class MacOSSandbox implements ISandbox {
 
     // Build minimal, safe environment
     const env = this.buildSafeEnvironment(opts.envPassthrough, toolchain);
+    Object.assign(env, auditShellEnvironment());
 
     let proc: ChildProcess;
     const spawnOptions: SpawnOptions = {
@@ -292,6 +293,7 @@ export class MacOSSandbox implements ISandbox {
     }
     const { profilePath, cleanup: cleanupProfile } = this.writeTempProfile();
     const env = this.buildSafeEnvironment(opts.envPassthrough, toolchain);
+    Object.assign(env, auditShellEnvironment());
     const proc = dispatchExternal(() =>
       spawn("sandbox-exec", ["-f", profilePath, command, ...args], {
         cwd,

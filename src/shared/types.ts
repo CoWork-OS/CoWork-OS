@@ -11,6 +11,7 @@ import type { AccessProfileDefinition, AccessProfileId } from "./access-profiles
 import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
 import type { GameBriefStatus } from "./game-brief";
+import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-voices";
 
 // Core types shared between main and renderer processes
 
@@ -13468,7 +13469,7 @@ export interface VoiceSettings {
   elevenLabsAgentPhoneNumberId?: string;
 
   /** Selected OpenAI voice name */
-  openaiVoice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer";
+  openaiVoice?: OpenAISpeechVoice;
 
   /** Selected Azure OpenAI voice name */
   azureVoice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer";
@@ -13573,7 +13574,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   enabled: false,
   ttsProvider: "elevenlabs",
   sttProvider: "openai",
-  openaiVoice: "nova",
+  openaiVoice: DEFAULT_OPENAI_SPEECH_VOICE,
   azureVoice: "nova",
   inputMode: "push_to_talk",
   responseMode: "auto",
@@ -13587,9 +13588,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
 };
 
 /**
- * Available OpenAI TTS voices
+ * Voices of Azure OpenAI TTS deployments. OpenAI's own are in shared/openai-voices.ts.
  */
-export const OPENAI_VOICES = [
+export const AZURE_OPENAI_VOICES = [
   { id: "alloy", name: "Alloy", description: "Neutral and balanced" },
   { id: "echo", name: "Echo", description: "Warm and conversational" },
   { id: "fable", name: "Fable", description: "Expressive and animated" },

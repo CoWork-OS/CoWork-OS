@@ -526,16 +526,17 @@ Talk to your AI assistant with voice input and audio responses.
 
 | Feature                  | Description                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------- |
-| **Text-to-Speech**       | ElevenLabs (premium), OpenAI TTS, or local Web Speech API                    |
-| **Speech-to-Text**       | OpenAI Whisper for accurate transcription                                    |
-| **Multiple Voices**      | ElevenLabs voices or OpenAI voices (alloy, echo, fable, onyx, nova, shimmer) |
+| **Text-to-Speech**       | ElevenLabs (premium), OpenAI, Azure OpenAI, or the system voice              |
+| **Speech-to-Text**       | OpenAI or Azure OpenAI                                                       |
+| **Multiple Voices**      | ElevenLabs voices or ten OpenAI voices (it recommends Marin and Cedar)       |
 | **Outbound Phone Calls** | Initiate calls via ElevenLabs Agents                                         |
 
 | Provider       | TTS              | STT           | Cost              |
 | -------------- | ---------------- | ------------- | ----------------- |
 | **ElevenLabs** | Yes (premium)    | —             | Pay-per-character |
-| **OpenAI**     | Yes              | Yes (Whisper) | Pay-per-token     |
-| **Local**      | Yes (Web Speech) | Coming soon   | Free              |
+| **OpenAI**     | Yes              | Yes           | Pay-per-token     |
+| **Azure**      | Yes              | Yes           | Pay-per-use       |
+| **Local**      | Yes (system)     | Coming soon   | Free              |
 
 Configure in **Settings** > **Voice**.
 

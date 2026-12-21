@@ -569,6 +569,18 @@ describe("VoiceSettingsManager", () => {
       expect(mockRepositorySave.mock.lastCall?.[1]).not.toHaveProperty("vocabulary");
     });
 
+    it("replaces a retired OpenAI voice and leaves the Azure one", () => {
+      VoiceSettingsManager.saveSettings({
+        ...DEFAULT_VOICE_SETTINGS,
+        openaiVoice: "onyx" as Any,
+        azureVoice: "onyx",
+      });
+      expect(mockRepositorySave).toHaveBeenCalledWith(
+        "voice",
+        expect.objectContaining({ openaiVoice: "cedar", azureVoice: "onyx" }),
+      );
+    });
+
     it("should clamp speechRate to 0.5-2.0", () => {
       VoiceSettingsManager.saveSettings({
         ...DEFAULT_VOICE_SETTINGS,

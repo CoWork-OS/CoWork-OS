@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { readPilotReport } from "../pilot-report";
+import type { PilotRequest } from "../../../shared/pilot-report";
 import { UsageInsightsProjector } from "../../reports/UsageInsightsProjector";
 import {
   type UsageInsights,
@@ -103,6 +105,32 @@ function requirePlan(value: unknown): UsageReportPlan {
 }
 
 export const USAGE_COMMANDS = {
+  "usage.pilotReport": {
+    kind: "read",
+    tables: [
+      "tasks",
+      "tool_attempts",
+      "task_events",
+      "work_session_outcome_contracts",
+      "llm_call_events",
+    ],
+    run(db: Database.Database, rawArgs: PilotRequest) {
+      const args = requireObject(rawArgs);
+      const periodDays = requireCursor(args.periodDays, "periodDays");
+      const workspace = args.workspaceId;
+      if (
+        typeof workspace !== "string" ||
+        !workspace.trim() ||
+        workspace === "__all__" ||
+        periodDays < 1 ||
+        periodDays > MAX_REPORT_PERIOD_DAYS
+      )
+        throw new InvalidCommandArgumentsError("Select one workspace and a valid period.");
+      const range = parseUsageInsightsDateRange(args.range);
+      const end = range?.endMs ?? Date.now();
+      return readPilotReport(db, workspace, range?.startMs ?? end - periodDays * 86400000, end);
+    },
+  },
   /** Clear every rollup table before a full rebuild. */
   "usage.resetRollups": {
     kind: "write",

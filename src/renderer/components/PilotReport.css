@@ -1,0 +1,113 @@
+.pilot {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.pilot fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.pilot-row,
+.pilot .pilot-open,
+.pilot .button-primary,
+.pilot .button-secondary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pilot-row {
+  justify-content: space-between;
+}
+.pilot button {
+  cursor: pointer;
+}
+.pilot button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.pilot .pilot-open {
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.pilot-open[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.pilot h3 {
+  margin: 20px 0 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 14px;
+  color: var(--color-text);
+}
+.pilot p {
+  margin: 10px 0;
+}
+.pilot-grid,
+.pilot-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+.pilot-notes {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  margin-bottom: 16px;
+}
+.pilot-grid label {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+.pilot-grid input,
+.pilot-grid select,
+.pilot-metrics div {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--color-bg-primary);
+  color: var(--color-text);
+  font: inherit;
+}
+.pilot-metrics strong {
+  display: block;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+.pilot-table {
+  overflow-x: auto;
+}
+.pilot table {
+  width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+  border-collapse: collapse;
+}
+.pilot th,
+.pilot td {
+  text-align: right;
+  padding: 7px 5px;
+  border-bottom: 1px solid var(--color-border);
+}
+.pilot th:first-child {
+  text-align: left;
+}
+.pilot tfoot {
+  font-weight: 600;
+  color: var(--color-text);
+}

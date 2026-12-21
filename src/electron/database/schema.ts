@@ -8729,6 +8729,8 @@ export function ensureRunStateSchema(db: Database.Database): void {
         "expected_hash TEXT",
         "owner_pid INTEGER",
         "awaiting_dispatch INTEGER NOT NULL DEFAULT 0",
+        "pilot_case_key TEXT",
+        "pilot_issue_key TEXT",
         "job_hash TEXT",
         "application_id TEXT",
         "resolution TEXT",
@@ -8770,6 +8772,8 @@ export function ensureRunStateSchema(db: Database.Database): void {
                      THEN lower(hex(randomblob(16))) ELSE OLD.run_id END
           WHERE id = NEW.id;
       END;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_pilot_issue ON tool_attempts(pilot_issue_key) WHERE pilot_issue_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_pilot_case ON tool_attempts(pilot_case_key, started_at) WHERE pilot_case_key IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_tool_attempts_unresolved ON tool_attempts(task_id, status, started_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_attempts_job ON tool_attempts(task_id, job_hash)
       WHERE job_hash IS NOT NULL;

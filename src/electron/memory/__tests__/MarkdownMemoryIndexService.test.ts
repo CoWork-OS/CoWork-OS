@@ -5,6 +5,7 @@ import {
   redactSensitiveMarkdownContent,
   tokenizeForMemorySearch,
 } from "../MarkdownMemoryIndexService";
+import { normalizeSnippet } from "../markdown-index-sql";
 
 describe("MarkdownMemoryIndexService helpers", () => {
   it("tokenizes and removes common stop words", () => {
@@ -69,5 +70,21 @@ token: xoxb-123-456-789
     expect(redacted).not.toContain("abc.def.ghi");
     expect(redacted).not.toContain("xoxb-123-456-789");
     expect(redacted).toContain("[REDACTED]");
+  });
+
+  it.each([
+    ["sk-ant-api03-" + "aB3-dE5_gH7-jK9mN1pQ", "[REDACTED_API_KEY]"],
+    ["sk-proj-" + "aB3dE5_gH7-jK9mN1pQ", "[REDACTED_API_KEY]"],
+    ["sk-or-v1-" + "0123456789abcdef0123", "[REDACTED_API_KEY]"],
+    ["sk-" + "0123456789abcdef0123", "[REDACTED_API_KEY]"],
+    ["github_pat_" + "11ABCDE_0123456789abcdef", "[REDACTED_GITHUB_TOKEN]"],
+  ])("redacts the whole of %s, in text and in stored snippets", (key, marker) => {
+    expect(redactSensitiveMarkdownContent(`use ${key}, then`)).toBe(`use ${marker}, then`);
+    expect(normalizeSnippet(`use ${key}, then`)).toBe(`use ${marker}, then`);
+  });
+
+  it("leaves ordinary hyphenated words alone", () => {
+    const text = "The task-management-dashboard-refresh and risk-assessment-for-launch notes";
+    expect(redactSensitiveMarkdownContent(text)).toBe(text);
   });
 });

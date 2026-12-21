@@ -60,7 +60,6 @@ import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
 import { createHash, randomUUID } from "crypto";
-import mermaid from "mermaid";
 import {
   ApprovalType,
   EvidenceRef,
@@ -751,7 +750,7 @@ export class ToolRegistry {
     this.attemptSource = source;
   }
 
-  private static mermaidValidationInitialized = false;
+  private static mermaidForValidation: Promise<typeof import("mermaid").default> | null = null;
   private fileTools: FileTools;
   private skillTools: SkillTools;
   private searchTools: SearchTools;
@@ -15738,14 +15737,23 @@ ${skillDescriptions}`;
     };
   }
 
-  private static initializeMermaidValidation(): void {
-    if (ToolRegistry.mermaidValidationInitialized) return;
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: "default",
-    });
-    ToolRegistry.mermaidValidationInitialized = true;
+  /** Mermaid takes hundreds of milliseconds to load, so it loads on the first diagram, not at app start. */
+  private static loadMermaidForValidation(): Promise<typeof import("mermaid").default> {
+    ToolRegistry.mermaidForValidation ??= import("mermaid")
+      .then(({ default: mermaid }) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: "default",
+        });
+        return mermaid;
+      })
+      .catch((error) => {
+        // Let the next diagram retry instead of keeping a failed load for the whole session.
+        ToolRegistry.mermaidForValidation = null;
+        throw error;
+      });
+    return ToolRegistry.mermaidForValidation;
   }
 
   private static async validateMermaidDiagram(diagram: string): Promise<{
@@ -15754,7 +15762,7 @@ ${skillDescriptions}`;
     warning?: string;
   }> {
     try {
-      ToolRegistry.initializeMermaidValidation();
+      const mermaid = await ToolRegistry.loadMermaidForValidation();
       await mermaid.parse(diagram, { suppressErrors: false });
       return { success: true };
     } catch (error) {

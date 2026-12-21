@@ -10,7 +10,7 @@ import type { KitLintIssue } from "./kit-linter";
 import type { ParsedKitDoc } from "./kit-parser";
 
 const SECRET_PATTERNS: readonly RegExp[] = [
-  /sk-[A-Za-z0-9]{16,}/,
+  /\bsk-[A-Za-z0-9_-]{16,}/,
   /gh[pousr]_[A-Za-z0-9]{20,}/,
   /AKIA[0-9A-Z]{16}/,
   /Bearer\s+[A-Za-z0-9._-]{20,}/,

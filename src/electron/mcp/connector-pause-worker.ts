@@ -1,3 +1,9 @@
+import type {
+  IncidentQuery,
+  IncidentAction,
+  IncidentMember,
+  IncidentDecision,
+} from "../../shared/incident-recovery";
 import type { MessagePort } from "node:worker_threads";
 import type { DatabaseSync as JournalDatabase } from "node:sqlite";
 import type {
@@ -24,6 +30,7 @@ export type Call = {
   tool: string;
   taskId?: string;
   attemptId?: string;
+  preview?: boolean;
 };
 export type Review = { id: string; route: string; tools: string[] };
 type PauseRow = { reviews: string };
@@ -34,9 +41,170 @@ export type JournalRequest =
   | { op: "resume"; request: ConnectorResumeRequest; actor: string }
   | { op: "status"; workspaceId: string }
   | { op: "check" | "acquire"; call: Call; revision: number; route?: string; reserve?: string }
-  | { op: "finish"; id: string; returned: boolean };
+  | { op: "finish"; id: string; returned: boolean; preview?: boolean }
+  | { op: "incident"; query: IncidentQuery }
+  | {
+      op: "review";
+      request: IncidentAction;
+      actor: string;
+      evidence: string;
+      lastReview: number;
+      state: string;
+    };
+
+export type IncidentSnapshot = ReturnType<typeof readIncident>;
+
+const day = 86400000;
+const incidentPageSize = 200;
+function initializeIncidents(db: JournalDatabase) {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS calls_incident_scope ON calls(workspaceId,started);
+    CREATE INDEX IF NOT EXISTS calls_retention ON calls(state,started);
+    CREATE TABLE IF NOT EXISTS incident_start(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS incident_windows(revision INTEGER PRIMARY KEY,since INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS incident_members(
+      member INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, callId TEXT NOT NULL, atPause TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS incident_page ON incident_members(revision,member);
+    CREATE INDEX IF NOT EXISTS incident_lookup ON incident_members(callId);
+    CREATE TABLE IF NOT EXISTS incident_reviews(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, member INTEGER NOT NULL, actor TEXT NOT NULL,
+      at INTEGER NOT NULL, decision TEXT NOT NULL, evidence TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS incident_decisions ON incident_reviews(member,id);
+  `);
+  db.prepare("INSERT OR IGNORE INTO incident_start VALUES(1,?)").run(Date.now());
+}
+
+// Freeze membership in the same transaction as the pause. A later write, even
+// in the very same millisecond, cannot appear in the earlier incident.
+function captureIncident(
+  db: JournalDatabase,
+  revision: number,
+  workspace: string,
+  server: string,
+  at: number,
+) {
+  db.prepare("INSERT INTO incident_windows SELECT ?,max(at,?) FROM incident_start WHERE id=1").run(
+    revision,
+    at - day,
+  );
+  db.prepare(`INSERT INTO incident_members(revision,callId,atPause)
+    SELECT ?,id,state FROM calls WHERE workspaceId=? AND (?='' OR serverId=?)
+    AND (started>=? OR state!='returned')
+    ORDER BY CASE state WHEN 'in_flight' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END,started DESC,rowid DESC`).run(
+    revision,
+    workspace,
+    server,
+    server,
+    at - day,
+  );
+}
+
+// Never discard a live incident or the underlying outstanding-call ledger.
+function pruneIncidents(db: JournalDatabase, now: number) {
+  db.prepare(`DELETE FROM incident_windows WHERE revision IN (
+    SELECT w.revision FROM incident_windows w JOIN changes c ON c.revision=w.revision
+    WHERE EXISTS(SELECT 1 FROM changes n WHERE n.workspaceId=c.workspaceId AND n.serverId=c.serverId
+      AND n.revision>c.revision AND n.at<?))`).run(now - 30 * day);
+  db.exec(`DELETE FROM incident_reviews WHERE member IN
+    (SELECT member FROM incident_members WHERE revision NOT IN (SELECT revision FROM incident_windows));
+    DELETE FROM incident_members WHERE revision NOT IN (SELECT revision FROM incident_windows);`);
+  db.prepare(`DELETE FROM calls WHERE state='returned' AND started<? AND (observed=0 OR started<?)
+    AND NOT EXISTS (SELECT 1 FROM incident_members m WHERE m.callId=calls.id)`).run(
+    now - day,
+    now - 30 * day,
+  );
+}
+
+type StoredReview = {
+  id: number;
+  member: number;
+  actor: string;
+  at: number;
+  decision: IncidentDecision;
+  evidence: string;
+};
+type JournalEntry = IncidentMember & { pid: number; reviews: StoredReview[] };
+function readIncident(db: JournalDatabase, query: IncidentQuery) {
+  const { workspaceId, revision, after = 0 } = query;
+  const row = db
+    .prepare(`SELECT c.workspaceId,c.serverId,c.revision,c.reason,c.actor,c.at,w.since
+    FROM changes c JOIN incident_windows w ON c.revision=w.revision
+    WHERE c.workspaceId=? AND c.paused=1 AND (? IS NULL OR c.revision=?) ORDER BY c.revision DESC LIMIT 1`)
+    .get(workspaceId, revision ?? null, revision ?? null) as
+    | (ConnectorPause & { since: number })
+    | undefined;
+  if (!row) {
+    if (revision) throw new Error("Incident not available for this workspace.");
+    return null;
+  }
+  const { since, ...scope } = row;
+  const ended = db
+    .prepare(
+      `SELECT at,actor,paused FROM changes WHERE workspaceId=? AND serverId=? AND revision>? ORDER BY revision LIMIT 1`,
+    )
+    .get(workspaceId, row.serverId!, row.revision);
+  const previous = db
+    .prepare(
+      `SELECT w.revision FROM incident_windows w JOIN changes c ON c.revision=w.revision WHERE c.workspaceId=? AND c.revision<? ORDER BY c.revision DESC LIMIT 1`,
+    )
+    .get(workspaceId, row.revision);
+  const total = Number(
+    db.prepare("SELECT count(*) n FROM incident_members WHERE revision=?").get(row.revision)!.n,
+  );
+  const entries = db
+    .prepare(`SELECT m.member,m.atPause,c.id,c.serverId,c.tool,c.taskId,c.attemptId,c.started,c.state,c.pid
+    FROM incident_members m JOIN calls c ON c.id=m.callId
+    WHERE m.revision=? AND c.workspaceId=? AND m.member>? ORDER BY m.member LIMIT ?`)
+    .all(row.revision, workspaceId, after, incidentPageSize + 1) as unknown as JournalEntry[];
+  const more = entries.length > incidentPageSize;
+  if (more) entries.pop();
+  const reviews = db.prepare("SELECT * FROM incident_reviews WHERE member=? ORDER BY id");
+  for (const entry of entries)
+    entry.reviews = reviews.all(entry.member) as unknown as StoredReview[];
+  return {
+    incident: { ...scope, serverId: scope.serverId || undefined },
+    since,
+    ended: ended
+      ? { at: Number(ended.at), actor: String(ended.actor), paused: !!ended.paused }
+      : undefined,
+    previous: previous ? Number(previous.revision) : undefined,
+    total,
+    next: more ? entries.at(-1)!.member : undefined,
+    entries,
+  };
+}
+
+function recordIncidentReview(
+  db: JournalDatabase,
+  request: IncidentAction,
+  actor: string,
+  evidence: string,
+  lastReview: number,
+  state: string,
+) {
+  const result = db
+    .prepare(`INSERT INTO incident_reviews(member,actor,at,decision,evidence)
+    SELECT m.member,?,?,?,? FROM incident_members m JOIN calls c ON c.id=m.callId
+    WHERE m.member=? AND m.revision=? AND c.workspaceId=? AND c.state=?
+    AND coalesce((SELECT max(id) FROM incident_reviews r WHERE r.member=m.member),0)=?`)
+    .run(
+      actor,
+      Date.now(),
+      request.decision,
+      evidence,
+      request.member,
+      request.revision,
+      request.workspaceId,
+      state,
+      lastReview,
+    );
+  if (!result.changes) throw new Error("Incident changed. Refresh before reviewing.");
+}
 
 class Journal {
+  private nextCleanup = 0;
   private db: JournalDatabase;
   constructor(file: string) {
     this.db = new DatabaseSync(file);
@@ -55,6 +223,23 @@ class Journal {
         tool TEXT NOT NULL, started INTEGER NOT NULL, pid INTEGER NOT NULL, state TEXT NOT NULL, observed INTEGER DEFAULT 0
       );
     `);
+    initializeIncidents(this.db);
+  }
+  incident(query: IncidentQuery) {
+    this.db.exec("BEGIN");
+    try {
+      const data = readIncident(this.db, query);
+      this.db.exec("COMMIT");
+      return data;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  review(q: Extract<JournalRequest, { op: "review" }>) {
+    this.locked(() =>
+      recordIncidentReview(this.db, q.request, q.actor, q.evidence, q.lastReview, q.state),
+    );
   }
   close() {
     this.db.close();
@@ -78,18 +263,13 @@ class Journal {
       const current = this.db
         .prepare("SELECT reviews FROM current_pauses WHERE workspaceId=? AND serverId=?")
         .get(workspaceId, serverId);
-      this.db
+      const at = Date.now();
+      const created = this.db
         .prepare(
           "INSERT INTO changes(workspaceId,serverId,paused,reason,actor,at,reviews) VALUES(?,?,1,?,?,?,?)",
         )
-        .run(
-          workspaceId,
-          serverId,
-          reason,
-          actor,
-          Date.now(),
-          current?.reviews ?? JSON.stringify(reviews),
-        );
+        .run(workspaceId, serverId, reason, actor, at, current?.reviews ?? JSON.stringify(reviews));
+      captureIncident(this.db, Number(created.lastInsertRowid), workspaceId, serverId, at);
       this.db
         .prepare(
           `UPDATE calls SET observed=1 WHERE (workspaceId=? OR workspaceId='') AND (serverId=? OR ?='') AND state='in_flight'`,
@@ -122,7 +302,7 @@ class Journal {
       .all(workspaceId) as unknown as ConnectorPause[];
     const rows = this.db
       .prepare(`SELECT id,serverId,taskId,attemptId,tool,started,state,pid FROM calls
-      WHERE (workspaceId=? OR workspaceId='') ORDER BY started DESC`)
+      WHERE (workspaceId=? OR workspaceId='') AND (state!='returned' OR observed=1) ORDER BY started DESC`)
       .all(workspaceId) as unknown as (ConnectorPauseStatus["calls"][number] & { pid: number })[];
     return {
       pauses: pauses.map((p) => ({ ...p, serverId: p.serverId || undefined })),
@@ -182,7 +362,7 @@ class Journal {
           call.serverId,
           call.taskId ?? null,
           call.attemptId ?? null,
-          call.tool,
+          call.preview ? "Preview · " + call.tool : call.tool,
           Date.now(),
           process.pid,
         );
@@ -196,7 +376,11 @@ class Journal {
         throw error;
       }
     } catch (error) {
-      if (id) this.db.prepare("DELETE FROM calls WHERE id=?").run(id);
+      if (id)
+        this.locked(() => {
+          this.db.prepare("DELETE FROM incident_members WHERE callId=?").run(id);
+          this.db.prepare("DELETE FROM calls WHERE id=?").run(id);
+        });
       throw error;
     }
   }
@@ -206,15 +390,18 @@ class Journal {
     this.db.exec("ROLLBACK");
   }
 
-  finish(id: string, returned: boolean) {
+  finish(id: string, returned: boolean, preview?: boolean) {
     this.locked(() => {
-      if (returned) this.db.prepare("DELETE FROM calls WHERE id=? AND observed=0").run(id);
+      if (preview && returned)
+        this.db.prepare("DELETE FROM calls WHERE id=? AND observed=0").run(id);
       this.db
         .prepare("UPDATE calls SET state=? WHERE id=?")
         .run(returned ? "returned" : "unknown", id);
-      this.db
-        .prepare("DELETE FROM calls WHERE state='returned' AND started<?")
-        .run(Date.now() - 30 * 86400000);
+      const now = Date.now();
+      if (now >= this.nextCleanup) {
+        pruneIncidents(this.db, now);
+        this.nextCleanup = now + 3600000;
+      }
     });
   }
 }
@@ -242,7 +429,11 @@ function execute(q: JournalRequest) {
     case "release":
       return journal.release();
     case "finish":
-      return journal.finish(q.id, q.returned);
+      return journal.finish(q.id, q.returned, q.preview);
+    case "incident":
+      return journal.incident(q.query);
+    case "review":
+      return journal.review(q);
     case "close":
       return journal.close();
   }

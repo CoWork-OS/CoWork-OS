@@ -1,3 +1,5 @@
+import { setupIncidentRecovery } from "./incident-recovery";
+import type Database from "better-sqlite3";
 import { userInfo } from "node:os";
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
@@ -15,6 +17,8 @@ const resume = scope.extend({ revision: z.number().int().positive().safe() });
 
 export function setupConnectorPauseHandlers(deps: {
   getMainWindow: () => BrowserWindow | null;
+  db?: Database.Database;
+  checkRateLimit?: (channel: string) => void;
   attempts?: (taskId: string) => Promise<ToolAttempt[]>;
   findWorkspace: (id: string) => Promise<{ id: string; name: string } | null | undefined>;
 }) {
@@ -36,6 +40,8 @@ export function setupConnectorPauseHandlers(deps: {
     trusted(event);
     return target;
   };
+  if (deps.db)
+    setupIncidentRecovery({ db: deps.db, trusted, lookup, checkRateLimit: deps.checkRateLimit });
   const status = async (target: { id: string; name: string }) => ({
     workspaceName: target.name,
     servers: MCPSettingsManager.loadSettings().servers.map(({ id, name }) => ({ id, name })),

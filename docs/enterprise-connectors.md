@@ -57,6 +57,21 @@ The profile journal `connector-pause.sqlite` stores scope, actor, reason, time, 
 
 See the [agent tests](../src/electron/agent/runtime/__tests__/external-action.test.ts), [MCP transport tests](../src/electron/mcp/__tests__/connector-pause.test.ts) and [desktop authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts). After compiling Electron, Jira and Salesforce, run `node scripts/qa/external-pause-smoke.cjs`, `node scripts/qa/connector-pause-smoke.cjs` and `node scripts/qa/connector-approval-smoke.cjs`. These desktop drills use temporary profiles and synthetic services on `127.0.0.1`. The pause drills supply native dialog answers. The external drill uses a local Notion fixture, a temporary shell counter and DOM clicks through a test browser driver.
 
+### Incident recovery
+
+In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.
+
+1. Filter by current agent role, source task, local case reference or pending review. Each row represents a dispatched call. Multiple calls can concern a single record. The linked case count includes attempted and blocked updates, so it cannot establish how many customers experienced a change. Counts and filters other than total calls apply to the current page of up to 200 calls.
+2. Compare the state at pause with the reply, matched receipt and task outcome. **Open task** takes you to the source for target details and outstanding change reconciliation. Check the destination independently. Calls from native integrations, direct requests, shell and browser actions may lack a case link.
+3. Choose **Correction required** to flag a call for follow-up. If a change is needed, request it through the normal approval process, respecting the pause. The latest subsequent task attempt on a linked case is shown separately. A later success cannot clear the original incident automatically.
+4. After checking the destination, confirm **Correction checked manually** or **No correction needed** in the desktop dialog. The profile keeps the operator, time and decision. An outstanding linked attempt must be reconciled first. Changes to the displayed evidence can reopen the review. These decisions never confer authority, send a write, alter the original verification result, resolve a task or resume an agent.
+
+The journal captures calls started within 24 hours before the pause, plus earlier in-flight and uncertain calls in that workspace and scope. Completed previews and trusted read exceptions are excluded. This interval starts no earlier than the journal upgrade. Calls without workspace identity cannot be attributed to an incident. Existing pauses remain enforced after upgrade, but earlier incidents cannot be reconstructed retroactively. A review links cases using the [pilot identity rules](features.md#case-closure-pilot). Case references are local aliases. Task and receipt details depend on the retained task history.
+
+Active incident membership persists across restarts. Closed or replaced incident details are eligible for cleanup after 30 days, during subsequent call completion. A call shared with an active incident remains available. The separate pause audit and outstanding-call ledger retain their own history.
+
+The [desktop incident drill](../scripts/qa/incident-recovery-drill.cjs) runs inside [connector approval and recovery](../scripts/qa/connector-approval-smoke.cjs). The [external path drill](../scripts/qa/external-pause-smoke.cjs), [journal tests](../src/electron/mcp/__tests__/incident-journal.test.ts) and [authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts) cover scoped capture, concurrency, manual decisions, isolation and restart.
+
 ## Connector Mentions In The Composer
 
 The main message composer exposes connected/configured connectors through the grouped `@` menu under **Integrations**. The menu is resolved from local state only, so typing `@` does not run connector health checks or network discovery.

@@ -394,6 +394,35 @@ describe("heavy reads and maintenance in the database worker", () => {
         confirmed: 0,
       },
     });
+    const incident = {
+      workspaceId: workspace.id,
+      pausedAt: end - 998,
+      calls: [{ taskId: task, attemptId: "ok", tool: "salesforce.update_record" }],
+    };
+    const evidence = await reader.execute("usage.incidentEvidence", incident);
+    expect(evidence).toMatchObject([
+      { taskId: task, outcome: "closures", record: expect.stringMatching(/^[a-f0-9]{24}$/) },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain("private customer text");
+    expect(JSON.stringify(evidence)).not.toContain("d".repeat(64));
+    expect(
+      (await reader.execute("usage.incidentEvidence", { ...incident, workspaceId: "other" }))[0],
+    ).toEqual({ taskId: null, outcome: "unverified" });
+    expect(
+      (
+        await reader.execute("usage.incidentEvidence", {
+          ...incident,
+          calls: [{ ...incident.calls[0], tool: "jira.update_issue" }],
+        })
+      )[0].record,
+    ).toBeUndefined();
+    expect(evidence[0].subsequent).toBeUndefined();
+    db.prepare("UPDATE tool_attempts SET pilot_case_key=? WHERE id='observed'").run("d".repeat(64));
+    expect((await reader.execute("usage.incidentEvidence", incident))[0].subsequent).toMatchObject({
+      taskId: task,
+      outcome: "manualObserved",
+    });
+    db.prepare("UPDATE tool_attempts SET pilot_case_key=? WHERE id='observed'").run("b".repeat(64));
     expect(JSON.stringify(result)).not.toContain("private customer text");
     expect(JSON.stringify(result)).not.toContain(task);
     const other = await reader.execute("usage.pilotReport", {

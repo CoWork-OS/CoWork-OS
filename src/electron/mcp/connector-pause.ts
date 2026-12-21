@@ -1,8 +1,9 @@
+import type { IncidentQuery, IncidentAction } from "../../shared/incident-recovery";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
-import type { Call, JournalRequest } from "./connector-pause-worker";
+import type { Call, IncidentSnapshot, JournalRequest } from "./connector-pause-worker";
 import type {
   ConnectorPauseRequest,
   ConnectorPauseStatus,
@@ -145,6 +146,18 @@ export class ConnectorPauseStore {
   statusAsync(workspaceId: string) {
     return this.request<Snapshot>({ op: "status", workspaceId });
   }
+  incident(query: IncidentQuery) {
+    return this.request<IncidentSnapshot>({ op: "incident", query });
+  }
+  review(
+    request: IncidentAction,
+    actor: string,
+    evidence: string,
+    lastReview: number,
+    state: string,
+  ) {
+    return this.request<void>({ op: "review", request, actor, evidence, lastReview, state });
+  }
   revision() {
     return this.sync<number>({ op: "revision" });
   }
@@ -196,7 +209,7 @@ export class ConnectorPauseStore {
       },
       finish: (returned: boolean) => {
         closed = true;
-        if (sent) this.sync({ op: "finish", id, returned });
+        if (sent) this.sync({ op: "finish", id, returned, preview: call.preview });
       },
     };
   }

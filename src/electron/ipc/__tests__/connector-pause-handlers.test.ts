@@ -3,9 +3,13 @@ import { IPC_CHANNELS as channels } from "../../../shared/types";
 import * as pause from "../../mcp/connector-pause";
 import { setupConnectorPauseHandlers } from "../connector-pause-handlers";
 
-const { handlers, confirm } = vi.hoisted(() => ({
+const { handlers, confirm, read } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, input: unknown) => Promise<Any>>(),
   confirm: vi.fn(),
+  read: vi.fn(),
+}));
+vi.mock("../../database/async/runtime", () => ({
+  getReportingReader: async () => ({ execute: read }),
 }));
 vi.mock("electron", () => ({
   ipcMain: { handle: handlers.set.bind(handlers) },
@@ -29,6 +33,7 @@ beforeEach(() => {
   store = new pause.ConnectorPauseStore(":memory:");
   vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
   setupConnectorPauseHandlers({
+    db: {} as Any,
     getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }) as Any,
     findWorkspace: async (id) => (id === "sales" ? { id, name: "Sales" } : null),
     attempts,
@@ -39,6 +44,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   attempts.mockReset();
   confirm.mockReset();
+  read.mockReset();
   handlers.clear();
 });
 
@@ -104,5 +110,99 @@ describe("desktop pause authority", () => {
       expect(await check()).toBe(decision);
     }
     expect(attempts).toHaveBeenCalledWith("a");
+  });
+});
+
+describe("incident review", () => {
+  const query = { workspaceId: "sales" };
+  const report = () => invoke(channels.INCIDENT_REPORT, query);
+  async function seed() {
+    const guard = store.track(
+      { ...query, serverId: "server", taskId: "a", attemptId: "key", tool: "write" },
+      0,
+      () => undefined,
+    );
+    guard.dispatch(() => true);
+    guard.finish(true);
+    store.pause(request, "operator", []);
+    read.mockResolvedValue([{ taskId: "a", agent: "QA", outcome: "mismatched" }]);
+    const [row] = (await report()).entries;
+    return {
+      ...query,
+      revision: 1,
+      member: row.member,
+      version: row.version,
+      decision: "investigate",
+    };
+  }
+  it("requires the desktop main frame, a valid incident member and a current review", async () => {
+    const input = await seed();
+    for (const source of [
+      { ...event, sender: {} },
+      { ...event, senderFrame: {} },
+    ]) {
+      await expect(invoke(channels.INCIDENT_REPORT, query, source)).rejects.toThrow(/desktop/);
+      await expect(invoke(channels.INCIDENT_REVIEW, input, source)).rejects.toThrow(/desktop/);
+    }
+    for (const patch of [
+      { member: 2 },
+      { actor: "other" },
+      { revision: 3 },
+      { workspaceId: "missing" },
+      { decision: "corrected" },
+      { version: "a".repeat(64) },
+    ]) {
+      await expect(invoke(channels.INCIDENT_REVIEW, { ...input, ...patch })).rejects.toThrow();
+    }
+    expect(confirm).not.toHaveBeenCalled();
+  });
+  it("keeps an append-only manual decision history and never changes the pause or task", async () => {
+    const input = await seed();
+    confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 });
+    expect(await invoke(channels.INCIDENT_REVIEW, input)).toBe(false);
+    expect((await report()).entries[0].reviews).toEqual([]);
+    expect(await invoke(channels.INCIDENT_REVIEW, input)).toBe(true);
+    await expect(invoke(channels.INCIDENT_REVIEW, input)).rejects.toThrow(/changed/);
+    const flagged = (await report()).entries[0];
+    expect(flagged.pending).toBe(true);
+    read.mockResolvedValue([
+      {
+        taskId: "a",
+        agent: "QA",
+        outcome: "mismatched",
+        subsequent: { taskId: "b", at: 123, outcome: "confirmed", unresolved: false },
+      },
+    ]);
+    const later = (await report()).entries[0];
+    expect(later.reviews[0].current).toBe(false);
+    expect(later.pending).toBe(true);
+    await invoke(channels.INCIDENT_REVIEW, {
+      ...input,
+      version: later.version,
+      decision: "corrected",
+    });
+    expect((await report()).entries[0]).toMatchObject({
+      outcome: "mismatched",
+      pending: false,
+      reviews: [{ decision: "investigate" }, { decision: "corrected", current: true }],
+    });
+    expect(store.status("sales").pauses).toHaveLength(1);
+    expect(attempts).not.toHaveBeenCalled();
+    read.mockResolvedValue([{ taskId: "a", outcome: "unknown", unresolved: true }]);
+    expect((await report()).entries[0].pending).toBe(true);
+  });
+  it("refuses stale evidence during confirmation and prevents review from resolving outstanding tasks", async () => {
+    const input = await seed();
+    confirm.mockImplementationOnce(async () => {
+      read.mockResolvedValue([{ taskId: "a", outcome: "unknown", unresolved: true }]);
+      return { response: 1 };
+    });
+    await expect(invoke(channels.INCIDENT_REVIEW, input)).rejects.toThrow(/changed/);
+    const item = (await report()).entries[0];
+    expect(item.reviews).toHaveLength(0);
+    await expect(
+      invoke(channels.INCIDENT_REVIEW, { ...input, version: item.version, decision: "no_change" }),
+    ).rejects.toThrow(/outstanding/);
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 });

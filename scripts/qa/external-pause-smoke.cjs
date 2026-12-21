@@ -135,6 +135,7 @@ async function drill(root, stage) {
     },
   });
   setupConnectorPauseHandlers({
+    db: connection,
     getMainWindow: () => win,
     findWorkspace: async (id) => workspaces.findById(id),
   });
@@ -275,7 +276,22 @@ async function drill(root, stage) {
     );
     for (const count of Object.values(counts)) assert.equal(count, paused ? 0 : 1);
   }
+  const checkIncident = async () => {
+    const report = await ipc("getIncidentReport");
+    const rows = report.entries;
+    assert.equal(rows.length, 5);
+    assert.deepEqual(
+      new Set(rows.map((r) => r.serverId)),
+      new Set(["@agent/api", "@agent/browser", "@agent/shell", "@agent/native"]),
+    );
+    assert.equal(new Set(rows.map((r) => r.taskId)).size, 5);
+    assert.ok(rows.every((r) => !r.record && r.pending && r.outcome === "unverified"));
+    assert.equal(rows.filter((r) => r.atPause === "in_flight" && r.state === "returned").length, 1);
+    assert.equal(Boolean(report.ended), stage === "check");
+    console.log("PASS incident scope", stage, "four routes, five task links, one late reply");
+  };
   const initial = await status();
+  if (stage !== "pause") await checkIncident();
   if (stage === "pause") {
     assert.equal(initial.pauses.length, 0);
     await batch(primary, false);
@@ -313,6 +329,7 @@ async function drill(root, stage) {
     assert.ok(
       (await status()).calls.some((item) => item.id === flight.id && item.state === "returned"),
     );
+    await checkIncident();
     console.log("PASS pre-pause Notion request returned exactly once", calls.notion_action - 1);
     await exercise(primary, "http_request", false, undefined, {
       url: origin + "/inspect",

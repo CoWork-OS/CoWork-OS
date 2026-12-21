@@ -34,7 +34,7 @@ function empty(): PilotCounts {
   };
 }
 
-type Attempt = {
+export type PilotAttempt = {
   id: string;
   pilot_case_key: string | null;
   pilot_issue_key: string | null;
@@ -54,7 +54,12 @@ type Outcome = Exclude<
 >;
 type Receipt = Record<string, unknown>;
 
-function outcome(a: Attempt, tool: PilotTool, r: Receipt | undefined, now: number): Outcome {
+export function classifyPilotOutcome(
+  a: PilotAttempt,
+  tool: PilotTool,
+  r: Receipt | undefined,
+  now: number,
+): Outcome {
   if (a.status === "checked" && a.resolution === "operator_observed") return "manualObserved";
   if (a.status === "failed" && a.resolution === "operator_not_applied") return "manualNotApplied";
   if (a.reason === "not_dispatched" || a.status === "cancelled") return "failed";
@@ -96,6 +101,34 @@ function outcome(a: Attempt, tool: PilotTool, r: Receipt | undefined, now: numbe
     /^[a-f0-9]{64}$/.test(r.referenceDigest)
     ? "closures"
     : "unknown";
+}
+
+export function pilotIdentity(db: Database.Database, workspaceId: string) {
+  // A Jira read-back can link a mutable issue key to its stable numeric id.
+  // Never guess which issue an unresolved write targeted after key reassignment.
+  const aliases = new Map<string, string | null>();
+  const valid = (value: string | null): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
+  const pairs = db
+    .prepare(`SELECT DISTINCT a.pilot_case_key,a.pilot_issue_key
+      FROM tool_attempts a JOIN tasks t ON t.id=a.task_id
+      WHERE t.workspace_id=? AND a.tool_name IN ('jira.update_issue','mcp_jira.update_issue')
+      AND a.pilot_issue_key IS NOT NULL`)
+    .iterate(workspaceId) as Iterable<Pick<PilotAttempt, "pilot_case_key" | "pilot_issue_key">>;
+  for (const { pilot_case_key: key, pilot_issue_key: issue } of pairs) {
+    if (valid(key) && valid(issue))
+      aliases.set(key, aliases.has(key) && aliases.get(key) !== issue ? null : issue);
+  }
+  const identity = (a: PilotAttempt, tool: PilotTool) => {
+    const key = a.pilot_case_key;
+    if (!valid(key)) return;
+    if (tool !== "jira.update_issue") return key;
+    if (a.pilot_issue_key !== null) return valid(a.pilot_issue_key) ? a.pilot_issue_key : undefined;
+    if (aliases.has(key)) return aliases.get(key);
+    // Without a numeric read-back, a successful key-only update might already
+    // have been counted under a different issue key. Withhold that credit.
+    return a.status === "completed" ? undefined : key;
+  };
+  return { identity, aliases };
 }
 
 type Call = {
@@ -153,40 +186,15 @@ export function readPilotReport(
       if (task.outcome === "verified_contract") contractVerified++;
       if (task.outcome === "verified_terminal") statusOnly++;
     }
-    // A Jira read-back can link a mutable issue key to its stable numeric id.
-    // Never guess which issue an unresolved write targeted after key reassignment.
-    const aliases = new Map<string, string | null>();
-    const valid = (value: string | null): value is string =>
-      !!value && /^[a-f0-9]{64}$/.test(value);
-    const pairs = db
-      .prepare(`SELECT DISTINCT a.pilot_case_key,a.pilot_issue_key
-      FROM tool_attempts a JOIN tasks t ON t.id=a.task_id
-      WHERE t.workspace_id=? AND a.tool_name IN ('jira.update_issue','mcp_jira.update_issue')
-      AND a.pilot_issue_key IS NOT NULL`)
-      .iterate(workspaceId) as Iterable<Pick<Attempt, "pilot_case_key" | "pilot_issue_key">>;
-    for (const { pilot_case_key: key, pilot_issue_key: issue } of pairs) {
-      if (valid(key) && valid(issue))
-        aliases.set(key, aliases.has(key) && aliases.get(key) !== issue ? null : issue);
-    }
-    const identity = (a: Attempt, tool: PilotTool) => {
-      const key = a.pilot_case_key;
-      if (!valid(key)) return;
-      if (tool !== "jira.update_issue") return key;
-      if (a.pilot_issue_key !== null)
-        return valid(a.pilot_issue_key) ? a.pilot_issue_key : undefined;
-      if (aliases.has(key)) return aliases.get(key);
-      // Without a numeric read-back, a successful key-only update might already
-      // have been counted under a different issue key. Withhold that credit.
-      return a.status === "completed" ? undefined : key;
-    };
+    const { identity, aliases } = pilotIdentity(db, workspaceId);
     const fields = `a.id,a.task_id,a.tool_name,a.idempotency_key,a.run_id,a.operation_id,a.started_at,
       a.status,a.resolution,a.reason,a.pilot_case_key,a.pilot_issue_key`;
     const attempts = db
       .prepare(`SELECT ${fields}
       ${cohort} ORDER BY a.started_at DESC,a.rowid DESC`)
-      .iterate(...args) as Iterable<Attempt>;
+      .iterate(...args) as Iterable<PilotAttempt>;
     const seen = new Set<string>();
-    const current = new Map<string, Attempt>();
+    const current = new Map<string, PilotAttempt>();
     const keys = new Set<string>();
     for (const a of attempts) {
       const tool = a.tool_name.replace(/^mcp_/, "") as PilotTool;
@@ -213,7 +221,7 @@ export function readPilotReport(
       AND (a.pilot_case_key IN (SELECT value FROM json_each(?))
         OR a.pilot_issue_key IN (SELECT value FROM json_each(?)))`);
     const keyList = JSON.stringify([...keys]);
-    const prior = new Map<string, Attempt[]>();
+    const prior = new Map<string, PilotAttempt[]>();
     const receiptTasks = new Set(tasks);
     for (const a of history.iterate(
       workspaceId,
@@ -221,7 +229,7 @@ export function readPilotReport(
       ...names,
       keyList,
       keyList,
-    ) as Iterable<Attempt>) {
+    ) as Iterable<PilotAttempt>) {
       const tool = a.tool_name.replace(/^mcp_/, "") as PilotTool;
       const key = identity(a, tool);
       if (!key || !current.has(tool + key)) continue;
@@ -254,8 +262,8 @@ export function readPilotReport(
       row.cases++;
       const earlier = prior.get(key);
       if (earlier) row.returning++;
-      const classify = (attempt: Attempt) =>
-        outcome(
+      const classify = (attempt: PilotAttempt) =>
+        classifyPilotOutcome(
           attempt,
           tool,
           receipts.get(JSON.stringify([attempt.task_id, attempt.id])),

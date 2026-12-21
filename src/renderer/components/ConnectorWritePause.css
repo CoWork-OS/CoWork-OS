@@ -41,3 +41,34 @@
   overflow: auto;
   padding-left: 18px;
 }
+.incident-review,
+.incident-list,
+.incident-entry {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.incident-review {
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+}
+.incident-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.incident-list {
+  max-height: min(480px, 54vh);
+  overflow: auto;
+}
+.incident-entry {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  padding: 12px;
+  border-radius: 8px;
+  gap: 4px;
+}
+.incident-entry .connector-pause-row {
+  margin-top: 5px;
+}

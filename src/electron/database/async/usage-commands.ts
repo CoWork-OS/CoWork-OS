@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { readIncidentEvidence, type EvidenceRequest } from "../incident-evidence";
 import { readPilotReport } from "../pilot-report";
 import type { PilotRequest } from "../../../shared/pilot-report";
 import { UsageInsightsProjector } from "../../reports/UsageInsightsProjector";
@@ -105,6 +106,13 @@ function requirePlan(value: unknown): UsageReportPlan {
 }
 
 export const USAGE_COMMANDS = {
+  "usage.incidentEvidence": {
+    kind: "read",
+    tables: ["tasks", "tool_attempts", "task_events", "agent_roles"],
+    run(db: Database.Database, args: EvidenceRequest) {
+      return readIncidentEvidence(db, args);
+    },
+  },
   "usage.pilotReport": {
     kind: "read",
     tables: [

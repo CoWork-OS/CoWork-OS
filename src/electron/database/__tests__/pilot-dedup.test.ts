@@ -1,3 +1,4 @@
+import { readIncidentEvidence } from "../incident-evidence";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -108,7 +109,51 @@ describe("case-level pilot credit", () => {
     db.prepare(
       "INSERT INTO llm_call_events(id,workspace_id,task_id,timestamp,source_kind,cost,success) VALUES(?,?,?,?,'task_event',0.10,?)",
     ).run(attempt, workspace, task.id, at, mode === "failed" ? 0 : 1);
+    return { taskId: task.id, attemptId: attempt, tool: name };
   }
+  it("preserves a contradiction after manual resolution and surfaces only later work on that case", () => {
+    const first = add(10, "500000000000042", "contradicted");
+    const read = () =>
+      readIncidentEvidence(manager.getDatabase(), {
+        workspaceId: workspace,
+        pausedAt: 11,
+        calls: [first],
+      })[0];
+    add(12, "500000000000043", "fields");
+    expect(read()).toMatchObject({ outcome: "mismatched", unresolved: true });
+    expect(read().subsequent).toBeUndefined();
+    manager
+      .getDatabase()
+      .prepare(
+        "UPDATE tool_attempts SET status='checked',resolution='operator_observed' WHERE id=?",
+      )
+      .run(first.attemptId);
+    const later = add(13, "500000000000042AAA", "fields");
+    restart();
+    expect(read()).toMatchObject({
+      outcome: "manualObserved",
+      contradictedBeforeReview: true,
+      unresolved: false,
+      subsequent: { taskId: later.taskId, at: 13, outcome: "confirmed", unresolved: false },
+    });
+    const interrupted = add(14, "500000000000042", "unknown");
+    expect(read().subsequent).toMatchObject({
+      taskId: interrupted.taskId,
+      unresolved: true,
+      outcome: "unknown",
+    });
+  });
+  it("joins a renamed Jira issue by numeric id but excludes another issue using its old key", () => {
+    const first = add(10, "OPS-42", "fields", jira, "123");
+    const later = add(12, "NEW-42", "fields", jira, "123");
+    add(13, "OPS-42", "fields", jira, "456");
+    const [result] = readIncidentEvidence(manager.getDatabase(), {
+      workspaceId: workspace,
+      pausedAt: 11,
+      calls: [first],
+    });
+    expect(result.subsequent).toMatchObject({ taskId: later.taskId, outcome: "confirmed" });
+  });
   const report = (start = 1, end = 100) =>
     readPilotReport(manager.getDatabase(), workspace, start, end);
   it("keeps all costs while a new task, changed idempotency key and two cold reopens earn just one credit", () => {

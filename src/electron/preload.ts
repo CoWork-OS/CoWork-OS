@@ -3952,6 +3952,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSkillStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SKILL_REGISTRY_GET_STATUS),
 
   // MCP (Model Context Protocol) APIs
+  getIncidentReport: (input: import("../shared/incident-recovery").IncidentQuery) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REPORT, input),
+  reviewIncidentCall: (input: import("../shared/incident-recovery").IncidentAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REVIEW, input),
   getConnectorPauseStatus: (input: { workspaceId: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_CONNECTOR_PAUSE_STATUS, input),
   pauseConnectorWrites: (input: ConnectorPauseRequest) =>
@@ -8003,6 +8007,12 @@ export interface ElectronAPI {
   ) => Promise<import("../shared/types").RetryQuarantinedImportResult>;
   removeQuarantinedImport: (recordId: string) => Promise<{ success: boolean; error?: string }>;
   // MCP (Model Context Protocol)
+  getIncidentReport: (
+    input: import("../shared/incident-recovery").IncidentQuery,
+  ) => Promise<import("../shared/incident-recovery").IncidentReport | null>;
+  reviewIncidentCall: (
+    input: import("../shared/incident-recovery").IncidentAction,
+  ) => Promise<boolean>;
   getConnectorPauseStatus: (input: { workspaceId: string }) => Promise<ConnectorPauseStatus>;
   pauseConnectorWrites: (input: ConnectorPauseRequest) => Promise<ConnectorPauseStatus>;
   resumeConnectorWrites: (input: ConnectorResumeRequest) => Promise<ConnectorPauseStatus>;

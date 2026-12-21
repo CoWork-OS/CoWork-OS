@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectorPauseRequest, ConnectorPauseStatus } from "../../shared/connector-pause";
 import "./ConnectorWritePause.css";
 
+const routeNames = new Map([
+  ["@agent/native", "Native integration"],
+  ["@agent/api", "Direct API"],
+  ["@agent/shell", "Shell"],
+  ["@agent/browser", "Browser"],
+]);
+
 type Props = { workspaceId?: string; onOpenTask?: (id: string) => void };
 export function ConnectorWritePause({ workspaceId, onOpenTask }: Props) {
   if (window.coworkBrowserHost) return null;
   if (!workspaceId)
     return (
-      <p className="settings-description">Select a workspace to manage its MCP write pause.</p>
+      <p className="settings-description">Select a workspace to manage its external write pause.</p>
     );
   return <WorkspacePause key={workspaceId} workspaceId={workspaceId} onOpenTask={onOpenTask} />;
 }
@@ -51,15 +58,17 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
     }
   }
   const name = (id?: string) =>
-    id ? (status?.servers.find((s) => s.id === id)?.name ?? id) : "All MCP servers";
+    id
+      ? (status?.servers.find((s) => s.id === id)?.name ?? routeNames.get(id) ?? id)
+      : "All external writes";
   const paused = status?.pauses.some((p) => !p.serverId || p.serverId === serverId);
   return (
-    <section className="connector-pause" aria-label="Emergency pause for MCP writes">
-      <strong>Emergency pause for MCP writes{status && ` · ${status.workspaceName}`}</strong>
+    <section className="connector-pause" aria-label="Emergency pause for external writes">
+      <strong>Emergency pause for external writes{status && ` · ${status.workspaceName}`}</strong>
       <p>
-        Stops new writes and unclassified calls across agents in this workspace. Previously reviewed
-        reads can continue. Calls already sent can finish. Direct APIs and native tools are outside
-        this pause.
+        The workspace pause covers MCP, native integrations, direct API requests, shell commands and
+        browser actions across agents in this workspace. Select one MCP server to limit the pause to
+        that server. Trusted reads and stop controls remain available. Work already sent can finish.
       </p>
       {!status && <span role="status">Waiting for desktop pause status…</span>}
       {error && <span role="alert">{error}</span>}
@@ -94,7 +103,7 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
             onChange={(e) => setServer(e.target.value)}
             disabled={busy}
           >
-            <option value="">All MCP servers</option>
+            <option value="">All external writes</option>
             {status?.servers.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}

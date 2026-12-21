@@ -1,3 +1,4 @@
+import { externalFetch } from "../agent/runtime/external-action";
 /**
  * Google Workspace API helpers (Drive)
  */
@@ -99,7 +100,7 @@ export async function googleDriveRequest(
     options.signal?.addEventListener("abort", abort, { once: true });
 
     try {
-      const response = await fetch(url, {
+      const response = await externalFetch(url, {
         method: options.method,
         headers,
         body: options.body ? JSON.stringify(options.body) : undefined,
@@ -183,7 +184,7 @@ export async function googleDriveUpload(
     signal?.addEventListener("abort", abort, { once: true });
 
     try {
-      const response = await fetch(url, {
+      const response = await externalFetch(url, {
         method: "PATCH",
         headers,
         body: Buffer.from(data),

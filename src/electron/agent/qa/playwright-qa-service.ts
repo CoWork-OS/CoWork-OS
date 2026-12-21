@@ -1,3 +1,4 @@
+import { assertExternalActionCurrent } from "../runtime/external-action";
 /**
  * PlaywrightQAService — automated visual QA using Playwright.
  *
@@ -668,6 +669,7 @@ export class PlaywrightQAService {
             "QA dev servers on macOS require network access enabled by the task profile and administrator policy. TCP listeners are denied while subprocess network access is off.",
           );
         }
+        assertExternalActionCurrent();
         const launched = sandbox.spawnProcess?.(command, args, {
           cwd,
           allowNetwork,

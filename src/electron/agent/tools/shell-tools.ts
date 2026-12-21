@@ -1,3 +1,9 @@
+import { connectorPauseStore } from "../../mcp/connector-pause";
+import {
+  assertExternalActionCurrent,
+  dispatchExternal,
+  retainBackgroundAction,
+} from "../runtime/external-action";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import { trailingBackgroundCommand } from "./trailing-background-command";
 import { spawn, ChildProcess, execSync } from "child_process";
@@ -1259,7 +1265,17 @@ export class ShellTools {
       return false;
     }
     try {
-      this.activeProcess.stdin.write(input);
+      const store = connectorPauseStore();
+      store.authorize(
+        {
+          workspaceId: this.workspace.id,
+          taskId: this.taskId,
+          serverId: "@agent/shell",
+          tool: "run_command",
+        },
+        store.revision(),
+        () => this.activeProcess!.stdin!.write(input),
+      );
       // Echo the input to show it was sent
       this.daemon.logEvent(this.taskId, "command_output", {
         type: "stdin",
@@ -1540,6 +1556,7 @@ export class ShellTools {
         });
       },
     });
+    retainBackgroundAction(launch.child);
     const processId = summary.process_id;
     started.processId = processId;
     this.daemon.logEvent(this.taskId, "log", {
@@ -1663,14 +1680,16 @@ export class ShellTools {
   ): BackgroundProcessLaunch {
     const { resolvedShell, safeEnv, effectiveCommand } = this.prepareDirectSpawn(command, env);
     const group = process.platform !== "win32";
-    const child = spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
-      cwd,
-      env: safeEnv,
-      // Lead a process group so stopping it reaches everything it started.
-      detached: group,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const child = dispatchExternal(() =>
+      spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
+        cwd,
+        env: safeEnv,
+        // Lead a process group so stopping it reaches everything it started.
+        detached: group,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      }),
+    );
     return {
       child,
       sandboxType: "none",
@@ -1903,6 +1922,7 @@ export class ShellTools {
     const policyVersion = process.env.COWORK_ACCESS_POLICY_VERSION || "boundary";
     const beforeEffect = async () => {
       const checkScope = () => {
+        assertExternalActionCurrent();
         if (options?.signal?.aborted) throw new Error("Command execution cancelled before effect");
         const effective =
           typeof this.daemon.getEffectiveWorkspaceForTask === "function"
@@ -2086,6 +2106,7 @@ export class ShellTools {
           },
         );
 
+        assertExternalActionCurrent();
         if (approved && signature) {
           this.recentApprovals.set(signature, { approvedAt: now, count: 1 });
         }
@@ -2346,12 +2367,14 @@ export class ShellTools {
       // Own the POSIX group so cancellation still reaches children when pgrep
       // times out or a shell exits before its output-holding descendants.
       const ownsProcessGroup = process.platform !== "win32";
-      const child = spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
-        cwd,
-        env: safeEnv,
-        detached: ownsProcessGroup,
-        stdio: ["pipe", "pipe", "pipe"], // Enable stdin for interactive commands
-      });
+      const child = dispatchExternal(() =>
+        spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
+          cwd,
+          env: safeEnv,
+          detached: ownsProcessGroup,
+          stdio: ["pipe", "pipe", "pipe"], // Enable stdin for interactive commands
+        }),
+      );
 
       // Store reference to active process for stdin support
       this.activeProcess = child;

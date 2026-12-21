@@ -1,3 +1,5 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
+import { externalFetch } from "../agent/runtime/external-action";
 import { loadDocumentArchive } from "../security/document-archive";
 import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
@@ -9144,7 +9146,7 @@ export class MailboxService {
         if (!Number.isFinite(uid)) {
           throw new Error("Unable to resolve LOOM UID for mark_read");
         }
-        await client.markAsRead(uid);
+        await dispatchExternal(() => client.markAsRead(uid));
       } else {
         await this.applyStandardImapReadState(
           thread.id,
@@ -9215,7 +9217,7 @@ export class MailboxService {
         if (!Number.isFinite(uid)) {
           throw new Error("Unable to resolve LOOM UID for mark_unread");
         }
-        await client.markAsUnread(uid);
+        await dispatchExternal(() => client.markAsUnread(uid));
       } else {
         await this.applyStandardImapReadState(
           thread.id,
@@ -9342,9 +9344,9 @@ export class MailboxService {
       const uid = this.extractStoredImapUid(row);
       if (uid !== null && Number.isFinite(uid)) {
         if (read) {
-          await client.markAsRead(uid);
+          await dispatchExternal(() => client.markAsRead(uid));
         } else {
-          await client.markAsUnread(uid);
+          await dispatchExternal(() => client.markAsUnread(uid));
         }
         return;
       }
@@ -9357,8 +9359,8 @@ export class MailboxService {
         .filter((value) => !Number.isFinite(Number(value)));
       for (const messageId of candidateIds) {
         const uid = read
-          ? await client.markMessageIdAsRead(messageId)
-          : await client.markMessageIdAsUnread(messageId);
+          ? await dispatchExternal(() => client.markMessageIdAsRead(messageId))
+          : await dispatchExternal(() => client.markMessageIdAsUnread(messageId));
         if (uid === null || !Number.isFinite(uid)) continue;
         await this.persistResolvedImapMessageUid(row, uid, messageId);
         mailboxLogger.warn("Recovered legacy IMAP UID for mailbox read-state update", {
@@ -9566,11 +9568,13 @@ export class MailboxService {
       if (!channel) throw new Error("Email channel is not configured");
       const cfg = (channel.config as Any) || {};
       const client = this.createStandardEmailClient(channel.id, cfg);
-      await client.sendEmail({
-        to: recipient,
-        subject,
-        text: body,
-      });
+      await dispatchExternal(() =>
+        client.sendEmail({
+          to: recipient,
+          subject,
+          text: body,
+        }),
+      );
     }
 
     await this.sql.run("applySendDraft_2", [draft.id]);
@@ -9650,13 +9654,15 @@ export class MailboxService {
       if (!channel) throw new Error("Email channel is not configured");
       const cfg = (channel.config as Any) || {};
       const client = this.createStandardEmailClient(channel.id, cfg);
-      await client.sendEmail({
-        to,
-        cc,
-        bcc,
-        subject,
-        text: body,
-      });
+      await dispatchExternal(() =>
+        client.sendEmail({
+          to,
+          cc,
+          bcc,
+          subject,
+          text: body,
+        }),
+      );
     }
 
     if (input.mode !== "forward") {
@@ -9828,7 +9834,7 @@ export class MailboxService {
       url.searchParams.set(key, String(value));
     }
 
-    const response = await fetch(url.toString(), {
+    const response = await externalFetch(url.toString(), {
       method: options.method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -10383,15 +10389,17 @@ export class MailboxService {
     const client = this.createStandardEmailClient(channel.id, (channel.config as Any) || {});
     let providerMessageId: string | undefined;
     try {
-      providerMessageId = await client.sendEmail({
-        to: draft.to.map((recipient) => recipient.email),
-        cc: draft.cc.map((recipient) => recipient.email),
-        bcc: draft.bcc.map((recipient) => recipient.email),
-        subject: draft.subject,
-        text: draft.bodyText,
-        html: draft.bodyHtml,
-        attachments,
-      });
+      providerMessageId = await dispatchExternal(() =>
+        client.sendEmail({
+          to: draft.to.map((recipient) => recipient.email),
+          cc: draft.cc.map((recipient) => recipient.email),
+          bcc: draft.bcc.map((recipient) => recipient.email),
+          subject: draft.subject,
+          text: draft.bodyText,
+          html: draft.bodyHtml,
+          attachments,
+        }),
+      );
     } catch {
       throw new MailboxSendOutcomeUnknownError();
     }

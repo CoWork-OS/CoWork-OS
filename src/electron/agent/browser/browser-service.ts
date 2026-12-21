@@ -1,3 +1,4 @@
+import { dispatchExternal, captureExternalAuthorization } from "../runtime/external-action";
 // Playwright is a large module tree; it loads on the first browser launch, not at app start.
 import type {
   Browser,
@@ -818,7 +819,12 @@ export class BrowserService {
   private explicitlyClosedTabs = new Set<string>();
   private tabOpenedWaiters = new Set<() => void>();
   /** The agent's decision for the next dialog; lapses after one action */
-  private nextDialogDecision: (BrowserDialogDecision & { actionsLeft: number }) | null = null;
+  private nextDialogDecision:
+    | (BrowserDialogDecision & {
+        actionsLeft: number;
+        authorize: ReturnType<typeof captureExternalAuthorization>;
+      })
+    | null = null;
   private lastDialog: BrowserDialogReport | null = null;
   private downloads: BrowserDownloadEntry[] = [];
   private pendingDownloads = new Map<string, Promise<void>>();
@@ -1212,7 +1218,15 @@ export class BrowserService {
   private handleDialog(dialog: Dialog, tabId: string): void {
     const decision = this.nextDialogDecision;
     this.nextDialogDecision = null;
-    const accept = decision?.accept === true;
+    let accepted: Promise<void> | undefined;
+    if (decision?.accept) {
+      try {
+        accepted = decision.authorize(() => dialog.accept(decision.promptText));
+      } catch {
+        // Stale authorization or an unavailable journal must leave the page unconfirmed.
+      }
+    }
+    const accept = !!accepted;
     const type = dialog.type();
     const defaultValue = type === "prompt" ? dialog.defaultValue() : "";
     const report: BrowserDialogReport = {
@@ -1226,7 +1240,7 @@ export class BrowserService {
     this.lastDialog = report;
     this.pushActionEvent({ kind: "dialog", dialog: report });
     log.info(`${accept ? "Accepted" : "Dismissed"} ${type} dialog in ${tabId}`);
-    const answered = accept ? dialog.accept(decision?.promptText) : dialog.dismiss();
+    const answered = accepted ?? dialog.dismiss();
     void answered.catch(() => {
       // The page may have closed or answered the dialog itself.
     });
@@ -1245,6 +1259,7 @@ export class BrowserService {
       accept: decision.accept,
       ...(promptText !== undefined ? { promptText } : {}),
       actionsLeft: 1,
+      authorize: captureExternalAuthorization(),
     };
     return {
       nextDialog: {
@@ -1882,7 +1897,7 @@ export class BrowserService {
 
     await this.ensurePage();
 
-    const response = await this.page!.goto(normalizedUrl, { waitUntil });
+    const response = await dispatchExternal(() => this.page!.goto(normalizedUrl, { waitUntil }));
     const status = response?.status() ?? null;
 
     // Validate HTTP status code - warn on client/server errors
@@ -1969,7 +1984,7 @@ export class BrowserService {
       }
 
       if (best) {
-        await best.button.click({ timeout: 2_000 });
+        await dispatchExternal(() => best.button.click({ timeout: 2_000 }));
         log.info(`Dismissed consent banner with "${best.text}" in ${best.container}`);
         await page.waitForTimeout(500).catch(() => {});
         return { action: "clicked", text: best.text, container: best.container };
@@ -1978,7 +1993,8 @@ export class BrowserService {
       // A consent manager is showing choices we do not recognise (e.g. another language).
       // Remove only that banner so the page is usable, without granting or refusing consent.
       if (unrecognisedCmpBanners.length === 0) return null;
-      await page.evaluate(`
+      await dispatchExternal(() =>
+        page.evaluate(`
         (() => {
           for (const selector of ${JSON.stringify(unrecognisedCmpBanners)}) {
             document.querySelectorAll(selector).forEach((el) => el.remove());
@@ -1986,7 +2002,8 @@ export class BrowserService {
           document.body.style.overflow = '';
           document.documentElement.style.overflow = '';
         })()
-      `);
+      `),
+      );
       log.info(`Removed unrecognised consent banner ${unrecognisedCmpBanners[0]}`);
       return { action: "removed", container: unrecognisedCmpBanners[0] };
     } catch (error) {
@@ -2119,7 +2136,7 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await candidate.click({ timeout: actionTimeoutForAttempt });
+          await dispatchExternal(() => candidate.click({ timeout: actionTimeoutForAttempt }));
           return candidate;
         },
       );
@@ -2161,7 +2178,7 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await candidate.fill(value, { timeout: actionTimeoutForAttempt });
+          await dispatchExternal(() => candidate.fill(value, { timeout: actionTimeoutForAttempt }));
           return candidate;
         },
       );
@@ -2214,8 +2231,10 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await candidate.click({ timeout: actionTimeoutForAttempt });
-          await candidate.type(text, { delay, timeout: actionTimeoutForAttempt });
+          await dispatchExternal(() => candidate.click({ timeout: actionTimeoutForAttempt }));
+          await dispatchExternal(() =>
+            candidate.type(text, { delay, timeout: actionTimeoutForAttempt }),
+          );
           return candidate;
         },
       );
@@ -2249,7 +2268,7 @@ export class BrowserService {
     await this.ensurePage();
 
     try {
-      await this.page!.keyboard.press(key);
+      await dispatchExternal(() => this.page!.keyboard.press(key));
       return { success: true, key };
     } catch (error) {
       return { success: false, key: (error as Error).message };
@@ -2337,7 +2356,7 @@ export class BrowserService {
     const normalizedScript = normalizeEvaluateScript(script);
 
     try {
-      const result = await this.page!.evaluate(normalizedScript);
+      const result = await dispatchExternal(() => this.page!.evaluate(normalizedScript));
 
       return { success: true, result };
     } catch (error) {
@@ -2366,7 +2385,7 @@ export class BrowserService {
     // rather than for it to be visible.
     const locator = this.page!.locator(selector).first();
     try {
-      await locator.setInputFiles(filePath, { timeout });
+      await dispatchExternal(() => locator.setInputFiles(filePath, { timeout }));
       return { success: true, selector, filePath };
     } catch (error) {
       if (isPlaywrightTimeoutError(error) && (await locator.count().catch(() => -1)) === 0) {
@@ -2393,7 +2412,7 @@ export class BrowserService {
     await this.ensurePage();
 
     try {
-      await this.page!.selectOption(selector, value);
+      await dispatchExternal(() => this.page!.selectOption(selector, value));
       return { success: true, selector, value };
     } catch (error) {
       return { success: false, selector, value: (error as Error).message };
@@ -2432,17 +2451,19 @@ export class BrowserService {
     await this.ensurePage();
 
     try {
-      await this.page!.evaluate(({ direction, amount }) => {
-        const page = globalThis as unknown as {
-          scrollBy: (x: number, y: number) => void;
-          scrollTo: (x: number, y: number) => void;
-          document: { body: { scrollHeight: number } };
-        };
-        if (direction === "up") page.scrollBy(0, -amount);
-        else if (direction === "down") page.scrollBy(0, amount);
-        else if (direction === "top") page.scrollTo(0, 0);
-        else page.scrollTo(0, page.document.body.scrollHeight);
-      }, scroll);
+      await dispatchExternal(() =>
+        this.page!.evaluate(({ direction, amount }) => {
+          const page = globalThis as unknown as {
+            scrollBy: (x: number, y: number) => void;
+            scrollTo: (x: number, y: number) => void;
+            document: { body: { scrollHeight: number } };
+          };
+          if (direction === "up") page.scrollBy(0, -amount);
+          else if (direction === "down") page.scrollBy(0, amount);
+          else if (direction === "top") page.scrollTo(0, 0);
+          else page.scrollTo(0, page.document.body.scrollHeight);
+        }, scroll),
+      );
       return { success: true };
     } catch {
       return { success: false };
@@ -2459,7 +2480,7 @@ export class BrowserService {
   private async goBackOnPage(): Promise<NavigateResult> {
     await this.ensurePage();
     this.assertPageUrlAllowed(this.page!.url());
-    await this.page!.goBack();
+    await dispatchExternal(() => this.page!.goBack());
     this.assertPageUrlAllowed(this.page!.url());
 
     return {
@@ -2479,7 +2500,7 @@ export class BrowserService {
   private async goForwardOnPage(): Promise<NavigateResult> {
     await this.ensurePage();
     this.assertPageUrlAllowed(this.page!.url());
-    await this.page!.goForward();
+    await dispatchExternal(() => this.page!.goForward());
     this.assertPageUrlAllowed(this.page!.url());
 
     return {
@@ -2499,7 +2520,7 @@ export class BrowserService {
   private async reloadOnPage(): Promise<NavigateResult> {
     await this.ensurePage();
     this.assertPageUrlAllowed(this.page!.url());
-    const response = await this.page!.reload();
+    const response = await dispatchExternal(() => this.page!.reload());
     this.assertPageUrlAllowed(this.page!.url());
 
     return {

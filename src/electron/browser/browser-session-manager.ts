@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
 import * as path from "path";
 import { PUBLICATION_DATE_CUE } from "./browser-publication-label";
 import type { BrowserColorScheme } from "../../shared/browser-settings";
@@ -2441,7 +2442,19 @@ export class BrowserSessionManager {
     method: string,
     params?: Record<string, unknown>,
   ): Promise<Any> {
-    return await contents.debugger.sendCommand(method, params || {});
+    const send = () => contents.debugger.sendCommand(method, params || {});
+    if (
+      method.startsWith("Input.") ||
+      [
+        "Page.handleJavaScriptDialog",
+        "DOM.setFileInputFiles",
+        "Runtime.evaluate",
+        "Runtime.callFunctionOn",
+        "Emulation.setDeviceMetricsOverride",
+      ].includes(method)
+    )
+      return dispatchExternal(send);
+    return send();
   }
 
   private recordDebuggerEvent(webContentsId: number, method: string, params: Any): void {

@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
@@ -180,17 +181,19 @@ export class BotDesktopTools {
         return this.act(
           "open_url",
           async (desktop) => {
-            await desktop.exec(
-              [
-                "chromium",
-                "--no-sandbox",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--start-maximized",
-                "--user-data-dir=/home/bot/work/.browser",
-                url,
-              ],
-              { detach: true },
+            await dispatchExternal(() =>
+              desktop.exec(
+                [
+                  "chromium",
+                  "--no-sandbox",
+                  "--no-first-run",
+                  "--no-default-browser-check",
+                  "--start-maximized",
+                  "--user-data-dir=/home/bot/work/.browser",
+                  url,
+                ],
+                { detach: true },
+              ),
             );
           },
           { settleMs: 2500, note: `Opened ${url}` },
@@ -231,7 +234,9 @@ export class BotDesktopTools {
         if (!KEY_PATTERN.test(keys))
           throw new Error("keys must be a key name or chord like ctrl+l");
         return this.act("key", (desktop) =>
-          desktop.exec(["xdotool", "key", "--", keys]).then(() => undefined),
+          dispatchExternal(() => desktop.exec(["xdotool", "key", "--", keys])).then(
+            () => undefined,
+          ),
         );
       }
       case "desktop_scroll": {
@@ -400,10 +405,12 @@ export class BotDesktopTools {
     return this.act(
       "replay_task",
       async (desktop) => {
-        await desktop.exec(["cowork-teach", "play"], {
-          input: toRecordingLines(events),
-          timeoutMs,
-        });
+        await dispatchExternal(() =>
+          desktop.exec(["cowork-teach", "play"], {
+            input: toRecordingLines(events),
+            timeoutMs,
+          }),
+        );
       },
       { settleMs: 1000, note: `Replayed "${task.name}" (${task.eventCount} steps).` },
     );
@@ -462,9 +469,11 @@ export class BotDesktopTools {
       try {
         // `timeout` inside the desktop ends the command itself: killing only the host-side
         // docker client would leave it running against the container's pid limit.
-        const result = await desktop.exec(
-          ["timeout", "--kill-after=5", `${seconds}s`, "bash", "-lc", `cd ~/work && ${command}`],
-          { timeoutMs: (seconds + 15) * 1000 },
+        const result = await dispatchExternal(() =>
+          desktop.exec(
+            ["timeout", "--kill-after=5", `${seconds}s`, "bash", "-lc", `cd ~/work && ${command}`],
+            { timeoutMs: (seconds + 15) * 1000 },
+          ),
         );
         return {
           success: true,

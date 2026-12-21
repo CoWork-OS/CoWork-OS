@@ -666,6 +666,13 @@ describe("AgentDaemon.requestApproval auto-approve controls", () => {
     await expect(approvalPromise).resolves.toBe(false);
   });
 
+  it("does not treat deleting a branch as the safe read that listing branches is", () => {
+    const isSafe = (command: string) =>
+      AgentDaemon.prototype["isAutoReviewSafeCommand"].call({} as Any, command);
+    expect(isSafe("git branch --all")).toBe(true);
+    expect(isSafe("git branch -D feature")).toBe(false);
+  });
+
   it("does not treat project test commands as auto-review safe shell commands", () => {
     expect(AgentDaemon.prototype["isAutoReviewSafeCommand"].call({} as Any, "npm test")).toBe(
       false,

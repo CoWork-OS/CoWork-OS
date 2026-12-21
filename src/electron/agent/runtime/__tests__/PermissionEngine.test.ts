@@ -1296,6 +1296,145 @@ describe("PermissionEngine", () => {
       ).toBe("deny");
     });
 
+    const shellRequest = (command: string, rules: PermissionRule[] = []) => ({
+      workspace: namedWorkspace({
+        accessSandboxMode: "danger-full-access",
+        accessApprovalPolicy: "never",
+        accessNetworkMode: "enabled",
+      }),
+      toolName: "run_command",
+      approvalType: "run_command" as const,
+      command,
+      mode: "bypass_permissions" as const,
+      rules,
+    });
+    const allowCommand = (
+      prefix: string,
+      source: PermissionRule["source"] = "workspace_db",
+    ): PermissionRule => ({
+      source,
+      effect: "allow",
+      scope: { kind: "command_prefix", prefix },
+    });
+
+    it.each([
+      "git checkout -- .",
+      "git restore .",
+      "git clean -xfd",
+      "git stash drop",
+      "git push --force origin main",
+      "gh pr merge 12 --merge",
+      "npm publish",
+      "terraform destroy",
+    ])("treats an irreversible command as needing consent: %s", (command) => {
+      expect(PermissionEngine.explicitConsentKinds(shellRequest(command))).toContain(
+        "dangerous_shell",
+      );
+      expect(evaluate(shellRequest(command)).decision).toBe("deny");
+      expect(
+        evaluate({
+          ...shellRequest(command),
+          workspace: namedWorkspace({ accessNetworkMode: "enabled" }),
+        }).decision,
+      ).toBe("ask");
+      // Tasks without a named profile, in the mode that allows safe commands.
+      expect(evaluate({ toolName: "run_command", command, mode: "dangerous_only" }).decision).toBe(
+        "ask",
+      );
+    });
+
+    it.each(["git checkout main", "git restore --staged .", "git push origin feature", "npm test"])(
+      "still allows an ordinary command under Full access: %s",
+      (command) => {
+        expect(evaluate(shellRequest(command)).decision).toBe("allow");
+      },
+    );
+
+    it("does not let a saved allow for the ordinary command cover its irreversible form", () => {
+      const saved = [allowCommand("git push origin feature")];
+      expect(evaluate(shellRequest("git push origin feature", saved)).decision).toBe("allow");
+      expect(evaluate(shellRequest("git push origin feature --force", saved)).decision).toBe(
+        "deny",
+      );
+      // `git branch*` is one of the built-in trusted commands.
+      const trusted = [allowCommand("git branch", "legacy_guardrails")];
+      expect(evaluate(shellRequest("git branch -D feature", trusted)).decision).toBe("deny");
+    });
+
+    it("keeps an allow the person saved for the irreversible command itself", () => {
+      const saved = [allowCommand("npm publish")];
+      expect(evaluate(shellRequest("npm publish --access public", saved)).decision).toBe("allow");
+      // Saved rules keep a command's newlines as spaces.
+      const multiline = [allowCommand("cd repo git push --force origin x")];
+      expect(evaluate(shellRequest("cd repo\ngit push --force origin x", multiline)).decision).toBe(
+        "allow",
+      );
+    });
+
+    it.each([
+      ["git checkout main git pull", "git checkout main\ngit pull\ngit push --force origin main"],
+      ["git stash drop", "git stash drop\ngit checkout -- ."],
+      ["git reset --hard x && git push", "git reset --hard x && git push --force"],
+    ])("does not stretch a saved allow for %j to a second command", (prefix, command) => {
+      expect(evaluate(shellRequest(command, [allowCommand(prefix)])).decision).toBe("deny");
+    });
+
+    it("does not let generated run_command allows cover an irreversible command", () => {
+      const tool = { kind: "tool", toolName: "run_command" } as const;
+      const autonomy: PermissionRule = {
+        source: "session",
+        effect: "allow",
+        scope: tool,
+        metadata: { legacyAutonomyType: "run_command" },
+      };
+      const setting: PermissionRule = {
+        source: "legacy_builtin_settings",
+        effect: "allow",
+        scope: tool,
+      };
+      for (const rule of [autonomy, setting]) {
+        expect(evaluate(shellRequest("npm test", [rule])).decision).toBe("allow");
+        expect(evaluate(shellRequest("git push --force", [rule])).decision).toBe("deny");
+      }
+      // A person who allowed every command allowed these too.
+      const saved: PermissionRule = { source: "workspace_db", effect: "allow", scope: tool };
+      expect(evaluate(shellRequest("git push --force", [saved])).decision).toBe("allow");
+    });
+
+    it("checks shell code given to execute_code", () => {
+      const run = (language: string, code: string) => {
+        const { command: _command, ...request } = shellRequest("");
+        return evaluate({
+          ...request,
+          toolName: "execute_code",
+          toolInput: { language, code },
+        }).decision;
+      };
+      expect(run("shell", "git clean -fdx")).toBe("deny");
+      expect(run("shell", "ls -la")).toBe("allow");
+      expect(run("python", "print('git clean -fdx')")).toBe("allow");
+    });
+
+    it.each(["dont_ask", "bypass_permissions"] as const)(
+      "asks for an irreversible command without a named profile in %s mode",
+      (mode) => {
+        const decide = (command: string) =>
+          evaluate({ toolName: "run_command", command, mode }).decision;
+        expect(decide("npm test")).toBe("allow");
+        expect(decide("git push --force")).toBe("ask");
+      },
+    );
+
+    it("keeps a deny rule for the ordinary command covering its irreversible form", () => {
+      const denied: PermissionRule = { ...allowCommand("git push"), effect: "deny" };
+      const result = evaluate({
+        ...shellRequest("git push --force", [denied]),
+        workspace: namedWorkspace({ accessNetworkMode: "enabled" }),
+      });
+      expect(result.decision).toBe("deny");
+      expect(result.reason.type).toBe("rule");
+    });
+
     it("does not mistake a Swift formatting call inside an OCR command for disk format", () => {
       const result = evaluate({
         workspace: namedWorkspace({

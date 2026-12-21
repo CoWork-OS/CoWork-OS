@@ -41,6 +41,7 @@ import { ExecutionEnvironmentController } from "../environments/ExecutionEnviron
 import { buildApprovalReplyMessage } from "../../shared/approval-reply-message";
 import { describeToolApprovalRequest } from "./tool-approval-description";
 import { narrowestBotWorksOn } from "../../shared/bot-computer";
+import { isIrreversibleShellCommand } from "../../shared/irreversible-commands";
 import {
   connectorsOffField,
   mergeConnectorsOff,
@@ -9178,7 +9179,8 @@ export class AgentDaemon extends EventEmitter {
 
   private isAutoReviewSafeCommand(command: string): boolean {
     const normalized = String(command || "").trim();
-    if (!normalized) return false;
+    // `git branch` is a safe read below, but `git branch -D` is not.
+    if (!normalized || isIrreversibleShellCommand(normalized)) return false;
     if (
       /&&|\|\||[;|`]|>>?|<<?|\$\(|\bsudo\b|\bchmod\b|\bchown\b|\brm\b|\bmv\b|\bcp\b/i.test(
         normalized,

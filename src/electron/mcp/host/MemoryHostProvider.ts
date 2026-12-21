@@ -27,6 +27,7 @@ import type { MemoryRecallResult } from "../../memory/MemoryRecall";
 import { parseRecallRef, MEMORY_RECALL_MAX_LIMIT } from "../../memory/MemoryRecall";
 import { MEMORY_ITEM_KINDS, type MemoryItemKind } from "../../memory/memory-items-types";
 import { redactSensitiveMarkdownContent } from "../../memory/markdown-index-sql";
+import { redactSecrets } from "../../memory/sensitive-content";
 
 export type MemoryHostTransport = "stdio" | "http" | "cli";
 
@@ -135,8 +136,9 @@ function cap(text: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value;
 }
 
+/** Redacted with both detectors before the cap, so a cut key cannot slip past a pattern. */
 function clean(text: string, max: number): string {
-  return cap(redactSensitiveMarkdownContent(String(text || "")), max);
+  return cap(redactSensitiveMarkdownContent(redactSecrets(String(text || "")).text), max);
 }
 
 function argError(error: z.ZodError): Error {

@@ -143,6 +143,32 @@ describe("MemoryHostProvider", () => {
     expect(requests[0].lanes).toEqual(["archive"]);
   });
 
+  it.each([
+    "sk-ant-api03-" + "aB3-dE5_gH7-jK9mN1pQ",
+    "github_pat_" + "11ABCDE_0123456789abcdef",
+    "AIza" + "0123456789abcdefghijABCDEFGHIJ_-xyz",
+  ])("never returns the key %s from search or read", async (key) => {
+    const { fake } = backend({
+      recall: async () => ({
+        hits: [hit({ snippet: `key ${key} here`, content: `key ${key} here` })],
+        lanes: ["memory"],
+        laneErrors: {},
+        missing: [],
+      }),
+    });
+    const provider = new MemoryHostProvider(GLOBAL, fake);
+    const found = JSON.stringify(await provider.executeTool("memory_search", { query: "x" }));
+    const read = JSON.stringify(
+      await provider.executeTool("memory_read", {
+        ref: "memory:11111111-1111-4111-8111-111111111111",
+      }),
+    );
+    for (const output of [found, read]) {
+      expect(output).toContain("[REDACTED_SECRET] here");
+      expect(output).not.toContain(key.slice(0, 16));
+    }
+  });
+
   it("drops hits of other lanes and commitments, and redacts what it returns", async () => {
     const { fake } = backend({
       recall: async () => ({

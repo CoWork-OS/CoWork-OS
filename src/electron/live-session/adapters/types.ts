@@ -73,8 +73,9 @@ export interface LiveSessionConfig {
   outputAudio: boolean;
   /**
    * Added (OpenAI and Azure only). Model used to transcribe user speech. On Azure
-   * this is a deployment name. null turns input transcription off. Input
-   * transcription is billed by the transcription model, outside response usage.
+   * this is a deployment name. null turns input transcription off. The model must work
+   * with turn detection (gpt-live-transcribe does not). Input transcription is billed by
+   * the transcription model, outside response usage.
    */
   inputTranscriptionModel?: string | null;
 }

@@ -1,3 +1,4 @@
+import { auditedRequest } from "../agent/runtime/external-action";
 /**
  * Shared policy-aware HTTP client: network policy and a pinned, internal-address-checked
  * connection on every hop, with redirects followed manually.
@@ -148,9 +149,10 @@ export async function fetchWithPolicyCheckedRedirects(
     chain.push(currentUrl);
     options.onHop?.(currentUrl);
     const extraHeaders = options.hopHeaders?.(parsedUrl);
-    const hopInit: RequestInit = extraHeaders
+    const originalHop: RequestInit = extraHeaders
       ? { ...currentInit, headers: withHeaders(currentInit.headers, extraHeaders) }
       : currentInit;
+    const hopInit = auditedRequest(parsedUrl, originalHop);
     const response =
       options.allowLoopback === false
         ? await pinnedFetch(

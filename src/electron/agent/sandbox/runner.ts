@@ -1,4 +1,4 @@
-import { dispatchExternal } from "../runtime/external-action";
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * SandboxRunner - Secure execution environment for shell commands
  *
@@ -172,6 +172,7 @@ export class SandboxRunner {
 
     // Build minimal, safe environment
     const env = this.buildSafeEnvironment(opts.envPassthrough);
+    Object.assign(env, auditShellEnvironment());
 
     let proc: ChildProcess;
     const spawnOptions: SpawnOptions = {

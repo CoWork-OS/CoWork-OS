@@ -1,6 +1,7 @@
 import { connectorPauseStore } from "../../mcp/connector-pause";
 import {
   assertExternalActionCurrent,
+  auditShellEnvironment,
   dispatchExternal,
   retainBackgroundAction,
 } from "../runtime/external-action";
@@ -2627,6 +2628,7 @@ export class ShellTools {
         effectiveCommand = `script -qc ${JSON.stringify(command)} /dev/null`;
       }
     }
+    Object.assign(safeEnv, auditShellEnvironment());
     return { resolvedShell, safeEnv, effectiveCommand, isCliAgentCommand };
   }
 

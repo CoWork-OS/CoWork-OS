@@ -19,6 +19,7 @@ export const incidentOutcomes = {
 } as const;
 export type IncidentQuery = { workspaceId: string; revision?: number; after?: number };
 export type IncidentAction = {
+  record?: string;
   workspaceId: string;
   revision: number;
   member: number;
@@ -32,6 +33,14 @@ export type IncidentEvidence = {
   agent?: string;
   finishedAt?: number;
   record?: string;
+  audit?: "waiting" | "invalid" | "confirmed" | "conflict";
+  committedAt?: number;
+  receiptId?: string;
+  affected?: Array<{
+    record: string;
+    position?: number;
+    subsequent?: IncidentEvidence["subsequent"];
+  }>;
   outcome: keyof typeof incidentOutcomes;
   unresolved?: boolean;
   contradictedBeforeReview?: boolean;
@@ -43,6 +52,7 @@ export type IncidentEvidence = {
   };
 };
 export type IncidentReview = {
+  record?: string;
   decision: IncidentDecision;
   actor: string;
   at: number;
@@ -63,3 +73,20 @@ export type IncidentReport = {
   next?: number;
   entries: IncidentEntry[];
 };
+
+export function incidentRecords(row: IncidentEvidence) {
+  return row.affected?.map((item) => item.record) ?? (row.record ? [row.record] : []);
+}
+export function incidentOutstanding(row: IncidentEntry, record?: string) {
+  return (
+    row.state === "in_flight" ||
+    row.unresolved ||
+    row.subsequent?.unresolved ||
+    row.affected?.find((item) => item.record === record)?.subsequent?.unresolved ||
+    row.audit === "conflict"
+  );
+}
+export function recordPending(row: IncidentEntry, record?: string) {
+  const last = row.reviews.filter((r) => r.record === record).at(-1);
+  return !!incidentOutstanding(row, record) || !last?.current || last.decision === "investigate";
+}

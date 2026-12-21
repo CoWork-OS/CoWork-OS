@@ -1,4 +1,8 @@
-import { dispatchExternal, captureExternalAuthorization } from "../runtime/external-action";
+import {
+  dispatchExternal,
+  captureExternalAuthorization,
+  browserActionBinding,
+} from "../runtime/external-action";
 // Playwright is a large module tree; it loads on the first browser launch, not at app start.
 import type {
   Browser,
@@ -2126,6 +2130,41 @@ export class BrowserService {
     return await this.withActionEvents(true, () => this.clickOnPage(selector, timeoutMs));
   }
 
+  private async auditedGesture(
+    locator: () => Locator,
+    eventName: "click" | "input" | "keydown",
+    perform: () => Promise<void>,
+  ) {
+    const binding = browserActionBinding(() => this.page!.url());
+    if (!binding) return dispatchExternal(perform);
+    // Scope the correlation id to a trusted event on this approved element.
+    // Avoid globals, persisted DOM attributes and headers on unrelated requests.
+    const cleanup = await dispatchExternal(() =>
+      locator().evaluateHandle(
+        (element, { origin, actionId, eventName }) => {
+          const page = globalThis as unknown as { location: { origin: string } };
+          if (page.location.origin !== origin) return () => {};
+          const target = element as unknown as EventTarget;
+          const remove = () => target.removeEventListener(eventName, mark, true);
+          const mark = (event: Event) => {
+            if (!event.isTrusted) return;
+            remove();
+            Object.defineProperty(event, "coworkActionId", { value: actionId });
+          };
+          target.addEventListener(eventName, mark, true);
+          return remove;
+        },
+        { ...binding, eventName },
+      ),
+    );
+    try {
+      await dispatchExternal(perform);
+    } finally {
+      await cleanup.evaluate((remove) => remove()).catch(() => {});
+      await cleanup.dispose().catch(() => {});
+    }
+  }
+
   private async clickOnPage(selector: string, timeoutMs?: number): Promise<ClickResult> {
     await this.ensurePage();
 
@@ -2136,7 +2175,11 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await dispatchExternal(() => candidate.click({ timeout: actionTimeoutForAttempt }));
+          await this.auditedGesture(
+            () => candidate,
+            "click",
+            () => candidate.click({ timeout: actionTimeoutForAttempt }),
+          );
           return candidate;
         },
       );
@@ -2178,7 +2221,11 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await dispatchExternal(() => candidate.fill(value, { timeout: actionTimeoutForAttempt }));
+          await this.auditedGesture(
+            () => candidate,
+            "input",
+            () => candidate.fill(value, { timeout: actionTimeoutForAttempt }),
+          );
           return candidate;
         },
       );
@@ -2231,7 +2278,11 @@ export class BrowserService {
         selector,
         actionTimeout,
         async (candidate, actionTimeoutForAttempt) => {
-          await dispatchExternal(() => candidate.click({ timeout: actionTimeoutForAttempt }));
+          await this.auditedGesture(
+            () => candidate,
+            "click",
+            () => candidate.click({ timeout: actionTimeoutForAttempt }),
+          );
           await dispatchExternal(() =>
             candidate.type(text, { delay, timeout: actionTimeoutForAttempt }),
           );
@@ -2268,7 +2319,11 @@ export class BrowserService {
     await this.ensurePage();
 
     try {
-      await dispatchExternal(() => this.page!.keyboard.press(key));
+      await this.auditedGesture(
+        () => this.page!.locator("html").first(),
+        "keydown",
+        () => this.page!.keyboard.press(key),
+      );
       return { success: true, key };
     } catch (error) {
       return { success: false, key: (error as Error).message };

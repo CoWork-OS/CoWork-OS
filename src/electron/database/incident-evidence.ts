@@ -1,3 +1,4 @@
+import type { RecordSet } from "../mcp/affected-records";
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import type { IncidentEvidence, IncidentCall } from "../../shared/incident-recovery";
@@ -7,7 +8,7 @@ import { classifyPilotOutcome, pilotIdentity, type PilotAttempt } from "./pilot-
 export type EvidenceRequest = {
   workspaceId: string;
   pausedAt: number;
-  calls: Pick<IncidentCall, "tool" | "taskId" | "attemptId">[];
+  calls: (Pick<IncidentCall, "tool" | "taskId" | "attemptId"> & { affected?: RecordSet })[];
 };
 
 // The journal intentionally contains no tool arguments. Match both ledger keys
@@ -51,7 +52,7 @@ export function readIncidentEvidence(
        FROM tool_attempts a JOIN tasks t ON t.id=a.task_id
        WHERE t.workspace_id=? AND a.started_at>? AND a.tool_name IN (?,?)
        AND (a.pilot_case_key IN (SELECT value FROM json_each(?)) OR a.pilot_issue_key=?)
-       ORDER BY a.started_at DESC,a.rowid DESC`);
+       ORDER BY (a.status IN ('started','unknown')) DESC, a.started_at DESC,a.rowid DESC`);
     const related = new Map<string, string[]>();
     for (const [alias, id] of aliases)
       if (id) {
@@ -83,16 +84,34 @@ export function readIncidentEvidence(
       }
       cache.set(tool + key, undefined);
     };
+    const reference = (key: string, tool?: PilotTool) =>
+      createHash("sha256")
+        .update("incident.v1/" + (tool ?? "external") + "/" + key)
+        .digest("hex")
+        .slice(0, 24);
     return calls.map((call): IncidentEvidence => {
       const a = lookup.get(call.attemptId, workspaceId, call.taskId) as
         | (PilotAttempt & { owner: string; agent: string; finished: number | null })
         | undefined;
-      if (!a) return { taskId: null, outcome: "unverified" };
       const base: IncidentEvidence = {
-        taskId: a.owner,
-        agent: a.agent.slice(0, 100),
+        taskId: a?.owner ?? null,
+        agent: a?.agent.slice(0, 100),
         outcome: "unverified",
       };
+      if (call.affected) {
+        const { status, keys, tool, committedAt } = call.affected;
+        base.audit = status;
+        if (status === "confirmed") {
+          base.committedAt = committedAt;
+          base.receiptId = call.affected.actionId;
+          base.affected = keys.map((key, index) => ({
+            position: call.affected?.positions?.[index],
+            record: reference(key, tool),
+            subsequent: tool ? latest(key, tool) : undefined,
+          }));
+        }
+      }
+      if (!a) return { taskId: null, outcome: "unverified", ...(call.affected ? base : {}) };
       if (!a.id || a.tool_name.replace(/^mcp_/, "") !== call.tool.replace(/^mcp_/, "")) return base;
       if (a.finished) base.finishedAt = a.finished;
       base.unresolved = a.status === "started" || a.status === "unknown";
@@ -105,11 +124,7 @@ export function readIncidentEvidence(
       const key = identity(a, tool);
       // A local case reference helps correlate tasks without exposing the ledger
       // hash or transferring customer fields, tool arguments or receipt text.
-      if (key)
-        base.record = createHash("sha256")
-          .update("incident.v1/" + tool + "/" + key)
-          .digest("hex")
-          .slice(0, 24);
+      if (key) base.record = reference(key, tool);
       if (key) base.subsequent = latest(key, tool);
       const event = evidence(a);
       const outcome = classifyPilotOutcome(a, tool, event, now);

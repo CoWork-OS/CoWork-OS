@@ -1,3 +1,4 @@
+import { recordBinding, type RecordBinding } from "../../mcp/affected-records";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { toolBoundaryClass } from "../../../shared/tool-boundaries";
 import { connectorPauseStore } from "../../mcp/connector-pause";
@@ -123,7 +124,13 @@ type Scope = {
   route: ExternalRoute;
 };
 type Guard = ReturnType<ReturnType<typeof connectorPauseStore>["track"]>;
-type Context = { scope: Scope; guard: Guard; revision: number; background?: boolean };
+type Context = {
+  audit?: RecordBinding;
+  scope: Scope;
+  guard: Guard;
+  revision: number;
+  background?: boolean;
+};
 let handingOff: Context | undefined;
 const active = new AsyncLocalStorage<Context>();
 
@@ -142,12 +149,14 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
   }
   const store = connectorPauseStore();
   const revision = parent?.revision ?? store.revision();
+  const audit =
+    scope.workspaceId && scope.route !== "native" ? recordBinding(scope.workspaceId) : undefined;
   const guard = store.track(
-    { ...scope, serverId: "@agent/" + scope.route },
+    { ...scope, audit, serverId: "@agent/" + scope.route },
     revision,
     () => undefined,
   );
-  const context: Context = { scope, guard, revision };
+  const context: Context = { scope, guard, revision, audit };
   return active.run(context, async () => {
     let returned = false;
     try {
@@ -230,4 +239,31 @@ export function externalFetch(...args: Parameters<typeof fetch>): ReturnType<typ
   return dispatchExternal(() =>
     fetch(args[0], { ...args[1], redirect: args[1]?.redirect === "manual" ? "manual" : "error" }),
   );
+}
+
+// These are opaque correlation ids, never an authorization or evidence of success.
+export function auditShellEnvironment() {
+  const context = active.getStore();
+  if (context?.scope.route === "shell" && context.audit)
+    return { COWORK_ACTION_ID: context.audit.actionId };
+}
+
+export function browserActionBinding(url: () => string) {
+  const context = active.getStore();
+  if (context?.scope.route !== "browser" || !context.audit) return;
+  if (new URL(url()).origin === context.audit.origin)
+    return { origin: context.audit.origin, actionId: context.audit.actionId };
+}
+
+export function auditedRequest(url: URL, request: RequestInit) {
+  const context = active.getStore();
+  if (context?.scope.route !== "api" || !context.audit) return request;
+  const headers = new Headers(request.headers);
+  headers.delete("X-CoWork-Action-Id");
+  if (
+    url.origin === context.audit.origin &&
+    /^(PUT|POST|DELETE|PATCH)$/i.test(request.method ?? "")
+  )
+    headers.set("X-CoWork-Action-Id", context.audit.actionId);
+  return { ...request, headers };
 }

@@ -1,4 +1,4 @@
-import { dispatchExternal } from "../runtime/external-action";
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * Docker Sandbox Implementation
  *
@@ -581,6 +581,8 @@ export class DockerSandbox implements ISandbox {
       args.push("-e", `${key}=${value}`);
     }
 
+    const correlation = auditShellEnvironment();
+    if (correlation) args.push("-e", "COWORK_ACTION_ID=" + correlation.COWORK_ACTION_ID);
     // Non-interactive defaults for anything not passed through or configured above
     const setEnvKeys = new Set([
       ...(options.envPassthrough || []).filter((envKey) => process.env[envKey]),

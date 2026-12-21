@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import * as pause from "../connector-pause";
 import { mcpReadReviewRoute } from "../configuration-authority";
 import { MCPServerConnection } from "../client/MCPServerConnection";
@@ -37,13 +38,22 @@ afterEach(() => {
 
 describe("connector pause", () => {
   it("holds the worker lock only through handoff and releases it on synchronous failure", async () => {
-    const other = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+    const file = join(dir, "pause.db");
+    const other = new pause.ConnectorPauseStore(file);
+    const probe = new DatabaseSync(file);
     try {
+      // Check SQLite's writer lock directly. Scheduling a second worker during
+      // dispatch can hit the bridge timeout before SQLite reports contention.
+      probe.exec("PRAGMA busy_timeout = 0");
+      const probeWriter = () => probe.exec("BEGIN IMMEDIATE; ROLLBACK");
+      const sqliteBusy = 5;
+      probeWriter();
       const first = store.track(call, 0, () => undefined);
       first.dispatch(() => {
-        expect(() => other.pause(scope, "operator", [])).toThrow(/locked|busy/i);
+        expect(probeWriter).toThrow(expect.objectContaining({ errcode: sqliteBusy }));
         return new Promise<void>(() => {});
       });
+      probeWriter();
       await other.pauseAsync(scope, "operator", []);
       const [active] = (await store.statusAsync("sales")).pauses;
       await other.resumeAsync(active, "operator");
@@ -52,13 +62,16 @@ describe("connector pause", () => {
       const next = store.track(call, store.revision(), () => undefined);
       expect(() =>
         next.dispatch(() => {
+          expect(probeWriter).toThrow(expect.objectContaining({ errcode: sqliteBusy }));
           throw new Error("transport failed");
         }),
       ).toThrow("transport failed");
+      probeWriter();
       next.finish(false);
       other.pause(scope, "operator", []);
       expect(store.status("sales").calls.every((row) => row.state === "unknown")).toBe(true);
     } finally {
+      probe.close();
       other.close();
     }
   });

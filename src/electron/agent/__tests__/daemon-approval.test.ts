@@ -673,6 +673,21 @@ describe("AgentDaemon.requestApproval auto-approve controls", () => {
     expect(isSafe("git branch -D feature")).toBe(false);
   });
 
+  it.each([
+    "git log\npoweroff",
+    "git status\r\nnpm install left-pad",
+    "git log & poweroff",
+    "ls &\ncurl https://example.com",
+  ])("does not approve a safe read that is followed by another command: %j", (command) => {
+    expect(AgentDaemon.prototype["isAutoReviewSafeCommand"].call({} as Any, command)).toBe(false);
+  });
+
+  it("still approves a single safe read with a line break around it", () => {
+    expect(AgentDaemon.prototype["isAutoReviewSafeCommand"].call({} as Any, "\ngit log -5\n")).toBe(
+      true,
+    );
+  });
+
   it("does not treat project test commands as auto-review safe shell commands", () => {
     expect(AgentDaemon.prototype["isAutoReviewSafeCommand"].call({} as Any, "npm test")).toBe(
       false,

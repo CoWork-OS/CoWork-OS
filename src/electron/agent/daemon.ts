@@ -9181,10 +9181,9 @@ export class AgentDaemon extends EventEmitter {
     const normalized = String(command || "").trim();
     // `git branch` is a safe read below, but `git branch -D` is not.
     if (!normalized || isIrreversibleShellCommand(normalized)) return false;
+    // Only a single command: a line break or `&` starts another one, as `;` does.
     if (
-      /&&|\|\||[;|`]|>>?|<<?|\$\(|\bsudo\b|\bchmod\b|\bchown\b|\brm\b|\bmv\b|\bcp\b/i.test(
-        normalized,
-      )
+      /[;&|`\n\r]|>>?|<<?|\$\(|\bsudo\b|\bchmod\b|\bchown\b|\brm\b|\bmv\b|\bcp\b/i.test(normalized)
     ) {
       return false;
     }

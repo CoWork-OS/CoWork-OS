@@ -462,6 +462,10 @@ export class MCPClientManager extends EventEmitter {
     return this.toolServerMap.get(toolName) || null;
   }
 
+  hasConnectedServerRoute(serverId: string, route: string) {
+    return this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
+  }
+
   hasConnectedReadReviewRoute(toolName: string, route?: string): boolean {
     const serverId = this.getServerIdForTool(toolName);
     return !!serverId && this.connections.get(serverId)?.hasReadReviewRoute(route) === true;

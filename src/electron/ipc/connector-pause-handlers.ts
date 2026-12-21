@@ -42,6 +42,18 @@ export function setupConnectorPauseHandlers(deps: {
   };
   if (deps.db)
     setupIncidentRecovery({ db: deps.db, trusted, lookup, checkRateLimit: deps.checkRateLimit });
+  ipcMain.handle(IPC_CHANNELS.INCIDENT_COVERAGE, async (event, input) => {
+    trusted(event);
+    deps.checkRateLimit?.(IPC_CHANNELS.INCIDENT_COVERAGE);
+    const { workspaceId } = validateInput(workspace, input);
+    if (workspaceId === "__all__") throw new Error("Select a workspace.");
+    await lookup(event, workspaceId);
+    const { getIncidentCoverage } = await import("./incident-coverage");
+    trusted(event);
+    const report = await getIncidentCoverage(workspaceId);
+    trusted(event);
+    return report;
+  });
   const status = async (target: { id: string; name: string }) => ({
     workspaceName: target.name,
     servers: MCPSettingsManager.loadSettings().servers.map(({ id, name }) => ({ id, name })),

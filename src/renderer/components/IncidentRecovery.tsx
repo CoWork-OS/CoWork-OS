@@ -1,4 +1,5 @@
 import { triggerLabels } from "../../shared/connector-pause";
+import { IncidentCoverage } from "./IncidentCoverage";
 import { useState } from "react";
 import {
   incidentDecisions,
@@ -23,10 +24,12 @@ type Page = { revision?: number; after?: number };
 
 export function IncidentRecovery({
   workspaceId,
+  pauseKey,
   name,
   onOpenTask,
 }: {
   workspaceId: string;
+  pauseKey: string;
   name: (id?: string) => string;
   onOpenTask?: (id: string) => void;
 }) {
@@ -110,6 +113,18 @@ export function IncidentRecovery({
   const incident = report?.incident;
   return (
     <section className="incident-review" aria-label="Incident recovery" aria-busy={busy}>
+      <IncidentCoverage
+        workspaceId={workspaceId}
+        pauseKey={pauseKey}
+        busy={busy}
+        onReview={(revision) => {
+          setReport(undefined);
+          setPages([{ revision }]);
+          setOpen(true);
+          void load([{ revision }]);
+        }}
+      />
+
       <div className="connector-pause-row">
         <button
           className="button-secondary"

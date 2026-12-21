@@ -1,4 +1,4 @@
-import { incidentTrigger, updateTarget } from "../incident-trigger";
+import { checkedUpdate, incidentTrigger, updateTarget } from "../incident-trigger";
 import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,8 +164,13 @@ describe.each(cases)("$tool", (c) => {
     fetchMock
       .mockResolvedValueOnce(ack())
       .mockResolvedValueOnce(Response.json(c.read(c.id, c.fields)));
+    const sentAt = Date.now();
     const result = await call();
     const receipt = parseWriteReceipt(result);
+    const target = updateTarget(c.tool, { ...c.target, [c.idArg]: c.id });
+    expect(checkedUpdate(target, result, receipt, sentAt)).toEqual({
+      checkedAt: receipt?.checkedAt,
+    });
     expect(receipt?.status).toBe("verified");
     expect(receipt?.evidence[0].source).toContain(c.id);
     expect(JSON.stringify(receipt)).not.toContain(c.fields[first]);

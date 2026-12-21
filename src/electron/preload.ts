@@ -3952,6 +3952,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSkillStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SKILL_REGISTRY_GET_STATUS),
 
   // MCP (Model Context Protocol) APIs
+  getIncidentCoverage: (input: { workspaceId: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_COVERAGE, input),
   getIncidentReport: (input: import("../shared/incident-recovery").IncidentQuery) =>
     ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REPORT, input),
   reviewIncidentCall: (input: import("../shared/incident-recovery").IncidentAction) =>
@@ -8007,6 +8009,9 @@ export interface ElectronAPI {
   ) => Promise<import("../shared/types").RetryQuarantinedImportResult>;
   removeQuarantinedImport: (recordId: string) => Promise<{ success: boolean; error?: string }>;
   // MCP (Model Context Protocol)
+  getIncidentCoverage: (input: {
+    workspaceId: string;
+  }) => Promise<import("../shared/incident-coverage").IncidentCoverage>;
   getIncidentReport: (
     input: import("../shared/incident-recovery").IncidentQuery,
   ) => Promise<import("../shared/incident-recovery").IncidentReport | null>;

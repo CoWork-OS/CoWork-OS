@@ -72,3 +72,31 @@
 .incident-entry .connector-pause-row {
   margin-top: 5px;
 }
+.detection-coverage,
+.detection-row {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.detection-coverage input {
+  flex: 1 1 180px;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 8px;
+  color: inherit;
+  background: var(--color-bg-primary);
+}
+.detection-row [data-state] {
+  margin-left: auto;
+}
+.detection-row [data-state="gap"],
+.detection-row [data-state="partial"] {
+  color: var(--color-error);
+}
+.detection-row [data-state="verified"] {
+  color: var(--color-success);
+}

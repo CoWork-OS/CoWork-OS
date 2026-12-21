@@ -397,6 +397,15 @@ async function drill(root, phase) {
     const [row] = incident.entries;
     assert.equal(row.member, pause.trigger.member);
     assert.equal(row.serverId, "@agent/" + route);
+    const coverage = await ipc("getIncidentCoverage");
+    const checked = coverage.rows.find((r) => r.route === route && r.tool === row.tool);
+    assert.deepEqual(
+      [checked.state, checked.calls, checked.checks, checked.triggers, checked.incident],
+      ["verified", 1, 1, 1, pause.revision],
+      JSON.stringify(checked),
+    );
+    assert.doesNotMatch(JSON.stringify(coverage), /BEGIN PUBLIC KEY|127\.0\.0\.1|Needs correction/);
+    console.log("PASS verified detection coverage", route);
     assert.equal(row.affected.filter((r) => r.contradiction === kind).length, 1);
     assert.ok(row.taskId);
     if (route === "api") {
@@ -454,6 +463,17 @@ async function drill(root, phase) {
           state.finalRevision + 1,
         );
         assert.deepEqual(traffic, []);
+        const covered = (await ipc("getIncidentCoverage")).rows.filter(
+          (r) => r.state === "verified",
+        );
+        assert.deepEqual(
+          new Set(covered.map((r) => r.route)),
+          new Set(["api", "shell", "browser"]),
+        );
+        assert.equal(
+          covered.reduce((n, r) => n + r.triggers, 0),
+          3,
+        );
         console.log("PASS retained receipts caused no second pause or replay after resume");
       }
       return;
@@ -502,6 +522,17 @@ async function drill(root, phase) {
     } else {
       const before = await report();
       assert.equal(before.total, 3);
+      if (phase === "correct") {
+        const rows = (await ipc("getIncidentCoverage")).rows.filter(
+          (r) => r.calls && ["api", "shell", "browser"].includes(r.route),
+        );
+        assert.equal(rows.length, 3);
+        assert.ok(
+          rows.every((r) => r.state === "gap" && r.checks === 0 && r.detail.includes("version 2")),
+          JSON.stringify(rows),
+        );
+        console.log("PASS identification-only receipts flagged for all three routes");
+      }
       const rows = before.entries;
       assert.equal(new Set(rows.map((r) => r.taskId)).size, 3);
       assert.equal(new Set(rows.map((r) => r.agent)).size, 3);

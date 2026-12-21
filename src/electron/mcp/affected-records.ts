@@ -82,9 +82,11 @@ export type RecordSet = {
   manifestDigest?: string;
 };
 
-function policy(workspaceId: string, route?: string) {
+function policy(workspaceId: string, route?: string, diagnostic?: { reason: string }) {
   const raw = process.env.COWORK_RECORD_AUDIT;
   if (!raw || !workspaceId) return;
+  if (diagnostic)
+    diagnostic.reason = "Invalid audit configuration. Check the origin, path and public key.";
   try {
     const policies = z
       .array(config)
@@ -93,7 +95,13 @@ function policy(workspaceId: string, route?: string) {
       .filter(
         (p) => p.workspaceId === workspaceId && (!p.routes || p.routes.some((r) => r === route)),
       );
-    if (policies.length !== 1) return;
+    if (policies.length !== 1) {
+      if (diagnostic)
+        diagnostic.reason = policies.length
+          ? "Multiple producers match. Configure one per workspace and route."
+          : "No signed receipt producer for this workspace and route.";
+      return;
+    }
     const p = policies[0];
     const url = new URL(p.origin);
     if (
@@ -113,6 +121,13 @@ function policy(workspaceId: string, route?: string) {
 }
 const pin = (p: Policy) =>
   hash(JSON.stringify([p.workspaceId, p.origin, p.accountId, p.tool, p.publicKey]));
+// Keep paths, account identifiers, signing keys and origin pins inside the host.
+export function auditConfiguration(workspaceId: string, route: string) {
+  const diagnostic = { reason: "No signed receipt producer. Configure COWORK_RECORD_AUDIT." };
+  const p = policy(workspaceId, route, diagnostic);
+  if (!p) return { reason: diagnostic.reason };
+  return { pin: pin(p), origin: p.origin, directory: p.directory };
+}
 function policyLookup() {
   const policies = new Map<string, (Policy & { pin: string }) | undefined>();
   return (workspaceId: string, serverId: string) => {

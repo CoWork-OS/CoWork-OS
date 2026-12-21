@@ -11567,6 +11567,8 @@ export async function setupIpcHandlers(
 
   // MCP handlers
   setupConnectorPauseHandlers({
+    db,
+    checkRateLimit,
     getMainWindow,
     findWorkspace: async (id) => workspaceRepo.findById(id),
     attempts: (taskId) => agentDaemon.getToolAttemptRepository().listForTask(taskId),

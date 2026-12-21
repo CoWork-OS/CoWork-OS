@@ -1,3 +1,4 @@
+import { IncidentRecovery } from "./IncidentRecovery";
 import { useEffect, useRef, useState } from "react";
 import type { ConnectorPauseRequest, ConnectorPauseStatus } from "../../shared/connector-pause";
 import "./ConnectorWritePause.css";
@@ -137,6 +138,7 @@ function WorkspacePause({ workspaceId, onOpenTask }: Props & { workspaceId: stri
           </button>
         </div>
       )}
+      <IncidentRecovery workspaceId={workspaceId} name={name} onOpenTask={onOpenTask} />
       {status && status.calls.length > 0 && (
         <details open>
           <summary>Review dispatched calls ({status.calls.length})</summary>

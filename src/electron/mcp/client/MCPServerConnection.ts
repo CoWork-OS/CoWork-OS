@@ -397,6 +397,7 @@ export class MCPServerConnection extends EventEmitter {
         tool: name,
         taskId: options.taskId,
         attemptId: options.attemptId,
+        preview: options.preview,
       },
       options.pauseRevision ?? 0,
       () => {

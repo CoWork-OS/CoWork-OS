@@ -10,6 +10,7 @@ const phase = process.argv[2];
 if (!process.versions.electron) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-connector-approval-"));
   try {
+    require("./incident-recovery-drill.cjs").build(root);
     require("esbuild").buildSync({
       entryPoints: [path.join(__dirname, "connector-approval-dialog.tsx")],
       bundle: true,
@@ -279,6 +280,13 @@ if (!process.versions.electron) {
           console.log(
             "PASS interrupted key sent no request, acknowledged key rechecked changed issue with GET only",
           );
+          await require("./incident-recovery-drill.cjs").run(
+            root,
+            phase,
+            db,
+            task.workspaceId,
+            prior,
+          );
           const review = await daemon.recoverTaskRun({ ...ref, action: "inspect" }, "fixture");
           assert.equal(review.pending.length, 1);
           assert.equal(review.pending[0].attemptId, attemptId);
@@ -292,6 +300,14 @@ if (!process.versions.electron) {
             "fixture",
           );
         }
+        if (phase === "resolved")
+          await require("./incident-recovery-drill.cjs").run(
+            root,
+            phase,
+            db,
+            task.workspaceId,
+            prior,
+          );
         assert.equal(ledger.openForTask(taskId).length, 0);
         assert.equal(tasks.findById(taskId).outcomeReason, "effects_reviewed");
         assert.deepEqual(calls, phase === "inspect" ? ["GET"] : []);
@@ -342,6 +358,7 @@ if (!process.versions.electron) {
         const tool = closureMode ? "mcp_salesforce.update_record" : "mcp_jira.update_issue";
         const task = tasks.create({
           title: "Fixture " + mode,
+          workerRole: closureTasks.length % 2 === 0 ? "Case reviewer" : "Support operator",
           prompt: closureMode ? "Synthetic Salesforce case" : "Synthetic issue",
           workspaceId: workspace.id,
           status: "executing",

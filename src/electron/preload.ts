@@ -53,6 +53,7 @@ import type {
 } from "../shared/types";
 import type { AlwaysAllowedComputerUseApp } from "../shared/computer-use-contract";
 import type { LiveSessionStatus } from "../shared/live-session";
+import type { OpenAISpeechVoice } from "../shared/openai-voices";
 import type {
   LiveReadinessResult,
   LiveSessionActionResult,
@@ -9246,7 +9247,7 @@ export interface ElectronAPI {
   saveVoiceSettings: (settings: Partial<VoiceSettingsData>) => Promise<VoiceSettingsData>;
   voiceSpeak: (
     text: string,
-  ) => Promise<{ success: boolean; audioData?: number[] | null; error?: string }>;
+  ) => Promise<{ success: boolean; audioData?: Uint8Array | null; error?: string }>;
   voiceStopSpeaking: () => Promise<{ success: boolean }>;
   voiceTranscribe: (audioData: ArrayBuffer) => Promise<{ text: string; error?: string }>;
   getElevenLabsVoices: () => Promise<ElevenLabsVoiceData[]>;
@@ -9387,7 +9388,7 @@ export interface VoiceSettingsData {
   elevenLabsVoiceId?: string;
   elevenLabsAgentId?: string;
   elevenLabsAgentPhoneNumberId?: string;
-  openaiVoice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer";
+  openaiVoice?: OpenAISpeechVoice;
   /** Azure OpenAI endpoint URL */
   azureEndpoint?: string;
   /** Azure OpenAI API key */

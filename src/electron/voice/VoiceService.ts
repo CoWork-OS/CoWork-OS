@@ -1,8 +1,8 @@
 /**
  * Voice Service - Text-to-Speech and Speech-to-Text
  *
- * Provides voice interaction capabilities using ElevenLabs for TTS
- * and OpenAI Whisper for STT.
+ * Provides voice interaction capabilities using ElevenLabs, OpenAI, Azure or the
+ * system voice for TTS, and OpenAI or Azure for STT.
  *
  * NOTE: This service runs in the Electron main process.
  * Audio playback must be handled by the renderer process.
@@ -19,10 +19,16 @@ import {
 import { createLogger } from "../utils/logger";
 import { createSystemVoiceRuntime, type SystemVoiceRuntime } from "./system-voice";
 import { vocabularyPrompt } from "../../shared/dictation-vocabulary";
+import { pcm16ToWav } from "../live-session/adapters/shared";
+import type { LiveSocketFactory } from "../live-session/adapters/types";
+import { detectAudioFormat } from "./audio-format";
+import { synthesizeOpenAISpeech } from "./openai-speech";
 
 // ElevenLabs API configuration
 const ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1";
 const OPENAI_API_BASE = "https://api.openai.com/v1";
+/** whisper-1 and the gpt-4o transcription models shut down on February 26, 2027. */
+const OPENAI_TRANSCRIPTION_MODEL = "gpt-transcribe";
 
 // Default ElevenLabs voice (Rachel - conversational)
 const DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
@@ -32,17 +38,21 @@ export interface VoiceServiceOptions {
   settings?: Partial<VoiceSettings>;
   onStateChange?: (state: VoiceState) => void;
   systemVoiceRuntime?: SystemVoiceRuntime;
+  /** Opens the OpenAI speech connection; tests pass a fake. */
+  createSpeechSocket?: LiveSocketFactory;
 }
 
 export class VoiceService extends EventEmitter {
   private settings: VoiceSettings;
   private state: VoiceState;
   private readonly systemVoiceRuntime: SystemVoiceRuntime;
+  private readonly createSpeechSocket?: LiveSocketFactory;
 
   constructor(options: VoiceServiceOptions = {}) {
     super();
     this.settings = { ...DEFAULT_VOICE_SETTINGS, ...options.settings };
     this.systemVoiceRuntime = options.systemVoiceRuntime || createSystemVoiceRuntime();
+    this.createSpeechSocket = options.createSpeechSocket;
     this.state = {
       isActive: false,
       isListening: false,
@@ -240,7 +250,7 @@ export class VoiceService extends EventEmitter {
             transcript = await this.azureSTT(audioData);
           } else {
             throw new Error(
-              "ElevenLabs does not provide speech-to-text. Please use OpenAI Whisper, Azure, or configure an API key.",
+              "ElevenLabs does not provide speech-to-text. Please use OpenAI, Azure, or configure an API key.",
             );
           }
           break;
@@ -316,25 +326,9 @@ export class VoiceService extends EventEmitter {
     }
 
     try {
-      // Test with a minimal TTS request
-      const response = await fetch(`${OPENAI_API_BASE}/audio/speech`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "tts-1",
-          input: "Test",
-          voice: "alloy",
-        }),
-      });
-
-      if (!response.ok) {
-        const error = await response.text();
-        return { success: false, error };
-      }
-
+      // Test what the key is used for: speech, or else transcription of half a second of silence.
+      if (this.settings.ttsProvider === "openai") await this.openaiTTS("Test");
+      else await this.openaiSTT(pcm16ToWav(Buffer.alloc(16_000), 16_000));
       return { success: true };
     } catch (error) {
       return { success: false, error: (error as Error).message };
@@ -441,40 +435,24 @@ export class VoiceService extends EventEmitter {
   }
 
   /**
-   * OpenAI Text-to-Speech
+   * OpenAI Text-to-Speech, as a WAV file
    */
-  private async openaiTTS(text: string): Promise<ArrayBuffer> {
+  private async openaiTTS(text: string): Promise<Buffer> {
     const apiKey = this.settings.openaiApiKey;
     if (!apiKey) {
       throw new Error("OpenAI API key not configured");
     }
 
-    const voice = this.settings.openaiVoice || "nova";
-
-    const response = await fetch(`${OPENAI_API_BASE}/audio/speech`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "tts-1",
-        input: text,
-        voice,
-        speed: this.settings.speechRate,
-      }),
+    return synthesizeOpenAISpeech(text, {
+      apiKey,
+      voice: this.settings.openaiVoice,
+      rate: this.settings.speechRate,
+      createSocket: this.createSpeechSocket,
     });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`OpenAI TTS failed: ${errorText}`);
-    }
-
-    return response.arrayBuffer();
   }
 
   /**
-   * OpenAI Whisper Speech-to-Text
+   * OpenAI Speech-to-Text
    */
   private async openaiSTT(audioData: Buffer): Promise<string> {
     const apiKey = this.settings.openaiApiKey;
@@ -489,12 +467,14 @@ export class VoiceService extends EventEmitter {
       audioData.byteOffset,
       audioData.byteLength,
     );
-    const blob = new Blob([uint8Array], { type: "audio/webm" });
+    // The microphone records WebM; live sessions send WAV and channels send voice notes.
+    const format = detectAudioFormat(audioData) ?? { extension: ".webm", mimeType: "audio/webm" };
+    const blob = new Blob([uint8Array], { type: format.mimeType });
 
     const formData = new FormData();
-    formData.append("file", blob, "audio.webm");
-    formData.append("model", "whisper-1");
-    formData.append("language", this.settings.language.split("-")[0]); // e.g., 'en' from 'en-US'
+    formData.append("file", blob, `audio${format.extension}`);
+    formData.append("model", OPENAI_TRANSCRIPTION_MODEL);
+    formData.append("languages[]", this.settings.language.split("-")[0]); // e.g., 'en' from 'en-US'
     // Names and jargon from Settings > Voice > Vocabulary, as the transcription hint.
     const openaiHint = vocabularyPrompt(this.settings.vocabulary);
     if (openaiHint) formData.append("prompt", openaiHint);

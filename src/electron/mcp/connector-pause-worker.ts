@@ -1,4 +1,4 @@
-import type { RecordBinding } from "./affected-records";
+import type { RecordBinding, RecordSet, PendingCall } from "./affected-records";
 import type {
   IncidentQuery,
   IncidentAction,
@@ -43,8 +43,11 @@ export type JournalRequest =
       op: "record";
       workspaceId: string;
       id: string;
-      receipt?: { actionId: string; encoded: string };
+      receipt?: { actionId: string; found: RecordSet; reviews: Review[] };
     }
+  | { op: "pending"; workspaceId?: string }
+  | { op: "published"; directory: string; actions: string[] }
+  | { op: "manifest"; file: string }
   | { op: "open" | "close" | "revision" | "release" }
   | { op: "pause"; request: ConnectorPauseRequest; actor: string; reviews: Review[] }
   | { op: "resume"; request: ConnectorResumeRequest; actor: string }
@@ -260,8 +263,32 @@ function recordIncidentReview(
 function initAffectedRecords(db: JournalDatabase) {
   db.exec(`CREATE TABLE IF NOT EXISTS affected_records(
     callId TEXT PRIMARY KEY, actionId TEXT UNIQUE NOT NULL, pin TEXT NOT NULL, result TEXT
-  ); CREATE TRIGGER IF NOT EXISTS clear_affected_records AFTER DELETE ON calls
+  );
+  CREATE INDEX IF NOT EXISTS pending_records ON affected_records(pin,callId) WHERE result IS NULL;
+  CREATE TRIGGER IF NOT EXISTS clear_affected_records AFTER DELETE ON calls
     BEGIN DELETE FROM affected_records WHERE callId=OLD.id; END;`);
+}
+
+const { constants, openSync, closeSync, fstatSync, readSync, readdirSync } =
+  process.getBuiltinModule("node:fs") as typeof import("node:fs");
+const maxSize = 65536;
+function readFileBounded(file: string) {
+  try {
+    const handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(handle);
+      if (!stat.isFile() || stat.size > maxSize || !stat.size)
+        throw new Error("Invalid audit file");
+      const buffer = Buffer.alloc(stat.size);
+      if (readSync(handle, buffer, 0, buffer.length, 0) !== stat.size)
+        throw new Error("Incomplete audit file");
+      return buffer.toString("utf8");
+    } finally {
+      closeSync(handle);
+    }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
+  }
 }
 
 class Journal {
@@ -287,14 +314,39 @@ class Journal {
     initializeIncidents(this.db);
     initAffectedRecords(this.db);
   }
+  pending(workspaceId?: string) {
+    return this.db
+      .prepare(`SELECT c.workspaceId,c.serverId,a.callId,a.actionId,a.pin,c.started,a.result FROM affected_records a
+      JOIN calls c ON c.id=a.callId WHERE a.result IS NULL AND (? IS NULL OR c.workspaceId=?)`)
+      .all(workspaceId ?? null, workspaceId ?? null) as PendingCall[];
+  }
   record({ workspaceId, id, receipt }: Extract<JournalRequest, { op: "record" }>) {
-    if (receipt) {
-      this.db
-        .prepare(`UPDATE affected_records SET result=CASE WHEN result IS NULL OR result=? THEN ?
-        ELSE '{"status":"conflict","keys":[]}' END WHERE callId=? AND actionId=?
-        AND EXISTS(SELECT 1 FROM calls WHERE id=callId AND workspaceId=?)`)
-        .run(receipt.encoded, receipt.encoded, id, receipt.actionId, workspaceId);
-    }
+    if (receipt)
+      this.locked(() => {
+        const { actionId, found, reviews } = receipt;
+        const encoded = JSON.stringify(found);
+        // Exactly one process can publish the first comparison and its pause.
+        // Reading an accepted receipt again must never invalidate a reviewed resume.
+        const accepted = this.db
+          .prepare(`UPDATE affected_records SET result=? WHERE callId=? AND actionId=? AND result IS NULL
+          AND EXISTS(SELECT 1 FROM calls WHERE id=callId AND workspaceId=?)`)
+          .run(encoded, id, actionId, workspaceId);
+        if (!accepted.changes) {
+          this.db
+            .prepare(`UPDATE affected_records SET result='{"status":"conflict","keys":[]}'
+          WHERE callId=? AND actionId=? AND result<>?
+          AND EXISTS(SELECT 1 FROM calls WHERE id=callId AND workspaceId=?)`)
+            .run(id, actionId, encoded, workspaceId);
+          return;
+        }
+        const first = found.findings?.[0];
+        if (first && found.checkedAt && workspaceId && workspaceId !== "__all__")
+          this.pauseLocked({ workspaceId, reason: "incident" }, "CoWork OS", reviews, {
+            kind: first.kind,
+            checkedAt: found.checkedAt,
+            callId: id,
+          });
+      });
     return this.db
       .prepare(`SELECT a.actionId,a.pin,a.result,c.serverId,c.started FROM affected_records a
       JOIN calls c ON c.id=a.callId WHERE c.workspaceId=? AND c.id=?`)
@@ -520,6 +572,20 @@ function execute(q: JournalRequest) {
   }
   if (!journal) throw new Error("Pause journal unavailable.");
   switch (q.op) {
+    case "pending":
+      return journal.pending(q.workspaceId);
+    case "published": {
+      // One local directory scan per producer, even with many outstanding calls.
+      // Return only matching action IDs, never unrelated filenames.
+      try {
+        const files = new Set(readdirSync(q.directory));
+        return q.actions.filter((id) => files.has(id + ".json"));
+      } catch {
+        return [];
+      }
+    }
+    case "manifest":
+      return readFileBounded(q.file);
     case "record":
       return journal.record(q);
     case "pause":

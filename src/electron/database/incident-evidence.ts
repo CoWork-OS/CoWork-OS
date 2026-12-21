@@ -99,13 +99,14 @@ export function readIncidentEvidence(
         outcome: "unverified",
       };
       if (call.affected) {
-        const { status, keys, tool, committedAt } = call.affected;
+        const { status, keys, tool, committedAt, positions, findings } = call.affected;
         base.audit = status;
         if (status === "confirmed") {
           base.committedAt = committedAt;
           base.receiptId = call.affected.actionId;
           base.affected = keys.map((key, index) => ({
-            position: call.affected?.positions?.[index],
+            position: positions?.[index],
+            contradiction: findings?.find((f) => f.position === positions?.[index])?.kind,
             record: reference(key, tool),
             subsequent: tool ? latest(key, tool) : undefined,
           }));

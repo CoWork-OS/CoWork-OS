@@ -68,7 +68,7 @@ CoWork automatically pauses all external writes in the affected workspace when a
 
 This behavior is on by default for the receipt-required updates in Salesforce, Jira, HubSpot, ServiceNow and Zendesk. CoWork checks the configured connector's structured reply against the originating tool, destination reference and dispatch time. The connector and its evidence source are trusted. A configured server that imitates this contract could cause a pause. The trigger does not use model judgments, free text, counters or a replay of old task events.
 
-The workspace pause applies to all five paths in the table above. A shell, browser or direct API change receipt alone does not establish a contradiction. Previews, pre-dispatch refusals, missing or unavailable evidence, replies without a workspace, and duplicate checks that report `already_exists` do not start an automatic pause. Investigate uncertain results and use **Pause writes** whenever immediate containment is needed.
+The workspace pause applies to all five paths in the table above. Shell, browser, native and direct API actions can initiate containment through [signed comparisons](#signed-comparisons-for-automatic-containment). A change receipt alone establishes no contradiction. Previews, pre-dispatch refusals, missing or unavailable evidence, replies without a workspace, and duplicate checks that report `already_exists` do not start an automatic pause. Investigate uncertain results and use **Pause writes** whenever immediate containment is needed.
 
 1. In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, check the workspace, trigger, tool and call number beside **Automatic pause**.
 2. Open **Review incidents**. The first call is marked **Triggered this pause**. Inspect the source task, destination and other outstanding calls. A later contradiction from an already dispatched write creates a new revision. **Earlier pause** retains the preceding incident.
@@ -95,9 +95,9 @@ The [desktop incident drill](../scripts/qa/incident-recovery-drill.cjs) runs ins
 
 ### Affected records for shell, browser and API actions
 
-For destinations you operate, configure one trusted receipt producer per workspace. A confirmed match means that the producer attests to a committed change. Correctness still requires comparing the resulting fields with the approved intent. A URL, successful exit, HTTP response or click alone supplies no such evidence.
+For destinations you operate, configure one trusted receipt producer per workspace and route, including native integrations. A confirmed match means that the producer attests to a committed change. Correctness still requires comparing the resulting fields with the approved intent. A URL, successful exit, HTTP response or click alone supplies no such evidence.
 
-Set `COWORK_RECORD_AUDIT` in the desktop or daemon launch environment before dispatch. Supply a JSON array with up to 100 entries and exactly one matching workspace. Replace the illustrative key with an Ed25519 SPKI public key in PEM format.
+Set `COWORK_RECORD_AUDIT` in the desktop or daemon launch environment before dispatch. Supply a JSON array with up to 100 entries. Exactly one entry must match a workspace and route. Omit `routes` to cover all four routes with one producer, or use separate entries with disjoint lists such as `"routes": ["native"]` and `"routes": ["shell", "api", "browser"]` for different origins, accounts or signing keys. Replace the illustrative key with an Ed25519 SPKI public key in PEM format.
 
 ```json
 [{
@@ -118,7 +118,8 @@ For a matching connector, set its `COWORK_PILOT_ACCOUNT_ID` to the same unique a
 
 | Route | How to connect the destination |
 | --- | --- |
-| API | Policy-checked POST, PUT, PATCH and DELETE requests to the configured origin carry `X-CoWork-Action-Id`. Each redirect hop is checked separately. |
+| API | Policy-checked POST, PUT, PATCH and DELETE requests to the configured origin carry `X-CoWork-Action-Id`. Each redirect hop is checked separately. Signed workflow webhooks to the same origin also carry this ID. |
+| Native | HTTP mutations through the shared native fetch helper, including Notion, use the same header only for the configured origin. GET and HEAD requests carry no action ID. |
 | Shell | Forward `COWORK_ACTION_ID` from the command to the cooperating service. Keep the ID scoped to this invocation. |
 | Browser | On supported Playwright click, fill and key press paths, forward the trusted target event's `coworkActionId` from the configured origin. The application must send it with the corresponding mutation. |
 
@@ -128,7 +129,7 @@ For a matching connector, set its `COWORK_PILOT_ACCOUNT_ID` to the same unique a
 {"version":1,"actionId":"10000000-0000-4000-8000-000000000001","route":"api","origin":"https://issues.example.org","accountId":"support-production","committedAt":1797800000000,"records":[{"type":"issue","id":"1842"},{"type":"issue","id":"1843"}]}
 ```
 
-Use route `shell`, `browser` or `api` and 1–100 records. Each type and ID is a string of 1–255 ASCII letters, digits, underscores or hyphens. A type cannot start with a hyphen. Provider rules can be stricter. The final envelope must fit in 65,536 bytes. For example, on the trusted Node.js producer, encode a validated final manifest as follows.
+Use route `shell`, `browser`, `native` or `api` and 1–100 records. Each type and ID is a string of 1–255 ASCII letters, digits, underscores or hyphens. A type cannot start with a hyphen. Provider rules can be stricter. The final envelope must fit in 65,536 bytes. For example, on the trusted Node.js producer, encode a validated final manifest as follows.
 
 ```js
 const bytes = Buffer.from(JSON.stringify(manifest), "utf8");
@@ -138,11 +139,50 @@ const envelope = JSON.stringify({
 });
 ```
 
-Publish the envelope atomically as `<actionId>.json` without overwriting an existing file. Receipts contain readable record IDs. Apply access controls and retain them until import. **Refresh incident** checks each bound action on the page. A missing or invalid receipt supplies no new matches. Two different valid manifests detected for the same action block attribution and final review. The journal caches scoped digests and receipt references so previously verified links survive removal of the intake files. A repeated ID within a receipt points to its first entry.
+Publish the envelope atomically as `<actionId>.json` without overwriting an existing file. Receipts contain readable record IDs. Apply access controls and retain them until import. **Refresh incident** checks each bound action on the page. A missing or invalid receipt supplies no new matches. Two different valid manifests detected for the same action block attribution and final review. The journal caches scoped digests and receipt references so previously verified links survive removal of the intake files. A repeated ID within a version 1 receipt points to its first entry.
 
 **Review each affected record** using the receipt ID and one-based entry number to find the original audit entry. The panel omits raw customer IDs. An outstanding linked attempt takes priority over later finished work. Use immutable IDs for corrective writes. An interrupted Jira write using only a project key may have no verified mapping to the numeric issue. Inspect the destination independently before resolving uncertainty. Review decisions remain separate for each call and record. A changed receipt or later evidence can reopen review. Unsupported destinations and actions without receipts still require manual investigation.
 
 The [five-launch desktop drill](../scripts/qa/record-recovery-smoke.cjs) demonstrates the integration. Compile Electron and the Jira connector and install Playwright Chromium before running `node scripts/qa/record-recovery-smoke.cjs`. Its synthetic service listens only on 127.0.0.1.
+
+#### Signed comparisons for automatic containment
+
+The existing version 1 receipt identifies affected records. To enable automatic detection, have the trusted producer send **one version 2 receipt** in its place. Keep the same signing and publication procedure. Extend the payload with a top-level `checkedAt` in Unix milliseconds and a comparison for each record. The example uses abbreviated business data and illustrative digest values.
+
+```json
+{
+  "version": 2,
+  "actionId": "10000000-0000-4000-8000-000000000001",
+  "route": "native",
+  "origin": "https://issues.example.org",
+  "accountId": "support-production",
+  "committedAt": 1797800000000,
+  "checkedAt": 1797800000100,
+  "records": [{
+    "type": "issue",
+    "id": "1842",
+    "expectedDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "observedDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "closure": {
+      "referenceDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "confirmed": true,
+      "contradicted": true,
+      "pending": false
+    }
+  }]
+}
+```
+
+- Derive the expected state from the independently retained authorized intent. Read back the committed state from the destination. Compare exactly the requested target and fields with the same canonical representation on both sides, including explicit clears. Supply SHA-256 digests as 64 lowercase hex characters. Different digests trigger a record mismatch.
+- Include `closure` only for an evaluated case closure with current protected evidence bound to that case. The reference digest identifies that evidence. If the record matches, absent customer confirmation (`confirmed: false`), a recurrence (`contradicted: true`) or outstanding work (`pending: true`) triggers a closure contradiction. The example above shows a recurrence.
+- Use one entry per distinct canonical record. The check must follow or coincide with commit and cannot be in the future at inspection. Missing fields, malformed comparisons, repeated records, mismatched routing or invalid signatures invalidate the whole comparison. If evidence is insufficient, investigate manually. Never invent values or translate unavailable evidence into a contradiction.
+- The service owns the integrity of its intent and observations. CoWork validates the configured signing key, action, account, route, time and contents. It does not independently reconstruct intent from a command, response or page.
+
+CoWork checks for receipts at action completion, before guarded dispatch and resume, during daemon startup before task recovery and once per second while the daemon runs. Use a dedicated fast local intake directory. Keep files until import and publish promptly within the journal's retention window. A late contradiction can pause the workspace while the original request is still in flight. One accepted receipt produces at most one pause revision even across processes and restarts. Multiple contradictions mark each affected entry in **Review incidents**. The first sets the overall cause. Previously accepted receipts cannot reapply a pause after confirmed resume.
+
+Automatic detection requires a cooperating destination. Native adapters using other protocols, arbitrary scripts and pages that do not forward the ID, and services that cannot supply a signed comparison require manual checks. Requests sent before containment can still complete. A pause does not rewrite a prior task outcome.
+
+The [signed fixture](../scripts/qa/destination-receipt.cjs) and [receipt tests](../src/electron/mcp/__tests__/affected-records.test.ts) exercise the contract. Run `node scripts/qa/external-pause-smoke.cjs --automatic` and `node scripts/qa/record-recovery-smoke.cjs --automatic` with the same dependencies as the other desktop drills. Both use disposable profiles and synthetic destinations on 127.0.0.1.
 
 ## Connector Mentions In The Composer
 

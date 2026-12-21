@@ -98,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Irreversible commands need your OK**: commands that discard uncommitted work (`git checkout -- .`, `git restore .`, `git clean -xfd`, `git stash drop`), rewrite or delete shared branches (`git push --force`), merge a pull request (`gh pr merge`), publish a package (`npm publish`) or destroy infrastructure (`terraform destroy`) now ask first, as `rm` and `git reset --hard` already did. Full access, which never asks, refuses them unless you saved an allow rule for that command. An allow rule for `git push` no longer covers `git push --force`. See [Irreversible commands](permission-system.md#irreversible-commands).
+- **Automatic review checks the whole command**: in **Approve for me**, a safe read such as `git log` was approved without asking even when another command followed it on a new line or after `&`. Such commands now ask, as they already did after `;`, `&&` or `|`.
 - **Update signatures use two algorithms**: release files are signed with both Ed25519 and ML-DSA-87 (post-quantum), and the app requires both before installing an update. The signature also covers the file's name, so an older signed file can't stand in for a newer one. This stays inactive until signing keys are generated. See [Release Signing](release-signing.md).
 - **The SSH tunnel checks the server's key before connecting**: the built-in tunnel no longer accepts a server key it has not seen before. The host must already be in your `known_hosts`, or you compare its fingerprint and choose **Trust this host** in **Settings > Access > Remote Access**. A key that changes later is blocked with a warning. See [Remote Access](remote-access.md#host-keys-in-the-built-in-tunnel).
 

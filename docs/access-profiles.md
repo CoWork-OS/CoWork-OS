@@ -49,7 +49,8 @@ workspace-local rules in the permission settings.
 A command rule covers the saved command and the same command with more arguments:
 a rule for `git status` covers `git status --short`, but not `git statusx`, and not a
 command that goes on to chain, pipe or redirect (`;`, `&&`, `|`, `>`, `$(…)`, backticks).
-Those ask again.
+Those ask again. So does an [irreversible form](permission-system.md#irreversible-commands) of the
+command: a rule for `git push` does not cover `git push --force`.
 
 Private Browser Workbench dialogs and native credential confirmations are separate from the
 tool-approval queue. Automatic review cannot suppress them, and agent card fills require fresh

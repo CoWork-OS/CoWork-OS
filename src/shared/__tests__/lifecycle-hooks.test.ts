@@ -18,6 +18,7 @@ describe("lifecycle hooks file", () => {
           timeoutSeconds: 500,
         },
         { event: "session_end", command: "npm test" },
+        { event: "before_finish", command: "npm run lint", timeoutSeconds: 60 },
         { event: "nope", command: "x" },
         { event: "after_tool", command: "" },
         { event: "after_tool", command: `echo hi${bell}` },
@@ -27,6 +28,7 @@ describe("lifecycle hooks file", () => {
     expect(hooks).toEqual([
       { event: "before_tool", match: "run_command", command: "./check.sh", timeoutSeconds: 120 },
       { event: "session_end", command: "npm test", timeoutSeconds: 30 },
+      { event: "before_finish", command: "npm run lint", timeoutSeconds: 60 },
     ]);
     expect(skipped).toBe(4);
     expect(parseLifecycleHooks("garbage")).toEqual({ hooks: [], skipped: 0 });

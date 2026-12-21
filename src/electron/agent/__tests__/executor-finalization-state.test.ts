@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { FinishHookGate } from "../executor-finish-hooks";
 import { CitationTracker } from "../citation/CitationTracker";
 import { createTimelineEmitter } from "../timeline-emitter";
 import { decideTaskOutcome } from "../outcome-policy";
@@ -159,6 +160,47 @@ function createExecutorForEarlyCompletion(prompt: string) {
 }
 
 describe("TaskExecutor terminal finalization state", () => {
+  it.each(["plan", "follow-up"])(
+    "doesn't report a clean success while a finish hook still fails (%s)",
+    async (mode) => {
+      const executor = createExecutorForEarlyCompletion("Fix the sum helper.");
+      executor.buildResultSummary.mockReturnValue("Fixed the sum helper in sum.ts.");
+      executor.failedFinishHookStepIds = ["fix-1"];
+      executor.finishHookGate = new FinishHookGate();
+      await executor.finishHookGate.check(
+        {
+          hasFinishHooks: () => true,
+          takeWorkspaceChanged: () => true,
+          runFinishHooks: async () => [
+            {
+              hook: { event: "before_finish", command: "npm test", timeoutSeconds: 30 },
+              exitCode: 1,
+              timedOut: false,
+              output: "1 failed",
+            },
+          ],
+        },
+        { signal: new AbortController().signal, canFix: () => false },
+      );
+      if (mode === "plan") executor.finalizeTask("Fixed the sum helper in sum.ts.");
+      else {
+        executor.currentArtifactReviews = () => ({});
+        await executor.finalizeFollowUpCompletion("Follow-up completed", {
+          chatAnswer: "Fixed the sum helper in sum.ts.",
+        });
+      }
+      expect(executor.daemon.completeTask).toHaveBeenCalledWith(
+        executor.task.id,
+        expect.stringMatching(/Fixed the sum helper[\s\S]*`npm test` failed: it exited with 1/),
+        expect.objectContaining({
+          terminalStatus: "partial_success",
+          failureClass: "required_verification",
+          ...(mode === "plan" ? { recoveredFailedStepIds: ["fix-1"] } : {}),
+        }),
+      );
+    },
+  );
+
   it.each(["strict", "best effort", "explicit success"])(
     "keeps the native result partial when no requested file was written (%s)",
     async (mode) => {

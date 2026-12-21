@@ -6,6 +6,7 @@ import { FileTools } from "../tools/file-tools";
 import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { GENERATED_HANDOFF_STEP_DESCRIPTION } from "../executor-verification-repair-utils";
 import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
+import { FinishHookGate, MAX_FINISH_HOOK_ROUNDS } from "../executor-finish-hooks";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -8098,6 +8099,114 @@ describe("TaskExecutor step loop control", () => {
         expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
       },
     );
+
+    describe("with finish hooks", () => {
+      const failedHook = {
+        hook: { event: "before_finish", command: "npm test", timeoutSeconds: 30 },
+        exitCode: 1,
+        timedOut: false,
+        output: "expected 2, got 3",
+      };
+      function withFinishHooks(executor: Any, results: Any[][]) {
+        let changed = false;
+        const executeTool = executor.toolRegistry.executeTool;
+        executor.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
+          if (name === "write_file") changed = true;
+          return executeTool(name, input);
+        });
+        executor.toolRegistry.hasFinishHooks = () => true;
+        executor.toolRegistry.takeWorkspaceChanged = () => {
+          const was = changed;
+          changed = false;
+          return was;
+        };
+        executor.toolRegistry.runFinishHooks = vi.fn(async () => results.shift() ?? []);
+        executor.finishHookGate = new FinishHookGate();
+        executor.failedFinishHookStepIds = [];
+        return executor;
+      }
+      const write = (content: string) =>
+        toolUseResponse("write_file", { path: "src/sum.ts", content });
+      const writeHandler = { write_file: () => ({ success: true, path: "src/sum.ts" }) };
+
+      it("holds a follow-up until they pass, and the new answer is the final one", async () => {
+        const executor = withFinishHooks(
+          createFollowUpExecutor(
+            [
+              write("export const sum = 3;"),
+              textResponse("Changed sum.ts as asked; it now returns 3."),
+              write("export const sum = 2;"),
+              textResponse("Changed sum.ts as asked; it now returns 2 and the tests pass."),
+            ],
+            writeHandler,
+          ),
+          [[failedHook]],
+        );
+        await sendFollowUp(executor, "Change src/sum.ts so that sum is right");
+        expect(executor.toolRegistry.runFinishHooks).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(executor.conversationHistory)).toContain("expected 2, got 3");
+        expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+        expect(executor.getLatestAssistantConversationText()).toContain("returns 2");
+        expect(executor.finishHookGate.note()).toBe("");
+      });
+
+      it("doesn't run them for a follow-up that changed nothing", async () => {
+        const executor = withFinishHooks(
+          createFollowUpExecutor([textResponse("sum.ts adds two numbers and returns the total.")]),
+          [[failedHook]],
+        );
+        await sendFollowUp(executor, "What does src/sum.ts do?");
+        expect(executor.toolRegistry.runFinishHooks).not.toHaveBeenCalled();
+        expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+      });
+
+      it("works on the report in extra plan steps and stops after the last round", async () => {
+        const executor = withFinishHooks(
+          createFollowUpExecutor([], writeHandler),
+          Array.from({ length: 9 }, () => [failedHook]),
+        );
+        executor.task.status = "executing";
+        executor.finishHookGate.resumeTurn();
+        const requests: Any[] = [];
+        executor.callLLMWithRetry = vi.fn(async (request: Any) => request());
+        executor.createMessageWithTimeout = vi.fn(async (request: Any) => {
+          requests.push({ messages: JSON.stringify(request.messages), tools: request.tools });
+          return requests.length % 2 === 1
+            ? write(`export const sum = ${requests.length};`)
+            : textResponse("Changed sum.ts; the test still expects another value.");
+        });
+        const steps: Any[] = [];
+        const executeStep = executor.executeStep.bind(executor);
+        executor.executeStep = async (step: Any) => {
+          steps.push(step);
+          await executeStep(step);
+        };
+        await expect(executor.passFinishHooks()).resolves.toBe(true);
+        expect(executor.toolRegistry.runFinishHooks).toHaveBeenCalledTimes(
+          MAX_FINISH_HOOK_ROUNDS + 1,
+        );
+        expect(steps.map((step) => step.status)).toEqual(["completed", "completed", "completed"]);
+        expect(requests[0].messages).toContain("expected 2, got 3");
+        expect(requests[0].tools.map((tool: Any) => tool.name)).toContain("write_file");
+        expect(executor.failedFinishHookStepIds).toEqual([]);
+        expect(executor.finishHookFix).toBeUndefined();
+        expect(executor.finishHookGate.note()).toContain("`npm test` failed");
+      });
+
+      it("skips sub-agents and temporary chats", async () => {
+        for (const task of [
+          { parentTaskId: "parent" },
+          { agentType: "sub" },
+          { agentConfig: { temporary: true } },
+        ]) {
+          const executor = withFinishHooks(createFollowUpExecutor([]), [[failedHook]]);
+          Object.assign(executor.task, task);
+          executor.finishHookGate.resumeTurn();
+          await expect(executor.passFinishHooks()).resolves.toBe(true);
+          expect(executor.toolRegistry.runFinishHooks).not.toHaveBeenCalled();
+        }
+      });
+    });
 
     it.each(["empty", "malformed", "refusal"] as const)(
       "stops on %s without executing a rejected payload or reusing the prior answer",

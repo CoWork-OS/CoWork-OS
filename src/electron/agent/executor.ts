@@ -382,6 +382,7 @@ import {
   type MemoryRepoContextBlock,
 } from "../memory/repo/MemoryRepoContext";
 import {
+  isSubAgentTaskShape,
   memoryPolicyInputForTask,
   resolveMemoryInjection,
   type MemoryInjectionPolicyInput,
@@ -549,6 +550,7 @@ import { CsvArithmeticVerifier } from "./csv-arithmetic-verifier";
 import { CsvReportEvidenceVerifier } from "./data-evidence-verifier";
 import { ExecutorEventEmitter } from "./executor-event-emitter";
 import { createTimelineEmitter } from "./timeline-emitter";
+import { FinishHookGate } from "./executor-finish-hooks";
 import { LifecycleMutex } from "./executor-lifecycle-mutex";
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
@@ -713,6 +715,7 @@ import {
 } from "./executor-completion-utils";
 import {
   GENERATED_HANDOFF_STEP_DESCRIPTION,
+  FINISH_HOOK_STEP_DESCRIPTION,
   isGeneratedHandoffStep,
   MAX_VERIFICATION_REPAIR_PASSES,
   MIN_TURNS_FOR_VERIFICATION_REPAIR,
@@ -1397,6 +1400,10 @@ export class TaskExecutor {
   private readonly goalCommandEvidence = new GoalCommandEvidence();
   private goalApplicationOperations: ApplicationOperation[] = [];
   private goalRepairStep?: PlanStep;
+  private readonly finishHookGate = new FinishHookGate();
+  /** The step working on what the finish hooks reported, with their report. */
+  private finishHookFix?: { stepId: string; feedback: string };
+  private failedFinishHookStepIds: string[] = [];
   private modelId!: string;
   private modelKey!: string;
   private llmProfileUsed: LlmProfile = "cheap";
@@ -1783,6 +1790,14 @@ export class TaskExecutor {
     });
   }
 
+  /**
+   * Failed steps that don't decide the outcome. A failed finish-hook step is one: the hooks' own
+   * last result does (see FinishHookGate.note).
+   */
+  private getRecoveredStepIdsForCompletion(): string[] {
+    return [...this.getResolvedRecoveredFailureStepIds(), ...(this.failedFinishHookStepIds ?? [])];
+  }
+
   private getBudgetConstrainedFailureStepIdSet(): Set<string> {
     if (!(this.budgetConstrainedFailedStepIds instanceof Set)) {
       this.budgetConstrainedFailedStepIds = new Set();
@@ -2160,13 +2175,16 @@ export class TaskExecutor {
   ): Promise<void> {
     if (this.cancelled) return;
     const { reviewMetadata, reviewWarning } = this.currentArtifactReviews();
-    const deliveryWarning = this.csvArithmeticVerifier?.getWarning() || reviewWarning;
+    const outputWarning = this.csvArithmeticVerifier?.getWarning() || reviewWarning;
+    const deliveryWarning = [outputWarning, this.finishHookGate?.note()]
+      .filter(Boolean)
+      .join("\n\n");
     if (deliveryWarning && (!opts?.terminalStatus || opts.terminalStatus === "ok")) {
       opts = {
         ...opts,
         clearTerminalFailure: false,
         terminalStatus: "partial_success",
-        failureClass: "contract_error",
+        failureClass: outputWarning ? "contract_error" : "required_verification",
       };
       this.emitEvent("assistant_message", { message: deliveryWarning });
     }
@@ -8093,8 +8111,11 @@ ${transcript}
         this.daemon.updateTaskStatus?.(this.task.id, status),
       executePlan: () => this.executePlan(),
       verifySuccessCriteria: () => this.verifySuccessCriteria(),
-      finalizeTaskWithFallback: (resultSummary?: string) =>
-        this.finalizeTaskWithFallback(resultSummary),
+      finalizeTaskWithFallback: async () => {
+        if (!(await this.passFinishHooks())) return;
+        // The hooks can have led to a new final answer.
+        this.finalizeTaskWithFallback(this.buildResultSummary());
+      },
       buildResultSummary: () => this.buildResultSummary(),
       emitTerminalFailureOnce: (payload: Record<string, unknown>) =>
         this.emitTerminalFailureOnce(payload),
@@ -18425,6 +18446,7 @@ ${transcript}
       notesFirst ? completionNotes : summary,
       notesFirst ? summary : completionNotes,
       this.buildUnresolvedTestCommandNote(),
+      this.finishHookGate?.note(),
       this.notCheckedLedger.render(),
       this.toolRegistry?.takePaidGenerationFooter?.(),
       this.fileMutationVerifier?.buildAdvisoryFooter(),
@@ -18667,6 +18689,10 @@ ${transcript}
         failureClass = "required_verification";
       }
     }
+    if (this.finishHookGate?.note() && terminalStatus === "ok") {
+      terminalStatus = "partial_success";
+      failureClass = "required_verification";
+    }
     const answer = this.prepareAnswerCitations(this.selectFinalTaskSummary(resultSummary));
     const checked = this.checkNativeOutput(
       this.reconcileSummaryWithWorkspaceOutputs(answer.text),
@@ -18728,8 +18754,8 @@ ${transcript}
         waiveFailedStepIds: waivableFailedStepIds,
         failedMutationRequiredStepIds,
         waivedVerificationStepIds,
-        ...(this.getResolvedRecoveredFailureStepIds().length > 0
-          ? { recoveredFailedStepIds: this.getResolvedRecoveredFailureStepIds() }
+        ...(this.getRecoveredStepIdsForCompletion().length > 0
+          ? { recoveredFailedStepIds: this.getRecoveredStepIdsForCompletion() }
           : {}),
         terminalStatusReason: this.task.failureClass
           ? `executor_terminal_${terminalStatus}_with_${this.task.failureClass}`
@@ -18871,7 +18897,7 @@ ${transcript}
       computedTerminalStatus === "ok" ? "partial_success" : computedTerminalStatus,
     );
     const goalSummary = withGoalOutcomeSummary(summary, goalAgentConfig?.goalMode);
-    if (computedTerminalStatus === "ok" && goalAgentConfig) {
+    if (computedTerminalStatus === "ok" && (goalAgentConfig || this.finishHookGate?.note())) {
       computedTerminalStatus = "partial_success";
       computedFailureClass = "required_verification";
     }
@@ -18957,8 +18983,8 @@ ${transcript}
         waiveFailedStepIds: waivableFailedStepIds,
         failedMutationRequiredStepIds,
         waivedVerificationStepIds,
-        ...(this.getResolvedRecoveredFailureStepIds().length > 0
-          ? { recoveredFailedStepIds: this.getResolvedRecoveredFailureStepIds() }
+        ...(this.getRecoveredStepIdsForCompletion().length > 0
+          ? { recoveredFailedStepIds: this.getRecoveredStepIdsForCompletion() }
           : {}),
         terminalStatusReason:
           explicitTerminalState?.reason || reason || "executor_best_effort_finalized",
@@ -22654,7 +22680,8 @@ ${transcript}
     // A verification repair step revises whatever the deliverable is, so it gets
     // the write tools without a contract that demands one particular write.
     const verificationRepairCanWrite =
-      isVerificationRepairStepDescription(step.description) &&
+      (isVerificationRepairStepDescription(step.description) ||
+        step.description === FINISH_HOOK_STEP_DESCRIPTION) &&
       stepContract.contractReason !== "readonly_constraint_detected" &&
       stepContract.contractReason !== "mutation_tools_restricted_by_role";
     const stepKind: "analysis" | "mutation_required" | "verification" =
@@ -30574,6 +30601,54 @@ You are continuing a previous conversation. The context from the previous conver
     await this.refreshGoalApplicationReadbacks();
   }
 
+  /** Sub-agents hand their work to a parent whose own finish runs the hooks. */
+  private async checkFinishHooks(canFix: () => boolean): Promise<string | null> {
+    if (this.task.agentConfig?.temporary === true || isSubAgentTaskShape(this.task)) return null;
+    const feedback = await this.finishHookGate?.check(this.toolRegistry, {
+      signal: this.abortController.signal,
+      canFix: () => !this.cancelled && !this.wrapUpRequested && canFix(),
+    });
+    if (feedback && !this.cancelled)
+      this.emitEvent("log", {
+        message: "The workspace's finish hooks didn't pass; working on what they reported.",
+        metric: "finish_hooks_held",
+      });
+    return feedback ?? null;
+  }
+
+  /**
+   * Runs the workspace's before_finish hooks and works on what they report, for a bounded number
+   * of rounds. False when the run must not finish now: it was cancelled, or waits for the person.
+   */
+  private async passFinishHooks(): Promise<boolean> {
+    for (;;) {
+      if (this.softDeadlineTriggered || this.wrapUpRequested) return !this.cancelled;
+      const feedback = await this.checkFinishHooks(() =>
+        this.hasBudgetForVerificationRepair(false),
+      );
+      if (this.cancelled) return false;
+      if (!feedback) return true;
+      const step: PlanStep = {
+        id: randomUUID(),
+        kind: "recovery",
+        status: "pending",
+        description: FINISH_HOOK_STEP_DESCRIPTION,
+      };
+      this.finishHookFix = { stepId: step.id, feedback };
+      try {
+        await this.executeStep(step);
+      } finally {
+        this.finishHookFix = undefined;
+        if (step.status === "failed") this.failedFinishHookStepIds.push(step.id);
+      }
+      if (this.cancelled) return false;
+      if (this.finalCandidateNeedsUserInput() || this.hasPendingUserDecisionForTask()) {
+        this.pauseForOutstandingRequiredDecision();
+        return false;
+      }
+    }
+  }
+
   private applyGoalTerminalState(
     summary: string,
     terminalStatus?: Task["terminalStatus"],
@@ -33398,6 +33473,7 @@ ${this.formatGoalStatusMessage()}`;
 
   private async executeUnlocked(): Promise<void> {
     this.nativeOutputCheck = undefined;
+    this.finishHookGate?.continueTurn();
     let initialCompanionTurn = false;
     try {
       this.completionVerificationMetadata = null;
@@ -33804,6 +33880,7 @@ ${this.formatGoalStatusMessage()}`;
           this.pauseForOutstandingRequiredDecision();
           return;
         }
+        if (!(await this.passFinishHooks())) return;
       }
 
       // Phase 3: Completion (single guarded finalizer path)
@@ -36780,6 +36857,9 @@ Return ONLY a JSON object:
         stepContext += isVerificationRepairStepDescription(step.description)
           ? buildVerificationRepairStepContext(verificationRepairFindings)
           : buildVerificationRecheckStepContext(verificationRepairFindings);
+      }
+      if (this.finishHookFix?.stepId === step.id) {
+        stepContext += `\n\n${this.finishHookFix.feedback}`;
       }
       if (isVerifyStep) {
         stepContext += this.isReadOnlyFactFindingVerificationStep(step)
@@ -41840,6 +41920,7 @@ Return ONLY a JSON object:
         this.pauseForOutstandingRequiredDecision();
         return;
       }
+      if (!(await this.passFinishHooks())) return;
       this.finalizeTaskWithFallback(this.buildResultSummary());
     } catch (error: Any) {
       // A resumed run ends like a first run: failed steps finalize the task (often as a
@@ -41962,6 +42043,7 @@ Return ONLY a JSON object:
         return;
       }
 
+      this.finishHookGate?.resumeTurn();
       this.beginNativeOutputCheck(this.getContractPrompt(), true);
       await this.nativeOutputCheck?.outputs.reviews?.reviewPending(false);
       if (this.cancelled || this.paused || this.shutdownRequested) return;
@@ -41976,6 +42058,7 @@ Return ONLY a JSON object:
         }
         // All steps were already completed before interruption — just finalize
         logger.info(`${this.logTag} All plan steps already completed, finalizing`);
+        if (!(await this.passFinishHooks())) return;
         this.finalizeTaskWithFallback(this.buildResultSummary());
         return;
       }
@@ -42054,6 +42137,7 @@ Return ONLY a JSON object:
         return;
       }
 
+      if (!(await this.passFinishHooks())) return;
       this.finalizeTaskWithFallback(this.buildResultSummary());
     } catch (error: Any) {
       if (this.cancelled) {
@@ -44076,6 +44160,9 @@ Return ONLY a JSON object:
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
       this.turnSuccessfulToolUsageCounts.clear();
+      this.finishHookGate?.startTurn(this.toolRegistry);
+    } else if (shouldResumeAfterFollowup) {
+      this.finishHookGate?.continueTurn();
     }
     const goalFollowUp = await this.handleGoalSlashFollowUp(message);
     if (goalFollowUp.handled) {
@@ -46798,6 +46885,31 @@ Return ONLY a JSON object:
             });
             continueLoop = true;
             wantsToEnd = false;
+          }
+
+          // A resumed plan runs the finish hooks when the plan itself finishes.
+          if (
+            wantsToEnd &&
+            hasProvidedTextResponse &&
+            !pausedForUserInput &&
+            !shouldResumeAfterFollowup
+          ) {
+            const finishHookFeedback = await this.checkFinishHooks(
+              () =>
+                !followUpToolCallsLocked &&
+                maxIterations - iterationCount >= MIN_TURNS_FOR_VERIFICATION_REPAIR &&
+                this.hasBudgetForVerificationRepair(false),
+            );
+            if (finishHookFeedback) {
+              messages.push({
+                role: "user",
+                content: [{ type: "text", text: finishHookFeedback }],
+              });
+              // The answer so far describes work that is about to change.
+              hasProvidedTextResponse = false;
+              continueLoop = true;
+              wantsToEnd = false;
+            }
           }
 
           // Only end the loop if the agent wants to AND has provided a response

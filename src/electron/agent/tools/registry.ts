@@ -15,6 +15,7 @@ import {
   getLifecycleHooksService,
   type HookRun,
 } from "../../lifecycle-hooks/LifecycleHooksService";
+import { mayChangeWorkspace } from "../executor-finish-hooks";
 import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
@@ -6040,6 +6041,8 @@ ${skillDescriptions}`;
     run: () => Promise<T>,
     resultOf: (value: T) => Any,
   ): Promise<T> {
+    // Before the call: one that fails halfway may still have changed something.
+    if (mayChangeWorkspace(name, input)) this.workspaceChanged = true;
     const lifecycleHooks = getLifecycleHooksService();
     if (!lifecycleHooks) return run();
     if (lifecycleHooks.hooksFor(this.workspace, "before_tool", { toolName: name }).length > 0) {
@@ -6094,6 +6097,39 @@ ${skillDescriptions}`;
       );
     }
     return value;
+  }
+
+  /** Set by a tool call that may have changed the workspace; see takeWorkspaceChanged. */
+  private workspaceChanged = false;
+
+  hasFinishHooks(): boolean {
+    return (
+      (getLifecycleHooksService()?.hooksFor(this.workspace, "before_finish", {}).length ?? 0) > 0
+    );
+  }
+
+  /** Whether tools may have changed the workspace since the last call. */
+  takeWorkspaceChanged(): boolean {
+    const changed = this.workspaceChanged;
+    this.workspaceChanged = false;
+    return changed;
+  }
+
+  /** Runs the workspace's approved before_finish hooks; each shows in the activity as it ends. */
+  async runFinishHooks(signal: AbortSignal): Promise<HookRun[]> {
+    const lifecycleHooks = getLifecycleHooksService();
+    if (!lifecycleHooks) return [];
+    try {
+      this.daemon.logEvent(this.taskId, "log", { message: "Running the workspace's finish hooks" });
+    } catch {
+      // Logging never stops the hooks.
+    }
+    return lifecycleHooks.run(
+      this.workspace,
+      "before_finish",
+      {},
+      { signal, onRun: (run) => this.logLifecycleHookRuns("before_finish", "", [run]) },
+    );
   }
 
   private async assertResponsibilityPolicy(

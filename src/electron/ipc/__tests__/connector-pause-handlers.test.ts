@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IPC_CHANNELS as channels } from "../../../shared/types";
+import * as pause from "../../mcp/connector-pause";
+import { setupConnectorPauseHandlers } from "../connector-pause-handlers";
+
+const { handlers, confirm } = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, input: unknown) => Promise<Any>>(),
+  confirm: vi.fn(),
+}));
+vi.mock("electron", () => ({
+  ipcMain: { handle: handlers.set.bind(handlers) },
+  dialog: { showMessageBox: confirm },
+}));
+vi.mock("../../mcp/settings", () => ({
+  MCPSettingsManager: {
+    loadSettings: () => ({ servers: [{ id: "server", name: "CRM", enabled: true }] }),
+  },
+}));
+
+const request = { workspaceId: "sales", reason: "incident" };
+const sender = { mainFrame: {} };
+const event = { sender, senderFrame: sender.mainFrame };
+const invoke = (name: string, input: unknown, source: unknown = event) =>
+  handlers.get(name)!(source, input);
+let store: pause.ConnectorPauseStore;
+const attempts = vi.fn();
+
+beforeEach(() => {
+  store = new pause.ConnectorPauseStore(":memory:");
+  vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+  setupConnectorPauseHandlers({
+    getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }) as Any,
+    findWorkspace: async (id) => (id === "sales" ? { id, name: "Sales" } : null),
+    attempts,
+  });
+});
+afterEach(() => {
+  store.close();
+  vi.restoreAllMocks();
+  attempts.mockReset();
+  confirm.mockReset();
+  handlers.clear();
+});
+
+describe("desktop pause authority", () => {
+  it("denies other windows and child frames and rejects forged actors or scopes", async () => {
+    for (const source of [
+      { ...event, sender: {} },
+      { ...event, senderFrame: {} },
+    ]) {
+      await expect(invoke(channels.MCP_PAUSE_CONNECTOR_WRITES, request, source)).rejects.toThrow(
+        /desktop/,
+      );
+      await expect(
+        invoke(channels.MCP_RESUME_CONNECTOR_WRITES, { workspaceId: "sales", revision: 1 }, source),
+      ).rejects.toThrow(/desktop/);
+    }
+    for (const input of [
+      { actor: "forged" },
+      { workspaceId: "unknown" },
+      { serverId: "missing" },
+      { serverId: "" },
+      { reason: "free text" },
+    ]) {
+      await expect(
+        invoke(channels.MCP_PAUSE_CONNECTOR_WRITES, { ...request, ...input }),
+      ).rejects.toThrow();
+    }
+    expect(store.revision()).toBe(0);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("checks the revision again after a newer incident during native confirmation", async () => {
+    const result = await invoke(channels.MCP_PAUSE_CONNECTOR_WRITES, request);
+    confirm.mockImplementationOnce(async () => {
+      await invoke(channels.MCP_PAUSE_CONNECTOR_WRITES, request);
+      return { response: 1 };
+    });
+    await expect(
+      invoke(channels.MCP_RESUME_CONNECTOR_WRITES, {
+        workspaceId: "sales",
+        revision: result.pauses[0].revision,
+      }),
+    ).rejects.toThrow(/changed/);
+    expect(store.status("sales").pauses[0].revision).toBe(2);
+  });
+
+  it("preserves uncertainty if the task ledger is unavailable and matches manual review by task and attempt", async () => {
+    const guard = store.track(
+      { workspaceId: "sales", serverId: "server", taskId: "a", attemptId: "key", tool: "write" },
+      0,
+      () => undefined,
+    );
+    guard.dispatch(() => true);
+    guard.finish(false);
+    const check = async () =>
+      (await invoke(channels.MCP_CONNECTOR_PAUSE_STATUS, { workspaceId: "sales" })).calls[0].state;
+    attempts.mockRejectedValueOnce(new Error("ledger unavailable"));
+    expect(await check()).toBe("unknown");
+    attempts.mockResolvedValueOnce([{ id: "other", resolution: "operator_observed" }]);
+    expect(await check()).toBe("unknown");
+    for (const decision of ["observed", "not_applied"]) {
+      attempts.mockResolvedValueOnce([{ id: "key", resolution: "operator_" + decision }]);
+      expect(await check()).toBe(decision);
+    }
+    expect(attempts).toHaveBeenCalledWith("a");
+  });
+});

@@ -439,7 +439,11 @@ describe("integration_setup tool", () => {
     expect(result.inbound.hooks_enabled).toBe(true);
     expect(result.inbound.preset_enabled).toBe(true);
     expect(result.inbound.signing_secret_configured).toBe(true);
-    expect(mocks.callTool).toHaveBeenCalledWith("resend.health", {});
+    expect(mocks.callTool).toHaveBeenCalledWith(
+      "resend.health",
+      {},
+      { workspaceId: "ws-1", taskId: "task-1" },
+    );
   });
 });
 

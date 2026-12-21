@@ -16,6 +16,8 @@ export const RULES_PATH = resolve(REPO_ROOT, "scripts/qa/sqlite-audit-rules.json
 const BASELINE_PATH = resolve(REPO_ROOT, "scripts/qa/sqlite-ratchet-baseline.json");
 const TRACKED_KEYS = ["prepare", "getDatabase", "runtimeImport"];
 const WORKER_MODULE_PATTERNS = [
+  // The profile pause journal runs only in its dedicated worker. Its host client stays tracked.
+  /^src\/electron\/mcp\/connector-pause-worker\.ts$/,
   /^src\/electron\/database\/async\/database-worker\.ts$/,
   /^src\/electron\/database\/async\/commands\.ts$/,
   /^src\/electron\/database\/fts-worker\.ts$/,

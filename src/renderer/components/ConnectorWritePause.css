@@ -1,0 +1,43 @@
+.connector-pause {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.connector-pause p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.connector-pause-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.connector-pause-row select {
+  max-width: 100%;
+  color: inherit;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 7px;
+}
+.connector-pause-row [role="status"],
+.connector-pause [role="alert"] {
+  flex: 1 1 200px;
+  color: var(--color-error);
+}
+.connector-pause summary {
+  cursor: pointer;
+}
+.connector-pause ul {
+  max-height: 160px;
+  overflow: auto;
+  padding-left: 18px;
+}

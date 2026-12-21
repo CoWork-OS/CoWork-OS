@@ -173,6 +173,8 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
       let sending = false;
       const result = await manager
         .callTool(toolName, args, {
+          workspaceId: params.routine.workspaceId,
+          taskId: params.runId,
           signal: params.signal,
           attemptId,
           idempotencyKey: toolIdempotencyKey(params.runId, params.stepId, toolName, args, actionId),

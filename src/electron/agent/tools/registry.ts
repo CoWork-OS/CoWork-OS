@@ -26,6 +26,7 @@ import { describeSpaceExecution } from "../../../shared/space-sandbox";
 import { trailingBackgroundCommand } from "./trailing-background-command";
 import { pushesSpawnedAgentResult } from "../background-process-notifications";
 import { isReadOnlyHttpRequestInput } from "../security/http-permission-context";
+import { connectorPauseStore } from "../../mcp/connector-pause";
 import { mcpConfigurationCurrent } from "../../mcp/configuration-authority";
 import { MCPEventService } from "../../mcp/events/MCPEventService";
 import { snapshotToolInput } from "./tool-input-snapshot";
@@ -3092,6 +3093,29 @@ export class ToolRegistry {
         : (approvalType ?? runtimeApprovalType);
       const permissionEvaluation = (this.daemon as Any)?.evaluateToolPermission;
       const serverName = this.getMcpServerName(context.request.name);
+      if (serverName) {
+        const settings = MCPSettingsManager.loadSettings();
+        const raw = context.request.name.slice((settings.toolNamePrefix || "mcp_").length);
+        const manager = MCPClientManager.getInstance();
+        const serverId = manager.getServerIdForTool(raw);
+        if (serverId) {
+          const store = connectorPauseStore();
+          const pauseRevision = store.revision();
+          const route = this.getMcpToolPolicy(context.request.name)?.reviewedReadOnly
+            ? MCPSettingsManager.getServer(serverId)?.reviewedReadOnlyRoute
+            : undefined;
+          store.check(
+            {
+              workspaceId: this.workspace.id,
+              serverId,
+              tool: manager.getServerToolName?.(raw) ?? raw,
+            },
+            pauseRevision,
+            route,
+          );
+          context.request.runtime = { ...context.request.runtime, pauseRevision };
+        }
+      }
       const externalFilesystemBoundary =
         this.getExternalFilesystemBoundary(context.request.name, context.request.input) ||
         this.getSkillManagementFilesystemBoundary(context.request.name, context.request.input);
@@ -3403,6 +3427,9 @@ export class ToolRegistry {
                 context.request.name,
                 context.request.input,
                 serverName ?? undefined,
+                typeof context.request.runtime?.pauseRevision === "number"
+                  ? context.request.runtime.pauseRevision
+                  : undefined,
                 context.request.runtime?.signal instanceof AbortSignal
                   ? context.request.runtime.signal
                   : undefined,
@@ -7219,6 +7246,10 @@ ${skillDescriptions}`;
       const tracker = this.attemptSource?.();
       const identity = tracker?.identity(toolAttempt);
       const result = await mcpManager.callTool(mcpToolName, input, {
+        workspaceId: this.workspace.id,
+        taskId: this.taskId,
+        pauseRevision:
+          typeof runtime?.pauseRevision === "number" ? runtime.pauseRevision : undefined,
         signal,
         beforeSend,
         // The same call retried carries the same key, so the server can avoid acting twice.
@@ -7755,6 +7786,7 @@ ${skillDescriptions}`;
     name: string,
     input: unknown,
     serverName: string | undefined,
+    pauseRevision?: number,
     signal?: AbortSignal,
   ): Promise<{
     approvalPreview: { label: string; text: string };
@@ -7773,7 +7805,10 @@ ${skillDescriptions}`;
       if (server?.transport !== "stdio") return null;
       const result = await Promise.race([
         mcpManager.callTool(mcpToolName, (input ?? {}) as Record<string, Any>, {
+          workspaceId: this.workspace.id,
+          taskId: this.taskId,
           preview: true,
+          ...(pauseRevision !== undefined ? { pauseRevision } : {}),
           ...(signal ? { signal } : {}),
         }),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), MCP_PREVIEW_TIMEOUT_MS)),
@@ -12172,7 +12207,11 @@ ${skillDescriptions}`;
     let healthText: string | undefined;
     if (!dryRun && server && connectedAfter && capability.healthTool) {
       try {
-        const health = await mcpClient.callTool(capability.healthTool, {});
+        const health = await mcpClient.callTool(
+          capability.healthTool,
+          {},
+          { workspaceId: this.workspace.id, taskId: this.taskId },
+        );
         healthText = this.extractMcpTextContent(health) || undefined;
         if (health?.isError) {
           healthError = healthText || "Connector health call returned an error";

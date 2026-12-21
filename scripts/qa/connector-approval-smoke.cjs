@@ -293,6 +293,8 @@ if (!process.versions.electron) {
       for (const mode of [
         "deny",
         "revoke",
+        "pause-during-approval",
+        "pause-after-approval",
         "allow",
         "case-blocked",
         "case-safe",
@@ -343,7 +345,15 @@ if (!process.versions.electron) {
             try {
               assert.equal(event.sender, win.webContents);
               assert.equal(action, mode === "deny" ? "deny_once" : "allow_once");
-              if (mode === "revoke") {
+              const pauseGate = fromBuild("mcp/connector-pause").connectorPauseStore();
+              const pauseAndResume = () => {
+                const scope = { workspaceId: workspace.id, serverId: server.id };
+                pauseGate.pause({ ...scope, reason: "incident" }, "fixture", [server]);
+                const [{ revision }] = pauseGate.status(workspace.id).pauses;
+                pauseGate.resume({ ...scope, revision }, "fixture");
+              };
+              if (mode === "pause-during-approval") pauseAndResume();
+              if (mode === "revoke" || mode === "pause-after-approval") {
                 // Interpose once, after CoWork has accepted the decision and admitted the
                 // write, but before MCPServerConnection invokes the real beforeSend check.
                 const original = client.callTool;
@@ -351,7 +361,14 @@ if (!process.versions.electron) {
                   client.callTool = original;
                   assert.equal(tool, "jira.update_issue");
                   assert.equal(approvals.findById(pending.id).status, "approved");
-                  registry.setConnectorsOff([server.id]);
+                  if (mode === "revoke") registry.setConnectorsOff([server.id]);
+                  else {
+                    const check = options.beforeSend;
+                    options.beforeSend = async () => {
+                      await check();
+                      pauseAndResume();
+                    };
+                  }
                   return original.call(this, tool, args, options);
                 };
               }
@@ -445,9 +462,14 @@ if (!process.versions.electron) {
         } else {
           assert.match(
             error?.message ?? result?.error,
-            mode === "deny" ? /denied/i : /turned off/i,
+            mode === "deny" ? /denied/i : mode === "revoke" ? /turned off/i : /writes paused/i,
           );
           assert.equal(calls.length, before);
+          if (mode.startsWith("pause-")) {
+            assert.equal(approvals.findById(pending.id).status, "approved");
+            assert.equal(ledger.openForTask(task.id).length, 0);
+            console.log("PASS stale approval refused", mode, "0 HTTP requests");
+          }
         }
         await daemon.cancelTask(task.id);
       }

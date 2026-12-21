@@ -391,6 +391,10 @@ export interface MCPElicitationResult {
 }
 
 export interface MCPToolCallOptions {
+  /** Host-only provenance, never copied from tool arguments or exposed in _meta. */
+  workspaceId?: string;
+  taskId?: string;
+  pauseRevision?: number;
   /** Trusted caller gate after queueing, immediately before transport submission. */
   beforeSend?: () => Promise<void>;
   /**
@@ -409,7 +413,10 @@ export interface MCPToolCallOptions {
   signal?: AbortSignal;
 }
 
-export type MCPTransportRequestOptions = Pick<MCPToolCallOptions, "beforeSend" | "signal">;
+export type MCPTransportRequestOptions = Pick<MCPToolCallOptions, "beforeSend" | "signal"> & {
+  /** Wrap the synchronous transport handoff, including retries and redirects. */
+  dispatch?: <T>(send: () => T) => T;
+};
 
 /** `_meta` keys CoWork sends on `tools/call`; a connector reads them to deduplicate writes. */
 export const MCP_IDEMPOTENCY_META_KEY = "cowork.idempotencyKey";

@@ -1855,7 +1855,8 @@ function validateRoutineExecutionTarget(value: unknown): RecordLike {
 }
 
 function validateRoutineContextBindings(value: unknown): RecordLike {
-  const input = requireRecord(value, ["chatContext", "metadata"]);
+  const input = requireRecord(value, ["chatContext", "metadata", "connectorsOff"]);
+  if (input.connectorsOff !== undefined) stringArray(input.connectorsOff);
   if (input.chatContext !== undefined) {
     const chat = requireRecord(input.chatContext, ["channelType", "channelId"]);
     if (chat.channelType !== undefined) textArg(chat.channelType, 100);

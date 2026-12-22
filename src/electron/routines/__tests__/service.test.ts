@@ -417,6 +417,43 @@ describeWithSqlite("RoutineService", () => {
     );
   });
 
+  it("retains excluded orgs for manual dispatch and scheduled tasks after saving", async () => {
+    const createTask = vi.fn().mockResolvedValue({ id: "new-review" });
+    routineService = new RoutineServiceCtor({
+      db,
+      getCronService: () => cronService as Any,
+      getEventTriggerService: () => eventTriggerService,
+      loadHooksSettings: () => hooksSettings,
+      saveHooksSettings: () => undefined,
+      createTask,
+      now: () => 1_779_000_000_000,
+    });
+    const routine = await routineService.create({
+      name: "CRM morning review",
+      enabled: true,
+      workspaceId: "ws-1",
+      prompt: "Review open items",
+      contextBindings: { connectorsOff: ["training", "training"] },
+      triggers: [
+        { id: "manual-1", type: "manual", enabled: true },
+        {
+          id: "daily",
+          type: "schedule",
+          enabled: true,
+          schedule: { kind: "cron", expr: "0 9 * * 1-5" },
+        },
+      ],
+    });
+    const exclusion = expect.objectContaining({ connectorsOff: ["training"] });
+    expect(cronService.add.mock.calls[0][0].taskAgentConfig).toEqual(exclusion);
+    await routineService.runNow(routine.id);
+    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ agentConfig: exclusion }));
+    expect(createTask.mock.calls[0][0].prompt).not.toContain("training");
+    await expect(
+      routineService.update(routine.id, { contextBindings: { connectorsOff: [""] } }),
+    ).rejects.toThrow("connector exclusions");
+  });
+
   it("propagates a source task agent role when creating a new routine task", async () => {
     const createTask = vi.fn().mockResolvedValue({ id: "new-task" });
     routineService = new RoutineServiceCtor({

@@ -5,6 +5,7 @@
  * child processes and communicate via JSON-RPC over stdin/stdout.
  */
 
+import { salesforceChannel } from "../../oauth/salesforce-refresh";
 import { createHash } from "node:crypto";
 import { getUserDataDir } from "../../../utils/user-data-dir";
 import { spawn, ChildProcess } from "child_process";
@@ -256,12 +257,15 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
           }`,
         );
 
+        const bindSalesforce = salesforceChannel(this.config, processEnv);
         this.process = spawn(spawnCommand.command, spawnCommand.args, {
           cwd: cwd || process.cwd(),
           env: processEnv,
-          stdio: ["pipe", "pipe", "pipe"],
+          stdio: bindSalesforce ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"],
           shell: spawnCommand.shell,
         });
+
+        bindSalesforce?.(this.process);
 
         // Handle stdout (JSON-RPC messages from server)
         this.process.stdout?.on("data", (data: Buffer) => {

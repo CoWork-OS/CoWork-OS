@@ -2,6 +2,7 @@
  * Tests for step failure/verification behavior in TaskExecutor.executeStep
  */
 
+import { CitationTracker } from "../citation/CitationTracker";
 import { FileTools } from "../tools/file-tools";
 import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { GENERATED_HANDOFF_STEP_DESCRIPTION } from "../executor-verification-repair-utils";
@@ -1451,6 +1452,31 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
     step.description = "Verify: confirm the report file exists and does not contain placeholders.";
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
+  it("verifies inline CRM sections without interpreting the verb report as a file", async () => {
+    const runner = createExecutorWithStubs([textResponse("OK")], {}) as Any;
+    runner.task.prompt = runner.task.rawPrompt =
+      "Prepare a Salesforce account brief. Answer in chat without creating files.";
+    const step: Any = {
+      id: "verify-brief",
+      kind: "verification",
+      description:
+        "Verify that all requested sections (contacts/stakeholders, opportunities/deals, cases/issues, tasks/next actions) are present and report any unavailable or truncated sections with their record links.",
+      status: "pending",
+    };
+    runner.plan = { description: "Account brief", steps: [step] };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("none");
+    await runner.executeStep(step);
+    expect(step.status, step.error).toBe("completed");
+    expect(runner.toolRegistry.executeTool).not.toHaveBeenCalled();
+    for (const description of [
+      "Verify that the report exists and report missing sections.",
+      "Verify that the CSV was saved, then report any missing records.",
+      "Verify the report file is present and report results in chat.",
+    ]) {
+      expect(runner.resolveVerificationModeForStep({ ...step, description })).toBe("artifact_file");
+    }
   });
 
   it("accepts artifact verification evidence from file inspection tools when step text is generic", async () => {
@@ -6009,6 +6035,242 @@ relationship_memory:
 
     expect(step.status).toBe("failed");
     expect(step.error).toContain("Verification failed");
+  });
+
+  it.each([
+    ["verified", textResponse("OK"), "completed"],
+    ["verified", textResponse("FAIL_BLOCKING"), "failed"],
+    ["verified", textResponse("OK but the fields differ"), "failed"],
+    ["verified", toolUseResponse("mcp_salesforce.update_record", {}), "failed"],
+    ["unavailable", textResponse("OK"), "failed"],
+  ] as const)(
+    "rechecks a malformed Salesforce verdict without tools (%s, %#)",
+    async (receipt, reply, status) => {
+      const draft = "The built-in read-back confirmed the Description matches.\n\nOK";
+      const runner = createExecutorWithStubs([textResponse(draft)], {}) as Any;
+      runner.task.prompt = "Update only the Salesforce Account Description.";
+      runner.getSalesforceUpdateAudit = () =>
+        receipt === "verified" ? "Read-back matched 1 requested field." : "";
+      runner.createMessageWithTimeout = vi.fn().mockResolvedValue(reply);
+      runner.callLLMWithRetry
+        .mockImplementationOnce(async () => textResponse(draft))
+        .mockImplementationOnce((send: () => Promise<LLMResponse>) => send());
+      const step: Any = {
+        id: "verify-update",
+        description: "Final verification: confirm the read-back matches Description.",
+        status: "pending",
+        kind: "verification",
+      };
+      runner.plan = { description: "Plan", steps: [step] };
+
+      await runner.executeStep(step);
+
+      expect(step.status, String(step.error || "")).toBe(status);
+      expect(runner.createMessageWithTimeout).toHaveBeenCalledTimes(receipt === "verified" ? 1 : 0);
+      expect(runner.createMessageWithTimeout.mock.calls[0]?.[0].tools).toBeUndefined();
+      expect(runner.toolRegistry.executeTool).not.toHaveBeenCalled();
+    },
+  );
+
+  it("grounds intermediate Salesforce output before reuse and checkpoint recovery", () => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    runner.lastUserMessage = "In Salesforce, is a subscription blocking the deal? Read only.";
+    runner.citationTracker = new CitationTracker("review");
+    const url = "https://demo.my.salesforce.com/lightning/r/Opportunity/006000000000001/view";
+    runner.citationTracker.addFromConnector("salesforce.work_queue", [
+      { url, title: "Opportunity", sourceLabel: "Salesforce", snippet: "" },
+    ]);
+    runner.citationTracker.salesforceFacts.add(
+      url,
+      "Opportunity",
+      { StageName: "Prospecting" },
+      false,
+    );
+    const draft = "No subscription exists. The renewal has stalled because the invoice is unpaid.";
+    const step = { id: "1", description: "Find the opportunity", status: "completed" };
+    runner.plan = { description: "Plan", steps: [step] };
+    runner.recordAssistantOutput(
+      [{ role: "assistant", content: [{ type: "text", text: draft }] }],
+      step,
+    );
+    for (const text of [
+      runner.lastNonVerificationOutput,
+      runner.stepDeliverableOutputs.get(step.id).text,
+      runner.buildBestKnownOutcomeSnapshot(draft).resultSummary,
+    ]) {
+      expect(text).toContain("Prospecting");
+      expect(text).toContain("unverified");
+      expect(text).not.toContain("unpaid");
+    }
+  });
+
+  it("rejects a contradictory initial Salesforce read-back without repeating the write", async () => {
+    const runner = createExecutorWithStubs(
+      [textResponse("OK but the read-back returned the wrong Description.")],
+      {},
+    ) as Any;
+    runner.task.prompt = "Update only the Salesforce Account Description.";
+    runner.getSalesforceUpdateAudit = () => "Read-back matched 1 requested field.";
+    const step: Any = {
+      id: "verify-update",
+      description: "Final verification: confirm the read-back matches Description.",
+      status: "pending",
+      kind: "verification",
+    };
+    runner.plan = { description: "Plan", steps: [step] };
+    await runner.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(runner.toolRegistry.executeTool).not.toHaveBeenCalled();
+  });
+
+  describe("live Salesforce fact finding", () => {
+    const prompt =
+      "In Salesforce, is the Northwind subscription blocking the Northwind renewal opportunity? Check the live subscription and open deal. Give a brief answer in this chat with the status and record links. Read only.";
+    const description =
+      "Verify if the status or dates of the live subscription record contain a block (e.g., Closed/Lost, Expired, Active with an expiry before the renewal close date) on the opportunity.";
+    const org = "https://demo.my.salesforce.com";
+    const dealUrl = org + "/lightning/r/Opportunity/006000000000001/view";
+    const planUrl = org + "/lightning/r/Subscription__c/a00000000000001/view";
+
+    function prepare(text: string) {
+      const runner = createExecutorWithStubs([textResponse(text)], {}) as Any;
+      runner.task.rawPrompt = runner.task.prompt = runner.lastUserMessage = prompt;
+      runner.citationTracker = new CitationTracker("inquiry");
+      const facts = runner.citationTracker.salesforceFacts;
+      facts.add(
+        dealUrl,
+        "Opportunity",
+        { Name: "Northwind renewal", StageName: "Prospecting" },
+        false,
+      );
+      facts.add(
+        planUrl,
+        "Subscription__c",
+        { Name: "Northwind subscription", Status__c: "Trial42" },
+        false,
+      );
+      runner.citationTracker.addFromConnector(
+        "salesforce.search_crm",
+        [dealUrl, planUrl].map((url) => ({
+          url,
+          title: "Record",
+          snippet: "",
+          sourceLabel: "Salesforce",
+        })),
+      );
+      const step: Any = {
+        id: "verify-finding",
+        description,
+        kind: "verification",
+        status: "pending",
+      };
+      runner.plan = { description: "Plan", steps: [step] };
+      return { runner, step, facts };
+    }
+
+    it("accepts a supported unknown even when the planner speculates about expiry", async () => {
+      const { runner, step } = prepare(
+        "The subscription status is Trial42. No relationship or expiry is shown. A blocker is unverified.",
+      );
+      expect(runner.isReadOnlyFactFindingVerificationStep(step)).toBe(true);
+      const ask = vi.spyOn(runner, "requestLLMResponseWithAdaptiveBudget");
+      await runner.executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      const request = JSON.stringify(ask.mock.calls);
+      expect(request).toContain("READ-ONLY FACT-FINDING RESPONSE");
+      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ forceNoTools: true }));
+      for (const value of ["Trial42", "Prospecting", planUrl, dealUrl]) {
+        expect(request).toContain(value);
+      }
+      expect(request).not.toMatch(/VERIFICATION MODE:|INTERNAL VERIFICATION RESPONSE/);
+      const answer = runner.prepareAnswerCitations("[Deal](" + dealUrl + ")").text;
+      for (const field of ["unverified", "Trial42", "Prospecting", dealUrl, planUrl])
+        expect(answer).toContain(field);
+      expect(runner.toolRegistry.executeTool).not.toHaveBeenCalled();
+    });
+
+    it("keeps an explicit failed lookup blocking", async () => {
+      const { runner, step } = prepare("FAIL_BLOCKING: Salesforce access denied.");
+      await runner.executeStep(step);
+      expect(step.status).toBe("failed");
+    });
+
+    it.each([true, false])(
+      "verifies the live status and links directly (match = %s)",
+      async (valid) => {
+        const { runner, step, facts } = prepare("A model verdict is not expected.");
+        step.description =
+          "Verification: Confirm that both records were found and that all cited statuses and links are from the live search results; flag any unavailable or ambiguous fields.";
+        const answer = runner.prepareAnswerCitations("[Deal](" + dealUrl + ")").text;
+        const matches = (text: string) => facts.matchesDealAnswer(prompt, text);
+        expect(matches(answer)).toBe(true);
+        expect(matches(answer.replace(dealUrl, planUrl))).toBe(false);
+        expect(matches(answer.replace("Trial42", "Expired"))).toBe(false);
+        expect(matches(answer + " This definitely caused a delay.")).toBe(false);
+        runner.lastNonVerificationOutput = valid ? answer : answer.replace("Trial42", "Expired");
+        const ask = vi.spyOn(runner, "requestLLMResponseWithAdaptiveBudget");
+        await runner.executeStep(step);
+        expect(step.status, String(step.error || "")).toBe(valid ? "completed" : "failed");
+        expect(ask).not.toHaveBeenCalled();
+        if (!valid) expect(step.error).toContain("does not match the live Salesforce records");
+        expect(
+          facts.verifyDealCitations(prompt, step.description + " Verify the expiry date.", answer),
+        ).toBeUndefined();
+      },
+    );
+
+    it("keeps incomplete Salesforce results subject to verification", () => {
+      const { runner, step, facts } = prepare("");
+      expect(facts.hasRequestedDealFields(prompt)).toBe(true);
+      expect(facts.hasRequestedDealFields(prompt + " Include the account owner.")).toBe(false);
+      expect(facts.hasRequestedDealFields(prompt + " Check the expiry date.")).toBe(false);
+      runner.lastUserMessage =
+        "Using Salesforce, check the current Northwind subscription and deal. Why is the deal stalled? Read-only.";
+      step.description = "Verify whether the subscription caused the deal to stall.";
+      expect(runner.isReadOnlyFactFindingVerificationStep(step)).toBe(true);
+      facts.noteSection({ object: "Subscription__c", hasMore: true }, true);
+      expect(facts.hasRequestedDealFields(prompt)).toBe(false);
+      expect(runner.isReadOnlyFactFindingVerificationStep(step)).toBe(false);
+      expect(facts.dealObservations(runner.lastUserMessage)).toBeUndefined();
+    });
+
+    it("does not excuse an explicit expiry request, deliverable check, or write", () => {
+      const { runner, step } = prepare("");
+      const check = (description: string) =>
+        runner.isReadOnlyFactFindingVerificationStep({ ...step, description });
+      expect(check("Verify if the answer correctly cites the subscription blocker.")).toBe(false);
+      expect(check("Verify if the opportunity blocker update succeeded.")).toBe(false);
+      runner.lastUserMessage = prompt + " Check the expiry date.";
+      expect(check(description)).toBe(false);
+      runner.lastUserMessage = "In Salesforce, update the live subscription blocking the deal.";
+      expect(check(description)).toBe(false);
+    });
+
+    it("requires complete, unique evidence for the requested records in the same org and turn", () => {
+      const { runner, step, facts } = prepare("");
+      const check = () => runner.isReadOnlyFactFindingVerificationStep(step);
+      const addPlan = (url: string, name: string, status?: string) =>
+        facts.add(url, "Subscription__c", { Name: name, Status__c: status }, false);
+      addPlan(planUrl, "Northwind subscription");
+      expect(check()).toBe(false);
+      addPlan(planUrl, "Other subscription", "Active");
+      expect(check()).toBe(false);
+      addPlan(planUrl, "Northwind subscription", "Trial42");
+      expect(check()).toBe(true);
+      addPlan(planUrl.replace("demo.", "other."), "Northwind subscription", "Trial42");
+      expect(check()).toBe(false);
+      facts.clear();
+      expect(check()).toBe(false);
+      addPlan(planUrl, "Northwind subscription", "Trial42");
+      expect(check()).toBe(false);
+      facts.add(
+        dealUrl.replace("demo.", "other."),
+        "Opportunity",
+        { Name: "Northwind", StageName: "Open" },
+        false,
+      );
+      expect(check()).toBe(false);
+    });
   });
 
   it("accepts an evidence-based finding from a read-only factual verification step", async () => {

@@ -1,3 +1,10 @@
+import {
+  SALESFORCE_OBJECTS,
+  parseSalesforceMappings,
+  salesforceOrigin,
+  type SalesforceSetup,
+} from "../../shared/salesforce";
+import "./SalesforceSetup.css";
 import { ModalDialog } from "./ModalDialog";
 import { useMemo, useState } from "react";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
@@ -32,10 +39,36 @@ export function ConnectorSetupModal({
   onClose,
   onSaved,
 }: ConnectorSetupModalProps) {
-  const [mode, setMode] = useState<"oauth" | "manual">("oauth");
+  const [mode, setMode] = useState<"oauth" | "manual">(
+    provider === "salesforce" &&
+      (window.coworkBrowserHost ||
+        (initialEnv.SALESFORCE_ACCESS_TOKEN && !initialEnv.SALESFORCE_REFRESH_TOKEN))
+      ? "manual"
+      : "oauth",
+  );
   const [saving, setSaving] = useState(false);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
+
+  const sfConfigured = Boolean(
+    initialEnv.SALESFORCE_ACCESS_TOKEN || initialEnv.SALESFORCE_REFRESH_TOKEN,
+  );
+  const savedAccess = initialEnv.SALESFORCE_ACCESS_MODE ?? (sfConfigured ? "write" : "guided");
+  const [sfAccess, setSfAccess] = useState<SalesforceSetup["accessMode"]>(
+    savedAccess === "write" || savedAccess === "read" ? savedAccess : "guided",
+  );
+  const [sfObjects, setSfObjects] = useState(() => {
+    const saved = initialEnv.SALESFORCE_GUIDED_OBJECTS?.split(",").map((key) => key.trim());
+    return SALESFORCE_OBJECTS.filter((key) => !saved || saved.includes(key));
+  });
+  const [sfCustom, setSfCustom] = useState(initialEnv.SALESFORCE_CUSTOM_OBJECTS || "");
+  let sfMappingError = "";
+  try {
+    parseSalesforceMappings(sfCustom);
+  } catch (error) {
+    sfMappingError = (error as Error).message;
+  }
+  const sfInvalid = sfAccess === "guided" && (!sfObjects.length || !!sfMappingError);
 
   // Salesforce fields
   const [sfClientId, setSfClientId] = useState(initialEnv.SALESFORCE_CLIENT_ID || "");
@@ -45,7 +78,9 @@ export function ConnectorSetupModal({
   );
   const [sfScopes, setSfScopes] = useState("api refresh_token");
   const [sfInstanceUrl, setSfInstanceUrl] = useState(initialEnv.SALESFORCE_INSTANCE_URL || "");
-  const [sfAccessToken, setSfAccessToken] = useState(initialEnv.SALESFORCE_ACCESS_TOKEN || "");
+  const [sfAccessToken, setSfAccessToken] = useState(
+    initialEnv.SALESFORCE_REFRESH_TOKEN ? "" : initialEnv.SALESFORCE_ACCESS_TOKEN || "",
+  );
 
   // Jira fields
   const [jiraClientId, setJiraClientId] = useState(initialEnv.JIRA_CLIENT_ID || "");
@@ -136,8 +171,9 @@ export function ConnectorSetupModal({
   const reconnectServer = async () => {
     try {
       await invokeMcpApi("disconnectMCPServer", serverId);
-    } catch {
-      // ignore
+    } catch (error) {
+      // Do not report a scope change as active if the old process may still be running.
+      if (isSalesforce) throw error;
     }
     await invokeMcpApi("connectMCPServer", serverId);
   };
@@ -146,7 +182,18 @@ export function ConnectorSetupModal({
     setSaving(true);
     try {
       const merged = sanitizeEnv(env);
-      await invokeMcpApi("updateMCPServer", serverId, { env: merged });
+      if (isSalesforce) {
+        if (sfInvalid) throw new Error(sfMappingError || "Select at least one Salesforce object.");
+        merged.SALESFORCE_INSTANCE_URL = salesforceOrigin(merged.SALESFORCE_INSTANCE_URL);
+        merged.SALESFORCE_ACCESS_MODE = sfAccess;
+        merged.SALESFORCE_CUSTOM_OBJECTS = sfMappingError ? "" : sfCustom.trim();
+        if (sfObjects.length) merged.SALESFORCE_GUIDED_OBJECTS = sfObjects.join(",");
+        else delete merged.SALESFORCE_GUIDED_OBJECTS;
+      }
+      await invokeMcpApi("updateMCPServer", serverId, {
+        env: merged,
+        ...(isSalesforce ? { enabled: true } : {}),
+      });
       await reconnectServer();
       onSaved();
       onClose();
@@ -161,22 +208,19 @@ export function ConnectorSetupModal({
     setOauthBusy(true);
     setOauthError(null);
     try {
-      const result = await window.electronAPI.startConnectorOAuth({
-        provider: "salesforce",
+      await window.electronAPI.authorizeSalesforce({
+        serverId,
         clientId: sfClientId,
         clientSecret: sfClientSecret,
         scopes: parseScopes(sfScopes),
-        loginUrl: sfLoginUrl,
+        loginUrl: salesforceOrigin(sfLoginUrl),
+        accessMode: sfAccess,
+        objects: sfObjects,
+        customObjects: sfMappingError ? "" : sfCustom.trim(),
       });
-
-      await saveEnv({
-        SALESFORCE_ACCESS_TOKEN: result.accessToken,
-        SALESFORCE_REFRESH_TOKEN: result.refreshToken || "",
-        SALESFORCE_INSTANCE_URL: result.instanceUrl || sfInstanceUrl,
-        SALESFORCE_CLIENT_ID: sfClientId,
-        SALESFORCE_CLIENT_SECRET: sfClientSecret,
-        SALESFORCE_LOGIN_URL: sfLoginUrl,
-      });
+      await reconnectServer();
+      onSaved();
+      onClose();
     } catch (error: Any) {
       setOauthError(error.message || "Salesforce OAuth failed");
     } finally {
@@ -269,7 +313,7 @@ export function ConnectorSetupModal({
     setOauthError(null);
     try {
       const result = await window.electronAPI.startConnectorOAuth({
-        provider,
+        provider: "google-workspace",
         clientId: googleClientId,
         clientSecret: googleClientSecret,
         scopes: [
@@ -297,6 +341,8 @@ export function ConnectorSetupModal({
         SALESFORCE_INSTANCE_URL: sfInstanceUrl,
         SALESFORCE_ACCESS_TOKEN: sfAccessToken,
         SALESFORCE_REFRESH_TOKEN: "",
+        SALESFORCE_CLIENT_ID: "",
+        SALESFORCE_CLIENT_SECRET: "",
       });
     } else if (isJira) {
       await saveEnv({
@@ -353,7 +399,11 @@ export function ConnectorSetupModal({
       <ModalDialog
         onClose={onClose}
         aria-label={`${serverName} setup`}
-        className="mcp-modal connector-setup-modal"
+        className={
+          isSalesforce
+            ? "mcp-modal connector-setup-modal salesforce-setup"
+            : "mcp-modal connector-setup-modal"
+        }
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mcp-modal-header">
@@ -374,11 +424,88 @@ export function ConnectorSetupModal({
           </button>
         </div>
         <div className="mcp-modal-content">
+          {isSalesforce && (
+            <fieldset className="settings-field salesforce-access" disabled={saving || oauthBusy}>
+              <label htmlFor="salesforce-access">CRM access</label>
+              <select
+                id="salesforce-access"
+                className="settings-input"
+                value={sfAccess}
+                onChange={(event) =>
+                  setSfAccess(event.target.value as SalesforceSetup["accessMode"])
+                }
+              >
+                <option value="guided">Guided reads</option>
+                <option value="read">All reads, including SOQL</option>
+                <option value="write">All reads, create and update</option>
+              </select>
+              {sfAccess === "guided" ? (
+                <>
+                  <p className="settings-hint">
+                    Choose objects for lookups, account briefs and work queues. Custom queries and
+                    writes are off.
+                  </p>
+                  <div className="salesforce-objects">
+                    {SALESFORCE_OBJECTS.map((object) => (
+                      <label key={object}>
+                        <input
+                          type="checkbox"
+                          checked={sfObjects.includes(object)}
+                          onChange={(event) =>
+                            setSfObjects(
+                              event.target.checked
+                                ? [...sfObjects, object]
+                                : sfObjects.filter((item) => item !== object),
+                            )
+                          }
+                        />
+                        {object}
+                      </label>
+                    ))}
+                  </div>
+                  {!sfObjects.length && <p role="alert">Select at least one object.</p>}
+                  <details open={sfCustom.length > 0 || undefined}>
+                    <summary>Custom objects for search</summary>
+                    <p className="settings-hint">
+                      Enter one object per line. Search includes its ID, name and the fields you
+                      list.
+                    </p>
+                    <textarea
+                      aria-label="Custom Salesforce objects and fields"
+                      rows={3}
+                      maxLength={500}
+                      placeholder="Subscription__c: Status__c, RenewalDate__c"
+                      value={sfCustom}
+                      onChange={(event) => setSfCustom(event.target.value)}
+                    />
+                    {sfMappingError && <p role="alert">{sfMappingError}</p>}
+                  </details>
+                </>
+              ) : (
+                <p className="settings-hint">
+                  Queries can read any object and field available to the connected Salesforce user.{" "}
+                  {sfAccess === "write"
+                    ? "Record changes follow CoWork approval rules."
+                    : "Writes are off."}
+                </p>
+              )}
+              {sfConfigured && (
+                <button
+                  className="button-secondary button-small"
+                  disabled={sfInvalid}
+                  onClick={() => saveEnv({})}
+                >
+                  Save access and reconnect
+                </button>
+              )}
+            </fieldset>
+          )}
           <div className="settings-field">
             <label>Setup Method</label>
             <div className="connector-mode-toggle">
               <button
                 className={`button-small ${mode === "oauth" ? "button-primary" : "button-secondary"}`}
+                disabled={isSalesforce && window.coworkBrowserHost === true}
                 onClick={() => setMode("oauth")}
               >
                 OAuth
@@ -392,6 +519,11 @@ export function ConnectorSetupModal({
             </div>
           </div>
 
+          {isSalesforce && window.coworkBrowserHost && (
+            <p className="settings-hint">
+              Open the desktop app to authorize with Salesforce OAuth.
+            </p>
+          )}
           {mode === "oauth" && isSalesforce && (
             <>
               <div className="settings-field">
@@ -410,6 +542,10 @@ export function ConnectorSetupModal({
                   value={sfClientSecret}
                   onChange={(e) => setSfClientSecret(e.target.value)}
                 />
+                <p className="settings-hint">
+                  CoWork uses PKCE (S256). Leave this blank only if your Salesforce app allows
+                  sign-in and token refresh without a secret.
+                </p>
               </div>
               <div className="settings-field">
                 <label>Login URL</label>
@@ -418,7 +554,10 @@ export function ConnectorSetupModal({
                   value={sfLoginUrl}
                   onChange={(e) => setSfLoginUrl(e.target.value)}
                 />
-                <p className="settings-hint">Use https://test.salesforce.com for sandbox orgs.</p>
+                <p className="settings-hint">
+                  Use https://login.salesforce.com for Developer Edition and production, or
+                  https://test.salesforce.com for a sandbox.
+                </p>
               </div>
               <div className="settings-field">
                 <label>Scopes</label>
@@ -428,12 +567,12 @@ export function ConnectorSetupModal({
                   onChange={(e) => setSfScopes(e.target.value)}
                 />
               </div>
-              <p className="settings-hint">Redirect URI: http://127.0.0.1:18765/oauth/callback</p>
+              <p className="settings-hint">Redirect URI: http://localhost:18765/oauth/callback</p>
               <div className="connector-setup-actions">
                 <button
                   className="button-primary"
                   onClick={handleSalesforceOAuth}
-                  disabled={oauthBusy || !sfClientId || !sfClientSecret}
+                  disabled={saving || sfInvalid || oauthBusy || !sfClientId.trim()}
                 >
                   {oauthBusy ? "Authorizing..." : "Authorize Salesforce"}
                 </button>
@@ -683,7 +822,7 @@ export function ConnectorSetupModal({
                 <button
                   className="button-primary"
                   onClick={handleManualSave}
-                  disabled={!sfInstanceUrl || !sfAccessToken || saving}
+                  disabled={sfInvalid || !sfInstanceUrl || !sfAccessToken || saving}
                 >
                   {saving ? "Saving..." : "Save Salesforce Credentials"}
                 </button>

@@ -5,6 +5,11 @@ import {
   MAX_CONNECTOR_ID_LENGTH,
   mergeConnectorsOff,
 } from "../../shared/connectors-off";
+import {
+  MAX_TASK_CONTEXT_WINDOW,
+  MIN_TASK_CONTEXT_WINDOW,
+  TASK_REASONING_EFFORTS,
+} from "../../shared/task-model-options";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
@@ -284,6 +289,19 @@ export const AgentConfigSchema = z
     providerType: z.enum(LLM_PROVIDER_TYPES).optional(),
     modelKey: z.string().max(200).optional(),
     modelPinned: z.boolean().optional(),
+    modelOptions: z
+      .object({
+        reasoningEffort: z.enum(TASK_REASONING_EFFORTS).optional(),
+        contextWindow: z
+          .number()
+          .int()
+          .min(MIN_TASK_CONTEXT_WINDOW)
+          .max(MAX_TASK_CONTEXT_WINDOW)
+          .optional(),
+        replayReasoning: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     llmProfile: LlmProfileSchema.optional(),
     llmProfileForced: z.boolean().optional(),
     llmProfileHint: LlmProfileSchema.optional(),

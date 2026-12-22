@@ -77,6 +77,7 @@ import {
   type ProviderCatalogEntry,
 } from "../../../shared/llm-provider-catalog";
 import { withLlmModelSelectionMetadata } from "../../../shared/llm-model-selection";
+import { taskModelOptionsFor } from "../../../shared/task-model-options";
 import { resolveModelPreferenceToModelKey } from "../../../shared/agent-preferences";
 import type {
   AgentConfig,
@@ -388,7 +389,9 @@ function parseMaxTokensLimitFromError(error: Any): number | null {
 }
 
 function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfig): LLMProvider {
+  const taskEffort = config.modelOptions?.reasoningEffort;
   const defaultEffort =
+    taskEffort ||
     adapter instanceof BedrockProvider ||
     adapter instanceof OpenRouterProvider ||
     adapter instanceof PiProvider ||
@@ -396,6 +399,10 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
     isGpt63Astra(config.model)
       ? config.reasoningEffort
       : undefined;
+  const taskRequestFields: Pick<LLMRequest, "sendReasoningEffort" | "replayReasoning"> = {
+    ...(taskEffort ? { sendReasoningEffort: true } : {}),
+    ...(config.modelOptions?.replayReasoning ? { replayReasoning: true } : {}),
+  };
   const provider = wrapProviderWithLocalInferenceAdmission(
     adapter,
     resolveLocalInferenceResourceKey(config, resolveCustomProviderId(config.type)),
@@ -429,10 +436,13 @@ function wrapProviderForInference(adapter: LLMProvider, config: LLMProviderConfi
       };
     },
     async createMessage(originalRequest: LLMRequest): Promise<LLMResponse> {
-      const request =
-        defaultEffort && originalRequest.reasoningEffort === undefined
-          ? { ...originalRequest, reasoningEffort: defaultEffort }
-          : originalRequest;
+      const request = {
+        ...originalRequest,
+        ...(defaultEffort && originalRequest.reasoningEffort === undefined
+          ? { reasoningEffort: defaultEffort }
+          : {}),
+        ...taskRequestFields,
+      };
       const callId = ++llmCallLogCounter;
       const startedAt = Date.now();
       const model = request.model || config.model;
@@ -1930,12 +1940,18 @@ export class LLMProviderFactory {
   static resolveDelegatedModelConfig(
     parent: AgentConfig | undefined,
     requestedClaudeKey?: string,
-  ): Pick<AgentConfig, "providerType" | "modelKey" | "modelPinned"> {
+  ): Pick<AgentConfig, "providerType" | "modelKey" | "modelPinned" | "modelOptions"> {
     if (!requestedClaudeKey && !parent?.modelPinned) return {};
     const active = this.resolveTaskModelSelection(parent);
+    const modelOptions = taskModelOptionsFor(parent, active);
     const inherited =
       parent?.modelPinned && active.modelSource === "explicit_override"
-        ? { providerType: active.providerType, modelKey: active.modelKey, modelPinned: true }
+        ? {
+            providerType: active.providerType,
+            modelKey: active.modelKey,
+            modelPinned: true,
+            ...(modelOptions ? { modelOptions } : {}),
+          }
         : {};
     if (!requestedClaudeKey) return inherited;
     const providerType = active.providerType;
@@ -2562,12 +2578,14 @@ export class LLMProviderFactory {
       settings,
       providerType,
     )?.reasoningEffort;
+    const savedOrTaskEffort = overrideConfig?.modelOptions?.reasoningEffort ?? routingEffort;
     const config: LLMProviderConfig = {
       type: providerType,
       model: resolvedModel,
       reasoningEffort:
         overrideConfig?.reasoningEffort ??
-        (routingEffort === "extra_high" ? "xhigh" : routingEffort),
+        (savedOrTaskEffort === "extra_high" ? "xhigh" : savedOrTaskEffort),
+      modelOptions: overrideConfig?.modelOptions,
       // Anthropic config - from settings only
       anthropicApiKey:
         normalizeSecret(overrideConfig?.anthropicApiKey) ||

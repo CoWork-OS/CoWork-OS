@@ -142,6 +142,23 @@ The choice is pinned to that task only, the same way the model picker in an open
 
 With `--remote`, `--model` is required and the remote node resolves the pin against its own settings. If that provider is not configured on the node, the task runs on the node's global model and logs a warning.
 
+These flags set how the run calls its model. They apply to that task and its sub-agents on the same model, and are dropped if the conversation later moves to another model:
+
+| Flag | What it does |
+| --- | --- |
+| `--effort <level>` | Asks the model for this reasoning effort: `none`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` or `extra_high`. A custom OpenAI-compatible endpoint gets the level as `reasoning_effort`, exactly as written (`extra_high` goes out as `xhigh`); without the flag such an endpoint gets no effort, because some servers reject the field. Not available for Ollama and Mixture-of-Agents presets. |
+| `--context-window <tokens>` | The model's context window. Use it for a model CoWork does not know, which is otherwise treated as having 100,000 tokens. |
+| `--max-output-tokens <tokens>` | The output limit of each model call, up to what the model allows. |
+| `--replay-reasoning` | Sends the model's earlier `reasoning_content` back with the conversation on Chat Completions endpoints that expect it. |
+
+```bash
+cowork providers configure openai-compatible --base-url http://127.0.0.1:8000/v1 --model my-model
+cowork run "fix the failing test" --provider openai-compatible --model my-model \
+  --effort high --context-window 262144 --max-output-tokens 65536 --replay-reasoning
+```
+
+An unreadable value stops the run before the task is created.
+
 ### Keys from a password manager
 
 Provider keys and MCP connector secrets saved as password manager references (`op://`, `bws://`,

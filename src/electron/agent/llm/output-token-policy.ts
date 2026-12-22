@@ -535,7 +535,10 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
     input.system,
     messageAndSystemTokens,
   );
-  const knownContext = normalizePositiveInteger(catalog?.context ?? model?.context);
+  // A window the task gave for this model wins over the catalogue's.
+  const knownContext = normalizePositiveInteger(
+    input.contextManager?.declaredContextWindow ?? catalog?.context ?? model?.context,
+  );
   const contextLimit = minimumLimit(
     runtimeContext === null ? null : Math.max(0, runtimeContext - otherInput),
     knownContext === null ? null : Math.max(0, knownContext - inputEstimateTokens),

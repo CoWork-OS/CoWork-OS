@@ -1192,17 +1192,23 @@ export class ContextManager {
   private maxInputTokens: number;
   private tokenizerInflation: number;
   private contextWindowLimit?: () => number | undefined;
+  /** The window the task gave for this model, if any. */
+  readonly declaredContextWindow?: number;
 
   /**
    * @param opts.contextWindowLimit Runtime window the serving backend actually
    *   uses (for example Ollama's num_ctx); the budget never exceeds it.
+   * @param opts.contextWindow The window the task gave for this model; replaces the
+   *   built-in value, which is a guess for models CoWork does not know.
    */
   constructor(
     modelKey: string = "default",
-    opts?: { contextWindowLimit?: () => number | undefined },
+    opts?: { contextWindowLimit?: () => number | undefined; contextWindow?: number },
   ) {
     this.modelKey = modelKey;
-    this.maxTokens = inferModelLimit(modelKey) || MODEL_LIMITS.default;
+    this.declaredContextWindow = opts?.contextWindow;
+    this.maxTokens =
+      this.declaredContextWindow || inferModelLimit(modelKey) || MODEL_LIMITS.default;
     // These GPT-6 models have distinct context and input limits.
     this.maxInputTokens = isGpt6FixedEffortModel(modelKey) ? 922_000 : Infinity;
     this.tokenizerInflation = getTokenizerInflation(modelKey);

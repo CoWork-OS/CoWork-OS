@@ -45,6 +45,11 @@ import {
 import { classifyRunOutcome } from "../shared/run-outcome";
 import { followRemoteTask } from "./follow-task";
 import { buildRemoteRunModelPin } from "./run-model-pin";
+import {
+  assertEffortSupported,
+  resolveRunModelSettings,
+  type RunModelFlags,
+} from "./run-model-options";
 import { discoverLocalControlPlane } from "./local-control-plane-discovery";
 import { loadDrillFixture, replayInterruptDrill, runLiveInterruptDrill } from "./drill";
 import {
@@ -97,6 +102,9 @@ const VALUE_FLAGS = new Set([
   "--workspace",
   "--cwd",
   "--timeout-ms",
+  "--effort",
+  "--context-window",
+  "--max-output-tokens",
   "--limit",
   "--model",
   "--api-key",
@@ -766,6 +774,13 @@ async function runTask(ctx: CommandContext): Promise<number> {
     provider: getFlag(ctx.parsed, "--provider"),
     model: getFlag(ctx.parsed, "--model"),
   });
+  const modelSettings = resolveRunModelSettings(readRunModelFlags(ctx.parsed));
+  if (modelSettings?.modelOptions && !modelPin) {
+    throw new Error(
+      "With --remote, --effort, --context-window and --replay-reasoning need --model too.",
+    );
+  }
+  if (modelPin?.providerType) assertEffortSupported(modelSettings, modelPin.providerType);
   const client = await connectedClient(ctx);
   try {
     const cwd = path.resolve(getFlag(ctx.parsed, "--cwd") || process.cwd());
@@ -782,7 +797,7 @@ async function runTask(ctx: CommandContext): Promise<number> {
       ...(getFlag(ctx.parsed, "--permission-mode")
         ? { permissionMode: getFlag(ctx.parsed, "--permission-mode") }
         : {}),
-      ...(modelPin ? { agentConfig: modelPin } : {}),
+      ...(modelPin || modelSettings ? { agentConfig: { ...modelPin, ...modelSettings } } : {}),
     };
     const created = await client.request(METHODS.TASK_CREATE, params, 30000);
     const receipt = created as Payload | null;
@@ -866,6 +881,17 @@ async function runDirectDetachedTaskProcess(ctx: CommandContext, prompt: string)
   return 0;
 }
 
+function readRunModelFlags(parsed: ParsedArgs): RunModelFlags {
+  const read = (flag: string) =>
+    hasFlag(parsed, flag) ? (getFlag(parsed, flag) ?? "") : undefined;
+  return {
+    effort: read("--effort"),
+    contextWindow: read("--context-window"),
+    maxOutputTokens: read("--max-output-tokens"),
+    replayReasoning: hasFlag(parsed, "--replay-reasoning"),
+  };
+}
+
 /** Arguments for the local direct runner (`direct-run.ts`) behind `cowork run`. */
 export function buildDirectTaskArgs(parsed: ParsedArgs, prompt: string): string[] {
   return [
@@ -887,6 +913,12 @@ export function buildDirectTaskArgs(parsed: ParsedArgs, prompt: string): string[
     // Pins this run's model on the task; the global default model stays as it is.
     ...(getFlag(parsed, "--provider") ? ["--provider", getFlag(parsed, "--provider")!] : []),
     ...(getFlag(parsed, "--model") ? ["--model", getFlag(parsed, "--model")!] : []),
+    // Request settings for that model. A flag without a value is forwarded, so the runner
+    // refuses it instead of running with the default.
+    ...["--effort", "--context-window", "--max-output-tokens"].flatMap((flag) =>
+      hasFlag(parsed, flag) ? [flag, getFlag(parsed, flag) ?? ""] : [],
+    ),
+    ...(hasFlag(parsed, "--replay-reasoning") ? ["--replay-reasoning"] : []),
     // Stop with exit code 3 when a person must act (e.g. a PACT sign-in) instead of waiting.
     ...(hasFlag(parsed, "--exit-on-input") ? ["--exit-on-input"] : []),
     // Cancel the task and exit 1 when it runs past this limit. Forwarded even without a
@@ -2487,7 +2519,7 @@ function usage(): void {
       "  cowork daemon start [--background]",
       "  cowork workspace list",
       "  cowork workspace create [path]",
-      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--detach] [--force] [--exit-on-input] [--timeout-ms <ms>]',
+      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--detach] [--force] [--exit-on-input] [--timeout-ms <ms>]',
       '  cowork run "task prompt" --remote [--url <ws-url>] [--token <token>] [--access-profile <id>] [--provider <type>] [--model <id>]',
       "  cowork tail <taskId>",
       "  cowork tasks list [--active] [--cli]",

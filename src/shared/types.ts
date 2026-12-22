@@ -2648,6 +2648,8 @@ export interface AgentConfig {
    * providerType/modelKey authoritative; otherwise tasks follow the global model.
    */
   modelPinned?: boolean;
+  /** Request settings for the pinned model; ignored unless `modelPinned` is set. */
+  modelOptions?: TaskModelOptions;
   /**
    * Optional LLM profile override:
    * - strong: high-capability planning/critical profile
@@ -9742,6 +9744,20 @@ export interface CachedModelInfo {
   contextLength?: number; // For OpenRouter models
   size?: number; // For Ollama models (in bytes)
   reasoningEfforts?: LLMReasoningEffort[];
+}
+
+/**
+ * Request settings for the model a task is pinned to (`cowork run --effort`,
+ * `--context-window`, `--replay-reasoning`). They describe that model only, so they are
+ * dropped when the task moves to another one.
+ */
+export interface TaskModelOptions {
+  /** Sent with every model call, also to endpoints that get no effort by default. */
+  reasoningEffort?: LLMReasoningEffort;
+  /** The model's context window in tokens; replaces the built-in value for this task. */
+  contextWindow?: number;
+  /** Send earlier `reasoning_content` back on Chat Completions endpoints. */
+  replayReasoning?: boolean;
 }
 
 export interface CustomProviderConfig {

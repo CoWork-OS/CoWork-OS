@@ -17037,7 +17037,12 @@ export class AgentDaemon extends EventEmitter {
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
-    const { llmProfileForced: _forced, ...agentConfig } = task.agentConfig || {};
+    // Model options describe the model the task is leaving.
+    const {
+      llmProfileForced: _forced,
+      modelOptions: _modelOptions,
+      ...agentConfig
+    } = task.agentConfig || {};
     this.taskRepo.update(taskId, {
       agentConfig: {
         ...agentConfig,

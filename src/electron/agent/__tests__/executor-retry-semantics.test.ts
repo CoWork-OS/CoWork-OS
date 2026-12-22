@@ -1245,6 +1245,14 @@ describe("TaskExecutor LLM deadlines and output caps", () => {
     expect(executor.applyRetryTokenCap(2_000, 0, 120_000, false)).toBe(2_000);
   });
 
+  it("caps tool calls at 48K tokens unless the task set its own limit", () => {
+    const executor = createDeadlineExecutor(40);
+    expect(executor.applyRetryTokenCap(65_536, 0, 120_000, true)).toBe(48_000);
+
+    executor.task = { ...executor.task, agentConfig: { maxTokens: 65_536 } };
+    expect(executor.applyRetryTokenCap(65_536, 0, 120_000, true)).toBe(65_536);
+  });
+
   it("retries an identical timed-out request at most once", async () => {
     vi.useFakeTimers();
     const executor = createRetryExecutor() as Any;

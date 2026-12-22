@@ -15,7 +15,7 @@ const EXAMPLE = `{
   "hooks": [
     { "event": "after_file_edit", "match": "*.ts", "command": "npx prettier --write \\"$3\\"" },
     { "event": "before_tool", "match": "run_command", "command": "./scripts/check.sh \\"$4\\"" },
-    { "event": "session_end", "command": "npm test" }
+    { "event": "before_finish", "command": "npm test", "timeoutSeconds": 120 }
   ]
 }`;
 
@@ -115,11 +115,12 @@ export function LifecycleHooksPanel() {
   return (
     <div className="lifecycle-hooks">
       <p className="settings-description">
-        Commands a workspace runs before or after the agent's tools, after it edits a file, or when
-        a session finishes. They come from <code>.cowork/policy/hooks.json</code> in the workspace,
-        which the agent can't change. A hook runs only after you approve it here, in the OS sandbox
-        without network, and only where the workspace allows shell commands. A hook that runs before
-        a tool can stop it.
+        Commands a workspace runs before or after the agent's tools, after it edits a file, and
+        before or after a session finishes. They come from <code>.cowork/policy/hooks.json</code> in
+        the workspace, which the agent can't change. A hook runs only after you approve it here, in
+        the OS sandbox without network, and only where the workspace allows shell commands. One that
+        runs before a tool can stop it, and one that runs before a session finishes can send the
+        agent back to fix what it reports, for up to three rounds.
       </p>
       {workspaces.length > 0 && (
         <div className="lifecycle-hooks-toolbar">
@@ -165,8 +166,9 @@ export function LifecycleHooksPanel() {
       {status?.exists && status.error && <p className="settings-description">{status.error}</p>}
       {status?.exists && !status.shellAllowed && status.hooks.length > 0 && (
         <p className="settings-description">
-          This workspace doesn't allow shell commands, so its hooks don't run; one that runs before
-          a tool stops that tool.
+          This workspace doesn't allow shell commands, so its hooks don't run. One that runs before
+          a tool stops that tool, and one that runs before a session finishes makes it a partial
+          result.
         </p>
       )}
       {status && status.hooks.length > 0 && (

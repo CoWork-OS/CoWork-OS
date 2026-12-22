@@ -84,7 +84,7 @@ After every transcription, **read the transcript and check for quality issues be
    ```
 2. **If `medium.en` also fails** (still >20% music tokens or garbled), tell the user the audio is too noisy for local transcription and suggest:
    - Providing lyrics manually as an SRT/VTT file
-   - Using an external API (OpenAI or Groq Whisper — see below)
+   - Using an external API (Groq, or OpenAI until February 26, 2027 — see below)
 3. **Always clean the transcript** before building captions — filter out `♪`/`�` tokens and entries where `text` is a single non-word character. Only real words should reach the caption composition.
 
 ### Cleaning a transcript
@@ -110,21 +110,7 @@ var words = raw.filter(function (w) {
 
 ## Using External Transcription APIs
 
-For the best accuracy, use an external API and import the result:
-
-**OpenAI Whisper API** (recommended for quality):
-
-```bash
-# Generate with word timestamps, then import
-curl https://api.openai.com/v1/audio/transcriptions \
-  -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -F file=@audio.mp3 -F model=whisper-1 \
-  -F response_format=verbose_json \
-  -F "timestamp_granularities[]=word" \
-  -o transcript-openai.json
-
-npx hyperframes transcribe transcript-openai.json
-```
+For the best accuracy, use an external API that returns word timestamps and import the result:
 
 **Groq Whisper API** (fast, free tier available):
 
@@ -137,6 +123,22 @@ curl https://api.groq.com/openai/v1/audio/transcriptions \
   -o transcript-groq.json
 
 npx hyperframes transcribe transcript-groq.json
+```
+
+**OpenAI Whisper API** (stops working on February 26, 2027):
+
+`whisper-1` is the only OpenAI model that returns word timestamps, and OpenAI shuts it down on that date. Its replacements, `gpt-transcribe` and `gpt-live-transcribe`, don't return them, so changing the model name below won't work. From then on, use Groq or a local model.
+
+```bash
+# Generate with word timestamps, then import
+curl https://api.openai.com/v1/audio/transcriptions \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -F file=@audio.mp3 -F model=whisper-1 \
+  -F response_format=verbose_json \
+  -F "timestamp_granularities[]=word" \
+  -o transcript-openai.json
+
+npx hyperframes transcribe transcript-openai.json
 ```
 
 ## If No Transcript Exists

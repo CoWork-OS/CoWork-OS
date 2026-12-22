@@ -1,3 +1,4 @@
+import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -162,6 +163,58 @@ describe("LifecycleHooksService", () => {
     expect(
       service.hooksFor(workspace, "after_file_edit", { filePath: "/elsewhere/a.ts" }),
     ).toHaveLength(0);
+  });
+
+  const FINISH = [
+    { event: "before_finish", command: "npm run lint" },
+    { event: "before_finish", command: "npm test" },
+  ];
+  const approveAll = ({ service, workspace }: ReturnType<typeof setup>) => {
+    for (const hook of service.status(workspace).hooks)
+      service.setApproval(workspace, hook.fingerprint, true);
+  };
+
+  it("runs every before_finish hook, so one round reports all failures", async () => {
+    const setupResult = setup({ hooks: FINISH }, { exitCode: 2 });
+    approveAll(setupResult);
+    const seen: string[] = [];
+    const runs = await setupResult.service.run(
+      setupResult.workspace,
+      "before_finish",
+      {},
+      { onRun: (run) => seen.push(run.hook.command) },
+    );
+    expect(runs.map((run) => run.exitCode)).toEqual([2, 2]);
+    expect(seen).toEqual(["npm run lint", "npm test"]);
+    expect(setupResult.execute.mock.calls[0][1].slice(2, 4)).toEqual([
+      "cowork-hook",
+      "before_finish",
+    ]);
+  });
+
+  it("stops a running hook when the session is stopped, and leaves out the rest", async () => {
+    const setupResult = setup({ hooks: FINISH });
+    approveAll(setupResult);
+    const controller = new AbortController();
+    setupResult.execute.mockImplementation(
+      (_command, _args, options) =>
+        new Promise((resolve) => {
+          const child = spawn("sleep", ["30"], { detached: true });
+          child.on("close", () =>
+            resolve({ exitCode: 1, stdout: "", stderr: "", killed: true, timedOut: false }),
+          );
+          options.onProcess?.(child);
+          controller.abort();
+        }),
+    );
+    const runs = await setupResult.service.run(
+      setupResult.workspace,
+      "before_finish",
+      {},
+      { signal: controller.signal },
+    );
+    expect(runs.map((run) => run.skipped)).toEqual(["stopped", "stopped"]);
+    expect(setupResult.execute).toHaveBeenCalledOnce();
   });
 
   it("ignores a hooks file that is a symlink, and reports a broken one", () => {

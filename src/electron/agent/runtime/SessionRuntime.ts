@@ -566,7 +566,7 @@ export interface SessionRuntimeDeps {
   updateTaskStatus: (status: Task["status"]) => void;
   executePlan: () => Promise<void>;
   verifySuccessCriteria: () => Promise<{ success: boolean; message: string }>;
-  finalizeTaskWithFallback: (resultSummary?: string) => void;
+  finalizeTaskWithFallback: (resultSummary?: string) => void | Promise<void>;
   buildResultSummary: () => string | undefined;
   emitTerminalFailureOnce: (payload: Record<string, unknown>) => void;
   cleanupTools: () => Promise<void>;
@@ -3623,7 +3623,7 @@ export class SessionRuntime {
 
       const pendingSteps = plan.steps.filter((s) => s.status === "pending");
       if (pendingSteps.length === 0) {
-        this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
+        await this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
         return;
       }
 
@@ -3700,7 +3700,7 @@ export class SessionRuntime {
         }
       }
 
-      this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
+      await this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
     } catch (error: Any) {
       if (this.deps.isCancelled()) {
         return;

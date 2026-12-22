@@ -58,6 +58,27 @@ export interface LinkedSourceSnapshot {
   sections: number;
   truncated: boolean;
   lastIndexedAt: number | null;
+  /** Git sources: when the checkout last matched the remote. */
+  lastPulledAt?: number | null;
+  /** Git sources: why the last pull failed (the previous checkout is still searched). */
+  syncError?: string;
+}
+
+/** What the registry, recall and the prompt use of a linked source (local or Git). */
+export interface LinkedNotesSource {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: LinkedMemorySourceKind;
+  snapshot(): LinkedSourceSnapshot;
+  warm(): void;
+  refresh(): Promise<LinkedSourceSnapshot>;
+  search(text: string, limit: number): Promise<LinkedSearchHit[]>;
+  readSection(
+    file: string,
+    index: number,
+  ): Promise<{ file: string; section: LinkedNoteSection; mtimeMs: number } | null>;
+  readPinnedText(): Promise<{ text: string; stamp: string } | null>;
+  dispose(): Promise<void>;
 }
 
 interface CachedFile {
@@ -74,6 +95,11 @@ export interface LocalNotesSourceOptions {
   /** The configured path (a file for `markdown_file`). */
   path: string;
   pathContext?: () => LinkedPathContext;
+  /**
+   * Replaces `linkedSourcePathProblem` for a folder CoWork owns (a Git checkout under the
+   * profile). User-picked locations never set it.
+   */
+  pathProblem?: () => Promise<string | null>;
   /** Watch for changes (default true; tests turn it off). */
   watch?: boolean;
   now?: () => number;
@@ -83,7 +109,7 @@ function toPosix(relative: string): string {
   return relative.split(path.sep).join("/");
 }
 
-export class LocalNotesSource {
+export class LocalNotesSource implements LinkedNotesSource {
   readonly id: string;
   readonly name: string;
   readonly kind: LinkedMemorySourceKind;
@@ -216,11 +242,13 @@ export class LocalNotesSource {
 
   private async scan(): Promise<void> {
     this.dirty = false;
-    const problem = await linkedSourcePathProblem(
-      this.configuredPath,
-      this.kind,
-      this.options.pathContext?.() ?? {},
-    );
+    const problem = this.options.pathProblem
+      ? await this.options.pathProblem()
+      : await linkedSourcePathProblem(
+          this.configuredPath,
+          this.kind,
+          this.options.pathContext?.() ?? {},
+        );
     if (problem) {
       this.problem = problem;
       this.files.clear();

@@ -3,7 +3,12 @@
 **Status.** Delivery step 1 is implemented (2026-12-19): the `linked` recall lane, Markdown
 file, folder and Obsidian vault sources, the prompt section and the settings card. Proven by
 `src/electron/memory/linked/__tests__/linked-memory.test.ts` and
-`src/electron/ipc/__tests__/linked-memory-handlers.test.ts`. Steps 2-6 are proposals.
+`src/electron/ipc/__tests__/linked-memory-handlers.test.ts`. Delivery step 2 (Git repository
+sources) is implemented (2026-12-19), proven by
+`src/electron/memory/linked/__tests__/linked-git.test.ts` (URL and branch rules, clone, pull
+and branch against a local fixture remote, checkout paths, remove), the Git cases in
+`src/electron/ipc/__tests__/linked-memory-handlers.test.ts` and
+`src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Steps 3-6 are proposals.
 
 ### What step 1 does differently from the sections below
 
@@ -28,6 +33,34 @@ file, folder and Obsidian vault sources, the prompt section and the settings car
   memory feature settings, and are changed only through the `linkedMemory:*` channels.
 - **Watching.** chokidar marks a source dirty; a search after a change, or five minutes after
   the last scan, rescans first and re-parses only changed files.
+
+### What step 2 does differently
+
+- **Where.** Checkouts live in `<userData>/linked-memory/<sourceId>` (beside
+  `<userData>/memory-repo`), derived from the source id, never stored as a path. The setting
+  keeps `remoteUrl` and `branch`; `path` is empty. Team repos have no URL (they are folders the
+  user already has), so the URL rules are the memory folder's sync-remote rules
+  (`memoryRepoRemoteUrlProblem`), wrapped by `linkedGitRemoteProblem`, which also requires a URL
+  and refuses a password in an `ssh://` URL. The IPC add payload is zod-checked (a strict
+  union: picked kinds take no URL, `git` takes no path) and then checked with those rules; the
+  stored settings are checked again on load.
+- **Git.** `runMemoryRepoGit` (hooks off, `GIT_*` scrubbed, no prompts, timeouts; `clone` added
+  to its network commands with a 120 s timeout). The clone is shallow and single-branch with
+  `protocol.allow=never` except https and ssh (kept in the checkout's config for later fetches),
+  `core.symlinks=false`, no submodules or tags. A pull is `fetch --depth 1` then
+  `reset --hard @{upstream}`; nothing is committed or pushed.
+- **When.** Clone when the source starts; pull when it starts again, on Refresh, and in the
+  background when a search finds the last pull older than 30 minutes (no timer, and a search
+  never waits on the network). A search during the first clone fails into `laneErrors`.
+- **Status.** `cloning`, `ready` or `error` (the git message with URL user info removed), plus
+  `lastPulledAt`. A failed pull keeps the old checkout searchable and shows `syncError`.
+- **Paths.** The checkout is checked by `linkedCheckoutPathProblem` (strictly inside the
+  linked-memory folder as real paths, a real folder with a `.git` folder) instead of
+  `linkedSourcePathProblem`, which keeps refusing `git` and stays strict for picked paths.
+- **Remove** stops the source (waiting for a clone or pull in flight), then
+  `removeLinkedGitCheckout` deletes only `<root>/<sourceId>` after checking it is strictly
+  inside the root. Open is not offered for a Git source.
+- **§9.2** is out of scope: a repository with `MEMORY.md` at the top is indexed as notes.
 
 **Goal.** Let people use the memory they already keep elsewhere, and let other agents use
 CoWork's memory:

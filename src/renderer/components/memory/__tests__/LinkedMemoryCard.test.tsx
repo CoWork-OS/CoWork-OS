@@ -10,6 +10,7 @@ import {
   anyLinkedSourceIndexing,
   isUnsupportedHostError,
   linkedSourceStatusLine,
+  linkedSourceSyncNote,
   linkedSourceTruncatedNote,
   removeLinkedSource,
   testSearchLinkedSource,
@@ -138,7 +139,7 @@ describe("Linked memory view", () => {
       ],
     });
     expect(html).not.toContain("Linked memory needs");
-    expect(html).toContain("never changed or copied");
+    expect(html).toContain("CoWork never");
     expect(html).toContain("Work vault");
     expect(html).toContain("Obsidian vault");
     expect(html).toContain("1,204 notes · indexed");
@@ -164,11 +165,13 @@ describe("Linked memory view", () => {
     );
   });
 
-  it("offers the three kinds and disables Add at the limit", () => {
+  it("offers the four kinds and disables Add at the limit", () => {
     const html = view();
     expect(html).toContain(">Markdown file</option>");
     expect(html).toContain(">Folder of notes</option>");
     expect(html).toContain(">Obsidian vault</option>");
+    expect(html).toContain(">Git repository</option>");
+    expect(html).not.toContain("linked-memory-git-form");
     expect(html).not.toMatch(/disabled=""[^>]*>Add…/);
     const full = view({
       sources: Array.from({ length: LINKED_MEMORY_MAX_SOURCES }, (_, i) => source({ id: `s${i}` })),
@@ -284,5 +287,91 @@ describe("Linked memory actions", () => {
       status: "error",
       text: "Test search needs the desktop app.",
     });
+  });
+});
+
+describe("Linked Git repositories", () => {
+  const git = (overrides: Partial<LinkedMemorySourceStatus> = {}) =>
+    source({
+      id: "git-1",
+      name: "Team notes",
+      kind: "git",
+      path: "",
+      remoteUrl: "https://github.com/team/notes.git",
+      branch: "main",
+      files: 42,
+      lastPulledAt: NOW - 5 * 60_000,
+      ...overrides,
+    });
+
+  it("shows a URL and branch form instead of the picker for Git", () => {
+    const html = view({ initialAddKind: "git" });
+    expect(html).toContain('data-testid="linked-memory-git-form"');
+    expect(html).toContain('aria-label="Repository URL"');
+    expect(html).toContain('aria-label="Branch (optional)"');
+    expect(html).toMatch(/disabled=""[^>]*>Clone and link/);
+    expect(html).not.toContain(">Add…</button>");
+    expect(html).toContain("stores no credentials");
+  });
+
+  it("describes clone, pull and pull failure states, without Open", () => {
+    expect(linkedSourceStatusLine(git(), NOW)).toEqual({
+      tone: "success",
+      text: "42 notes · pulled 5m ago",
+    });
+    expect(linkedSourceStatusLine(git({ state: "cloning" }), NOW).text).toBe(
+      "Cloning the repository…",
+    );
+    expect(anyLinkedSourceIndexing([git({ state: "cloning" })])).toBe(true);
+    expect(linkedSourceSyncNote(git({ syncError: "git fetch failed: denied" }))).toBe(
+      "Last pull failed: git fetch failed: denied",
+    );
+    expect(linkedSourceSyncNote(git())).toBeNull();
+    const html = view({
+      sources: [
+        git({ syncError: "git fetch failed: denied" }),
+        git({
+          id: "git-2",
+          name: "Broken",
+          state: "error",
+          problem: "git clone failed: not found",
+          lastPulledAt: null,
+        }),
+      ],
+    });
+    expect(html).toContain("Git repository · https://github.com/team/notes.git (main)");
+    expect(html).toContain("42 notes · pulled ");
+    expect(html).toContain("Last pull failed: git fetch failed: denied");
+    expect(html).toContain("git clone failed: not found");
+    expect(html).toContain(">Refresh</button>");
+    expect(html).not.toContain(">Open</button>");
+  });
+
+  it("sends the URL and branch, and checks for an empty URL first", async () => {
+    const add = vi.fn(async () => ({ source: git({ state: "cloning" }) }));
+    const host = api({ addLinkedMemorySource: add });
+    expect(await addLinkedSource(host, "git", { remoteUrl: "  " })).toEqual({
+      feedback: { tone: "error", text: "Enter the repository URL." },
+    });
+    expect(add).not.toHaveBeenCalled();
+    const outcome = await addLinkedSource(host, "git", {
+      remoteUrl: " git@github.com:team/notes.git ",
+      branch: " ",
+    });
+    expect(add).toHaveBeenCalledWith({ kind: "git", remoteUrl: "git@github.com:team/notes.git" });
+    expect(outcome.feedback).toEqual({ tone: "success", text: 'Linked "Team notes".' });
+    await addLinkedSource(host, "git", { remoteUrl: "https://h/x.git", branch: "wiki" });
+    expect(add).toHaveBeenLastCalledWith({
+      kind: "git",
+      remoteUrl: "https://h/x.git",
+      branch: "wiki",
+    });
+  });
+
+  it("says CoWork's copy is deleted and the repository is not changed on remove", async () => {
+    const outcome = await removeLinkedSource(api(), git());
+    expect(outcome.feedback?.text).toBe(
+      'Unlinked "Team notes". CoWork\'s copy was deleted; the repository was not changed.',
+    );
   });
 });

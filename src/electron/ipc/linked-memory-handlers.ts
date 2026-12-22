@@ -2,7 +2,9 @@
  * Linked memory IPC (linkedMemory:*, docs/linked-memory-design.md §4): list, add, update,
  * remove, refresh, test search and open a linked source. The renderer never sends a path: a
  * new source's file or folder is chosen in a native picker in main and checked with
- * `linkedSourcePathProblem` before it is saved. Payloads are validated with zod.
+ * `linkedSourcePathProblem` before it is saved. The one string it sends is a Git remote URL
+ * (and branch), checked with zod and then `linkedGitRemoteProblem` (https or ssh only, no
+ * credentials, no local paths or `file://` / `ext::`). Payloads are validated with zod.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -11,14 +13,16 @@ import { ipcMain } from "electron";
 import { z } from "zod";
 import { IPC_CHANNELS } from "../../shared/types";
 import {
+  LINKED_MEMORY_GIT_BRANCH_MAX,
+  LINKED_MEMORY_GIT_URL_MAX,
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
-  LINKED_MEMORY_SOURCE_KINDS,
+  LINKED_MEMORY_PICKED_KINDS,
   type LinkedMemoryActionResult,
   type LinkedMemoryAddResult,
   type LinkedMemoryListResult,
+  type LinkedMemoryPickedKind,
   type LinkedMemorySettings,
-  type LinkedMemorySourceKind,
   type LinkedMemorySourceSetting,
   type LinkedMemoryTestSearchResult,
 } from "../../shared/linked-memory-types";
@@ -27,6 +31,11 @@ import {
   type LinkedPathContext,
 } from "../memory/linked/linked-memory-paths";
 import type { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
+import {
+  linkedGitBranchProblem,
+  linkedGitRemoteProblem,
+  linkedGitRepoName,
+} from "../memory/linked/linked-git";
 import { redactSensitiveMarkdownContent } from "../memory/markdown-index-sql";
 import { normalizeLinkedSourceName } from "../settings/linked-memory-settings";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
@@ -35,16 +44,35 @@ import { validateInput } from "../utils/validation";
 const SourceIdSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, { message: "Invalid source id" });
 const WorkspaceIdsSchema = z.array(z.string().min(1).max(128)).max(200);
 
-export const LinkedMemoryAddRequestSchema = z
+const NameSchema = z
+  .string()
+  .max(LINKED_MEMORY_NAME_MAX * 2)
+  .optional();
+
+/** A file, folder or vault: the location comes from the picker, so no URL or path field. */
+const LinkedMemoryAddPickedSchema = z
   .object({
-    kind: z.enum(LINKED_MEMORY_SOURCE_KINDS),
-    name: z
-      .string()
-      .max(LINKED_MEMORY_NAME_MAX * 2)
-      .optional(),
+    kind: z.enum(LINKED_MEMORY_PICKED_KINDS),
+    name: NameSchema,
     workspaceIds: WorkspaceIdsSchema.optional(),
   })
   .strict();
+
+/** A Git repository: the URL is the one free string; checked again after parsing. */
+const LinkedMemoryAddGitSchema = z
+  .object({
+    kind: z.literal("git"),
+    remoteUrl: z.string().trim().min(1).max(LINKED_MEMORY_GIT_URL_MAX),
+    branch: z.string().trim().max(LINKED_MEMORY_GIT_BRANCH_MAX).optional(),
+    name: NameSchema,
+    workspaceIds: WorkspaceIdsSchema.optional(),
+  })
+  .strict();
+
+export const LinkedMemoryAddRequestSchema = z.discriminatedUnion("kind", [
+  LinkedMemoryAddPickedSchema,
+  LinkedMemoryAddGitSchema,
+]);
 
 export const LinkedMemoryUpdateRequestSchema = z
   .object({
@@ -72,7 +100,12 @@ export interface LinkedMemoryIpcDeps {
   loadSettings: () => LinkedMemorySettings;
   saveSettings: (settings: LinkedMemorySettings) => LinkedMemorySettings;
   /** Native picker in main: a file for `markdown_file`, a folder otherwise; null when cancelled. */
-  pickPath: (kind: LinkedMemorySourceKind) => Promise<string | null>;
+  pickPath: (kind: LinkedMemoryPickedKind) => Promise<string | null>;
+  /**
+   * Delete CoWork's checkout of a Git source (`removeLinkedGitCheckout` under the profile's
+   * linked-memory folder). Called after the source is stopped.
+   */
+  removeGitCheckout?: (sourceId: string) => Promise<void>;
   /** `shell.openPath`: resolves to an error message, or "" on success. */
   openPath: (target: string) => Promise<string>;
   /** `shell.showItemInFolder`, for a linked file. */
@@ -136,6 +169,38 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       if (settings.sources.length >= LINKED_MEMORY_MAX_SOURCES) {
         return { error: `You can link up to ${LINKED_MEMORY_MAX_SOURCES} sources.` };
       }
+      if (value.kind === "git") {
+        const remoteUrl = value.remoteUrl.trim();
+        const branch = value.branch?.trim() || undefined;
+        const problem = linkedGitRemoteProblem(remoteUrl) ?? linkedGitBranchProblem(branch);
+        if (problem) return { error: problem };
+        const existing = settings.sources.find(
+          (entry) =>
+            entry.kind === "git" &&
+            entry.remoteUrl === remoteUrl &&
+            (entry.branch ?? "") === (branch ?? ""),
+        );
+        if (existing) return { error: `That repository is already linked as "${existing.name}".` };
+        const gitSource: LinkedMemorySourceSetting = {
+          id: randomUUID(),
+          name:
+            normalizeLinkedSourceName(value.name) ||
+            normalizeLinkedSourceName(linkedGitRepoName(remoteUrl)) ||
+            "Git notes",
+          kind: "git",
+          path: "",
+          remoteUrl,
+          ...(branch ? { branch } : {}),
+          enabled: true,
+          ...(value.workspaceIds?.length ? { workspaceIds: value.workspaceIds } : {}),
+          createdAt: now(),
+        };
+        // Saving starts the source, which clones in the background.
+        const savedGit = deps.saveSettings({ sources: [...settings.sources, gitSource] });
+        const storedGit = savedGit.sources.find((entry) => entry.id === gitSource.id);
+        if (!storedGit) return { error: "The source could not be saved." };
+        return { source: deps.registry().status(storedGit) };
+      }
       // The location comes from the native picker in main, never from the renderer.
       const picked = await deps.pickPath(value.kind);
       if (!picked) return { cancelled: true };
@@ -191,9 +256,17 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       limit(IPC_CHANNELS.LINKED_MEMORY_REMOVE);
       const value = validateInput(LinkedMemoryIdRequestSchema, raw, "linked memory remove");
       const settings = deps.loadSettings();
-      if (settings.sources.some((source) => source.id === value.id)) {
+      const setting = settings.sources.find((source) => source.id === value.id);
+      if (setting) {
+        const running = deps.registry().source(value.id);
         // Only the link is removed; the user's files are never touched.
         deps.saveSettings({ sources: settings.sources.filter((source) => source.id !== value.id) });
+        if (setting.kind === "git") {
+          // CoWork's own clone is deleted once its source has stopped (a clone or pull in
+          // flight finishes first). The remote repository is untouched.
+          await running?.dispose();
+          await deps.removeGitCheckout?.(value.id);
+        }
       }
       return { success: true };
     },
@@ -234,6 +307,11 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       const value = validateInput(LinkedMemoryIdRequestSchema, raw, "linked memory open");
       const setting = findSetting(value.id);
       if (!setting) throw new Error("That source is no longer linked.");
+      if (setting.kind === "git") {
+        throw new Error(
+          "A Git repository is searched from CoWork's own copy; open it on its host.",
+        );
+      }
       // Checked again: the location may have been swapped (for a link or an app) since it was
       // linked, and opening a folder must never launch something.
       const problem = await linkedSourcePathProblem(

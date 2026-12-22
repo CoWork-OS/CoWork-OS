@@ -931,6 +931,16 @@ minutes. Paths come from a native picker in main and are checked by
 `linkedSourcePathProblem` (no root, home, protected locations, `.git` or `.cowork/policy`,
 symlinks or the memory folder).
 
+A Git repository source is added by its https or ssh URL (and optional branch), checked in main
+with `linkedGitRemoteProblem` (the memory folder's sync-remote rules: no `file://`, `ext::`,
+local paths or credentials in the URL). `GitNotesSource` clones it shallowly into
+`<userData>/linked-memory/<sourceId>` with the hardened `runMemoryRepoGit` (transports limited
+to https and ssh, symlinks checked out as plain files, no submodules or tags), using the user's
+own git credentials and storing none. It pulls (fetch + hard reset to the remote branch; never
+commit or push) when it starts, on Refresh, and in the background when a search finds the last
+pull older than 30 minutes; the checkout is indexed with the folder rules. Removing the source
+deletes only that checkout.
+
 Recall has a `linked` lane (weight 0.8, part of the `memory` tool scope), with refs
 `linked:<sourceId>:<file>#S<n>` that expand to the section read fresh. It runs only under the
 task's memory-repo access scope, like team repos. The `<cowork_memory_repo>` block lists the

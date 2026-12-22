@@ -2,7 +2,8 @@
  * Linked memory sources (docs/linked-memory-design.md), stored encrypted in the
  * `linked-memory` settings row. Paths are validated in main before they are saved
  * (src/electron/memory/linked/linked-memory-paths.ts); this module only keeps the stored
- * shape sane.
+ * shape sane. A Git source keeps its remote URL and branch, checked again here with the
+ * remote rules, and no path: its checkout folder is derived from its id.
  */
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import {
@@ -14,6 +15,7 @@ import {
   type LinkedMemorySourceSetting,
 } from "../../shared/linked-memory-types";
 import { createLogger } from "../utils/logger";
+import { linkedGitBranchProblem, linkedGitRemoteProblem } from "../memory/linked/linked-git";
 
 const logger = createLogger("LinkedMemorySettings");
 const CATEGORY = "linked-memory";
@@ -33,10 +35,22 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
   const entry = raw as Record<string, unknown>;
   const id = typeof entry.id === "string" ? entry.id.trim().slice(0, 64) : "";
   const kind = entry.kind as LinkedMemorySourceKind;
-  const sourcePath = typeof entry.path === "string" ? entry.path.trim().slice(0, 1024) : "";
+  const isGit = kind === "git";
+  const sourcePath =
+    !isGit && typeof entry.path === "string" ? entry.path.trim().slice(0, 1024) : "";
   const name = normalizeLinkedSourceName(entry.name);
-  if (!id || !/^[A-Za-z0-9-]+$/.test(id) || !sourcePath || !name) return null;
+  if (!id || !/^[A-Za-z0-9-]+$/.test(id) || !name) return null;
   if (!(LINKED_MEMORY_SOURCE_KINDS as readonly string[]).includes(kind)) return null;
+  if (!isGit && !sourcePath) return null;
+  let git: { remoteUrl: string; branch?: string } | null = null;
+  if (isGit) {
+    const remoteUrl = typeof entry.remoteUrl === "string" ? entry.remoteUrl.trim() : "";
+    const branch = typeof entry.branch === "string" ? entry.branch.trim() : "";
+    if (linkedGitRemoteProblem(remoteUrl) || linkedGitBranchProblem(entry.branch ?? undefined)) {
+      return null;
+    }
+    git = { remoteUrl, ...(branch ? { branch } : {}) };
+  }
   const workspaceIds = Array.isArray(entry.workspaceIds)
     ? entry.workspaceIds
         .filter(
@@ -49,6 +63,7 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
     name,
     kind,
     path: sourcePath,
+    ...git,
     enabled: entry.enabled !== false,
     ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
     ...(kind === "markdown_file" && entry.pinInPrompt === true ? { pinInPrompt: true } : {}),
@@ -57,7 +72,14 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
   };
 }
 
-/** Known fields only, duplicates (id or path) dropped, at most the maximum count. */
+/** What makes two sources the same: the location, or the remote and branch of a Git source. */
+function locationKey(source: LinkedMemorySourceSetting): string {
+  return source.kind === "git"
+    ? `git:${source.remoteUrl ?? ""}#${source.branch ?? ""}`
+    : `path:${source.path}`;
+}
+
+/** Known fields only, duplicates (id or location) dropped, at most the maximum count. */
 export function normalizeLinkedMemorySettings(value: unknown): LinkedMemorySettings {
   const list =
     value && typeof value === "object" && Array.isArray((value as LinkedMemorySettings).sources)
@@ -68,9 +90,9 @@ export function normalizeLinkedMemorySettings(value: unknown): LinkedMemorySetti
   const paths = new Set<string>();
   for (const raw of list) {
     const source = normalizeSource(raw);
-    if (!source || ids.has(source.id) || paths.has(source.path)) continue;
+    if (!source || ids.has(source.id) || paths.has(locationKey(source))) continue;
     ids.add(source.id);
-    paths.add(source.path);
+    paths.add(locationKey(source));
     sources.push(source);
     if (sources.length >= LINKED_MEMORY_MAX_SOURCES) break;
   }

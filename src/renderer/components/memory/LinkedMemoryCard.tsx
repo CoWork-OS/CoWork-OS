@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  LINKED_MEMORY_GIT_BRANCH_MAX,
+  LINKED_MEMORY_GIT_URL_MAX,
   LINKED_MEMORY_KIND_LABELS,
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
@@ -17,7 +19,9 @@ import {
   LINKED_MEMORY_POLL_MS,
   linkedMemoryErrorMessage,
   linkedSourceBadge,
+  linkedSourceKindLine,
   linkedSourceStatusLine,
+  linkedSourceSyncNote,
   linkedSourceTruncatedNote,
   openLinkedSource,
   refreshLinkedSource,
@@ -26,6 +30,7 @@ import {
   updateLinkedSource,
   upsertLinkedSource,
   type LinkedActionOutcome,
+  type LinkedGitAddInput,
   type LinkedMemoryApi,
   type LinkedMemoryFeedback,
   type LinkedTestSearchState,
@@ -36,7 +41,8 @@ import "./linked-memory.css";
 /**
  * Settings → Memory → Linked memory (docs/linked-memory-design.md): notes the user keeps
  * elsewhere, searched read-only by memory recall. Main opens the file or folder picker; the
- * renderer never sends a path.
+ * renderer never sends a path. A Git repository is added by its URL (checked in main), cloned
+ * into CoWork's own folder and pulled on Refresh.
  */
 
 export interface LinkedMemoryViewProps {
@@ -49,7 +55,9 @@ export interface LinkedMemoryViewProps {
   /** A source id with an action in flight, or "add". */
   busy: string | null;
   feedback: LinkedMemoryFeedback;
-  onAdd: (kind: LinkedMemorySourceKind) => void;
+  onAdd: (kind: LinkedMemorySourceKind, git?: LinkedGitAddInput) => void;
+  /** The kind selected in the add row at first (default a folder of notes). */
+  initialAddKind?: LinkedMemorySourceKind;
   onToggle: (source: LinkedMemorySourceStatus, enabled: boolean) => void;
   onPinInPrompt: (source: LinkedMemorySourceStatus, pinInPrompt: boolean) => void;
   onRename: (source: LinkedMemorySourceStatus, name: string) => void;
@@ -84,7 +92,9 @@ function LinkedSourceRow(props: {
   const status = linkedSourceStatusLine(source);
   const badge = linkedSourceBadge(source);
   const truncated = linkedSourceTruncatedNote(source);
-  const kindLabel = LINKED_MEMORY_KIND_LABELS[source.kind];
+  const syncNote = linkedSourceSyncNote(source);
+  const kindLine = linkedSourceKindLine(source);
+  const isGit = source.kind === "git";
 
   const saveName = () => {
     const next = nameDraft.trim();
@@ -129,11 +139,12 @@ function LinkedSourceRow(props: {
               {source.name} <SettingsBadge tone={badge.tone}>{badge.label}</SettingsBadge>
             </div>
           )}
-          <div className="memory-hub-text-secondary">{kindLabel}</div>
+          <div className="memory-hub-text-secondary linked-memory-kind">{kindLine}</div>
           <div className="settings-form-hint" role="status">
             {status.text}
           </div>
           {truncated && <div className="settings-form-hint">{truncated}</div>}
+          {syncNote && <div className="settings-form-hint linked-memory-warning">{syncNote}</div>}
         </div>
         <SettingsSwitch
           label={`Search ${source.name}`}
@@ -164,14 +175,16 @@ function LinkedSourceRow(props: {
         >
           Refresh
         </button>
-        <button
-          type="button"
-          className="settings-button small"
-          disabled={props.busy}
-          onClick={() => props.onOpen(source)}
-        >
-          Open
-        </button>
+        {!isGit && (
+          <button
+            type="button"
+            className="settings-button small"
+            disabled={props.busy}
+            onClick={() => props.onOpen(source)}
+          >
+            Open
+          </button>
+        )}
         <button
           type="button"
           className="settings-button small"
@@ -208,7 +221,9 @@ function LinkedSourceRow(props: {
       {confirmingRemove && (
         <div className="linked-memory-confirm" role="group" aria-label="Confirm unlink">
           <span className="settings-form-hint">
-            Unlink "{source.name}"? CoWork stops searching it. Your files are not deleted.
+            {isGit
+              ? `Unlink "${source.name}"? CoWork stops searching it and deletes its own copy. The repository is not changed.`
+              : `Unlink "${source.name}"? CoWork stops searching it. Your files are not deleted.`}
           </span>
           <div className="memory-hub-stack-gap">
             <button
@@ -283,14 +298,25 @@ function LinkedSourceRow(props: {
 
 /** The card without state: what tests render. */
 export function LinkedMemoryView(props: LinkedMemoryViewProps) {
-  const [kind, setKind] = useState<LinkedMemorySourceKind>("folder");
+  const [kind, setKind] = useState<LinkedMemorySourceKind>(props.initialAddKind ?? "folder");
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [branch, setBranch] = useState("");
   const full = isLinkedMemoryFull(props.sources);
+  const addDisabled = full || props.busy === "add" || !props.loaded;
+  const isGit = kind === "git";
+  const submitGit = () => {
+    if (!remoteUrl.trim() || addDisabled) return;
+    props.onAdd("git", {
+      remoteUrl: remoteUrl.trim(),
+      ...(branch.trim() ? { branch: branch.trim() } : {}),
+    });
+  };
 
   return (
     <div className="linked-memory-card" data-testid="linked-memory-card">
       <p className="settings-form-hint">
-        Notes you keep elsewhere, searched read-only when CoWork recalls memory. Your files are
-        never changed or copied.
+        Notes you keep elsewhere, searched read-only when CoWork recalls memory. CoWork never
+        changes your notes.
       </p>
 
       {props.unsupported ? (
@@ -342,7 +368,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
               className="settings-select"
               aria-label="Kind of notes to link"
               value={kind}
-              disabled={full || props.busy === "add" || !props.loaded}
+              disabled={addDisabled}
               onChange={(event) => setKind(event.target.value as LinkedMemorySourceKind)}
             >
               {LINKED_MEMORY_SOURCE_KINDS.map((option) => (
@@ -351,15 +377,63 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="settings-button"
-              disabled={full || props.busy === "add" || !props.loaded}
-              onClick={() => props.onAdd(kind)}
-            >
-              {props.busy === "add" ? "Choosing…" : "Add…"}
-            </button>
+            {!isGit && (
+              <button
+                type="button"
+                className="settings-button"
+                disabled={addDisabled}
+                onClick={() => props.onAdd(kind)}
+              >
+                {props.busy === "add" ? "Choosing…" : "Add…"}
+              </button>
+            )}
           </div>
+          {isGit && (
+            <div className="linked-memory-git-form" data-testid="linked-memory-git-form">
+              <input
+                className="settings-input"
+                aria-label="Repository URL"
+                placeholder="https://host/team/notes.git or git@host:team/notes.git"
+                value={remoteUrl}
+                maxLength={LINKED_MEMORY_GIT_URL_MAX}
+                spellCheck={false}
+                autoComplete="off"
+                disabled={addDisabled}
+                onChange={(event) => setRemoteUrl(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") submitGit();
+                }}
+              />
+              <div className="memory-hub-stack-gap">
+                <input
+                  className="settings-input"
+                  aria-label="Branch (optional)"
+                  placeholder="Branch (optional)"
+                  value={branch}
+                  maxLength={LINKED_MEMORY_GIT_BRANCH_MAX}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={addDisabled}
+                  onChange={(event) => setBranch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") submitGit();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="settings-button"
+                  disabled={addDisabled || !remoteUrl.trim()}
+                  onClick={submitGit}
+                >
+                  {props.busy === "add" ? "Linking…" : "Clone and link"}
+                </button>
+              </div>
+              <p className="settings-form-hint">
+                CoWork keeps a read-only copy in its own folder and pulls it on Refresh and every 30
+                minutes while in use. It uses your git sign-in and stores no credentials.
+              </p>
+            </div>
+          )}
           {full && (
             <p className="settings-form-hint">
               You can link up to {LINKED_MEMORY_MAX_SOURCES} sources; remove one to add another.
@@ -467,7 +541,7 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
       busy={busy}
       feedback={feedback}
       onRetry={() => void load()}
-      onAdd={(kind) => void run("add", () => addLinkedSource(getApi(), kind))}
+      onAdd={(kind, git) => void run("add", () => addLinkedSource(getApi(), kind, git))}
       onToggle={(source, enabled) =>
         void run(source.id, () => updateLinkedSource(getApi(), { id: source.id, enabled }))
       }

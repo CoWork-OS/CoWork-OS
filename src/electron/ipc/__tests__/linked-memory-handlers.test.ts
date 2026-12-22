@@ -11,6 +11,8 @@ import type {
   LinkedMemorySourceKind,
 } from "../../../shared/linked-memory-types";
 import { LinkedMemoryRegistry } from "../../memory/linked/LinkedMemoryRegistry";
+import { removeLinkedGitCheckout } from "../../memory/linked/linked-git";
+import type { GitRunner } from "../../memory/repo/memory-repo-git";
 import { normalizeLinkedMemorySettings } from "../../settings/linked-memory-settings";
 import { createLinkedMemoryIpcHandlers } from "../linked-memory-handlers";
 
@@ -211,5 +213,167 @@ describe("linked memory IPC handlers", () => {
       pinInPrompt: true,
     })) as { source: { pinInPrompt?: boolean } };
     expect(updated.source.pinInPrompt).toBeUndefined();
+  });
+});
+
+describe("linked memory IPC handlers for Git repositories", () => {
+  let stored: LinkedMemorySettings;
+  let listeners: Array<(settings: LinkedMemorySettings) => void>;
+  let registry: LinkedMemoryRegistry | null;
+  let root: string;
+  let gitCalls: Array<{ cwd: string; args: string[] }>;
+  let removed: string[];
+  let handlers: ReturnType<typeof createLinkedMemoryIpcHandlers>;
+
+  /** Stands in for git: a clone writes a checkout with one note; nothing touches a network. */
+  const fakeGit: GitRunner = async (cwd, args) => {
+    gitCalls.push({ cwd, args });
+    if (args[0] === "clone") {
+      const dir = args[args.length - 1];
+      fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "Heron.md"), "# Heron\nHeron launches in May.");
+    }
+    return "";
+  };
+
+  beforeEach(() => {
+    stored = { sources: [] };
+    listeners = [];
+    registry = null;
+    gitCalls = [];
+    removed = [];
+    root = path.join(tempDir(), "linked-memory");
+    handlers = createLinkedMemoryIpcHandlers({
+      registry: () =>
+        (registry ??= new LinkedMemoryRegistry({
+          loadSettings: () => stored,
+          onSettingsSaved: (fn) => {
+            listeners.push(fn);
+            return () => undefined;
+          },
+          watch: false,
+          checkoutRoot: () => root,
+          git: fakeGit,
+        })),
+      loadSettings: () => stored,
+      saveSettings: (settings) => {
+        stored = normalizeLinkedMemorySettings(settings);
+        for (const listener of listeners) listener(stored);
+        return stored;
+      },
+      pickPath: async () => {
+        throw new Error("A Git source never opens the picker.");
+      },
+      openPath: async () => "",
+      removeGitCheckout: async (id) => {
+        removed.push(id);
+        await removeLinkedGitCheckout(root, id);
+      },
+      memoryFolderReady: () => true,
+      checkRateLimit: () => undefined,
+      now: () => 42,
+    });
+  });
+
+  afterEach(async () => {
+    await registry?.dispose();
+    for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const call = (channel: string, payload?: unknown) => handlers[channel](payload);
+
+  it("rejects extra fields, missing URLs and URL fields on picked kinds", async () => {
+    for (const payload of [
+      { kind: "git" },
+      { kind: "git", remoteUrl: "" },
+      { kind: "git", remoteUrl: "https://github.com/team/notes.git", path: "/tmp/x" },
+      { kind: "git", remoteUrl: "https://github.com/team/notes.git", checkoutDir: "/tmp/x" },
+      { kind: "git", remoteUrl: "x".repeat(501) },
+      { kind: "folder", remoteUrl: "https://github.com/team/notes.git" },
+      { kind: "obsidian", branch: "main" },
+      { kind: "svn", remoteUrl: "https://example.com/x" },
+    ]) {
+      await expect(
+        call(IPC_CHANNELS.LINKED_MEMORY_ADD, payload),
+        JSON.stringify(payload),
+      ).rejects.toThrow(/Invalid linked memory add/);
+    }
+    expect(stored.sources).toHaveLength(0);
+    expect(gitCalls).toEqual([]);
+  });
+
+  it("refuses local, file, ext and credential-bearing URLs and bad branches without saving", async () => {
+    for (const remoteUrl of [
+      "file:///tmp/notes.git",
+      "/tmp/notes.git",
+      "ext::sh -c touch% /tmp/pwned",
+      "https://user:token@github.com/team/notes.git",
+      "http://github.com/team/notes.git",
+    ]) {
+      const result = (await call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "git", remoteUrl })) as {
+        error?: string;
+      };
+      expect(result.error, remoteUrl).toBeTruthy();
+      expect(result.error).not.toContain("token");
+    }
+    expect(
+      await call(IPC_CHANNELS.LINKED_MEMORY_ADD, {
+        kind: "git",
+        remoteUrl: "https://github.com/team/notes.git",
+        branch: "--upload-pack=x",
+      }),
+    ).toEqual({ error: "Not a branch name." });
+    expect(stored.sources).toHaveLength(0);
+    expect(gitCalls).toEqual([]);
+  });
+
+  it("adds a repository, clones it into its own folder, refreshes, and removes only the copy", async () => {
+    const result = (await call(IPC_CHANNELS.LINKED_MEMORY_ADD, {
+      kind: "git",
+      remoteUrl: " git@github.com:team/notes.git ",
+      branch: "main",
+    })) as { source: { id: string; name: string; kind: string; path: string; state: string } };
+    expect(result.source).toMatchObject({ name: "notes", kind: "git", path: "" });
+    expect(stored.sources[0]).toMatchObject({
+      remoteUrl: "git@github.com:team/notes.git",
+      branch: "main",
+    });
+    const id = result.source.id;
+    const refreshed = (await call(IPC_CHANNELS.LINKED_MEMORY_REFRESH, { id })) as {
+      source: { state: string; files: number; lastPulledAt: number | null };
+    };
+    expect(refreshed.source).toMatchObject({ state: "ready", files: 1 });
+    expect(refreshed.source.lastPulledAt).toEqual(expect.any(Number));
+    const clone = gitCalls.find((entry) => entry.args[0] === "clone");
+    expect(clone?.args.slice(-3)).toEqual([
+      "--",
+      "git@github.com:team/notes.git",
+      path.join(root, id),
+    ]);
+    expect(clone?.args).toEqual(expect.arrayContaining(["--depth", "1", "--branch", "main"]));
+    expect(gitCalls.some((entry) => entry.args[0] === "push" || entry.args[0] === "commit")).toBe(
+      false,
+    );
+    const search = (await call(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, { id, query: "Heron" })) as {
+      hits: Array<{ file: string }>;
+    };
+    expect(search.hits[0]?.file).toBe("Heron.md");
+
+    expect(
+      await call(IPC_CHANNELS.LINKED_MEMORY_ADD, {
+        kind: "git",
+        remoteUrl: "git@github.com:team/notes.git",
+        branch: "main",
+      }),
+    ).toEqual({ error: 'That repository is already linked as "notes".' });
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_OPEN, { id })).rejects.toThrow(/own copy/);
+
+    const sibling = path.join(root, "other-source");
+    fs.mkdirSync(sibling, { recursive: true });
+    expect(await call(IPC_CHANNELS.LINKED_MEMORY_REMOVE, { id })).toEqual({ success: true });
+    expect(removed).toEqual([id]);
+    expect(stored.sources).toHaveLength(0);
+    expect(fs.existsSync(path.join(root, id))).toBe(false);
+    expect(fs.existsSync(sibling)).toBe(true);
   });
 });

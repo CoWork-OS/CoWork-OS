@@ -62,6 +62,8 @@ export async function linkedSourcePathProblem(
   kind: LinkedMemorySourceKind,
   context: LinkedPathContext = {},
 ): Promise<string | null> {
+  // A Git repository is cloned by CoWork into its own folder, never picked on disk.
+  if (kind === "git") return "A Git repository is linked by its URL, not a folder.";
   const raw = String(candidate || "").trim();
   if (!raw) return "Choose a file or folder.";
   if (!path.isAbsolute(raw)) return "Use an absolute path.";

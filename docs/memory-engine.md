@@ -941,6 +941,17 @@ commit or push) when it starts, on Refresh, and in the background when a search 
 pull older than 30 minutes; the checkout is indexed with the folder rules. Removing the source
 deletes only that checkout.
 
+Remote sources are searched live, never indexed: Notion (`NotionLinkedSource`, on the existing
+Notion integration's key; `POST /search`, and a result read as its page's top-level blocks) and
+an MCP server (`McpLinkedSource`: the user maps one of a configured server's tools to search and
+optionally one to read; only those two are called, both must be read-only under the MCP tool
+policy, write-like, fetch, browser, payment and desktop-control tools are refused, and the read
+tool only follows items an earlier search returned). Each call has a 4 s limit and results sit in an in-memory LRU; text is redacted and
+capped. They are skipped in tasks from gateway channels unless the source opts in, and when the
+recall text holds a secret value. MCP calls go through `MCPClientManager.callServerTool` after
+the server's switch, connection, admin block, turned-off tools and approval mode are checked
+(`linked-mcp-bridge.ts`).
+
 Recall has a `linked` lane (weight 0.8, part of the `memory` tool scope), with refs
 `linked:<sourceId>:<file>#S<n>` that expand to the section read fresh. It runs only under the
 task's memory-repo access scope, like team repos. The `<cowork_memory_repo>` block lists the

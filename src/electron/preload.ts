@@ -194,6 +194,7 @@ import type {
   LinkedMemoryAddRequest,
   LinkedMemoryAddResult,
   LinkedMemoryListResult,
+  LinkedMemoryMcpServersResult,
   LinkedMemoryTestSearchRequest,
   LinkedMemoryTestSearchResult,
   LinkedMemoryUpdateRequest,
@@ -4674,6 +4675,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, request),
   openLinkedMemorySource: (data: { id: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_OPEN, data),
+  // Configured MCP servers and their tool names for the add form; no config or secrets.
+  listLinkedMemoryMcpServers: () => ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS),
   // Hermes / OpenClaw import: main resolves the home folder; only the source is sent.
   detectAgentImports: () => ipcRenderer.invoke(IPC_CHANNELS.AGENT_IMPORT_DETECT),
   previewAgentImport: (request: { source: AgentImportSource; withSecrets?: boolean }) =>
@@ -8799,6 +8802,7 @@ export interface ElectronAPI {
     request: LinkedMemoryTestSearchRequest,
   ) => Promise<LinkedMemoryTestSearchResult>;
   openLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
+  listLinkedMemoryMcpServers: () => Promise<LinkedMemoryMcpServersResult>;
   detectAgentImports: () => Promise<AgentImportDetection[]>;
   previewAgentImport: (request: {
     source: AgentImportSource;

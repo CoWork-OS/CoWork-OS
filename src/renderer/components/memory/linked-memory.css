@@ -65,3 +65,17 @@
   gap: 6px;
   margin-top: 6px;
 }
+
+.linked-memory-unusable {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.linked-memory-tool-name {
+  font-family: var(--font-mono, monospace);
+  color: var(--color-text-primary);
+}

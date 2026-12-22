@@ -50,6 +50,12 @@ export interface MemoryRecallQuery {
   surface: MemorySurface;
   /** Trusted persisted sender authority. A private-channel transport alone is insufficient. */
   gatewaySenderIsOwner?: boolean;
+  /**
+   * The task came from a gateway channel (its `originChannel` is set), even when the owner
+   * sent it. Remote linked sources are skipped then unless they opt in
+   * (docs/linked-memory-design.md §4 "Surfaces").
+   */
+  fromGatewayChannel?: boolean;
   /** `index`: ids, titles and scores; `full`: content. */
   detail?: "index" | "full";
   ids?: string[];
@@ -130,6 +136,12 @@ export interface MemoryInjectionContext {
   surface: MemorySurface;
   /** Trusted persisted sender authority. A private-channel transport alone is insufficient. */
   gatewaySenderIsOwner?: boolean;
+  /**
+   * The task came from a gateway channel (its `originChannel` is set), even when the owner
+   * sent it. Remote linked sources are skipped then unless they opt in
+   * (docs/linked-memory-design.md §4 "Surfaces").
+   */
+  fromGatewayChannel?: boolean;
   /** The task or message opted out with `<no-memory>`. */
   noMemory?: boolean;
   /** Contact the surface is handling, when any (allows that contact's items). */

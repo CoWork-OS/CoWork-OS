@@ -331,6 +331,59 @@ describeWithSqlite("memory tools", () => {
       ]);
       recall.mockRestore();
     });
+    it("counts remote linked hits as external input and marks channel tasks for recall", async () => {
+      const daemon = makeDaemon() as Any;
+      daemon.recordSensitiveSourceRead = vi.fn();
+      daemon.getTask.mockReturnValue({
+        id: "task-1",
+        agentConfig: {
+          originChannel: "slack",
+          gatewayContext: "private",
+          gatewaySenderIsOwner: true,
+        },
+      });
+      const recall = vi.spyOn(MemoryRecallService.getDefault(), "recall").mockResolvedValue({
+        hits: [
+          {
+            kind: "note",
+            title: "",
+            snippet: "text",
+            score: 1,
+            createdAt: Date.now(),
+            ref: "linked:n1:0f5d6a7e-1111-2222-3333-444455556666#S0",
+            lane: "linked",
+            provenance: {
+              store: "linked_memory",
+              linkedSource: "Team wiki",
+              sourceKind: "notion",
+              remoteService: "Notion",
+              file: "0f5d6a7e-1111-2222-3333-444455556666",
+            },
+          },
+        ],
+        lanes: ["linked"],
+        laneErrors: {},
+        missing: [],
+      } as Any);
+      await new MemoryTools(workspace, daemon, "task-1").recall({ query: "roadmap" });
+      // The recall knows the task came from a channel: remote sources stay off there.
+      expect(recall.mock.calls[0][0]).toMatchObject({ fromGatewayChannel: true });
+      expect(daemon.recordSensitiveSourceRead.mock.calls).toEqual([
+        [
+          "task-1",
+          expect.objectContaining({
+            path: "linked-memory://Team wiki/0f5d6a7e-1111-2222-3333-444455556666",
+            trustLevel: "untrusted",
+          }),
+        ],
+      ]);
+      recall.mockRestore();
+
+      const plain = vi.spyOn(MemoryRecallService.getDefault(), "recall");
+      await new MemoryTools(workspace, makeDaemon(), "task-1").recall({ query: "roadmap" });
+      expect(plain.mock.calls[0][0].fromGatewayChannel).toBeUndefined();
+      plain.mockRestore();
+    });
   });
 
   describe("memory_remember", () => {

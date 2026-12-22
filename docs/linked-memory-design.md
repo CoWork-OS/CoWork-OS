@@ -8,7 +8,17 @@ sources) is implemented (2026-12-19), proven by
 `src/electron/memory/linked/__tests__/linked-git.test.ts` (URL and branch rules, clone, pull
 and branch against a local fixture remote, checkout paths, remove), the Git cases in
 `src/electron/ipc/__tests__/linked-memory-handlers.test.ts` and
-`src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Steps 3-6 are proposals.
+`src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Delivery step 3 (remote
+sources: the MCP bridge and Notion) is implemented (2026-12-19), proven by
+`src/electron/memory/linked/__tests__/linked-remote.test.ts` (ref round-trip and refusals, tool
+argument mapping, write-like and disabled tool refusal, result normalisation and redaction,
+timeout, LRU reuse, Notion search and read through a fake request, the gateway-channel and
+secret rules in the recall lane), the remote cases in
+`src/electron/ipc/__tests__/linked-memory-handlers.test.ts` (zod refuses extra fields, the
+server list carries no config or secrets), the remote case in
+`src/electron/agent/tools/__tests__/memory-tools.test.ts` (remote hits recorded as untrusted)
+and `src/renderer/components/memory/__tests__/LinkedMemoryCard.test.tsx`. Steps 4-6 are
+proposals.
 
 ### What step 1 does differently from the sections below
 
@@ -61,6 +71,68 @@ and branch against a local fixture remote, checkout paths, remove), the Git case
   `removeLinkedGitCheckout` deletes only `<root>/<sourceId>` after checking it is strictly
   inside the root. Open is not offered for a Git source.
 - **§9.2** is out of scope: a repository with `MEMORY.md` at the top is indexed as notes.
+
+### What step 3 does differently
+
+- **Settings.** `mcp` keeps `mcpServerId`, `searchTool` and optional `readTool` (tool names
+  matched against a strict pattern; names that suggest a write, such as create, update,
+  delete, write, append, send or post, are refused on save and on load). `notion` keeps only its
+  name. Both may set `allowInChannels`. There is no `remote.secretRef`: Notion uses the Notion
+  integration's own key (Settings > Integrations), an MCP server its own MCP settings. One
+  Notion source per profile.
+- **Adapter.** `McpLinkedSource` and `NotionLinkedSource` implement the step 1
+  `LinkedNotesSource` interface (search, readSection, snapshot) instead of the §2.2 contract.
+  A result is one section with ref `linked:<sourceId>:<item>#S0`, where `<item>` is the remote
+  id when it is plain (letters, digits, `.`, `_`, `-`, at most 200 characters, no `..`) and
+  otherwise `~` plus the id in base64url; the parser accepts only the canonical spelling.
+- **Arguments.** The search text goes into the first string property named `query`, `q`,
+  `text`, `search`, `search_query` or `searchQuery`; a `limit`-like number is filled when
+  present. The read tool takes `id`, `page_id`, `document_id`, `item_id`, `url` or `uri`. A tool
+  that has none of these, needs other required arguments, or is annotated `readOnlyHint: false`
+  or `destructiveHint: true` cannot be mapped. Tools whose names suggest fetching a URL,
+  browsing, paying or controlling the computer (`x402_fetch`, `browser_navigate`, ...) are
+  refused outright, and the write-word filter also covers navigate, draft, sql, call, invoke,
+  click, open, start, stop, approve, merge, pay, book and similar. The add form lists tools
+  that cannot be used, with the reason, instead of offering them.
+- **Read-only required.** Both mapped tools must be read-only under the MCP tool policy
+  (`resolveMcpToolPolicy(...).readOnly`: the server annotates `readOnlyHint: true`, or the user
+  listed the tool under "Reviewed tools for Plan and Analyze" in Settings > MCP Servers, kept
+  only while the reviewed launch route is the connected one). This is checked when the source
+  is added and from the live tool list before every call, so a tool that disappears or loses
+  the mark is refused. A connector with the person's own rules counts as asking first unless
+  the tool was reviewed read-only.
+- **Reads follow searches.** The read tool is called only for an item an earlier search of
+  that source returned and that is still in its in-memory cache, with the id or link the
+  search gave; an id or URL the agent writes into `memory_recall` is never sent (an unknown or
+  expired ref reads as missing). Recall also refuses a remote ref whose id holds a secret
+  value. Notion reads take only a validated Notion page id to the Notion API.
+- **Policy.** Recall runs inside `memory_recall`, so `evaluateToolPolicyPipeline` applies to
+  it. The MCP tool behind a source is not an agent tool call, so `linked-mcp-bridge.ts` applies
+  the same saved state instead: server switch and connection, the admin connector block,
+  tools turned off in Settings, the tool's approval mode (a tool that asks before each
+  call, or before writes and is not known to be read-only, is not called) and the read-only
+  mark above. Calls go through
+  `MCPClientManager.callServerTool`, which checks the block and turned-off tools again.
+- **Results.** JSON lists of `{ id, title, url, snippet }`-like records, structured content,
+  plain text or embedded resources; at most 20 per search, 2,000 characters per snippet and
+  20,000 per read, control characters removed, secrets redacted. Each part is cut to four times
+  the cap before parsing, cleaning or redaction, and text over 1 MB is not parsed as JSON.
+  Server errors are redacted and capped before they are kept as `lastError`, logged, shown in
+  Settings or returned in `laneErrors`. Notion results are titles and
+  links; reading one fetches one page of its top-level blocks. Without a read tool, reading an
+  MCP result returns the cached hit.
+- **Privacy.** Remote sources run only where the lane runs (the memory-repo access scope), are
+  skipped when the task came from a gateway channel (`fromGatewayChannel`, set by
+  `memory_recall` from the task's `originChannel`, or a `channel_private` surface) unless
+  `allowInChannels` is on, and are skipped when the recall text holds a secret value
+  (`containsSecret`; mentioning a topic such as passwords does not count). A timeout or error
+  fails only that source; the lane fails, into `laneErrors`, only when every source does.
+  Hits keep provenance `remoteService` and are recorded as untrusted `linked-memory://`
+  sources like local hits.
+- **Status.** `ready`, `not_connected` (Notion off, or the server off, blocked or
+  disconnected) or `error` (tool gone, turned off or refused), plus `lastError` from the last
+  failed call. Refresh clears the cache and the error. Rows have no Open button; Test search
+  works as for local sources.
 
 **Goal.** Let people use the memory they already keep elsewhere, and let other agents use
 CoWork's memory:

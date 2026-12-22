@@ -15,6 +15,7 @@ import { removeLinkedGitCheckout } from "../../memory/linked/linked-git";
 import type { GitRunner } from "../../memory/repo/memory-repo-git";
 import { normalizeLinkedMemorySettings } from "../../settings/linked-memory-settings";
 import { createLinkedMemoryIpcHandlers } from "../linked-memory-handlers";
+import type { McpLinkedServerView } from "../../memory/linked/McpLinkedSource";
 
 const tempDirs: string[] = [];
 function tempDir(): string {
@@ -126,7 +127,10 @@ describe("linked memory IPC handlers", () => {
     await expect(
       call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "folder", path: "/etc" }),
     ).rejects.toThrow();
-    await expect(call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion" })).rejects.toThrow();
+    await expect(
+      call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion", path: "/etc" }),
+    ).rejects.toThrow();
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "letta" })).rejects.toThrow();
   });
 
   it("updates, refreshes, test-searches, opens and removes a source", async () => {
@@ -375,5 +379,218 @@ describe("linked memory IPC handlers for Git repositories", () => {
     expect(stored.sources).toHaveLength(0);
     expect(fs.existsSync(path.join(root, id))).toBe(false);
     expect(fs.existsSync(sibling)).toBe(true);
+  });
+});
+
+describe("linked memory IPC handlers: remote sources", () => {
+  let stored: LinkedMemorySettings;
+  let listeners: Array<(settings: LinkedMemorySettings) => void>;
+  let registry: LinkedMemoryRegistry | null;
+  let notionOn: boolean;
+  let servers: McpLinkedServerView[];
+  let handlers: ReturnType<typeof createLinkedMemoryIpcHandlers>;
+  const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+
+  const searchTool = {
+    name: "search_docs",
+    description: "Search the wiki",
+    annotations: { readOnlyHint: true },
+    inputSchema: { properties: { query: { type: "string" } }, required: ["query"] },
+    disabled: false,
+    asksFirst: false,
+    readOnly: true,
+  };
+
+  beforeEach(() => {
+    stored = { sources: [] };
+    listeners = [];
+    registry = null;
+    notionOn = false;
+    calls.length = 0;
+    servers = [
+      {
+        id: "srv-1",
+        name: "Wiki server",
+        enabled: true,
+        connected: true,
+        tools: [
+          searchTool,
+          {
+            ...searchTool,
+            name: "get_doc",
+            description: undefined,
+            annotations: undefined,
+            inputSchema: { properties: { id: { type: "string" } }, required: ["id"] },
+          },
+          { ...searchTool, name: "create_doc", annotations: undefined },
+          { ...searchTool, name: "off_tool", disabled: true },
+          { ...searchTool, name: "lookup_docs", annotations: undefined, readOnly: false },
+        ],
+      },
+      { id: "srv-2", name: "Off server", enabled: false, connected: false, tools: [searchTool] },
+    ];
+    const makeRegistry = () =>
+      new LinkedMemoryRegistry({
+        loadSettings: () => stored,
+        onSettingsSaved: (fn) => {
+          listeners.push(fn);
+          return () => undefined;
+        },
+        watch: false,
+        mcpBridge: () => ({
+          server: (id) => servers.find((entry) => entry.id === id) ?? null,
+          call: async (_id, tool, args) => {
+            calls.push({ tool, args });
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify([{ id: "d1", title: "Falcon", snippet: "40k" }]),
+                },
+              ],
+            };
+          },
+        }),
+        notion: {
+          loadSettings: () =>
+            notionOn ? { enabled: true, apiKey: "secret_key" } : { enabled: false },
+          request: async () => ({ status: 200, data: { results: [] } }),
+        },
+      });
+    handlers = createLinkedMemoryIpcHandlers({
+      registry: () => (registry ??= makeRegistry()),
+      loadSettings: () => stored,
+      saveSettings: (settings) => {
+        stored = normalizeLinkedMemorySettings(settings);
+        for (const listener of listeners) listener(stored);
+        return stored;
+      },
+      pickPath: async () => {
+        throw new Error("no picker for remote sources");
+      },
+      openPath: async () => "",
+      memoryFolderReady: () => true,
+      notionConnected: () => notionOn,
+      mcpServers: () => servers,
+      checkRateLimit: () => undefined,
+      now: () => 42,
+    });
+  });
+
+  afterEach(async () => {
+    await registry?.dispose();
+  });
+
+  const call = (channel: string, payload?: unknown) => handlers[channel](payload);
+
+  it("lists MCP servers with tool names only, never config or secrets", async () => {
+    const result = (await call(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS)) as {
+      servers: Array<Record<string, unknown> & { tools: Array<Record<string, unknown>> }>;
+    };
+    expect(result.servers.map((entry) => entry.id)).toEqual(["srv-1", "srv-2"]);
+    expect(Object.keys(result.servers[0]).sort()).toEqual(["connected", "id", "name", "tools"]);
+    expect(result.servers[0].tools.map((entry) => entry.name)).toEqual([
+      "search_docs",
+      "get_doc",
+      "create_doc",
+      "lookup_docs",
+    ]);
+    expect(result.servers[0].tools[3]).toMatchObject({ searchable: false, readable: false });
+    expect(result.servers[1].problem).toMatch(/turned off/);
+    const text = JSON.stringify(result);
+    for (const word of ["env", "headers", "command", "secret", "apiKey", "url"]) {
+      expect(text).not.toContain(`"${word}"`);
+    }
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS, { all: true })).rejects.toThrow();
+  });
+
+  it("links Notion only when connected, once, and stores nothing secret", async () => {
+    expect(await call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion" })).toEqual({
+      error: "Notion is not connected. Connect it in Settings > Integrations > Notion.",
+    });
+    expect((await call(IPC_CHANNELS.LINKED_MEMORY_LIST)) as object).toMatchObject({
+      notionConnected: false,
+    });
+    notionOn = true;
+    const added = (await call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion" })) as {
+      source: Record<string, unknown>;
+    };
+    expect(added.source).toMatchObject({
+      name: "Notion",
+      kind: "notion",
+      state: "ready",
+      service: "Notion",
+    });
+    expect(JSON.stringify(stored)).not.toContain("secret_key");
+    expect(JSON.stringify(await call(IPC_CHANNELS.LINKED_MEMORY_LIST))).not.toContain("secret_key");
+    expect(await call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion" })).toEqual({
+      error: 'Notion is already linked as "Notion".',
+    });
+    await expect(
+      call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "notion", apiKey: "x" }),
+    ).rejects.toThrow();
+    const id = added.source.id as string;
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_OPEN, { id })).rejects.toThrow(/nothing to open/);
+    const updated = (await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, {
+      id,
+      allowInChannels: true,
+    })) as { source: { allowInChannels?: boolean } };
+    expect(updated.source.allowInChannels).toBe(true);
+  });
+
+  it("links an MCP server's search and read tools after checking them", async () => {
+    const add = (payload: Record<string, unknown>) =>
+      call(IPC_CHANNELS.LINKED_MEMORY_ADD, { kind: "mcp", ...payload });
+    expect(await add({ mcpServerId: "srv-1", searchTool: "create_doc" })).toEqual({
+      error: expect.stringMatching(/changes data/),
+    });
+    expect(await add({ mcpServerId: "srv-1", searchTool: "lookup_docs" })).toEqual({
+      error: expect.stringMatching(/not marked read-only/),
+    });
+    expect(await add({ mcpServerId: "srv-1", searchTool: "off_tool" })).toEqual({
+      error: expect.stringMatching(/turned off/),
+    });
+    expect(await add({ mcpServerId: "srv-2", searchTool: "search_docs" })).toEqual({
+      error: "Off server is turned off in Settings > MCP Servers.",
+    });
+    expect(await add({ mcpServerId: "nope", searchTool: "search_docs" })).toEqual({
+      error: "That MCP server is no longer configured.",
+    });
+    expect(
+      await add({ mcpServerId: "srv-1", searchTool: "search_docs", readTool: "create_doc" }),
+    ).toEqual({
+      error: expect.stringMatching(/changes data/),
+    });
+    await expect(
+      add({ mcpServerId: "srv-1", searchTool: "search_docs", env: { TOKEN: "x" } }),
+    ).rejects.toThrow();
+    await expect(
+      add({ mcpServerId: "srv-1", searchTool: "search_docs", path: "/etc" }),
+    ).rejects.toThrow();
+    expect(stored.sources).toHaveLength(0);
+
+    const added = (await add({
+      mcpServerId: "srv-1",
+      searchTool: "search_docs",
+      readTool: "get_doc",
+    })) as { source: Record<string, unknown> };
+    expect(added.source).toMatchObject({
+      name: "Wiki server",
+      kind: "mcp",
+      path: "",
+      state: "ready",
+      service: "Wiki server",
+      searchTool: "search_docs",
+      readTool: "get_doc",
+    });
+    expect(await add({ mcpServerId: "srv-1", searchTool: "search_docs" })).toEqual({
+      error: 'That tool is already linked as "Wiki server".',
+    });
+    const search = (await call(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, {
+      id: added.source.id,
+      query: "falcon",
+    })) as { hits: Array<{ file: string; title: string }> };
+    expect(search.hits[0]).toMatchObject({ file: "d1", title: "Falcon" });
+    expect(calls).toEqual([{ tool: "search_docs", args: { query: "falcon" } }]);
   });
 });

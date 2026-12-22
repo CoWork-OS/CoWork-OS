@@ -6,6 +6,7 @@ import {
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
   LINKED_MEMORY_SOURCE_KINDS,
+  isLinkedMemoryRemoteKind,
   type LinkedMemorySourceKind,
   type LinkedMemorySourceStatus,
 } from "../../../shared/linked-memory-types";
@@ -19,10 +20,14 @@ import {
   LINKED_MEMORY_POLL_MS,
   linkedMemoryErrorMessage,
   linkedSourceBadge,
+  linkedRemoteNotice,
   linkedSourceKindLine,
+  linkedSourceLastErrorNote,
+  linkedSourceService,
   linkedSourceStatusLine,
   linkedSourceSyncNote,
   linkedSourceTruncatedNote,
+  loadLinkedMcpServers,
   openLinkedSource,
   refreshLinkedSource,
   removeLinkedSource,
@@ -31,6 +36,8 @@ import {
   upsertLinkedSource,
   type LinkedActionOutcome,
   type LinkedGitAddInput,
+  type LinkedMcpAddInput,
+  type LinkedMcpServersState,
   type LinkedMemoryApi,
   type LinkedMemoryFeedback,
   type LinkedTestSearchState,
@@ -42,7 +49,9 @@ import "./linked-memory.css";
  * Settings → Memory → Linked memory (docs/linked-memory-design.md): notes the user keeps
  * elsewhere, searched read-only by memory recall. Main opens the file or folder picker; the
  * renderer never sends a path. A Git repository is added by its URL (checked in main), cloned
- * into CoWork's own folder and pulled on Refresh.
+ * into CoWork's own folder and pulled on Refresh. Notion links the Notion integration; an MCP
+ * server is linked by picking one of its tools to search with (and optionally one to read a
+ * result). Both say that searches send the query to that service.
  */
 
 export interface LinkedMemoryViewProps {
@@ -55,7 +64,15 @@ export interface LinkedMemoryViewProps {
   /** A source id with an action in flight, or "add". */
   busy: string | null;
   feedback: LinkedMemoryFeedback;
-  onAdd: (kind: LinkedMemorySourceKind, git?: LinkedGitAddInput) => void;
+  onAdd: (kind: LinkedMemorySourceKind, git?: LinkedGitAddInput, mcp?: LinkedMcpAddInput) => void;
+  /** The Notion integration is connected (Settings > Integrations). */
+  notionConnected?: boolean;
+  /** The MCP servers offered in the add form, loaded when "MCP server" is chosen. */
+  mcpServers?: LinkedMcpServersState;
+  onLoadMcpServers?: () => void;
+  onAllowInChannels?: (source: LinkedMemorySourceStatus, allowInChannels: boolean) => void;
+  /** The server and tools selected in the MCP form at first (tests). */
+  initialMcp?: Partial<LinkedMcpAddInput>;
   /** The kind selected in the add row at first (default a folder of notes). */
   initialAddKind?: LinkedMemorySourceKind;
   onToggle: (source: LinkedMemorySourceStatus, enabled: boolean) => void;
@@ -81,6 +98,7 @@ function LinkedSourceRow(props: {
   onOpen: LinkedMemoryViewProps["onOpen"];
   onRemove: LinkedMemoryViewProps["onRemove"];
   onTestSearch?: LinkedMemoryViewProps["onTestSearch"];
+  onAllowInChannels?: LinkedMemoryViewProps["onAllowInChannels"];
 }) {
   const { source } = props;
   const [renaming, setRenaming] = useState(false);
@@ -94,7 +112,10 @@ function LinkedSourceRow(props: {
   const truncated = linkedSourceTruncatedNote(source);
   const syncNote = linkedSourceSyncNote(source);
   const kindLine = linkedSourceKindLine(source);
+  const lastError = linkedSourceLastErrorNote(source);
+  const service = linkedSourceService(source);
   const isGit = source.kind === "git";
+  const isRemote = isLinkedMemoryRemoteKind(source.kind);
 
   const saveName = () => {
     const next = nameDraft.trim();
@@ -145,6 +166,12 @@ function LinkedSourceRow(props: {
           </div>
           {truncated && <div className="settings-form-hint">{truncated}</div>}
           {syncNote && <div className="settings-form-hint linked-memory-warning">{syncNote}</div>}
+          {lastError && <div className="settings-form-hint linked-memory-warning">{lastError}</div>}
+          {service && (
+            <div className="settings-form-hint linked-memory-notice">
+              {linkedRemoteNotice(service)}
+            </div>
+          )}
         </div>
         <SettingsSwitch
           label={`Search ${source.name}`}
@@ -166,6 +193,18 @@ function LinkedSourceRow(props: {
         </label>
       )}
 
+      {isRemote && props.onAllowInChannels && (
+        <label className="memory-knowledge-checkbox">
+          <input
+            type="checkbox"
+            checked={source.allowInChannels === true}
+            disabled={props.busy || !source.enabled}
+            onChange={(event) => props.onAllowInChannels?.(source, event.target.checked)}
+          />
+          Also search in tasks from messaging channels
+        </label>
+      )}
+
       <div className="linked-memory-actions">
         <button
           type="button"
@@ -175,7 +214,7 @@ function LinkedSourceRow(props: {
         >
           Refresh
         </button>
-        {!isGit && (
+        {!isGit && !isRemote && (
           <button
             type="button"
             className="settings-button small"
@@ -254,7 +293,7 @@ function LinkedSourceRow(props: {
             <input
               className="settings-input"
               aria-label={`Test search in ${source.name}`}
-              placeholder="Search these notes"
+              placeholder={service ? `Search ${service}` : "Search these notes"}
               value={query}
               maxLength={300}
               onChange={(event) => setQuery(event.target.value)}
@@ -296,6 +335,155 @@ function LinkedSourceRow(props: {
   );
 }
 
+/** Pick a configured MCP server, its search tool and optionally its read tool. */
+function McpAddForm(props: {
+  state: LinkedMcpServersState;
+  disabled: boolean;
+  busy: boolean;
+  onRetry?: () => void;
+  onAdd: (mcp: LinkedMcpAddInput) => void;
+  initial?: Partial<LinkedMcpAddInput>;
+}) {
+  const servers = props.state.status === "done" ? props.state.servers : [];
+  const [serverId, setServerId] = useState(props.initial?.mcpServerId ?? "");
+  const [searchTool, setSearchTool] = useState(props.initial?.searchTool ?? "");
+  const [readTool, setReadTool] = useState(props.initial?.readTool ?? "");
+  const server = servers.find((entry) => entry.id === serverId) ?? null;
+  const searchable = server?.tools.filter((tool) => tool.searchable) ?? [];
+  const readable = server?.tools.filter((tool) => tool.readable && tool.name !== searchTool) ?? [];
+  // Listed, not selectable, with the reason (not read-only, write-like name, ...).
+  const unusable = server?.tools.filter((tool) => tool.problem) ?? [];
+  const serverProblem = server
+    ? (server.problem ?? (server.connected ? null : `${server.name} is not connected.`))
+    : null;
+  const canLink = Boolean(server && !serverProblem && searchTool) && !props.disabled;
+
+  return (
+    <div className="linked-memory-git-form" data-testid="linked-memory-mcp-form">
+      {props.state.status === "loading" || props.state.status === "idle" ? (
+        <p className="settings-form-hint">Loading MCP servers…</p>
+      ) : props.state.status === "error" ? (
+        <div role="alert" className="settings-feedback error memory-settings-error">
+          <span>{props.state.text}</span>
+          {props.onRetry && (
+            <button type="button" className="settings-button small" onClick={props.onRetry}>
+              Retry
+            </button>
+          )}
+        </div>
+      ) : servers.length === 0 ? (
+        <p className="settings-form-hint">
+          No MCP servers are set up. Add one in Settings &gt; MCP Servers first.
+        </p>
+      ) : (
+        <>
+          <select
+            className="settings-select"
+            aria-label="MCP server"
+            value={serverId}
+            disabled={props.disabled}
+            onChange={(event) => {
+              setServerId(event.target.value);
+              setSearchTool("");
+              setReadTool("");
+            }}
+          >
+            <option value="">Choose a server…</option>
+            {servers.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
+          </select>
+          {server && serverProblem && (
+            <p className="settings-form-hint linked-memory-warning" role="status">
+              {serverProblem}
+            </p>
+          )}
+          {server && !serverProblem && searchable.length === 0 && (
+            <p className="settings-form-hint linked-memory-warning" role="status">
+              {server.name} has no tool that searches with a text query and only reads.
+            </p>
+          )}
+          {server && !serverProblem && searchable.length > 0 && (
+            <>
+              <select
+                className="settings-select"
+                aria-label="Search tool"
+                value={searchTool}
+                disabled={props.disabled}
+                onChange={(event) => {
+                  setSearchTool(event.target.value);
+                  if (event.target.value === readTool) setReadTool("");
+                }}
+              >
+                <option value="">Choose the search tool…</option>
+                {searchable.map((tool) => (
+                  <option key={tool.name} value={tool.name} title={tool.description}>
+                    {tool.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="settings-select"
+                aria-label="Read tool (optional)"
+                value={readTool}
+                disabled={props.disabled || readable.length === 0}
+                onChange={(event) => setReadTool(event.target.value)}
+              >
+                <option value="">No read tool (use search results)</option>
+                {readable.map((tool) => (
+                  <option key={tool.name} value={tool.name} title={tool.description}>
+                    {tool.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {server && !serverProblem && unusable.length > 0 && (
+            <ul className="linked-memory-unusable" aria-label="Tools that cannot be used">
+              {unusable.slice(0, 8).map((tool) => (
+                <li key={tool.name} className="settings-form-hint">
+                  <span className="linked-memory-tool-name">{tool.name}</span>: {tool.problem}
+                </li>
+              ))}
+              {unusable.length > 8 && (
+                <li className="settings-form-hint">…and {unusable.length - 8} more.</li>
+              )}
+            </ul>
+          )}
+          {server && (
+            <p className="settings-form-hint linked-memory-notice">
+              {linkedRemoteNotice(server.name)}
+            </p>
+          )}
+          <div className="memory-hub-stack-gap">
+            <button
+              type="button"
+              className="settings-button"
+              disabled={!canLink}
+              onClick={() =>
+                server &&
+                props.onAdd({
+                  mcpServerId: server.id,
+                  searchTool,
+                  ...(readTool ? { readTool } : {}),
+                })
+              }
+            >
+              {props.busy ? "Linking…" : "Link server"}
+            </button>
+          </div>
+          <p className="settings-form-hint">
+            Only the tools chosen here are called, and only to read. Tools that look like they
+            change data are not offered.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The card without state: what tests render. */
 export function LinkedMemoryView(props: LinkedMemoryViewProps) {
   const [kind, setKind] = useState<LinkedMemorySourceKind>(props.initialAddKind ?? "folder");
@@ -304,6 +492,12 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
   const full = isLinkedMemoryFull(props.sources);
   const addDisabled = full || props.busy === "add" || !props.loaded;
   const isGit = kind === "git";
+  const isRemote = isLinkedMemoryRemoteKind(kind);
+  const { onLoadMcpServers } = props;
+  const mcpStatus = props.mcpServers?.status ?? "idle";
+  useEffect(() => {
+    if (kind === "mcp" && mcpStatus === "idle") onLoadMcpServers?.();
+  }, [kind, mcpStatus, onLoadMcpServers]);
   const submitGit = () => {
     if (!remoteUrl.trim() || addDisabled) return;
     props.onAdd("git", {
@@ -358,6 +552,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                   onOpen={props.onOpen}
                   onRemove={props.onRemove}
                   onTestSearch={props.onTestSearch}
+                  onAllowInChannels={props.onAllowInChannels}
                 />
               ))}
             </ul>
@@ -377,7 +572,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </option>
               ))}
             </select>
-            {!isGit && (
+            {!isGit && !isRemote && (
               <button
                 type="button"
                 className="settings-button"
@@ -388,6 +583,43 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
               </button>
             )}
           </div>
+          {kind === "notion" && (
+            <div className="linked-memory-git-form" data-testid="linked-memory-notion-form">
+              <p className="settings-form-hint linked-memory-notice">
+                {linkedRemoteNotice("Notion")}
+              </p>
+              {props.notionConnected ? (
+                <p className="settings-form-hint">
+                  Uses your Notion connection. Pages shared with it are searched.
+                </p>
+              ) : (
+                <p className="settings-form-hint linked-memory-warning" role="status">
+                  Notion is not connected. Connect it in Settings &gt; Integrations &gt; Notion,
+                  then link it here.
+                </p>
+              )}
+              <div className="memory-hub-stack-gap">
+                <button
+                  type="button"
+                  className="settings-button"
+                  disabled={addDisabled || !props.notionConnected}
+                  onClick={() => props.onAdd("notion")}
+                >
+                  {props.busy === "add" ? "Linking…" : "Link Notion"}
+                </button>
+              </div>
+            </div>
+          )}
+          {kind === "mcp" && (
+            <McpAddForm
+              state={props.mcpServers ?? { status: "idle" }}
+              disabled={addDisabled}
+              busy={props.busy === "add"}
+              onRetry={onLoadMcpServers}
+              onAdd={(mcp) => props.onAdd("mcp", undefined, mcp)}
+              initial={props.initialMcp}
+            />
+          )}
           {isGit && (
             <div className="linked-memory-git-form" data-testid="linked-memory-git-form">
               <input
@@ -467,6 +699,8 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<LinkedMemoryFeedback>(null);
+  const [notionConnected, setNotionConnected] = useState(false);
+  const [mcpServers, setMcpServers] = useState<LinkedMcpServersState>({ status: "idle" });
   const mounted = useRef(true);
   const apiRef = useRef(getApi);
   apiRef.current = getApi;
@@ -485,6 +719,7 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
       if (!mounted.current) return;
       setSources(result.sources);
       setMemoryFolderReady(result.memoryFolderReady);
+      setNotionConnected(result.notionConnected === true);
       setLoadError(null);
       setLoaded(true);
     } catch (error) {
@@ -500,6 +735,12 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadMcpServers = useCallback(async () => {
+    setMcpServers({ status: "loading" });
+    const next = await loadLinkedMcpServers(apiRef.current());
+    if (mounted.current) setMcpServers(next);
+  }, []);
 
   const indexing = anyLinkedSourceIndexing(sources);
   useEffect(() => {
@@ -541,7 +782,13 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
       busy={busy}
       feedback={feedback}
       onRetry={() => void load()}
-      onAdd={(kind, git) => void run("add", () => addLinkedSource(getApi(), kind, git))}
+      notionConnected={notionConnected}
+      mcpServers={mcpServers}
+      onLoadMcpServers={() => void loadMcpServers()}
+      onAdd={(kind, git, mcp) => void run("add", () => addLinkedSource(getApi(), kind, git, mcp))}
+      onAllowInChannels={(source, allowInChannels) =>
+        void run(source.id, () => updateLinkedSource(getApi(), { id: source.id, allowInChannels }))
+      }
       onToggle={(source, enabled) =>
         void run(source.id, () => updateLinkedSource(getApi(), { id: source.id, enabled }))
       }

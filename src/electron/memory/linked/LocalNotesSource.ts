@@ -62,13 +62,27 @@ export interface LinkedSourceSnapshot {
   lastPulledAt?: number | null;
   /** Git sources: why the last pull failed (the previous checkout is still searched). */
   syncError?: string;
+  /** Remote sources: where searches are sent. */
+  service?: string;
+  /** Remote sources: why the last search or read failed. */
+  lastError?: string;
 }
 
-/** What the registry, recall and the prompt use of a linked source (local or Git). */
+/** What recall needs to know about a remote source (Notion, an MCP server). */
+export interface LinkedRemoteInfo {
+  /** Where the search text is sent ("Notion", the MCP server's name). */
+  readonly service: string;
+  /** Also searched in tasks from gateway channels (the owner opted in). */
+  readonly allowInChannels: boolean;
+}
+
+/** What the registry, recall and the prompt use of a linked source (local, Git or remote). */
 export interface LinkedNotesSource {
   readonly id: string;
   readonly name: string;
   readonly kind: LinkedMemorySourceKind;
+  /** Set on remote sources only: their searches leave the device. */
+  readonly remote?: LinkedRemoteInfo;
   snapshot(): LinkedSourceSnapshot;
   warm(): void;
   refresh(): Promise<LinkedSourceSnapshot>;

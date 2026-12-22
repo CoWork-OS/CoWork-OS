@@ -529,6 +529,19 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     description: "Use a Cheaper Inference model ID with the OpenAI-compatible chat API.",
   },
   {
+    id: "atmorouter",
+    name: "AtmoRouter",
+    compatibility: "openai",
+    baseUrl: "https://atmorouter.dev/v1",
+    defaultModel: "zai/glm-5.4",
+    knownModels: ["zai/glm-5.4", "zai/glm-5.3", "zai/glm-5.3-flash"],
+    apiKeyLabel: "AtmoRouter API Key",
+    apiKeyPlaceholder: "Paste your AtmoRouter API key",
+    apiKeyUrl: "https://atmorouter.dev",
+    description:
+      "OpenAI-compatible AtmoRouter endpoint. Model IDs use a route prefix such as zai/.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

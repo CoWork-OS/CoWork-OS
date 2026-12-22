@@ -148,6 +148,25 @@ describe("Salesforce update evidence", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [403, "INSUFFICIENT_ACCESS_OR_READONLY"],
+    [404, "NOT_FOUND"],
+  ] as const)(
+    "does not retry or attest a denied record update (HTTP %i)",
+    async (status, errorCode) => {
+      const { call, fetchMock } = await setup();
+      fetchMock.mockResolvedValueOnce(
+        Response.json([{ message: "Unavailable", errorCode }], { status }),
+      );
+      const result = await call();
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(errorCode);
+      expect(normalizeMcpWriteOutcome(result).success).toBe(false);
+      expect(parseWriteReceipt(result)).toBeFalsy();
+      expect(fetchMock.mock.calls.map(([, request]) => request.method)).toEqual(["PATCH"]);
+    },
+  );
+
   it("warns when the approval cannot display the entire change", async () => {
     const { call, fetchMock } = await setup();
     const result = await call(

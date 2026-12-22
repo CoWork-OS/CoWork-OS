@@ -1,3 +1,8 @@
+import {
+  connectorsOffField,
+  MAX_CONNECTOR_ID_LENGTH,
+  MAX_CONNECTORS_OFF,
+} from "../../shared/connectors-off";
 import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import { BotResponsibilityRepository } from "../automation/BotResponsibilityRepository";
 import { RoutineRepository, RoutineWorkflowRepository } from "./routine-repository-facades";
@@ -1331,7 +1336,10 @@ export class RoutineService {
   }
 
   private async buildRoutineAgentConfig(routine: Routine): Promise<AgentConfig | undefined> {
-    const config: AgentConfig = { automationRoutineId: routine.id };
+    const config: AgentConfig = {
+      automationRoutineId: routine.id,
+      ...connectorsOffField(routine.contextBindings.connectorsOff),
+    };
     const binding = await new BotResponsibilityRepository(this.deps.db).getForEngine(
       "routine",
       routine.id,
@@ -2071,6 +2079,17 @@ function normalizeExecutionTarget(
 function normalizeContextBindings(
   bindings?: RoutineDefinition["contextBindings"],
 ): RoutineDefinition["contextBindings"] {
+  const excluded = bindings?.connectorsOff;
+  if (
+    excluded !== undefined &&
+    (!Array.isArray(excluded) ||
+      excluded.length > MAX_CONNECTORS_OFF ||
+      excluded.some(
+        (id) => typeof id !== "string" || !id.trim() || id.length > MAX_CONNECTOR_ID_LENGTH,
+      ))
+  ) {
+    throw new Error("Invalid routine connector exclusions.");
+  }
   const rawChannelType = bindings?.chatContext?.channelType?.trim();
   const normalizedChannelType =
     rawChannelType && CHANNEL_TYPES.includes(rawChannelType as ChannelType)
@@ -2089,6 +2108,7 @@ function normalizeContextBindings(
       .filter(([key, value]) => key && value),
   );
   return {
+    ...connectorsOffField(excluded?.map((id) => id.trim())),
     chatContext,
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
   };

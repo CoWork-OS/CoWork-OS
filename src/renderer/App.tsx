@@ -10451,9 +10451,12 @@ export function App() {
               onShowOnboarding={handleShowOnboarding}
               onboardingCompletedAt={onboardingCompletedAt}
               workspaceId={currentWorkspace?.id}
-              onCreateTask={(title, prompt) => {
+              onCreateTask={(title, prompt, connectorsOff) => {
                 setCurrentView("main");
-                handleCreateTask(title, prompt, { generateTitle: true });
+                void handleCreateTask(title, prompt, {
+                  generateTitle: true,
+                  ...(connectorsOff?.length ? { agentConfig: { connectorsOff } } : {}),
+                });
               }}
               onOpenTask={(taskId) => {
                 setCurrentView("main");

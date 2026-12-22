@@ -684,29 +684,21 @@ Optional but strongly recommended:
 - Prefer cursor-based pagination.
 - Always return `nextCursor` when more data is available.
 
-## Salesforce Connector (MVP Tool Set)
+## Salesforce CRM
 
-Tools to implement:
+Open **Settings → Integrations → Connectors → Salesforce**. Install the bundled connector and choose **Salesforce setup** to change its access later. Use a Salesforce identity with the permissions intended for this connection. Everyone using that connection queries as that identity. CoWork retrieves live records on demand and does not build a shared Salesforce index.
 
-- `salesforce.health`
-- `salesforce.list_objects`
-- `salesforce.describe_object`
-- `salesforce.get_record`
-- `salesforce.search_records` (SOQL)
-- `salesforce.create_record`
-- `salesforce.update_record`
+| Access | What the agent can do |
+| --- | --- |
+| Guided reads | Search selected standard and mapped custom objects, prepare account briefs and review queues with fixed fields. New catalog installations start here. |
+| All reads, including SOQL | Also discover the org schema, read records by ID and query standard and custom objects. The guided object selection no longer limits reads. |
+| All reads, create and update | Also propose record changes under the existing tool approval and verification rules. Existing configurations without a mode keep this behavior. |
 
-Suggested input schemas:
+For a support pilot, start with Account and Case. Ask “Look up case 00001234 and show its status, priority, owner and Salesforce link.” For sales, add Contact, Opportunity and Task and ask “Prepare a Northwind meeting brief with open opportunities and overdue follow-ups.” Confirm which account to use if names match multiple records. A queue covers all visible owners unless filtered by ID. A limited page cannot establish an organization-wide total.
 
-- `salesforce.search_records`:
-  - `soql` (string, required)
-  - `limit` (number, optional)
-  - `cursor` (string, optional)
+On desktop, **Add another org** creates an independent connection. Open a connected org to start a task using that org, with the other installed Salesforce connections turned off for the task. The optional **Salesforce morning review** automation template requests a weekday report of escalations, overdue tasks and deals with no next step due within 14 days or already past due. Routines saved from the task retain its connector exclusions for manual and scheduled runs. Specify the org in the automation instructions and review access when adding new orgs. See the [desktop fixture](../scripts/qa/salesforce-desktop-fixture.mjs), [routine tests](../src/electron/routines/__tests__/service.test.ts), [task tests](../src/renderer/components/__tests__/salesforce-task.test.ts) and [routing tests](../src/electron/mcp/client/__tests__/tool-namespacing.test.ts).
 
-- `salesforce.create_record`:
-  - `object` (string, required)
-  - `fields` (object, required)
-  - `idempotencyKey` (string, optional)
+The [Salesforce connector guide](../connectors/salesforce-mcp/README.md) covers OAuth, sandbox setup, tool arguments and a rollout checklist. The [CRM tests](../src/electron/mcp/__tests__/salesforce-crm.test.ts), [desktop sign-in tests](../src/electron/mcp/__tests__/salesforce-setup.test.ts) and [chat setup tests](../src/electron/agent/tools/__tests__/integration-setup.test.ts) exercise these paths with simulated services.
 
 ## Jira Connector (MVP Tool Set)
 

@@ -67,6 +67,44 @@ describe("OllamaProvider reasoning handling", () => {
       ollamaBaseUrl: "http://127.0.0.1:11434",
     });
 
+  it("round-trips dotted Salesforce tools through native Ollama calls and history", async () => {
+    const name = "mcp_salesforce.find_records";
+    const alias = "mcp_salesforce_find_records";
+    const input = { object: "Case", term: "00001234" };
+    const fetchMock = routeOllamaFetch([
+      mockOllamaResponse({
+        role: "assistant",
+        content: "",
+        tool_calls: [{ function: { name: alias, arguments: input } }],
+      }),
+      mockOllamaResponse({ role: "assistant", content: "Found the case." }),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = localProvider();
+    const request = createRequest();
+    request.tools = [
+      { name, description: "Find a case", input_schema: { type: "object", properties: {} } },
+    ];
+    const response = await provider.createMessage(request);
+    const call = response.content.find((item) => item.type === "tool_use");
+    expect(call).toMatchObject({ name, input });
+    await provider.createMessage({
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: "assistant", content: [call!] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: call!.id, content: "New" }] },
+      ],
+    });
+    const [first, second] = chatCalls(fetchMock).map(([, init]) => JSON.parse(String(init.body)));
+    expect(first.tools[0].function.name).toBe(alias);
+    expect(
+      second.messages.find((m: { role: string }) => m.role === "assistant").tool_calls[0],
+    ).toMatchObject({ function: { name: alias, arguments: input } });
+    expect(request.tools[0].name).toBe(name);
+    expect(call?.name).toBe(name);
+  });
+
   it.each([
     { done: true, done_reason: "stop" },
     { done: true, done_reason: "stop", message: { role: "assistant", content: " " } },

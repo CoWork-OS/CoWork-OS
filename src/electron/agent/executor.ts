@@ -29629,6 +29629,9 @@ You are continuing a previous conversation. The context from the previous conver
         ? readExportFigures(evidence.canonical_tool, receipt.input)
         : undefined;
     for (const [filename, hash] of writes) {
+      // Command evidence covers any file saved during the step. One the command did not touch is
+      // no new write: an earlier write still counts, and its bytes are compared again later.
+      if (hash === undefined && !this.wasWrittenSince(filename, since)) continue;
       outputs.observeWrite(filename, hash, since);
       if (evidence?.canonical_tool !== "copy_file" && (!restoring || hash)) {
         // Other writes in the same time range may belong to a parallel tool call.
@@ -29646,6 +29649,15 @@ You are continuing a previous conversation. The context from the previous conver
           ownExport ? source : undefined,
         );
       }
+    }
+  }
+
+  private wasWrittenSince(filename: string, since: number): boolean {
+    if (!this.canReadWorkspacePath(filename)) return false;
+    try {
+      return modifiedSince(fs.statSync(filename).mtimeMs, since);
+    } catch {
+      return false;
     }
   }
 

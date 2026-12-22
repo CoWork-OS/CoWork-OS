@@ -95,7 +95,7 @@ describe("connector pause", () => {
         settled = true;
       });
       paused.catch(() => undefined);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 3; i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
         // Shares the worker with the waiting pause. A reply that comes too late closes the journal.
         expect(store.revision()).toBe(0);

@@ -182,6 +182,14 @@ and `BW_SESSION` (from `bw unlock --raw`) from its environment; a Bitwarden unlo
 desktop app does not carry over to the CLI. `cowork providers list` marks keys that come from a
 vault, for example `key from 1Password`.
 
+### Saving a provider key
+
+`cowork providers configure <provider>` takes the API key from `--api-key`, or from the provider's
+environment variable when the flag is absent: `OPENAI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY` and so
+on. Prefer the environment variable on a shared computer. A key typed after `--api-key` stays in
+your shell history, and other local accounts can see it in the process list while `cowork` runs.
+The local runner that saves the key receives it on stdin, never as an argument.
+
 ### Access Profiles
 
 `cowork run` uses the same access-profile resolver as the desktop app. Select a built-in profile or

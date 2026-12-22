@@ -82,6 +82,7 @@ import {
   resolveRunModelPin,
   resolveSupportedProviderType,
 } from "./run-model-pin";
+import { assertTrajectoryWritable, TrajectoryFile } from "./trajectory-file";
 import {
   assertEffortSupported,
   resolveRunModelSettings,
@@ -120,6 +121,8 @@ interface DirectRunArgs extends PactDirectArgs {
   timeoutMs?: number;
   /** `cowork run`: request settings for the run's model, as typed. */
   modelFlags?: RunModelFlags;
+  /** `cowork run`: write the task's trajectory (ATIF JSON) to this file. */
+  trajectory?: string;
   command:
     | "run"
     | "doctor"
@@ -282,11 +285,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let interrupted = false;
   let removeSignalHandlers: (() => void) | null = null;
   let titleGeneration: Promise<void> | undefined;
+  let trajectory: TrajectoryFile | null = null;
   const restoreConsole = installCliLogFilter();
 
   try {
     if (args.command === "run") validateRunTimeoutMs(args.timeoutMs);
     const modelSettings = resolveRunModelSettings(args.modelFlags ?? {});
+    if (args.trajectory !== undefined) {
+      if (!args.trajectory.trim()) throw new Error("--trajectory needs a file path.");
+      args.trajectory = path.resolve(args.trajectory);
+      await assertTrajectoryWritable(args.trajectory);
+    }
     // Schema initialization runs in a bootstrap worker (DB6).
     const dbManager = await DatabaseManager.open();
     openDbManager = dbManager;
@@ -477,6 +486,23 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await writeDetachedReadyFile(args.readyFile, task);
     }
 
+    if (args.trajectory) {
+      const taskDaemon = daemon;
+      trajectory = new TrajectoryFile({
+        filePath: args.trajectory,
+        task: { id: task.id, prompt: args.prompt },
+        agent: {
+          version: String((await readPackageInfo()).version || "unknown"),
+          modelName: modelPin?.modelId,
+          reasoningEffort: modelSettings?.modelOptions?.reasoningEffort,
+        },
+        source: {
+          on: (event, listener) => taskDaemon.on(event, listener),
+          getTaskById: async (id) => (await taskDaemon.getTaskById(id)) ?? undefined,
+        },
+        onError: (message) => writeError(args, message, task.id),
+      });
+    }
     const answers = observeTaskAnswers(daemon, task.id, args, () => done);
     daemon.on("task_status", (payload: Payload) => {
       if (done || payload?.taskId !== task.id) return;
@@ -599,6 +625,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
 
   async function shutdownRuntime(): Promise<void> {
+    // Looks up sub-agent tasks, so it needs the database.
+    await trajectory?.finish();
     // Let the bounded metadata request finish before its database is closed.
     await titleGeneration;
     try {
@@ -1193,6 +1221,10 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--exit-on-input":
         args.exitOnInput = true;
+        break;
+      case "--trajectory":
+        args.trajectory = next ?? "";
+        i++;
         break;
       case "--effort":
         args.modelFlags = { ...args.modelFlags, effort: next ?? "" };

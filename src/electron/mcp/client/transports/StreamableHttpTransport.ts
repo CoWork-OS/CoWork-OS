@@ -303,6 +303,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
         body: JSON.stringify(message),
       },
       options.signal,
+      options.dispatch,
     );
 
     if (!this.connected || generation !== this.connectionGeneration) {
@@ -613,6 +614,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     input: string,
     init: RequestInit & { method: string },
     signal?: AbortSignal,
+    dispatch?: MCPTransportRequestOptions["dispatch"],
   ): Promise<Response> {
     const controller = new AbortController();
     this.activeAbortControllers.add(controller);
@@ -624,11 +626,13 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     let response: Response | undefined;
     try {
       if (signal?.aborted) throw new Error("MCP tool call cancelled");
-      response = await fetch(input, {
-        ...init,
-        redirect: "manual",
-        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
-      });
+      const send = () =>
+        fetch(input, {
+          ...init,
+          redirect: "manual",
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        });
+      response = await (dispatch ? dispatch(send) : send());
       this.responseReleases.set(response, () => {
         clearTimeout(timeout);
         this.activeAbortControllers.delete(controller);

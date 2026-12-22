@@ -85,11 +85,13 @@ describe("OpenAI realtime adapter: session setup", () => {
         input: {
           format: { type: "audio/pcm", rate: 24000 },
           turn_detection: { type: "semantic_vad", create_response: true, interrupt_response: true },
-          transcription: { model: "gpt-4o-mini-transcribe" },
+          transcription: { model: "gpt-transcribe" },
         },
         output: { format: { type: "audio/pcm", rate: 24000 }, voice: "marin" },
       },
     });
+    // gpt-transcribe takes `languages`, not `language`; the adapter sends no hint at all.
+    expect(session.audio.input.transcription).toEqual({ model: "gpt-transcribe" });
     expect(session.tools).toEqual([{ type: "function", ...TOOLS[0] }]);
     expect(rec.ofType("ready")[0].capabilities).toMatchObject({
       imageInput: "items",
@@ -109,6 +111,16 @@ describe("OpenAI realtime adapter: session setup", () => {
       (s: Loose) => ({
         ...s,
         audio: { ...s.audio, input: { ...s.audio.input, turn_detection: null } },
+      }),
+    ],
+    [
+      "transcription",
+      (s: Loose) => ({
+        ...s,
+        audio: {
+          ...s.audio,
+          input: { ...s.audio.input, transcription: { model: "gpt-4o-mini-transcribe" } },
+        },
       }),
     ],
     ["max_output_tokens", (s: Loose) => ({ ...s, max_output_tokens: "inf" })],
@@ -232,7 +244,8 @@ describe("OpenAI realtime adapter: conversation", () => {
       item_id: "u1",
       content_index: 0,
       transcript: "open settings",
-      usage: { type: "tokens", input_tokens: 12, output_tokens: 3 },
+      languages: [{ code: "en" }],
+      usage: { type: "duration", seconds: 0.9 },
     });
     socket.receive({
       type: "response.output_audio_transcript.delta",
@@ -264,7 +277,7 @@ describe("OpenAI realtime adapter: conversation", () => {
         text: "open settings",
         final: true,
         itemId: "u1",
-        transcriptionUsage: { model: "gpt-4o-mini-transcribe", inputTokens: 12, outputTokens: 3 },
+        transcriptionUsage: { model: "gpt-transcribe", seconds: 0.9 },
       },
       { type: "transcript", role: "agent", text: "Sure", final: false, itemId: "a1" },
       { type: "transcript", role: "agent", text: "Sure, opening it.", final: true, itemId: "a1" },
@@ -653,6 +666,38 @@ describe("Azure and xAI endpoints", () => {
     expect(session.model).toBeUndefined();
     expect(session.audio.input.transcription).toBeNull();
     expect(adapter.capabilities.imageInput).toBe("items");
+    expect(adapter.capabilities.userTranscriptBeforeRelease).toBe(false);
+  });
+
+  it("transcribes with the configured Azure deployment and reads token usage", async () => {
+    const { socket, adapter, rec } = await connected(
+      "azure-openai",
+      config({ model: "my-realtime", inputTranscriptionModel: "my-transcribe" }),
+      { endpoint: "https://contoso.openai.azure.com/", baseModel: "gpt-realtime-2.1" },
+    );
+    const session = socket.ofType("session.update")[0].session as Loose;
+    expect(session.audio.input.transcription).toEqual({ model: "my-transcribe" });
+    expect(adapter.capabilities.userTranscriptBeforeRelease).toBe(true);
+    socket.receive({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "u1",
+      content_index: 0,
+      transcript: "open settings",
+      usage: { type: "tokens", input_tokens: 12, output_tokens: 3 },
+    });
+    expect(rec.ofType("transcript")[0].transcriptionUsage).toEqual({
+      model: "my-transcribe",
+      inputTokens: 12,
+      outputTokens: 3,
+    });
+  });
+
+  it("offers images on gpt-realtime only where it is still served", () => {
+    const imageInput = (provider: RealtimeProviderId) =>
+      new OpenAIRealtimeAdapter(provider, { apiKey: "k", model: "gpt-realtime" }).capabilities
+        .imageInput;
+    expect(imageInput("openai")).toBe("none");
+    expect(imageInput("azure-openai")).toBe("items");
   });
 
   it("keeps images off for deployments that are not allowlisted", () => {

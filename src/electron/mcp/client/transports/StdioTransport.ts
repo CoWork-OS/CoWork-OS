@@ -5,10 +5,13 @@
  * child processes and communicate via JSON-RPC over stdin/stdout.
  */
 
+import { createHash } from "node:crypto";
+import { getUserDataDir } from "../../../utils/user-data-dir";
 import { spawn, ChildProcess } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
 import {
+  type MCPTransportRequestOptions,
   MCPTransport,
   MCPServerConfig,
   JSONRPCRequest,
@@ -225,6 +228,16 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
         });
         const spawnCommand = normalizeStdioSpawnCommand(command, resolvedArgs);
 
+        // A connector server keeps the same private reservations across reconnects.
+        // Separate installations of the same vendor can point at different accounts.
+        if (spawnCommand.args.some((arg) => LOCAL_CONNECTOR_SCRIPT_PATH_REGEX.test(arg))) {
+          processEnv.COWORK_UPDATE_LEDGER_DIR = path.join(
+            getUserDataDir(),
+            "connector-updates",
+            createHash("sha256").update(this.config.id).digest("hex"),
+          );
+        }
+
         // When launching local bundled connector scripts via Electron's executable,
         // force pure Node mode so macOS doesn't treat child connector processes as GUI apps.
         if (
@@ -392,7 +405,11 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
   /**
    * Send a JSON-RPC request and wait for response
    */
-  async sendRequest(method: string, params?: Record<string, Any>): Promise<Any> {
+  async sendRequest(
+    method: string,
+    params?: Record<string, Any>,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<Any> {
     if (!this.connected || !this.process?.stdin?.writable) {
       throw new Error(
         this.lastCloseError ? `Not connected: ${this.lastCloseError.message}` : "Not connected",
@@ -433,7 +450,10 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
 
       try {
         const message = JSON.stringify(request) + "\n";
-        this.process!.stdin!.write(message);
+        if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+        const send = () => this.process!.stdin!.write(message);
+        if (options.dispatch) options.dispatch(send);
+        else send();
       } catch (error) {
         this.pendingRequests.delete(id);
         clearTimeout(timeout);

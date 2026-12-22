@@ -41,6 +41,7 @@ import { ExecutionEnvironmentController } from "../environments/ExecutionEnviron
 import { buildApprovalReplyMessage } from "../../shared/approval-reply-message";
 import { describeToolApprovalRequest } from "./tool-approval-description";
 import { narrowestBotWorksOn } from "../../shared/bot-computer";
+import { isIrreversibleShellCommand } from "../../shared/irreversible-commands";
 import {
   connectorsOffField,
   mergeConnectorsOff,
@@ -103,6 +104,7 @@ import {
 } from "../../shared/approval-draft-presentation";
 import { isCodexComputerUseServer } from "../mcp/codex-computer-use";
 import { MCPSettingsManager } from "../mcp/settings";
+import { connectorPauseStore } from "../mcp/connector-pause";
 import { CanvasManager } from "../canvas/canvas-manager";
 import {
   AnnotationRepository,
@@ -1616,6 +1618,8 @@ export class AgentDaemon extends EventEmitter {
     },
   ): void {
     const { receipt } = input;
+    const assessment = receipt.result?.data;
+    const closure = assessment?.contract === "case-closure.v1";
     const currentRun = this.taskRepo?.findById?.(taskId)?.runId ?? taskId;
     try {
       if (!input.runId || input.runId === currentRun)
@@ -1647,6 +1651,17 @@ export class AgentDaemon extends EventEmitter {
         checkedAt: receipt.checkedAt,
         ...(receipt.expiresAt !== undefined ? { expiresAt: receipt.expiresAt } : {}),
         observed: receipt.status === "verified" && receipt.evidence.length > 0,
+        ...(closure
+          ? {
+              contract: "case-closure.v1",
+              technicalStatus: assessment.technicalStatus,
+              businessStatus: assessment.businessStatus,
+              unmetCriteria: receipt.result?.unmetCriteria,
+              ...(assessment.referenceDigest
+                ? { referenceDigest: assessment.referenceDigest }
+                : {}),
+            }
+          : {}),
         status: receipt.status,
         summary: receipt.summary.slice(0, 300),
       });
@@ -3201,6 +3216,10 @@ export class AgentDaemon extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
+    // Import destination receipts before queued agents can restart.
+    if (process.env.COWORK_RECORD_AUDIT) {
+      connectorPauseStore().startRecordMonitor(() => MCPSettingsManager.loadSettings().servers);
+    }
     // Recover journalled operations even when no model executor is currently running.
     this.getApplicationExecutionService();
     // Before recovery logs any event: the projection backend is fixed for the run.
@@ -9160,11 +9179,11 @@ export class AgentDaemon extends EventEmitter {
 
   private isAutoReviewSafeCommand(command: string): boolean {
     const normalized = String(command || "").trim();
-    if (!normalized) return false;
+    // `git branch` is a safe read below, but `git branch -D` is not.
+    if (!normalized || isIrreversibleShellCommand(normalized)) return false;
+    // Only a single command: a line break or `&` starts another one, as `;` does.
     if (
-      /&&|\|\||[;|`]|>>?|<<?|\$\(|\bsudo\b|\bchmod\b|\bchown\b|\brm\b|\bmv\b|\bcp\b/i.test(
-        normalized,
-      )
+      /[;&|`\n\r]|>>?|<<?|\$\(|\bsudo\b|\bchmod\b|\bchown\b|\brm\b|\bmv\b|\bcp\b/i.test(normalized)
     ) {
       return false;
     }

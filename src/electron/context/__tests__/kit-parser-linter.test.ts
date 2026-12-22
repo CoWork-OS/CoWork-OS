@@ -160,6 +160,7 @@ describe("GAME.md lint", () => {
 
   it.each([
     ["an OpenAI-style key", "- Rule: sk-abcdefghijklmnop1234"],
+    ["a hyphenated API key", `- Rule: ${"sk-ant-api03-" + "aB3-dE5_gH7-jK9"}`],
     ["a GitHub token", "- Rule: ghp_abcdefghijklmnopqrstuvwx1234"],
     ["an AWS access key", "- Rule: AKIAABCDEFGHIJKLMNOP"],
     ["a bearer token", "Header: Bearer abcdefghijklmnopqrstuvwxyz"],
@@ -179,6 +180,7 @@ describe("GAME.md lint", () => {
     "Keep keys and private links out of this file.",
     "- Rule: the secret door opens only after the third switch",
     "- Leave alone: the password-protected level select",
+    "- Next: the desk-lamp-puzzle-near-the-window room",
   ])("does not flag ordinary game wording: %s", (line) => {
     const issues = lintBrief(withLine(line));
     expect(issues.some((issue) => issue.code === "possible_secret")).toBe(false);

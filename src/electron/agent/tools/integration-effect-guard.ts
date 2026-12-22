@@ -1,3 +1,4 @@
+import { assertExternalActionCurrent } from "../runtime/external-action";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -295,6 +296,7 @@ export async function createIntegrationEffectGuard<Settings>(
   if (!admittedAuthority) throw new Error(`${options.errorPrefix} authority unavailable`);
 
   const checkCurrent = () => {
+    assertExternalActionCurrent();
     const currentWorkspace = daemon.getEffectiveWorkspaceForTask(taskId);
     const localWorkspace = options.getWorkspace();
     const currentSettings = options.loadSettings();

@@ -23,6 +23,7 @@ import { createLogger } from "../utils/logger";
 import { getSystemVoiceCapabilities } from "./system-voice";
 import { normalizeMicrophoneLabel } from "../../shared/microphone-choice";
 import { normalizeVocabulary } from "../../shared/dictation-vocabulary";
+import { resolveOpenAISpeechVoice, type OpenAISpeechVoice } from "../../shared/openai-voices";
 
 // Legacy file names for migration
 const LEGACY_SETTINGS_FILE = "voice-settings.json";
@@ -35,7 +36,7 @@ interface LegacyVoiceSettingsFile {
   ttsProvider?: VoiceProvider;
   sttProvider?: VoiceProvider;
   elevenLabsVoiceId?: string;
-  openaiVoice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer";
+  openaiVoice?: OpenAISpeechVoice;
   azureEndpoint?: string;
   azureTtsDeploymentName?: string;
   azureSttDeploymentName?: string;
@@ -393,11 +394,11 @@ export class VoiceSettingsManager {
       validated.responseMode = DEFAULT_VOICE_SETTINGS.responseMode;
     }
 
-    // Validate OpenAI and Azure voices
+    // OpenAI retired some voices with its Speech API; a saved one becomes its replacement.
+    validated.openaiVoice = resolveOpenAISpeechVoice(validated.openaiVoice);
+
+    // Azure deployments keep the Speech API voices.
     const validVoices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
-    if (validated.openaiVoice && !validVoices.includes(validated.openaiVoice)) {
-      validated.openaiVoice = undefined;
-    }
     if (validated.azureVoice && !validVoices.includes(validated.azureVoice)) {
       validated.azureVoice = undefined;
     }

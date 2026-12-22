@@ -4,6 +4,8 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { describe, expect, it, vi } from "vitest";
 import { DocumentTools } from "../document-tools";
+import { getVoiceService } from "../../../voice";
+import { pcm16ToWav } from "../../../live-session/adapters/shared";
 import { compileLatex } from "../../../utils/document-generators/latex-compiler";
 import { generatePDF } from "../../../utils/document-generators/pdf-generator";
 import { generateXLSX } from "../../../utils/document-generators/xlsx-generator";
@@ -526,6 +528,26 @@ describe("DocumentTools", () => {
       path.join(workspace, "chapter-01.mp3"),
       "audio/mpeg",
     );
+  });
+
+  it("generateNarrationAudio names WAV speech .wav", async () => {
+    vi.mocked(getVoiceService).mockReturnValueOnce({
+      speak: vi.fn().mockResolvedValue(pcm16ToWav(Buffer.alloc(4), 24000)),
+    } as Any);
+    const registerArtifact = vi.fn();
+    const workspace = path.join(os.tmpdir(), `cowork-doc-tools-${randomUUID()}`);
+    fs.mkdirSync(workspace, { recursive: true });
+    const tools = new DocumentTools(workspace, "task-1", registerArtifact);
+
+    const result = await tools.generateNarrationAudio({
+      filename: "chapter-01.mp3",
+      text: "Narration text",
+    });
+
+    const wavPath = path.join(workspace, "chapter-01.wav");
+    expect(result).toMatchObject({ success: true, path: wavPath });
+    expect(fs.readdirSync(workspace)).toEqual(["chapter-01.wav"]);
+    expect(registerArtifact).toHaveBeenCalledWith("task-1", wavPath, "audio/wav");
   });
 
   // ── No artifact registration when callback not provided ────────

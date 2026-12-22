@@ -121,6 +121,29 @@ Domain names are normalized to lowercase hostnames. Path scopes are normalized t
 Command prefixes are whitespace-normalized before comparison. MCP server names are normalized for
 stable matching.
 
+## Irreversible Commands
+
+Some shell commands can't be taken back, so they need explicit consent like `rm` does
+(`isIrreversibleShellCommand` in `src/shared/irreversible-commands.ts`):
+
+| Effect | Commands |
+| --- | --- |
+| Discards uncommitted work | `git checkout` or `git restore` of files, `git reset --hard`, `git clean -f`, `git switch --discard-changes`, `git stash drop` and `clear`, `git branch -D`, `git worktree remove --force` |
+| Changes what others share | `git push` with `--force`, `--force-with-lease`, `--delete`, `--mirror`, `--prune`, `+branch` or `:branch`; `gh pr merge`, `gh pr close --delete-branch`, `gh repo delete` and the same through `gh api` |
+| Publishes a package | `publish` or `unpublish` with `npm`, `pnpm`, `yarn`, `bun`, `changeset` or `lerna`, also through `npx` or `corepack` |
+| Destroys infrastructure | `terraform` or `tofu` `destroy`, and `apply -destroy` |
+
+- **Profiles that can ask, ask.** A profile with `approval: "never"`, such as Full access, refuses the command.
+- **A saved allow doesn't stretch to them.** An allow rule for `git push origin main` does not cover `git push origin main --force`. A rule saved for the irreversible command itself does, and that is how to permit one under Full access. A rule you saved for the whole `run_command` tool still covers every command.
+- **Automatic allows don't cover them.** The auto-approve setting for `run_command` and the approvals an autonomous task starts with leave these commands to you.
+- **The harmless forms run as before**, for example `git checkout main`, `git restore --staged`, `git push`, and dry runs.
+- **Nested commands count**: `sh -c "…"`, `$(…)`, `xargs`, `find -exec`, and shell code given to `execute_code`. Text that is only data, such as a commit message or a heredoc written to a file, does not.
+
+The check reads the command text, so it catches mistakes, not disguises. It can't see inside a
+package script (`npm run release`), a script file or an alias, and `git checkout <name>` counts as
+a branch unless the name is written like a path. Branch protection on the Git host and scoped
+credentials remain the real limit on shared systems.
+
 ## Skill Storage Approval
 
 Skills and skill proposals decide what the agent does in later tasks, so changing them is the

@@ -2,6 +2,20 @@
   "description": "Explanations for every file in the SQLite ratchet register (async SQLite migration plan, DB6). Each remaining synchronous database access on an application thread must match a rule that names its domain, how it is reached, and where it is migrated. `node scripts/qa/sqlite-audit.mjs` fails on a register entry no rule explains.",
   "rules": [
     {
+      "pattern": "^src/electron/database/incident-evidence\\.ts$",
+      "domain": "shared SQL",
+      "access": "Workspace reporting through usage.incidentEvidence on the reporting reader, with the same SQL for the host fallback.",
+      "plan": "Use the reporting worker by default and retain the host path for profiles with the worker disabled.",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/database/pilot-report\\.ts$",
+      "domain": "shared SQL",
+      "access": "Workspace reporting through usage.pilotReport on the reporting reader, with the same SQL for the host fallback.",
+      "plan": "Use the reporting worker by default and retain the host path for profiles with the worker disabled.",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/database/(async/statement-commands|post-startup-maintenance|secure-settings-sql|memory-embedding-sql|migrated-event-sql|llm-call-events)\\.ts$",
       "domain": "shared SQL",
       "access": "Dual-use SQL modules: run in the database worker when enabled, on the host only as the no-worker fallback.",

@@ -1,3 +1,4 @@
+import { externalFetch } from "../agent/runtime/external-action";
 import { credentialFingerprint, recordOAuthRefresh } from "../security/oauth-refresh-proof";
 import type { MCPAuthConfig } from "../mcp/types";
 /**
@@ -172,7 +173,7 @@ export async function boxRequest(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await externalFetch(url, {
       method: options.method,
       headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
@@ -237,7 +238,7 @@ export async function boxUploadFile(
 
   try {
     await beforeSend?.();
-    const response = await fetch(url, {
+    const response = await externalFetch(url, {
       method: "POST",
       redirect: "manual",
       headers,

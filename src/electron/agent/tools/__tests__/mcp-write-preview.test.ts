@@ -87,7 +87,7 @@ describe("MCP write preview before approval", () => {
     expect(callTool).toHaveBeenCalledWith(
       "jira.create_issue",
       { projectKey: "OPS" },
-      { preview: true },
+      { preview: true, workspaceId: "fixture-workspace", taskId: "task-1" },
     );
     expect(preview.approvalPreview).toEqual({
       label: "Described by Jira",

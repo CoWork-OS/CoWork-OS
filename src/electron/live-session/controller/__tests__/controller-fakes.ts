@@ -193,8 +193,15 @@ export class FakePill implements LivePillBridge {
   }
 }
 
+/**
+ * The fake provider replies at once, so several replies can hold their worst case before the
+ * ledger has settled the first (each may hold a quarter of the default cap). The caps leave room
+ * for that, or a slow disk ends the session; tests about the caps set their own.
+ */
+const ROOMY_CAPS = { sessionCapUsd: 100, lifetimeCapUsd: 1000 };
+
 export function settingsWith(overrides: Partial<LiveSessionSettings> = {}): LiveSessionSettings {
-  return { ...DEFAULT_LIVE_SESSION_SETTINGS, enabled: true, ...overrides };
+  return { ...DEFAULT_LIVE_SESSION_SETTINGS, enabled: true, ...ROOMY_CAPS, ...overrides };
 }
 
 export interface Harness {

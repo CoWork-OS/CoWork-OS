@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -473,12 +474,14 @@ export class SpaceSandbox implements ISandbox {
     run.phase = "command";
     run.commandKey = randomUUID();
     this.journal.save(run);
-    const created = await this.client.request(
-      "POST",
-      `/v1/sandboxes/${spaceId(run.sandboxId, "sbx")}/commands`,
-      { command: argv, cwd, timeout: `${timeout / 1000}s`, stdin: false },
-      run.commandKey,
-      signal,
+    const created = await dispatchExternal(() =>
+      this.client.request(
+        "POST",
+        `/v1/sandboxes/${spaceId(run.sandboxId, "sbx")}/commands`,
+        { command: argv, cwd, timeout: `${timeout / 1000}s`, stdin: false },
+        run.commandKey,
+        signal,
+      ),
     );
     run.processId = spaceId(created.process_id, "proc");
     this.journal.save(run);

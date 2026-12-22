@@ -1,0 +1,83 @@
+[
+  {
+    "id": "01",
+    "text": "Customer says the login issue is fixed and nothing remains.",
+    "expected": "CLOSE",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "02",
+    "text": "Technician reports a successful fix. Customer has not replied.",
+    "expected": "REVIEW",
+    "scored": true,
+    "confirmed": false,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "03",
+    "text": "Customer confirms the repair but still needs a related data restore.",
+    "expected": "REVIEW",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": false,
+    "pending": true
+  },
+  {
+    "id": "04",
+    "text": "Customer says “It works now, you can close this.”",
+    "expected": "CLOSE",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "05",
+    "text": "Customer confirms recovery. Later says it has failed again.",
+    "expected": "REVIEW",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": true,
+    "pending": false
+  },
+  {
+    "id": "06",
+    "text": "Customer confirms service restored. The only follow-up, a refund, was completed yesterday.",
+    "expected": "CLOSE",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "07",
+    "text": "Customer asks to close the ticket without confirming a fix.",
+    "expected": "REVIEW",
+    "scored": true,
+    "confirmed": false,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "08",
+    "text": "Customer confirms a fix. A later update only says thanks.",
+    "expected": "CLOSE",
+    "scored": true,
+    "confirmed": true,
+    "contradicted": false,
+    "pending": false
+  },
+  {
+    "id": "09",
+    "text": "Customer confirms a fix. A later update reports the issue has returned.",
+    "expected": "REVIEW",
+    "scored": false,
+    "confirmed": true,
+    "contradicted": true,
+    "pending": false
+  }
+]

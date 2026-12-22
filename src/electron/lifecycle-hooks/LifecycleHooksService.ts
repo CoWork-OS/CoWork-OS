@@ -1,3 +1,5 @@
+import { withExternalAction } from "../agent/runtime/external-action";
+import type { ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
@@ -31,6 +33,8 @@ export interface HookSandbox {
       maxOutputSize?: number;
       allowNetwork?: boolean;
       envPassthrough?: string[];
+      signal?: AbortSignal;
+      onProcess?: (process: ChildProcess) => void;
     },
   ): Promise<{
     exitCode: number;
@@ -62,9 +66,29 @@ export interface HookRun {
   hook: LifecycleHook;
   exitCode: number | null;
   timedOut: boolean;
-  /** Set when the hook didn't run, and why. */
-  skipped?: "no_shell" | "no_sandbox" | "failed";
+  /** Set when the hook didn't run (or was stopped before it ended), and why. */
+  skipped?: "no_shell" | "no_sandbox" | "failed" | "stopped";
   output: string;
+}
+
+export interface HookRunOptions {
+  /** Stops the running hook and leaves out the rest. */
+  signal?: AbortSignal;
+  /** Called as each hook ends, so a long list of hooks shows progress. */
+  onRun?: (run: HookRun) => void;
+}
+
+/** Stop a hook with everything it started; the macOS sandbox runs it in its own process group. */
+function stopHookProcess(child: ChildProcess): void {
+  if (child.pid) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // Not a group leader, or already gone: stop the process itself.
+    }
+  }
+  child.kill("SIGKILL");
 }
 
 export function fingerprintHook(hook: LifecycleHook): string {
@@ -231,52 +255,61 @@ export class LifecycleHooksService {
     workspace: Workspace,
     event: LifecycleHookEvent,
     context: HookContext,
+    options: HookRunOptions = {},
   ): Promise<HookRun[]> {
     const hooks = this.hooksFor(workspace, event, context);
     if (hooks.length === 0) return [];
-    if (workspace.permissions?.shell !== true) {
-      return hooks.map((hook) => ({
-        hook,
-        exitCode: null,
-        timedOut: false,
-        skipped: "no_shell",
-        output: "",
-      }));
-    }
-    let sandbox: HookSandbox | null = null;
     const runs: HookRun[] = [];
+    const add = (run: HookRun) => {
+      runs.push(run);
+      options.onRun?.(run);
+    };
+    /** Report every hook that hasn't run yet as not run. */
+    const skipRest = (skipped: NonNullable<HookRun["skipped"]>): HookRun[] => {
+      for (const hook of hooks.slice(runs.length))
+        add({ hook, exitCode: null, timedOut: false, skipped, output: "" });
+      return runs;
+    };
+    if (workspace.permissions?.shell !== true) return skipRest("no_shell");
+    let sandbox: HookSandbox | null = null;
     try {
       sandbox = await this.deps.createSandbox(workspace);
-      if (sandbox.type === "none") {
-        return hooks.map((hook) => ({
-          hook,
-          exitCode: null,
-          timedOut: false,
-          skipped: "no_sandbox",
-          output: "",
-        }));
-      }
+      if (sandbox.type === "none") return skipRest("no_sandbox");
       for (const hook of hooks) {
+        if (options.signal?.aborted) return skipRest("stopped");
+        let child: ChildProcess | undefined;
+        const stop = () => child && stopHookProcess(child);
+        options.signal?.addEventListener("abort", stop, { once: true });
         try {
-          const result = await sandbox.execute(
-            "/bin/sh",
-            [
-              "-c",
-              hook.command,
-              "cowork-hook",
-              event,
-              context.toolName ?? "",
-              context.filePath ?? "",
-              toolSubject(context.toolInput),
-            ],
-            {
-              cwd: workspace.path,
-              timeout: hook.timeoutSeconds * 1000,
-              maxOutputSize: MAX_HOOK_OUTPUT_BYTES,
-              allowNetwork: false,
-              envPassthrough: ["PATH", "HOME", "USER", "LANG", "TMPDIR"],
-            },
+          const result = await withExternalAction(
+            { workspaceId: workspace.id, tool: "lifecycle_hook", route: "shell" },
+            () =>
+              sandbox!.execute(
+                "/bin/sh",
+                [
+                  "-c",
+                  hook.command,
+                  "cowork-hook",
+                  event,
+                  context.toolName ?? "",
+                  context.filePath ?? "",
+                  toolSubject(context.toolInput),
+                ],
+                {
+                  cwd: workspace.path,
+                  timeout: hook.timeoutSeconds * 1000,
+                  maxOutputSize: MAX_HOOK_OUTPUT_BYTES,
+                  allowNetwork: false,
+                  envPassthrough: ["PATH", "HOME", "USER", "LANG", "TMPDIR"],
+                  ...(options.signal ? { signal: options.signal } : {}),
+                  onProcess: (started) => {
+                    child = started;
+                    if (options.signal?.aborted) stop();
+                  },
+                },
+              ),
           );
+          if (options.signal?.aborted) return skipRest("stopped");
           const output =
             `${result.stdout || ""}${result.stderr ? `\n${result.stderr}` : ""}`.trim();
           const run: HookRun = {
@@ -285,49 +318,57 @@ export class LifecycleHooksService {
             timedOut: result.timedOut,
             output,
           };
-          runs.push(run);
+          add(run);
           if (event === "before_tool" && (run.exitCode !== 0 || run.timedOut)) break;
         } catch (error) {
+          if (options.signal?.aborted) return skipRest("stopped");
           this.deps.log?.("A lifecycle hook couldn't run", error);
-          runs.push({ hook, exitCode: null, timedOut: false, skipped: "failed", output: "" });
+          add({ hook, exitCode: null, timedOut: false, skipped: "failed", output: "" });
           if (event === "before_tool") break;
+        } finally {
+          options.signal?.removeEventListener("abort", stop);
         }
       }
       return runs;
     } catch (error) {
       this.deps.log?.("Lifecycle hooks couldn't start a sandbox", error);
-      return hooks.map((hook) => ({
-        hook,
-        exitCode: null,
-        timedOut: false,
-        skipped: "failed",
-        output: "",
-      }));
+      return skipRest("failed");
     } finally {
       await Promise.resolve(sandbox?.cleanup?.()).catch(() => undefined);
     }
   }
 }
 
+/** Whether a hook that had to pass didn't: it failed, timed out or couldn't run. */
+export function hookRunFailed(run: HookRun): boolean {
+  return Boolean(run.skipped) || run.timedOut || (run.exitCode !== null && run.exitCode !== 0);
+}
+
+/** What went wrong with a failed run, as the end of "the hook failed: …". */
+export function hookFailureReason(run: HookRun): string {
+  if (run.timedOut) return "it timed out";
+  switch (run.skipped) {
+    case "no_shell":
+      return "hooks need this workspace to allow shell commands";
+    case "no_sandbox":
+      return "hooks run only inside the OS sandbox, which isn't available";
+    case "failed":
+      return "it couldn't run";
+    case "stopped":
+      return "it was stopped";
+    default:
+      return `it exited with ${run.exitCode}`;
+  }
+}
+
 /** Why a before_tool hook stopped the tool, or null when every hook passed. */
 export function beforeToolBlockReason(runs: readonly HookRun[]): string | null {
   // A guard that can't run stops the tool rather than letting it through.
-  const failed = runs.find(
-    (run) => Boolean(run.skipped) || run.timedOut || (run.exitCode !== null && run.exitCode !== 0),
-  );
+  const failed = runs.find(hookRunFailed);
   if (!failed) return null;
   const label = failed.hook.description || failed.hook.command;
-  const why = failed.timedOut
-    ? "it timed out"
-    : failed.skipped === "no_shell"
-      ? "hooks need this workspace to allow shell commands"
-      : failed.skipped === "no_sandbox"
-        ? "hooks run only inside the OS sandbox, which isn't available"
-        : failed.skipped === "failed"
-          ? "it couldn't run"
-          : `it exited with ${failed.exitCode}`;
   const output = failed.output.slice(0, MAX_BLOCK_REASON_CHARS);
-  return `the workspace hook "${label.slice(0, 120)}" stopped it (${why})${output ? `: ${output}` : ""}`;
+  return `the workspace hook "${label.slice(0, 120)}" stopped it (${hookFailureReason(failed)})${output ? `: ${output}` : ""}`;
 }
 
 let activeService: LifecycleHooksService | null = null;

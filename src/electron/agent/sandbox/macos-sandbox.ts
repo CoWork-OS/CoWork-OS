@@ -1,3 +1,4 @@
+import { dispatchExternal, auditShellEnvironment } from "../runtime/external-action";
 /**
  * macOS Sandbox Implementation
  *
@@ -197,6 +198,7 @@ export class MacOSSandbox implements ISandbox {
 
     // Build minimal, safe environment
     const env = this.buildSafeEnvironment(opts.envPassthrough, toolchain);
+    Object.assign(env, auditShellEnvironment());
 
     let proc: ChildProcess;
     const spawnOptions: SpawnOptions = {
@@ -213,8 +215,12 @@ export class MacOSSandbox implements ISandbox {
     const { profilePath, cleanup } = this.writeTempProfile();
     proc =
       args.length > 0
-        ? spawn("sandbox-exec", ["-f", profilePath, command, ...args], spawnOptions)
-        : spawn("sandbox-exec", ["-f", profilePath, "/bin/sh", "-c", command], spawnOptions);
+        ? dispatchExternal(() =>
+            spawn("sandbox-exec", ["-f", profilePath, command, ...args], spawnOptions),
+          )
+        : dispatchExternal(() =>
+            spawn("sandbox-exec", ["-f", profilePath, "/bin/sh", "-c", command], spawnOptions),
+          );
     proc.on("close", cleanup);
     proc.on("error", cleanup);
     opts.onProcess?.(proc);
@@ -287,13 +293,16 @@ export class MacOSSandbox implements ISandbox {
     }
     const { profilePath, cleanup: cleanupProfile } = this.writeTempProfile();
     const env = this.buildSafeEnvironment(opts.envPassthrough, toolchain);
-    const proc = spawn("sandbox-exec", ["-f", profilePath, command, ...args], {
-      cwd,
-      env,
-      shell: false,
-      detached: opts.detached === true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    Object.assign(env, auditShellEnvironment());
+    const proc = dispatchExternal(() =>
+      spawn("sandbox-exec", ["-f", profilePath, command, ...args], {
+        cwd,
+        env,
+        shell: false,
+        detached: opts.detached === true,
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
     opts.onProcess?.(proc);
 
     let cleaned = false;

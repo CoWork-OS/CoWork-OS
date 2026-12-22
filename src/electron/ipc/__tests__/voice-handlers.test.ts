@@ -47,7 +47,7 @@ describe("voice action IPC handlers", () => {
       language: "en-US",
       speechRate: 1,
     });
-    expect(result).toEqual({ success: true, audioData: [82, 73, 70, 70] });
+    expect(result).toEqual({ success: true, audioData: new Uint8Array([82, 73, 70, 70]) });
     service.dispose();
   });
 

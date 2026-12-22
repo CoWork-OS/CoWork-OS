@@ -77,6 +77,72 @@ printf '200'
     }
   });
 
+  it.each([
+    ["gpt-transcribe by default", [], ["model=gpt-transcribe", "languages[]=hi"]],
+    ["an older model as asked", ["--model", "whisper-1"], ["model=whisper-1", "language=hi"]],
+  ])("sends OpenAI %s and writes the text", (_name, flags, expected) => {
+    const tempDir = mkdtempSync(join(tmpdir(), "cowork-openai-transcribe-"));
+    const binDir = join(tempDir, "bin");
+    const inputPath = join(tempDir, "input.wav");
+    const outputPath = join(tempDir, "output.txt");
+    const fieldsPath = join(tempDir, "fields");
+    const curlPath = join(binDir, "curl");
+
+    try {
+      writeFileSync(inputPath, "fake audio");
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(
+        curlPath,
+        `#!/usr/bin/env bash
+set -euo pipefail
+output=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) output="$2"; shift 2 ;;
+    -F) printf '%s\\n' "$2" >> "$FIELDS"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '%s' '{"text":"hello from openai","usage":{}}' > "$output"
+printf '200'
+`,
+        "utf8",
+      );
+      chmodSync(curlPath, 0o755);
+
+      execFileSync(
+        "bash",
+        [
+          resolve("resources/skills/openai-whisper-api/scripts/transcribe.sh"),
+          inputPath,
+          "--language",
+          "hi",
+          "--out",
+          outputPath,
+          ...flags,
+        ],
+        {
+          env: {
+            ...process.env,
+            OPENAI_API_KEY: "test-key",
+            FIELDS: fieldsPath,
+            PATH: `${binDir}:${process.env.PATH || ""}`,
+          },
+          encoding: "utf8",
+        },
+      );
+
+      expect(readFileSync(outputPath, "utf8")).toBe("hello from openai\n");
+      expect(readFileSync(fieldsPath, "utf8").trim().split("\n")).toEqual([
+        `file=@${inputPath}`,
+        ...expected,
+        "response_format=json",
+      ]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("uploads local audio and polls MuAPI Whisper", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "cowork-muapi-whisper-"));
     const binDir = join(tempDir, "bin");

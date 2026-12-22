@@ -50,6 +50,7 @@ import {
   maskShellDataArguments,
   SENSITIVE_SHELL_COMMAND_WORD,
 } from "../../../shared/shell-network";
+import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
@@ -108,6 +109,8 @@ type PermissionFacts = {
   normalizedPath: string;
   normalizedCommand: string;
   executableCommand: string;
+  rawCommand: string;
+  isIrreversibleCommand: boolean;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -170,7 +173,6 @@ const DANGEROUS_COMMAND_PATTERNS = [
   /\brm\s+-rf\b/i,
   /\bgit\s+reset\s+--hard\b/i,
   /\bgit\s+clean\b.*(?:^|\s)-f/i,
-  /\bgit\s+checkout\s+--\b/i,
   /\bmkfs(?:\.[a-z0-9_+-]+)?\b/i,
   /\bdd\b/i,
   /\bshutdown\b/i,
@@ -1269,6 +1271,20 @@ export class PermissionEngine {
     );
   }
 
+  private static irreversibleCommandNeedsConsent(mode: PermissionMode): {
+    decision: PermissionEffect;
+    reason: PermissionDecisionReason;
+  } {
+    return {
+      decision: "ask",
+      reason: {
+        type: "mode",
+        mode,
+        summary: "A command that can't be undone always requires an explicit prompt.",
+      },
+    };
+  }
+
   private static evaluateModeDefaults(
     mode: PermissionMode,
     facts: PermissionFacts,
@@ -1347,6 +1363,7 @@ export class PermissionEngine {
           },
         };
       case "dont_ask":
+        if (facts.isIrreversibleCommand) return this.irreversibleCommandNeedsConsent(mode);
         if (facts.isDataExport || facts.isProtectedCredential) {
           return {
             decision: "ask",
@@ -1368,6 +1385,7 @@ export class PermissionEngine {
           },
         };
       case "bypass_permissions":
+        if (facts.isIrreversibleCommand) return this.irreversibleCommandNeedsConsent(mode);
         if (facts.isDataExport || facts.isProtectedCredential) {
           return {
             decision: "ask",
@@ -1425,7 +1443,10 @@ export class PermissionEngine {
   private static buildFacts(request: PermissionEngineRequest): PermissionFacts {
     const toolName = canonicalizeToolName(String(request.toolName || "").trim());
     const approvalType = request.approvalType;
-    const rawCommand = request.command || this.extractCommand(request.toolInput);
+    const rawCommand =
+      request.command ||
+      this.extractCommand(request.toolInput) ||
+      this.extractIrreversibleShellCode(toolName, request.toolInput);
     const normalizedCommand = normalizeCommandPrefix(rawCommand);
     const normalizedPath = this.normalizePathAgainstWorkspace(
       request.workspace.path,
@@ -1443,6 +1464,7 @@ export class PermissionEngine {
     const isShell =
       approvalType === "run_command" || toolName === "run_command" || toolName === "execute_code";
     const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
+    const isIrreversibleCommand = isShell && isIrreversibleShellCommand(rawCommand);
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||
@@ -1471,7 +1493,8 @@ export class PermissionEngine {
     const consentKinds: Record<ExplicitConsentKind, boolean> = {
       dangerous_shell:
         isShell &&
-        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
+        (isIrreversibleCommand ||
+          DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
           DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
           SENSITIVE_SHELL_COMMAND_WORD.test(executableCommand)),
       risk_gate: approvalType === "risk_gate",
@@ -1567,6 +1590,8 @@ export class PermissionEngine {
       normalizedPath,
       normalizedCommand,
       executableCommand,
+      rawCommand: rawCommand.trim(),
+      isIrreversibleCommand,
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1703,7 +1728,9 @@ export class PermissionEngine {
       return true;
     }
     if (facts.isShell) {
-      return !this.isDangerousOnlySafeCommand(facts.executableCommand);
+      return (
+        facts.isIrreversibleCommand || !this.isDangerousOnlySafeCommand(facts.executableCommand)
+      );
     }
     if (facts.toolName === "run_applescript") {
       return true;
@@ -1724,6 +1751,18 @@ export class PermissionEngine {
     const obj =
       toolInput && typeof toolInput === "object" ? (toolInput as Record<string, unknown>) : null;
     return typeof obj?.command === "string" ? obj.command : "";
+  }
+
+  /**
+   * Shell code given to execute_code, when it can't be taken back. Other code there is limited
+   * by the sandbox alone, which doesn't stop `git clean` from deleting files in the workspace.
+   */
+  private static extractIrreversibleShellCode(toolName: string, toolInput: unknown): string {
+    if (toolName !== "execute_code" || !toolInput || typeof toolInput !== "object") return "";
+    const { language, code } = toolInput as Record<string, unknown>;
+    return language === "shell" && typeof code === "string" && isIrreversibleShellCommand(code)
+      ? code
+      : "";
   }
 
   private static extractPath(toolInput: unknown): string {
@@ -1788,11 +1827,29 @@ export class PermissionEngine {
     return candidates[0]?.rule;
   }
 
+  /** Whether an allow rule was saved for this irreversible command, not for something milder. */
+  private static allowsIrreversibleCommand(
+    rule: PermissionRule,
+    scope: PermissionRule["scope"],
+    facts: PermissionFacts,
+  ): boolean {
+    if (scope.kind === "tool") {
+      // Made from the auto-approve setting or a task's autonomy, not saved by a person.
+      return rule.source !== "legacy_builtin_settings" && !rule.metadata?.legacyAutonomyType;
+    }
+    if (scope.kind !== "command_prefix" || facts.normalizedCommand === scope.prefix) return true;
+    // An allow for `git push` must not also cover `git push --force`. The prefix check runs on
+    // text whose newlines became spaces, so more arguments are accepted only for one command.
+    return isIrreversibleShellCommand(scope.prefix) && !/[;&|`<>\n\r]|\$\(/.test(facts.rawCommand);
+  }
+
   private static ruleMatches(rule: PermissionRule, facts: PermissionFacts): boolean {
     const scope = normalizePermissionScope(rule.scope);
     // Restrictions keep their breadth. Allows must never gain sensitivity when
     // loaded from legacy storage or reused with a different HTTP operation.
     if (rule.effect === "allow") {
+      if (facts.isIrreversibleCommand && !this.allowsIrreversibleCommand(rule, scope, facts))
+        return false;
       const current = facts.constraints;
       if (scope.effectClass !== undefined && scope.effectClass !== current.effectClass)
         return false;

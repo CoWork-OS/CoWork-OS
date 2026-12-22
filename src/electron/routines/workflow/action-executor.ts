@@ -1,3 +1,8 @@
+import {
+  assertExternalActionCurrent,
+  withExternalAction,
+  externalFetch,
+} from "../../agent/runtime/external-action";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { toolIdempotencyKey } from "../../agent/runtime/tool-attempts";
@@ -63,7 +68,9 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
     ((delayMs: number) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
   const secretStore = new RoutineWorkflowSecretStore();
 
-  return async (params: RoutineWorkflowActionExecutorParams): Promise<Record<string, unknown>> => {
+  const execute = async (
+    params: RoutineWorkflowActionExecutorParams,
+  ): Promise<Record<string, unknown>> => {
     const definition = getWorkflowOperation(params.node.operation);
     if (params.dryRun) {
       return {
@@ -75,9 +82,11 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
     }
 
     const assertActive = async () => {
+      assertExternalActionCurrent();
       throwIfAborted(params.signal);
       await deps.assertAutomationOwner?.();
       await params.assertActive?.();
+      assertExternalActionCurrent();
       throwIfAborted(params.signal);
     };
     await assertActive();
@@ -173,6 +182,8 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
       let sending = false;
       const result = await manager
         .callTool(toolName, args, {
+          workspaceId: params.routine.workspaceId,
+          taskId: params.runId,
           signal: params.signal,
           attemptId,
           idempotencyKey: toolIdempotencyKey(params.runId, params.stepId, toolName, args, actionId),
@@ -206,6 +217,29 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
 
     throw new Error(
       `${definition?.name || params.node.operation} is not available in this CoWork runtime.`,
+    );
+  };
+  return async (params: RoutineWorkflowActionExecutorParams) => {
+    const operation = params.node.operation;
+    if (
+      params.dryRun ||
+      operation === "sheets.get_contents" ||
+      !(
+        operation.startsWith("gmail.") ||
+        operation === "drive.save_attachments" ||
+        operation === "custom.webhook" ||
+        isDirectGoogleWorkspaceOperation(operation)
+      )
+    )
+      return execute(params);
+    return withExternalAction(
+      {
+        workspaceId: params.routine.workspaceId,
+        taskId: params.runId,
+        tool: operation,
+        route: operation === "custom.webhook" ? "api" : "native",
+      },
+      () => execute(params),
     );
   };
 }
@@ -941,7 +975,7 @@ async function googleJsonRequest(
     const abort = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", abort, { once: true });
     try {
-      const response = await fetch(url, {
+      const response = await externalFetch(url, {
         method: options.method,
         headers: {
           Authorization: `Bearer ${accessToken}`,

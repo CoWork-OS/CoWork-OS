@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chromium } from "playwright";
+import * as pause from "../../../mcp/connector-pause";
+import { withExternalAction } from "../../runtime/external-action";
 import { BrowserService } from "../browser-service";
 import { FakeContext, FakePage, createFakeBrowser } from "./fake-playwright";
 
@@ -82,6 +84,34 @@ describe("BrowserService headless dialogs", () => {
     expect(dialogs[1].accept).not.toHaveBeenCalled();
     expect(second.dialog?.action).toBe("dismissed");
   });
+
+  it.each(["current", "paused", "resumed"])(
+    "checks an armed confirmation on delivery (%s)",
+    async (phase) => {
+      const store = new pause.ConnectorPauseStore(":memory:");
+      const spy = vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+      try {
+        const { service, page } = await openService();
+        const scope = {
+          workspaceId: workspace.id,
+          taskId: "task",
+          tool: "browser_handle_dialog",
+          route: "browser",
+        } as const;
+        await withExternalAction(scope, async () => service.armNextDialog({ accept: true }));
+        if (phase !== "current")
+          store.pause({ workspaceId: workspace.id, reason: "incident" }, "operator", []);
+        if (phase === "resumed") store.resume(store.status(workspace.id).pauses[0], "operator");
+        const dialog = fakeDialog("confirm", "Apply?");
+        page.emit("dialog", dialog);
+        expect(dialog.accept).toHaveBeenCalledTimes(phase === "current" ? 1 : 0);
+        expect(dialog.dismiss).toHaveBeenCalledTimes(phase === "current" ? 0 : 1);
+      } finally {
+        spy.mockRestore();
+        store.close();
+      }
+    },
+  );
 
   it("expires an accept decision when the next action opens no dialog", async () => {
     const { service, page } = await openService();

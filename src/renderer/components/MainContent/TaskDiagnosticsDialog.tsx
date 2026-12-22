@@ -21,6 +21,7 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
   const titleId = useId();
   const [app, setApp] = useState<DiagnosticsAppInfo>({});
   const [status, setStatus] = useState("");
+  const canReport = hasHostMethod("openExternal");
 
   useEffect(() => {
     if (!hasHostMethod("getAppVersion")) return;
@@ -66,6 +67,12 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
           Error text is shown as the model or tool wrote it and can quote parts of your work, so
           read it before you share it.
         </p>
+        {canReport && (
+          <p className="confirm-dialog-message">
+            <strong>Report an issue</strong> copies this text and opens a GitHub issue with only the
+            app version, system and status codes filled in. Paste the text there yourself.
+          </p>
+        )}
         <pre className="task-diagnostics-report" tabIndex={0} aria-label="Diagnostics">
           {report}
         </pre>
@@ -87,14 +94,16 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
           >
             Copy
           </button>
-          {hasHostMethod("openExternal") && (
+          {canReport && (
             <button
               type="button"
               className="confirm-dialog-confirm"
               onClick={async () => {
                 if (!(await copy())) return;
-                setStatus("Copied. Paste it into the issue that just opened in your browser.");
-                await window.electronAPI.openExternal(buildIssueReportUrl(task)).catch(() => {
+                setStatus(
+                  "Copied, but not in the issue yet. Paste it under Diagnostics on the GitHub page that just opened, then submit.",
+                );
+                await window.electronAPI.openExternal(buildIssueReportUrl(task, app)).catch(() => {
                   setStatus("Copied, but the browser did not open.");
                 });
               }}

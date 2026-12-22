@@ -126,11 +126,69 @@ describe("session diagnostics", () => {
     expect(hasTaskDiagnostics(null)).toBe(false);
   });
 
-  it("opens a new issue with an outline, keeping the diagnostics out of the link", () => {
-    const url = new URL(buildIssueReportUrl(task({ error: "secret error text" })));
+  it("opens a new issue with the version, system and status codes filled in", () => {
+    const url = new URL(
+      buildIssueReportUrl(
+        task({
+          terminalStatus: "failed",
+          failureClass: "provider_quota",
+          recoveryClass: "provider_quota",
+          failureDomains: ["provider_quota", "dependency_unavailable"],
+          stopReasons: ["max_turns", "tool_error"],
+        }),
+        { version: "0.5.64", isDev: true, gitCommit: "1234567890abcdef" },
+      ),
+    );
     expect(`${url.origin}${url.pathname}`).toBe(ISSUE_TRACKER_NEW_ISSUE_URL);
-    expect(url.searchParams.get("title")).toBe("Session failed: failed");
-    expect(url.searchParams.get("body")).toContain("Paste the diagnostics");
-    expect(url.toString()).not.toContain("secret");
+    expect(url.searchParams.get("title")).toBe("Session failed: provider_quota");
+    const body = url.searchParams.get("body") ?? "";
+    expect(body).toContain("- Version: 0.5.64 (development build)\n");
+    expect(body).toMatch(/^- System: \S+/m);
+    expect(body).toContain("- Status: failed\n");
+    expect(body).toContain("- Failure class: provider_quota\n");
+    expect(body).toContain("- Recovery class: provider_quota\n");
+    expect(body).toContain("- Failure areas: provider_quota, dependency_unavailable\n");
+    expect(body).toContain("- Stop reasons: max_turns, tool_error\n");
+  });
+
+  it("asks for the paste in visible text, not a hidden comment", () => {
+    const body = new URL(buildIssueReportUrl(task())).searchParams.get("body") ?? "";
+    expect(body).toContain("what did you ask for, and what went wrong?");
+    expect(body).toContain("Paste them here");
+    expect(body).toContain("- Version: unknown\n");
+    expect(body).not.toContain("<!--");
+  });
+
+  it("never titles an issue with a bare status", () => {
+    const title = (overrides: Partial<Task>, version?: string) =>
+      new URL(buildIssueReportUrl(task(overrides), { version })).searchParams.get("title");
+    expect(title({}, "0.5.64")).toBe("Session failed (CoWork OS 0.5.64)");
+    expect(title({ terminalStatus: "failed" }, "0.5.64")).toBe("Session failed (CoWork OS 0.5.64)");
+    expect(title({ failureClass: "unknown" }, "0.5.64")).toBe("Session failed (CoWork OS 0.5.64)");
+    expect(title({ terminalStatus: "failed" })).toBe("Session failed");
+  });
+
+  it("keeps error text, the session, the model and free text out of the link", () => {
+    const link = decodeURIComponent(
+      buildIssueReportUrl(
+        task({
+          id: "session-4711",
+          error: "secret error text",
+          failureClass: "Could not open /Users/jane/plan.txt" as Task["failureClass"],
+          recoveryClass: "ask jane" as Task["recoveryClass"],
+          failureDomains: ["required_contract", "Acme merger notes", "jane@example.com"],
+          stopReasons: ["tool_error", "x".repeat(41)] as Task["stopReasons"],
+          agentConfig: { providerType: "openai", modelKey: "gpt-x" } as Task["agentConfig"],
+        }),
+        { version: "0.5.64", gitCommit: "1234567890abcdef" },
+      ).replace(/\+/g, " "),
+    );
+    expect(link).toContain("- Failure areas: required_contract\n");
+    expect(link).toContain("- Stop reasons: tool_error\n");
+    expect(link).not.toMatch(
+      /secret|session-4711|jane|Acme|gpt-x|openai|123456789|xxx|Secret project|Summarize my/,
+    );
+    expect(link).not.toContain("Failure class:");
+    expect(link).not.toContain("Recovery class:");
   });
 });

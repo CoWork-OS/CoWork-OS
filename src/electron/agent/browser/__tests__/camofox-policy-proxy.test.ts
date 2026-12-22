@@ -2,17 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createServer, request } from "http";
 import { connect } from "net";
 import { CamofoxPolicyProxy, CAMOFOX_CHECK_HOST_SUFFIX } from "../camofox-policy-proxy";
+import { freePort } from "./free-port";
 
 const PASSWORD = "proxy-password";
 const AUTH = `Basic ${Buffer.from(`cowork:${PASSWORD}`).toString("base64")}`;
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as { port: number }).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 /** A request through the proxy (absolute URL), or straight to it (a path), as a browser sends. */
 function get(

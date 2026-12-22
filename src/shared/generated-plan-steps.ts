@@ -13,6 +13,9 @@ export const GENERATED_HANDOFF_STEP_DESCRIPTION =
 export const VERIFICATION_REPAIR_STEP_DESCRIPTION =
   "Repair the delivered work so it resolves the blocking issues found by the final check.";
 
+/** Added when the workspace's before_finish hooks hold a session. Same wording rules as above. */
+export const FINISH_HOOK_STEP_DESCRIPTION = "Repair the work so the workspace's finish hooks pass.";
+
 export const VERIFICATION_RECHECK_STEP_DESCRIPTION =
   "Verify the repaired deliverable against the task requirements and the issues the final check reported.";
 
@@ -32,6 +35,7 @@ export const AGENT_DISPATCH_STEP_DESCRIPTION =
 const GENERATED_STEP_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [
   ["Summarize completed work for the user.", "Summarize the results"],
   ["Repair the delivered work so it resolves", "Fix the issues the final check found"],
+  ["Repair the work so the workspace's finish hooks", "Fix what the finish hooks found"],
   ["Verify the repaired deliverable against", "Re-check the fixes"],
   ["Verify that every requested file exists", "Check the files are complete and consistent"],
   ["Verify the final answer covers every requested item", "Check every fact links to its source"],

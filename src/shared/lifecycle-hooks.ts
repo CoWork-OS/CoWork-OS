@@ -6,21 +6,30 @@
  *   { "hooks": [
  *     { "event": "before_tool", "match": "run_command", "command": "./scripts/check.sh \"$4\"" },
  *     { "event": "after_file_edit", "match": "src/**\/*.ts", "command": "npx prettier --write \"$3\"" },
- *     { "event": "session_end", "command": "npm test" }
+ *     { "event": "before_finish", "command": "npm test", "timeoutSeconds": 120 },
+ *     { "event": "session_end", "command": "./scripts/notify.sh" }
  *   ] }
  *
  * The command runs with `sh -c` in the workspace, in the OS sandbox, without network, with
  * $1 = the event, $2 = the tool name, $3 = the file (after_file_edit), $4 = the command a
  * run_command call would run or the path a file tool works on. A before_tool hook that exits
- * non-zero stops the tool; its first lines of output say why.
+ * non-zero stops the tool; its first lines of output say why. A before_finish hook that exits
+ * non-zero sends its output to the agent, which works on it before the session finishes (a few
+ * rounds at most). A session_end hook runs once the session has finished.
  */
 
-export type LifecycleHookEvent = "before_tool" | "after_tool" | "after_file_edit" | "session_end";
+export type LifecycleHookEvent =
+  | "before_tool"
+  | "after_tool"
+  | "after_file_edit"
+  | "before_finish"
+  | "session_end";
 
 export const LIFECYCLE_HOOK_EVENTS: readonly LifecycleHookEvent[] = [
   "before_tool",
   "after_tool",
   "after_file_edit",
+  "before_finish",
   "session_end",
 ];
 
@@ -61,7 +70,8 @@ export const LIFECYCLE_HOOK_EVENT_LABEL: Record<LifecycleHookEvent, string> = {
   before_tool: "Before a tool runs",
   after_tool: "After a tool runs",
   after_file_edit: "After a file is edited",
-  session_end: "When a session finishes",
+  before_finish: "Before a session finishes",
+  session_end: "After a session finishes",
 };
 
 function cleanLine(value: unknown, max: number): string {

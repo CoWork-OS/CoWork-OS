@@ -254,6 +254,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return await tools(ctx);
       case "mcp":
         return await mcp(ctx);
+      case "memory":
+        return await memoryCommand(ctx);
       case "skills":
       case "skill":
         return await skills(ctx);
@@ -1708,9 +1710,47 @@ async function tools(ctx: CommandContext): Promise<number> {
   return 1;
 }
 
+/**
+ * Direct runner arguments of the read-only memory commands (docs/linked-memory-design.md §5):
+ * `cowork mcp serve --memory [--workspace <id|name>] [--history]` and
+ * `cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]`.
+ * Returns a usage message instead when the command line is incomplete.
+ */
+export function buildMemoryDirectArgs(parsed: ParsedArgs): string[] | { usage: string } {
+  const workspace = getFlag(parsed, "--workspace") || getFlag(parsed, "--workspace-id");
+  const scope = workspace ? ["--workspace-id", workspace] : [];
+  if (parsed.command === "mcp") {
+    if (parsed.rest[0] !== "serve" || !hasFlag(parsed, "--memory")) {
+      return { usage: MCP_SERVE_USAGE };
+    }
+    return ["--memory-mcp-serve", ...scope, ...(hasFlag(parsed, "--history") ? ["--history"] : [])];
+  }
+  const query = parsed.rest.slice(1).join(" ").trim() || getFlag(parsed, "--query") || "";
+  if (parsed.rest[0] !== "search" || !query) return { usage: MEMORY_SEARCH_USAGE };
+  const limit = getFlag(parsed, "--limit");
+  return ["--memory-search", "--query", query, ...scope, ...(limit ? ["--limit", limit] : [])];
+}
+
+const MCP_SERVE_USAGE =
+  "Usage: cowork mcp serve --memory [--workspace <id|name>] [--history]   (read-only memory over stdio)";
+const MEMORY_SEARCH_USAGE =
+  'Usage: cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]';
+
+async function memoryCommand(ctx: CommandContext): Promise<number> {
+  const args = buildMemoryDirectArgs(ctx.parsed);
+  if (!Array.isArray(args)) return usageError(args.usage);
+  return runDirectCommandProcess(ctx, args);
+}
+
 async function mcp(ctx: CommandContext): Promise<number> {
   const sub = ctx.parsed.rest[0] || "list";
   if (sub === "list") return runDirectCommandProcess(ctx, ["--mcp-list"]);
+  if (sub === "serve") {
+    const args = buildMemoryDirectArgs(ctx.parsed);
+    if (!Array.isArray(args)) return usageError(args.usage);
+    // stdout carries MCP messages: no --json and nothing else printed there.
+    return runDirectCommandProcess({ ...ctx, json: false }, args);
+  }
   if (sub === "add") {
     const name = getFlag(ctx.parsed, "--name") || ctx.parsed.rest[1];
     if (!name)
@@ -1733,7 +1773,7 @@ async function mcp(ctx: CommandContext): Promise<number> {
     if (!id && sub !== "test") return usageError(`Usage: cowork mcp ${sub} <serverId>`);
     return runDirectCommandProcess(ctx, [`--mcp-${sub}`, ...(id ? ["--name", id] : [])]);
   }
-  process.stderr.write("Usage: cowork mcp list|add|remove|enable|disable|test\n");
+  process.stderr.write("Usage: cowork mcp list|add|remove|enable|disable|test|serve\n");
   return 1;
 }
 
@@ -2312,6 +2352,7 @@ const RESERVED_RUN_PROMPTS = new Set([
   "tools",
   "tool",
   "mcp",
+  "memory",
   "skills",
   "skill",
   "models",
@@ -2374,6 +2415,7 @@ function renderCompletions(shell: string): string {
     "logs",
     "tools",
     "mcp",
+    "memory",
     "skills",
     "models",
     "backup",
@@ -2467,6 +2509,8 @@ function usage(): void {
       "  cowork logs latest|tail|grep",
       "  cowork tools list|info|enable|disable",
       "  cowork mcp list|add|remove|enable|disable|test",
+      "  cowork mcp serve --memory [--workspace <id|name>] [--history]   Read-only CoWork memory for other agents (MCP over stdio)",
+      '  cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]',
       "  cowork skills list|info|audit",
       "  cowork agent-card [publish on|off]",
       "  cowork models list",

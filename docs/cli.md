@@ -84,6 +84,8 @@ cowork sessions export <sessionId> --output session.json
 cowork logs latest
 cowork tools list
 cowork mcp list
+cowork mcp serve --memory
+cowork memory search "release checklist" --json
 cowork skills audit
 cowork models list
 cowork backup create --output cowork-backup.json
@@ -211,6 +213,8 @@ These command groups are local-first and do not require a Control Plane token:
 - `cowork logs latest|tail|grep` reads local developer logs when developer logging has captured them.
 - `cowork tools list|info|enable|disable` updates built-in tool category or per-tool settings.
 - `cowork mcp list|add|remove|enable|disable|test` updates local MCP server settings.
+- `cowork mcp serve --memory [--workspace <id|name>] [--history]` runs a read-only MCP server over stdio that gives coding agents and other MCP clients CoWork's memory: `memory_search`, `memory_read`, `memory_sources`, and the `cowork-memory://MEMORY.md` resource. Without `--workspace` it shares global memory only; with it, that workspace's memory too. `--history` adds `history_search` over in-app browsing history, only while Context awareness is on (Awareness watches the browser and private mode is off). Private items, commitments, contact and task notes, bot and swarm notes, past conversations and remote linked sources are never shared, and every call is recorded in the activity feed with the client and tool, never the query. Add it to a client as a stdio server with the command `cowork` and the arguments `mcp serve --memory`. For HTTP clients, create a token in **Settings > Memory > Memory for other agents**. See [Linked memory](linked-memory-design.md#5-outbound-cowork-memory-for-other-agents).
+- `cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]` searches the same read-only memory from the shell. `--json` prints `{ query, lanes, hits: [{ ref, lane, title, snippet, score, kind?, from? }], unavailable? }`.
 - `cowork skills list|info|audit` inspects locally registered skills.
 - `cowork models list` shows the current provider model list and stored model presets.
 - `cowork providers fallback list|add|remove` manages global provider fallback routes.

@@ -974,6 +974,15 @@ is written to a linked source. Linked text counts as external input: a recalled 
 file records an untrusted `linked-memory://` source, so a later memory write goes to the inbox.
 See [linked-memory-design.md](linked-memory-design.md).
 
+Other agents can read an owner-safe subset of memory, read-only, through `MemoryHostProvider`
+(`memory_search`, `memory_read`, `memory_sources`, optional `history_search`): over
+`cowork mcp serve --memory` (stdio), `cowork memory search`, or the loopback memory endpoint
+with one hashed bearer token per client (Settings > Memory > Memory for other agents). It reuses
+`MemoryRecallService` with lane backends from `outbound-memory.ts`: no private, task, contact or
+commitment items, no swarm, bot, inbox or other-workspace folder files, local linked sources
+only, archive only for a workspace-scoped client, never conversations or knowledge. Each call
+leaves an activity entry with the client and tool, not the query (linked-memory-design.md §5).
+
 ## 8. Gaps and next steps
 
 1. Done for prompts (§4a), the Memory Hub layer preview (§5a) and the mailbox prompt

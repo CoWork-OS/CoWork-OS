@@ -200,6 +200,12 @@ import type {
   LinkedMemoryUpdateRequest,
 } from "../shared/linked-memory-types";
 import type {
+  MemoryHostCreateRequest,
+  MemoryHostCreateResult,
+  MemoryHostListResult,
+  MemoryHostRevokeRequest,
+} from "../shared/memory-host-types";
+import type {
   PactAuthorizationSignIn,
   PactAuthorizationView,
   PactBusinessView,
@@ -4677,6 +4683,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_OPEN, data),
   // Configured MCP servers and their tool names for the add form; no config or secrets.
   listLinkedMemoryMcpServers: () => ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS),
+  // Memory for other agents: the token secret comes back once, from create; never the hash.
+  listMemoryHostTokens: () => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_LIST),
+  createMemoryHostToken: (request: MemoryHostCreateRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_CREATE_TOKEN, request),
+  revokeMemoryHostToken: (request: MemoryHostRevokeRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_REVOKE_TOKEN, request),
   // Hermes / OpenClaw import: main resolves the home folder; only the source is sent.
   detectAgentImports: () => ipcRenderer.invoke(IPC_CHANNELS.AGENT_IMPORT_DETECT),
   previewAgentImport: (request: { source: AgentImportSource; withSecrets?: boolean }) =>
@@ -8803,6 +8815,9 @@ export interface ElectronAPI {
   ) => Promise<LinkedMemoryTestSearchResult>;
   openLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
   listLinkedMemoryMcpServers: () => Promise<LinkedMemoryMcpServersResult>;
+  listMemoryHostTokens: () => Promise<MemoryHostListResult>;
+  createMemoryHostToken: (request: MemoryHostCreateRequest) => Promise<MemoryHostCreateResult>;
+  revokeMemoryHostToken: (request: MemoryHostRevokeRequest) => Promise<{ success: boolean }>;
   detectAgentImports: () => Promise<AgentImportDetection[]>;
   previewAgentImport: (request: {
     source: AgentImportSource;

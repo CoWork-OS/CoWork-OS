@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import "../electron/utils/node-tls-bootstrap";
-import "../electron/utils/direct-run-stdio";
+import { MEMORY_MCP_SERVE_FLAG, protocolStdoutWriter } from "../electron/utils/direct-run-stdio";
 import { presentApprovalRevision } from "../electron/agent/approval-revision";
 import { toPlainAnswerText } from "../shared/answer-surfaces/blocks";
 import { formatApproval } from "./format";
@@ -68,6 +68,7 @@ import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/acce
 import { secretReferenceSourceLabel } from "../shared/secret-references";
 import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
+import { runMemoryOutboundCommand } from "./memory-outbound-command";
 import { NumbatService } from "../electron/security/numbat";
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
 import type { AgentSecurityFindingStatus } from "../shared/agent-security";
@@ -182,7 +183,9 @@ interface DirectRunArgs extends PactDirectArgs {
     | "prompt-preview"
     | "dashboard-status"
     | "pulse"
-    | "pact";
+    | "pact"
+    | "memory-search"
+    | "memory-mcp-serve";
   prompt: string;
   cwd: string;
   taskId?: string;
@@ -236,6 +239,8 @@ interface DirectRunArgs extends PactDirectArgs {
   withSecrets?: boolean;
   refresh?: boolean;
   pulseAction?: "status" | "show" | "on" | "off" | "send" | "reset" | "delete";
+  /** `cowork mcp serve --memory`: offer history_search (still needs Context awareness). */
+  history?: boolean;
   json?: boolean;
 }
 
@@ -282,7 +287,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Opt-in database worker (async SQLite plan, DB2); starts after schema setup.
     await startDatabaseWorker({ dbPath: dbManager.getDatabasePath(), runtime: "cli" });
     // Opens the data key that seals secrets before anything reads them (utils/safe-storage).
-    await new SecureSettingsRepository(dbManager.getDatabase()).openDataKey(getUserDataDir());
+    // One handle for this run's direct database work (also used by the memory commands below).
+    const runDb = dbManager.getDatabase();
+    await new SecureSettingsRepository(runDb).openDataKey(getUserDataDir());
     taskRepo = new TaskRepository(dbManager.getDatabase());
 
     LLMProviderFactory.initialize();
@@ -326,6 +333,35 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Off-main-thread memory search, as on desktop; without it prompt recall returns nothing.
     ftsWorkerClient = new FtsWorkerClient(dbManager.getDatabasePath());
     MemoryService.initFtsWorker(ftsWorkerClient);
+
+    if (args.command === "memory-search" || args.command === "memory-mcp-serve") {
+      // Read-only memory for other agents: no agent runtime, no MCP clients, no task.
+      const workspaceStore = new WorkspaceRepository(runDb);
+      const listWorkspaces = async () =>
+        (await workspaceStore.findAll()).filter((workspace) => !workspace.isTemp);
+      const protocolOut = protocolStdoutWriter();
+      return await runMemoryOutboundCommand(
+        {
+          command: args.command,
+          query: args.query,
+          workspace: args.workspaceId,
+          history: args.history,
+          limit: args.limit,
+          json: args.json,
+        },
+        {
+          db: runDb,
+          listWorkspaces,
+          listWorkspacePaths: async () => (await listWorkspaces()).map((w) => w.path),
+          stdin: process.stdin,
+          writeOut: (text) =>
+            protocolOut && args.command === "memory-mcp-serve"
+              ? protocolOut(text)
+              : process.stdout.write(text),
+          writeErr: (text) => process.stderr.write(text),
+        },
+      );
+    }
 
     daemon = new AgentDaemon(dbManager, { startupRecovery: false });
     removeSignalHandlers = onFirstStopSignal(onSignal);
@@ -787,6 +823,15 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--mcp-list":
         args.command = "mcp-list";
+        break;
+      case "--memory-search":
+        args.command = "memory-search";
+        break;
+      case MEMORY_MCP_SERVE_FLAG:
+        args.command = "memory-mcp-serve";
+        break;
+      case "--history":
+        args.history = true;
         break;
       case "--mcp-add":
         args.command = "mcp-add";

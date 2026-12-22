@@ -32,13 +32,18 @@ function loadClient(provider: string, name: string, fetch: ReturnType<typeof vi.
     instanceUrl: "https://connector.example",
     apiVersion: "60.0",
     baseUrl: "https://connector.example",
+    ...(provider === "salesforce" ? { accessToken: crypto.randomUUID() } : {}),
   });
   client.getBaseUrl = () => "https://connector.example";
   client.getAuthHeader = async () => "Bearer synthetic";
   client.ensureAuthHeader = async () => "Bearer synthetic";
-  client.ensureAccessToken = async () => "synthetic";
+  // Salesforce compares the failed request's token with the current one to
+  // avoid refreshing twice when another request already rotated it.
+  if (provider !== "salesforce") client.ensureAccessToken = async () => "synthetic";
   client.canRefresh = () => true;
-  client.refreshAccessToken = vi.fn(async () => {});
+  client.refreshAccessToken = vi.fn(async () => {
+    if (provider === "salesforce") client.config.accessToken = crypto.randomUUID();
+  });
   client.extractErrorMessage = async () => "unauthorized";
   return client;
 }
@@ -71,5 +76,9 @@ describe.each([
     });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(client.refreshAccessToken).toHaveBeenCalledTimes(1);
+    if (provider === "salesforce") {
+      const [first, retry] = fetch.mock.calls.map(([, init]) => init.headers.Authorization);
+      expect(first !== retry && retry === `Bearer ${client.config.accessToken}`).toBe(true);
+    }
   });
 });

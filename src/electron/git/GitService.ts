@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
 import { execFile } from "child_process";
 import os from "node:os";
 import { MergeResult, PullRequestResult } from "../../shared/types";
@@ -574,15 +575,17 @@ export class GitService {
     ];
     const run = (command: string[], allowNoMatch = false) =>
       new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-        execFile(
-          "git",
-          [...base, ...command],
-          { cwd, env, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
-          (error, stdout, stderr) => {
-            if (error && !(allowNoMatch && error.code === 1 && !stderr))
-              reject(new Error(`Read-only git failed: ${stderr || error.message}`));
-            else resolve({ stdout, stderr });
-          },
+        dispatchExternal(() =>
+          execFile(
+            "git",
+            [...base, ...command],
+            { cwd, env, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
+            (error, stdout, stderr) => {
+              if (error && !(allowNoMatch && error.code === 1 && !stderr))
+                reject(new Error(`Read-only git failed: ${stderr || error.message}`));
+              else resolve({ stdout, stderr });
+            },
+          ),
         );
       });
     // Status may hash worktree content through clean/process filters. Disable
@@ -661,14 +664,16 @@ export class GitService {
     cwd: string,
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      execFile(
-        "git",
-        args,
-        { cwd, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
-        (error, stdout, stderr) => {
-          const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
-          resolve({ code, stdout: stdout || "", stderr: stderr || "" });
-        },
+      dispatchExternal(() =>
+        execFile(
+          "git",
+          args,
+          { cwd, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
+          (error, stdout, stderr) => {
+            const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
+            resolve({ code, stdout: stdout || "", stderr: stderr || "" });
+          },
+        ),
       );
     });
   }
@@ -680,17 +685,21 @@ export class GitService {
     errorPrefix?: string,
   ): Promise<{ stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
-      execFile(
-        command,
-        args,
-        { cwd, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
-        (error, stdout, stderr) => {
-          if (error) {
-            reject(new Error(`${errorPrefix || `${command} failed`}: ${stderr || error.message}`));
-          } else {
-            resolve({ stdout: stdout || "", stderr: stderr || "" });
-          }
-        },
+      dispatchExternal(() =>
+        execFile(
+          command,
+          args,
+          { cwd, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
+          (error, stdout, stderr) => {
+            if (error) {
+              reject(
+                new Error(`${errorPrefix || `${command} failed`}: ${stderr || error.message}`),
+              );
+            } else {
+              resolve({ stdout: stdout || "", stderr: stderr || "" });
+            }
+          },
+        ),
       );
     });
   }

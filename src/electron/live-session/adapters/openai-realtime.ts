@@ -70,21 +70,33 @@ export const REALTIME_MAX_OUTPUT_TOKENS = 4096;
 export const REALTIME_MAX_CONTEXT_TOKENS = 128_000;
 export const MAX_IMAGE_ITEMS = 3;
 const MAX_AUDIO_DELTA_BYTES = 2 * 1024 * 1024;
-const DEFAULT_OPENAI_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe";
+/**
+ * Transcribes each user turn after semantic_vad commits it. Checked 2026-12-21:
+ * - gpt-transcribe is for "committed turns in Realtime sessions over WebSocket"
+ *   (https://developers.openai.com/api/docs/models/gpt-transcribe). It replaces
+ *   gpt-4o-mini-transcribe, which shuts down 2027-02-26
+ *   (https://developers.openai.com/api/docs/deprecations).
+ * - gpt-live-transcribe and gpt-realtime-whisper need turn_detection null
+ *   (https://developers.openai.com/api/docs/guides/realtime-vad), so they can't be used here.
+ * A language hint, if one is ever sent, goes in `languages` (a list), not `language`.
+ */
+const DEFAULT_OPENAI_TRANSCRIPTION_MODEL = "gpt-transcribe";
 
 /**
- * Models verified to accept input_image content (checked 2026-12-15):
+ * Models verified to accept input_image content (checked 2026-12-15, retirements 2026-12-21):
  * - gpt-realtime-2.1: "Image input: Yes" at https://developers.openai.com/api/docs/models/gpt-realtime-2.1
  * - gpt-realtime-2.1-mini: image input row at https://developers.openai.com/api/docs/pricing
  * - gpt-realtime-2, gpt-realtime: "support image input" at
  *   https://developers.openai.com/api/docs/guides/realtime-conversations
+ * OpenAI shuts gpt-realtime down on 2027-01-20, so it is listed for Azure only, where it
+ * retires on 2027-03-02 (https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule).
  * Azure states "The GPT real-time models support image input as part of the
  * conversation" (https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/realtime-audio),
  * so the same catalog models qualify there; an Azure deployment name is matched via
  * deps.baseModel when it differs from the catalog name. xAI documents no image input.
  */
 export const REALTIME_IMAGE_MODELS: Record<RealtimeProviderId, readonly string[]> = {
-  openai: ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime"],
+  openai: ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2"],
   "azure-openai": ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime"],
   xai: [],
 };

@@ -30,7 +30,8 @@ export function setupVoiceActionHandlers(options: VoiceActionHandlerOptions = {}
       const audioBuffer = await resolveService().speak(text);
       return {
         success: true,
-        audioData: audioBuffer ? Array.from(audioBuffer) : null,
+        // Bytes, not a number array: WAV speech runs to megabytes.
+        audioData: audioBuffer ? new Uint8Array(audioBuffer) : null,
       };
     } catch (error) {
       logger.error("Failed to speak:", error);

@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import type { Event, WebContentsConsoleMessageEventParams } from "electron";
 import { randomUUID } from "crypto";
 import { createRequire } from "node:module";
@@ -247,12 +248,16 @@ export async function runWebPreviewActions(
       const code = previewKeyCode(action.key);
       const label = action.key === " " ? "Space" : action.key;
       await withPageTimeout(
-        contents.executeJavaScript(keyScript("keydown", action.key, code), true),
+        dispatchExternal(() =>
+          contents.executeJavaScript(keyScript("keydown", action.key, code), true),
+        ),
         `pressing ${label}`,
       );
       await wait(action.hold_ms);
       await withPageTimeout(
-        contents.executeJavaScript(keyScript("keyup", action.key, code), true),
+        dispatchExternal(() =>
+          contents.executeJavaScript(keyScript("keyup", action.key, code), true),
+        ),
         `releasing ${label}`,
       );
       results.push({ action, ok: true });
@@ -261,7 +266,7 @@ export async function runWebPreviewActions(
     }
     if (action.type === "state") {
       const read = (await withPageTimeout(
-        contents.executeJavaScript(GAME_STATE_SCRIPT, true),
+        dispatchExternal(() => contents.executeJavaScript(GAME_STATE_SCRIPT, true)),
         "reading the game state",
       )) as { missing?: boolean; text?: string; error?: string } | null;
       if (read && typeof read.text === "string") {
@@ -275,7 +280,7 @@ export async function runWebPreviewActions(
       continue;
     }
     const error = (await withPageTimeout(
-      contents.executeJavaScript(actionScript(action), true),
+      dispatchExternal(() => contents.executeJavaScript(actionScript(action), true)),
       `${action.type} on ${action.selector}`,
     )) as string | null;
     results.push(error ? { action, ok: false, error } : { action, ok: true });
@@ -541,7 +546,7 @@ export class WebPreviewTools {
     let loadTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        window.loadURL(pageUrl),
+        dispatchExternal(() => window.loadURL(pageUrl)),
         new Promise<never>((_resolve, reject) => {
           loadTimer = setTimeout(
             () => reject(new Error("The page did not finish loading within 15 seconds")),
@@ -557,9 +562,11 @@ export class WebPreviewTools {
       const stateLines = describeGameStates(actionResults);
 
       const pageInfo = (await withPageTimeout(
-        contents.executeJavaScript(
-          `({ title: document.title, text: (document.body && document.body.innerText) || "" })`,
-          true,
+        dispatchExternal(() =>
+          contents.executeJavaScript(
+            `({ title: document.title, text: (document.body && document.body.innerText) || "" })`,
+            true,
+          ),
         ),
         "reading the page",
       )) as { title?: string; text?: string };

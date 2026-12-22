@@ -14,6 +14,7 @@ import {
   type CamofoxSessionContext,
 } from "../camofox-session";
 import type { CamofoxEnabledSettings } from "../camofox-settings";
+import { freePort } from "./free-port";
 
 /**
  * A stand-in for the Camofox server, bound to 127.0.0.1. In "proxied" mode it loads pages
@@ -56,14 +57,6 @@ async function listen(server: Server): Promise<number> {
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return (server.address() as { port: number }).port;
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = (probe.address() as { port: number }).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -726,8 +719,9 @@ describe("hardening", () => {
       { url: "https://example.com/" },
       noEffect,
     );
+    // The message first: when this fails, it says what went wrong instead.
+    expect(String(result.error)).toMatch(/without an access key/);
     expect(result).toMatchObject({ success: false, setupRequired: true });
-    expect(String(result.error)).toMatch(/access key/);
     expect(open.openTabs.size).toBe(0);
     await session.close();
   });

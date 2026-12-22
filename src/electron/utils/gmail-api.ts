@@ -1,3 +1,4 @@
+import { externalFetch } from "../agent/runtime/external-action";
 /**
  * Gmail API helpers
  */
@@ -101,7 +102,7 @@ export async function gmailRequest(
     options.signal?.addEventListener("abort", abort, { once: true });
 
     try {
-      const response = await fetch(url, {
+      const response = await externalFetch(url, {
         method: options.method,
         ...(options.redirect ? { redirect: options.redirect } : {}),
         headers,

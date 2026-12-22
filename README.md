@@ -160,15 +160,15 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 
 | Signal | Current | All time |
 |---|---:|---:|
-| GitHub stars | 580 | n/a |
-| GitHub forks | 120 | n/a |
-| Installer/server downloads | 11,744 | 11,744 |
-| Download delta | +36 | n/a |
-| npm downloads | 685 (last week) | 12,864 |
-| GitHub views, last 14-ish days | 1,682 total / 895 unique | n/a |
-| GitHub clones, last 14-ish days | 9,638 total / 1,243 unique | n/a |
+| GitHub stars | 581 | n/a |
+| GitHub forks | 121 | n/a |
+| Installer/server downloads | 11,863 | 11,863 |
+| Download delta | +60 | n/a |
+| npm downloads | 618 (last week) | 12,939 |
+| GitHub views, last 14-ish days | 1,656 total / 900 unique | n/a |
+| GitHub clones, last 14-ish days | 9,807 total / 1,269 unique | n/a |
 
-Generated 2026-12-19T09:08:24.929Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
+Generated 2026-12-21T10:28:47.130Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
 <!-- COWORK_PUBLIC_ADOPTION_STATS_END -->
 
 ## License

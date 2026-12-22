@@ -213,7 +213,7 @@ describe("evaluation runner evidence boundaries", () => {
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("scope: fixtures-only");
-    expect(result.stdout).toContain("fixture pass: 6");
+    expect(result.stdout).toContain("fixture pass: 9");
     expect(result.stdout).toContain("selected coverage: 0/0 (fixtures-only)");
     expect(fs.existsSync(invalidDbPath)).toBe(false);
   });

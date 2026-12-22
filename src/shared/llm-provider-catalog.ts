@@ -517,6 +517,18 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "OpenAI-compatible bf16.ai endpoint for uncensored open-weight models and smart routers.",
   },
   {
+    id: "cheaperinference",
+    name: "Cheaper Inference",
+    compatibility: "openai",
+    baseUrl: "https://api.cheaperinference.com/v1",
+    defaultModel: "gpt-5.4-mini",
+    knownModels: ["gpt-5.4-mini", "gpt-5.4", GEMINI_NEON_MODEL.id],
+    apiKeyLabel: "Cheaper Inference API Key",
+    apiKeyPlaceholder: "Paste your Cheaper Inference API key",
+    apiKeyUrl: "https://platform.cheaperinference.com/dashboard/keys",
+    description: "Use a Cheaper Inference model ID with the OpenAI-compatible chat API.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

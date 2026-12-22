@@ -526,16 +526,17 @@ Talk to your AI assistant with voice input and audio responses.
 
 | Feature                  | Description                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------- |
-| **Text-to-Speech**       | ElevenLabs (premium), OpenAI TTS, or local Web Speech API                    |
-| **Speech-to-Text**       | OpenAI Whisper for accurate transcription                                    |
-| **Multiple Voices**      | ElevenLabs voices or OpenAI voices (alloy, echo, fable, onyx, nova, shimmer) |
+| **Text-to-Speech**       | ElevenLabs (premium), OpenAI, Azure OpenAI, or the system voice              |
+| **Speech-to-Text**       | OpenAI or Azure OpenAI                                                       |
+| **Multiple Voices**      | ElevenLabs voices or ten OpenAI voices (it recommends Marin and Cedar)       |
 | **Outbound Phone Calls** | Initiate calls via ElevenLabs Agents                                         |
 
 | Provider       | TTS              | STT           | Cost              |
 | -------------- | ---------------- | ------------- | ----------------- |
 | **ElevenLabs** | Yes (premium)    | —             | Pay-per-character |
-| **OpenAI**     | Yes              | Yes (Whisper) | Pay-per-token     |
-| **Local**      | Yes (Web Speech) | Coming soon   | Free              |
+| **OpenAI**     | Yes              | Yes           | Pay-per-token     |
+| **Azure**      | Yes              | Yes           | Pay-per-use       |
+| **Local**      | Yes (system)     | Coming soon   | Free              |
 
 Configure in **Settings** > **Voice**.
 
@@ -880,6 +881,23 @@ Below the hero row, detailed sections are arranged in a **two-column grid** for 
 ### Workspace Filtering
 
 The workspace dropdown at the top lets you filter insights to a single workspace or view **All Workspaces** (the default). "All Workspaces" aggregates metrics across every workspace, giving you a global view of your agent usage.
+
+### Case closure pilot
+
+In the desktop app select **one workspace** and a date range, then open **Case closure pilot**. Click **Refresh evidence** after reconciliation. Each snapshot uses the latest recorded outcomes for update attempts started during the selected period. It covers the bundled Salesforce, Jira, HubSpot, ServiceNow and Zendesk update tools using their standard names.
+
+- **Cases** counts distinct records across tasks. The latest linked attempt started in the window determines each case’s outcome, including a later contradiction or an outstanding write. The report also shows all attempts and logical updates grouped by task, tool and idempotency key.
+- **Repeat** covers a closure verified before this window or a field match already verified or closed earlier. A failed attempt or field match can still lead to a first verified closure. These checks use retained history. Deleting evidence can change later counts. Overlapping date ranges must never be added together.
+- The host saves a scoped digest of workspace, tool, account, object and record ID before dispatch. Jira links issue keys to the numeric ID returned by read-back. Unlinked updates, including legacy attempts without this identity and successful Jira updates without a reliable numeric mapping, cannot earn credit. The report still counts their calls. One record in two systems counts separately.
+- For bundled local connectors, use a stable tenant endpoint or HubSpot portal ID (`HUBSPOT_PORTAL_ID`). Where no tenant can be inferred, the connection ID and endpoint define the scope. To share a scope across configurations, set the same non-secret `COWORK_PILOT_ACCOUNT_ID` in each connector environment before the pilot. Use a different value per account. Changing the scope starts a separate history.
+- **Fields only** means an observed, verified update without a closure contract. **Closures** requires a linked, completed attempt and a verified receipt showing both matching fields and a satisfied closure rule with fresh evidence at check time. Counts describe the historical check. They cannot authorize a new action.
+- A refusal before a closure write is **Blocked**. Contradictions are **Mismatch**. Missing or inconclusive evidence on a successful-looking write is **Unknown**. **Manual** counts operator decisions separately. Failures include cancellations. The contract and status counts describe task outcomes and never substitute for a closure receipt.
+- Model cost per qualifying closure divides in-window model spend on all included tasks by qualifying closures. Each recorded call counts once, including failed calls and retries. Task spend can include other work. Telemetry outside the window or without a matching task is excluded. Recorded positive prices take precedence, with known token pricing used where available. Missing prices, missing task call data or no qualifying closures leave the ratio unavailable.
+- Use the review timer to record observations. The last 200 timings are stored locally per workspace and shown independently of report dates. **Use average** copies the sample mean into the scenario. It does not infer a review duration from an approval click.
+- Monthly capacity value uses planned **new cases** multiplied by the qualifying share and minutes saved, less total review minutes per case, converted at the loaded hourly rate. Include all retry reviews when timing a case. The report subtracts model and other monthly costs. The default model cost divides **all** included spend by cases first seen in the window. Returning cases add no volume. Incomplete prices, unlinked updates or zero first-seen cases require an explicit cost assumption. Enter zero explicitly where applicable. The second scenario adds one minute per case. Actual savings require separate measurement.
+- Complete the decision fields to **Export decision memo** as printable, offline HTML. The document omits automatic identifiers and task text. Include only shareable information in the free-text fields. The recommendation has no effect on permissions. Draft fields reset on a period or workspace change. Expansion requires representative observations and a tested emergency pause.
+
+The [deduplication tests](../src/electron/database/__tests__/pilot-dedup.test.ts) cover retries, database reopens, earlier credits, Jira aliases and cost projections. The [desktop report drill](../scripts/qa/pilot-report-smoke.cjs) checks the workflow table, timer, workspace isolation and a one-page sample export. The [approval drill](../scripts/qa/connector-approval-smoke.cjs) checks real persisted receipts across restarts. The [reporting reader tests](../src/electron/database/async/__tests__/heavy-reads.test.ts) exercise scope, retries, missing prices and evidence binding.
 
 ### Sections
 

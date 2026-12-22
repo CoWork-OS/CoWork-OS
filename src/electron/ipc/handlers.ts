@@ -569,6 +569,8 @@ import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { getAwarenessService } from "../awareness/AwarenessService";
 import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { setupPilotReportHandlers } from "./pilot-report-handlers";
+import { setupConnectorPauseHandlers } from "./connector-pause-handlers";
 import { MCPSettingsManager } from "../mcp/settings";
 import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
@@ -10846,6 +10848,12 @@ export async function setupIpcHandlers(
   );
 
   // Usage Insights
+  setupPilotReportHandlers({
+    db,
+    getMainWindow,
+    findWorkspace: async (id) => workspaceRepo.findById(id),
+    checkRateLimit,
+  });
   ipcMain.handle(
     IPC_CHANNELS.USAGE_INSIGHTS_GET,
     async (_, workspaceId: string, periodDays?: number, rawRange?: unknown) => {
@@ -11565,6 +11573,13 @@ export async function setupIpcHandlers(
   });
 
   // MCP handlers
+  setupConnectorPauseHandlers({
+    db,
+    checkRateLimit,
+    getMainWindow,
+    findWorkspace: async (id) => workspaceRepo.findById(id),
+    attempts: (taskId) => agentDaemon.getToolAttemptRepository().listForTask(taskId),
+  });
   setupMCPHandlers();
 
   // Local AI (MLX-LM / hf-agents / llama.cpp) handlers

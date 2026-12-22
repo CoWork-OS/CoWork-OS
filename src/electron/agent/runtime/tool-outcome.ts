@@ -308,6 +308,23 @@ export function normalizeToolOutcome(
       const structured = asRecord(record.structuredContent);
       if (!structured || !("receipt" in structured)) continue;
       const receipt = ApplicationVerificationSchema.safeParse(structured.receipt);
+      if (receipt.success && receipt.data.result?.data?.contract === "case-closure.v1") {
+        const check = receipt.data.result.data;
+        if (check.technicalStatus === "verified" && check.businessStatus !== "verified") {
+          return outcomeUnknown(
+            "The record changed, but closure criteria were not met. Review the customer evidence before taking another action.",
+          );
+        }
+        if (
+          check.technicalStatus !== "verified" ||
+          !/^[a-f0-9]{64}$/.test(String(check.referenceDigest ?? "")) ||
+          receipt.data.expiresAt === undefined
+        ) {
+          return outcomeUnknown(
+            "The case closure evidence is incomplete. Review the original record.",
+          );
+        }
+      }
       if (
         !receipt.success ||
         receipt.data.status !== "verified" ||

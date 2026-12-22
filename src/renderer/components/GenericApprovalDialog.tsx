@@ -319,6 +319,37 @@ export function GenericApprovalDialog({
     }
   }
 
+  // The desktop popup receives the same connector-authored preview (or argument
+  // fallback) as inline approvals. Never interpret connector content as markup.
+  if (!externalHandoff && readString(details, "serverName")) {
+    const preview = asRecord(details.approvalPreview);
+    const text = readString(preview, "text");
+    if (text) {
+      const label = readString(preview, "label")?.slice(0, 100) || "Connector preview";
+      rows.push({
+        label: "Connector preview",
+        value: (
+          <div
+            className="session-approval-code-scroll"
+            role="region"
+            aria-label={label}
+            tabIndex={0}
+          >
+            <strong>{label}</strong>
+            <pre className="session-approval-code session-approval-code--multiline">
+              {text.slice(0, MAX_APPROVAL_PREVIEW_LENGTH)}
+            </pre>
+            {text.length > MAX_APPROVAL_PREVIEW_LENGTH && (
+              <p className="session-approval-preview-note">
+                Preview truncated. Review the full request before approving.
+              </p>
+            )}
+          </div>
+        ),
+      });
+    }
+  }
+
   if (approval.type === "memory_delete") {
     const memoryContent = readString(details, "content");
     const memorySource = readString(details, "source");

@@ -105,11 +105,12 @@ const SENSITIVE_REDACTION_PATTERNS: Array<{ pattern: RegExp; replacement: string
     replacement: "Bearer [REDACTED_TOKEN]",
   },
   {
-    pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+    pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
     replacement: "[REDACTED_GITHUB_TOKEN]",
   },
   {
-    pattern: /\bsk-[A-Za-z0-9]{16,}\b/g,
+    // Keys may hold hyphens and underscores: sk-ant-api03-…, sk-proj-…, sk-or-v1-….
+    pattern: /\bsk-[A-Za-z0-9_-]{16,}/g,
     replacement: "[REDACTED_API_KEY]",
   },
   {
@@ -338,7 +339,9 @@ export function normalizeBm25Rank(rank: number): number {
 }
 
 export function normalizeSnippet(text: string): string {
-  const compact = text.replace(/\s+/g, " ").trim();
+  // Redacted again on read: a chunk indexed under older patterns keeps its stored text until
+  // its file changes.
+  const compact = redactSensitiveMarkdownContent(text).replace(/\s+/g, " ").trim();
   if (compact.length <= MAX_SNIPPET_CHARS) return compact;
   return compact.slice(0, MAX_SNIPPET_CHARS - 3) + "...";
 }

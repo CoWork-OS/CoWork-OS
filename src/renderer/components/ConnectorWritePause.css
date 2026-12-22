@@ -1,0 +1,102 @@
+.connector-pause {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.connector-pause p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.connector-pause-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.connector-pause-row select {
+  max-width: 100%;
+  color: inherit;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 7px;
+}
+.connector-pause-row [role="status"],
+.connector-pause [role="alert"] {
+  flex: 1 1 200px;
+  color: var(--color-error);
+}
+.connector-pause summary {
+  cursor: pointer;
+}
+.connector-pause ul {
+  max-height: 160px;
+  overflow: auto;
+  padding-left: 18px;
+}
+.incident-review,
+.incident-list,
+.incident-entry {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.incident-review {
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+}
+.incident-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.incident-list {
+  max-height: min(480px, 54vh);
+  overflow: auto;
+}
+.incident-entry {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  padding: 12px;
+  border-radius: 8px;
+  gap: 4px;
+}
+.incident-entry .connector-pause-row {
+  margin-top: 5px;
+}
+.detection-coverage,
+.detection-row {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.detection-coverage input {
+  flex: 1 1 180px;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 8px;
+  color: inherit;
+  background: var(--color-bg-primary);
+}
+.detection-row [data-state] {
+  margin-left: auto;
+}
+.detection-row [data-state="gap"],
+.detection-row [data-state="partial"] {
+  color: var(--color-error);
+}
+.detection-row [data-state="verified"] {
+  color: var(--color-success);
+}

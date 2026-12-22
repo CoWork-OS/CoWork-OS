@@ -13,6 +13,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { getCapabilityBundleSecurityService } from "../security/capability-bundle-security";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { getInstallRoot } from "../utils/install-root";
 import { relativePathEscapes } from "../utils/path-containment";
 import {
   PluginManifest,
@@ -70,7 +71,7 @@ const getDefaultExtensionsDirs = (): string[] => {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const pluginPacksDir = electronApp?.isPackaged
     ? path.join(resourcesPath || "", "plugin-packs")
-    : path.join(process.cwd(), "resources", "plugin-packs");
+    : path.join(getInstallRoot(), "resources", "plugin-packs");
   if (fs.existsSync(pluginPacksDir)) {
     dirs.push(pluginPacksDir);
   }

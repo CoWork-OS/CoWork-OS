@@ -53,6 +53,17 @@ npm install -g cowork-os
 cowork
 ```
 
+On Linux x64 without Node.js, npm or Electron, such as a container or a CI job, unpack the standalone package from the [GitHub release](https://github.com/CoWork-OS/CoWork-OS/releases). It has its own Node.js and needs only glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9):
+
+```bash
+tar -xzf cowork-os-cli-linux-x64-v<version>.tar.gz
+cowork-os-cli-linux-x64-v<version>/bin/cowork --version
+```
+
+The Monty script tools (`monty_run` and the other `monty_` tools) need glibc 2.38 (Ubuntu 24.04, Debian 13). On an older system they return an error, and a workspace with a `.cowork/policy/tools.monty` policy refuses every tool call, because the policy cannot be checked.
+
+`bin/cowork` can be linked from a folder on your PATH. The package holds the command line with its skills and connectors, not the desktop app, the daemon or a browser for browser automation. In a container that is itself the boundary, `cowork run` with `--access-profile full_access` runs commands directly; see [Access profiles](access-profiles.md).
+
 From a source checkout:
 
 ```bash

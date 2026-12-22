@@ -159,6 +159,18 @@ cowork run "fix the failing test" --provider openai-compatible --model my-model 
 
 An unreadable value stops the run before the task is created.
 
+### Recording a run as a trajectory
+
+`--trajectory <file>` writes what the agent did to a JSON file in the
+[Agent Trajectory Interchange Format](https://github.com/laude-institute/harbor/tree/main/src/harbor/models/trajectories)
+(ATIF v1.7), which evaluation tools can read:
+
+```bash
+cowork run "fix the failing test" --trajectory logs/trajectory.json
+```
+
+Each model reply is one step with its text, tool calls, tool results, token counts and cost. Sub-agents are nested trajectories, linked from the tool call that started them when that call reports the sub-agent's task. The model's private reasoning is not included. The file is replaced as a whole about once a second while the task runs and once more at the end, so a run that is stopped leaves the last complete version. It holds the prompt and tool output, so treat it like the conversation itself. A path that cannot be written stops the run before the task is created. The flag records local runs, including `--detach`; it is not available with `--remote`.
+
 ### Keys from a password manager
 
 Provider keys and MCP connector secrets saved as password manager references (`op://`, `bws://`,

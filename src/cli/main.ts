@@ -106,6 +106,7 @@ const VALUE_FLAGS = new Set([
   "--effort",
   "--context-window",
   "--max-output-tokens",
+  "--trajectory",
   "--limit",
   "--model",
   "--api-key",
@@ -775,6 +776,9 @@ async function runTask(ctx: CommandContext): Promise<number> {
     provider: getFlag(ctx.parsed, "--provider"),
     model: getFlag(ctx.parsed, "--model"),
   });
+  if (hasFlag(ctx.parsed, "--trajectory")) {
+    throw new Error("--trajectory records a local run. Leave out --remote to use it.");
+  }
   const modelSettings = resolveRunModelSettings(readRunModelFlags(ctx.parsed));
   if (modelSettings?.modelOptions && !modelPin) {
     throw new Error(
@@ -882,6 +886,11 @@ async function runDirectDetachedTaskProcess(ctx: CommandContext, prompt: string)
   return 0;
 }
 
+function trajectoryPath(parsed: ParsedArgs): string {
+  const file = getFlag(parsed, "--trajectory");
+  return file ? path.resolve(file) : "";
+}
+
 function readRunModelFlags(parsed: ParsedArgs): RunModelFlags {
   const read = (flag: string) =>
     hasFlag(parsed, flag) ? (getFlag(parsed, flag) ?? "") : undefined;
@@ -920,6 +929,7 @@ export function buildDirectTaskArgs(parsed: ParsedArgs, prompt: string): string[
       hasFlag(parsed, flag) ? [flag, getFlag(parsed, flag) ?? ""] : [],
     ),
     ...(hasFlag(parsed, "--replay-reasoning") ? ["--replay-reasoning"] : []),
+    ...(hasFlag(parsed, "--trajectory") ? ["--trajectory", trajectoryPath(parsed)] : []),
     // Stop with exit code 3 when a person must act (e.g. a PACT sign-in) instead of waiting.
     ...(hasFlag(parsed, "--exit-on-input") ? ["--exit-on-input"] : []),
     // Cancel the task and exit 1 when it runs past this limit. Forwarded even without a
@@ -2532,7 +2542,7 @@ function usage(): void {
       "  cowork daemon start [--background]",
       "  cowork workspace list",
       "  cowork workspace create [path]",
-      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--detach] [--force] [--exit-on-input] [--timeout-ms <ms>]',
+      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--trajectory <file>] [--detach] [--force] [--exit-on-input] [--timeout-ms <ms>]',
       '  cowork run "task prompt" --remote [--url <ws-url>] [--token <token>] [--access-profile <id>] [--provider <type>] [--model <id>]',
       "  cowork tail <taskId>",
       "  cowork tasks list [--active] [--cli]",

@@ -31,7 +31,7 @@ CoWork OS 是一款免费、开源的 macOS 和 Windows 桌面应用，帮你完
   <img src="../resources/branding/images/readme-demo.gif" alt="CoWork OS 中的一次任务：计划逐步展开，运行命令前先征求同意，完成的表格在对话旁打开" width="820">
 </p>
 
-<p align="center"><sub>MIT 协议 · 在你自己的电脑上运行 · 17,000+ 项自动化测试 · <a href="../ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">独立安全评估</a> · 欢迎贡献</sub></p>
+<p align="center"><sub>MIT 协议 · 在你自己的电脑上运行 · 25,000+ 项自动化测试 · <a href="../ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">独立安全评估</a> · 欢迎贡献</sub></p>
 
 ## 你可以用它做什么
 

@@ -876,3 +876,315 @@ export function isLikelyNetworkShellCommand(command: string | undefined | null):
   const normalized = typeof command === "string" ? command.trim() : "";
   return normalized ? classifyCommand(normalized, 0) : false;
 }
+
+const SHELL_RESERVED_WORDS = new Set([
+  "if",
+  "then",
+  "elif",
+  "else",
+  "while",
+  "until",
+  "do",
+  "!",
+  "{",
+]);
+// Commands that take another command as arguments, after options of their own.
+const COMMAND_CARRIERS = new Set([
+  ...COMMAND_WRAPPERS,
+  "find",
+  "parallel",
+  "watch",
+  "ssh",
+  "docker",
+  "docker-compose",
+  "podman",
+  "nvm",
+  "fnm",
+  "volta",
+  "mise",
+  "direnv",
+  "dotenv",
+  "doppler",
+]);
+// Bounds the work on absurd input; real commands carry one or two others.
+const CARRIED_COMMAND_LIMIT = 50;
+const READS_COMMANDS_FROM_STDIN = /^(?:(?:ba|z|da|k|mk|a|fi)?sh|ssh)$/;
+
+/** One program a shell command starts, with quotes removed from its arguments. */
+export interface ShellInvocation {
+  /** Program name in lower case, without its folder, version tag or Windows extension. */
+  name: string;
+  args: string[];
+}
+
+interface Heredoc {
+  body: string;
+  /** Words of the command that reads it, including commands it is piped into. */
+  readerWords: string[];
+  /** `<<'EOF'`: the shell expands nothing in the body. */
+  quoted: boolean;
+}
+
+/** Words of the simple command around a heredoc operator. Quoted text with spaces becomes `Q`. */
+function heredocReaderWords(before: string, after: string): string[] {
+  const simplify = (text: string) =>
+    text
+      .replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, single?: string, double?: string) => {
+        const inner = single ?? double ?? "";
+        return /[^\w./~@%+:,=-]/.test(inner) ? "Q" : inner;
+      })
+      .replace(/\d*[<>]&[\d-]*|&>+/g, " ");
+  const reader = simplify(before)
+    .split(/[;&|(`]/)
+    .pop();
+  const pipeline = simplify(after).split(/;|&&|\|\||[)`]/)[0];
+  return `${reader} ${pipeline}`.split(/[\s|<>]+/).filter(Boolean);
+}
+
+/** Take heredoc bodies out of a command. One without its end marker stays in the text. */
+function extractHeredocs(command: string): { text: string; heredocs: Heredoc[] } {
+  if (!command.includes("<<")) return { text: command, heredocs: [] };
+  const lines = command.split("\n");
+  const markers = new Map<string, { at: number[]; next: number }>();
+  lines.forEach((line, index) => {
+    const marker = line.trim();
+    if (!/^[A-Za-z_][\w-]*$/.test(marker)) return;
+    const entry = markers.get(marker);
+    if (entry) entry.at.push(index);
+    else markers.set(marker, { at: [index], next: 0 });
+  });
+  const kept: string[] = [];
+  const heredocs: Heredoc[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    kept.push(line);
+    let bodyStart = index + 1;
+    for (const match of line.matchAll(/(?<!<)<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1/g)) {
+      const marker = markers.get(match[2]);
+      if (!marker) continue;
+      while (marker.at[marker.next] < bodyStart) marker.next += 1;
+      const bodyEnd = marker.at[marker.next];
+      if (bodyEnd === undefined) continue;
+      heredocs.push({
+        body: lines.slice(bodyStart, bodyEnd).join("\n"),
+        readerWords: heredocReaderWords(
+          line.slice(0, match.index),
+          line.slice(match.index + match[0].length),
+        ),
+        quoted: match[1] !== "",
+      });
+      bodyStart = bodyEnd + 1;
+    }
+    index = bodyStart - 1;
+  }
+  return { text: kept.join("\n"), heredocs };
+}
+
+/** Text inside `$(…)` and backticks that the shell runs: not escaped, not in single quotes. */
+function commandSubstitutions(text: string, isHeredocBody = false): string[] {
+  const found: string[] = [];
+  let quote = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote === "'") {
+      if (char === "'") quote = "";
+    } else if (char === "\\") {
+      index += 1;
+    } else if (!isHeredocBody && (char === '"' || (char === "'" && !quote))) {
+      quote = quote ? "" : char;
+    } else if (
+      !isHeredocBody &&
+      !quote &&
+      char === "#" &&
+      (index === 0 || /[\s;&|(]/.test(text[index - 1]))
+    ) {
+      while (index + 1 < text.length && text[index + 1] !== "\n") index += 1;
+    } else if (char === "`") {
+      let end = index + 1;
+      while (end < text.length && text[end] !== "`") end += text[end] === "\\" ? 2 : 1;
+      found.push(text.slice(index + 1, end));
+      index = end;
+    } else if (char === "$" && text[index + 1] === "(") {
+      const end = closingParenthesis(text, index + 2);
+      found.push(text.slice(index + 2, end));
+      index = end;
+    }
+  }
+  return found;
+}
+
+/** Offset of the `)` that closes a group whose content starts at `start`, or the text's end. */
+function closingParenthesis(text: string, start: number): number {
+  let depth = 1;
+  let quote = "";
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "\\" && quote !== "'") index += 1;
+    else if (quote) quote = char === quote ? "" : quote;
+    else if (char === "'" || char === '"') quote = char;
+    else if (char === "(") depth += 1;
+    else if (char === ")" && --depth === 0) return index;
+  }
+  return text.length;
+}
+
+/** Shell scripts the command runs, as named, without `./`. `bash -n` only checks a script. */
+function executedShellScripts(segments: ShellSegment[]): Set<string> {
+  const running = segments.filter(
+    (segment) =>
+      !segment.words.some(
+        (word, index) =>
+          interpreterFamily(word) === "shell" &&
+          /^-[A-Za-z]*n/.test(segment.words[index + 1]?.text ?? ""),
+      ),
+  );
+  return new Set(
+    executedScripts(running)
+      .map((script) => unquote(script.text).replace(/^\.\//, ""))
+      .filter((name) => !/\.(?!(?:sh|bash|zsh|ksh|command)$)[A-Za-z0-9]+$/i.test(name)),
+  );
+}
+
+function matchesInvocation(
+  command: string,
+  programs: ReadonlySet<string>,
+  matches: (invocation: ShellInvocation) => boolean,
+  depth: number,
+): boolean {
+  const programName = (word = ""): string | undefined => {
+    const name = (word.split("/").pop() || "")
+      .toLowerCase()
+      .replace(/[:@].*$/, "")
+      .replace(/\.(?:exe|cmd|bat)$/, "");
+    return programs.has(name) ? name : undefined;
+  };
+  const startsAt = (words: string[], index: number): boolean => {
+    const name = programName(words[index]);
+    return name !== undefined && matches({ name, args: words.slice(index + 1) });
+  };
+  const startsAnywhere = (words: string[]): boolean => {
+    let candidates = 0;
+    return words.some(
+      (word, index) =>
+        programName(word) !== undefined &&
+        ++candidates <= CARRIED_COMMAND_LIMIT &&
+        startsAt(words, index),
+    );
+  };
+  const nested = (inner: string) => matchesInvocation(inner, programs, matches, depth + 1);
+
+  const { text, heredocs } = extractHeredocs(command);
+  const tokens = tokenizeShell(text);
+  if (!tokens || depth > NESTED_COMMAND_DEPTH_LIMIT) {
+    // The structure is unknown, so any word may start a command.
+    return text
+      .split(/[;&|()`\n]+/)
+      .some((part) => startsAnywhere(part.split(/\s+/).map(unquote).filter(Boolean)));
+  }
+  // The `2` of `2>/dev/null` belongs to the redirection; it is not an argument.
+  const words = tokens.filter(
+    (token, index) =>
+      !(/^\d+$/.test(token.text) && tokens[index + 1]?.kind === "redirect") ||
+      tokens[index + 1].start !== token.end,
+  );
+  const segments = splitSegments(words, text.length);
+
+  if (heredocs.length > 0) {
+    const scripts = executedShellScripts(segments);
+    for (const { body, readerWords, quoted } of heredocs) {
+      // A heredoc is code when a shell reads it, or when it is written to a script run here.
+      const isCode = readerWords.some(
+        (word) =>
+          READS_COMMANDS_FROM_STDIN.test(word.split("/").pop() || "") ||
+          scripts.has(word.replace(/^of=/, "").replace(/^\.\//, "")),
+      );
+      if (isCode ? nested(body) : !quoted && commandSubstitutions(body, true).some(nested)) {
+        return true;
+      }
+    }
+  }
+  if (commandSubstitutions(text).some(nested)) return true;
+
+  // `bash <<< "…"`
+  let shellReadsInput = false;
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind === "separator") shellReadsInput = false;
+    else if (token.kind === "word") shellReadsInput ||= interpreterFamily(token) === "shell";
+    else if (shellReadsInput && token.text === "<<<" && tokens[index + 1]) {
+      if (nested(stripOuterQuotes(tokens[index + 1].text))) return true;
+    }
+  }
+
+  return segments.some((segment, segmentIndex) => {
+    let first = 0;
+    while (SHELL_RESERVED_WORDS.has(segment.words[first]?.text)) first += 1;
+    // `function name { …`
+    if (segment.words[first]?.text === "function") {
+      first += segment.words[first + 2]?.text === "{" ? 3 : 2;
+    }
+    const parts = segment.words.slice(first);
+    const plain = parts.map((word) => unquote(word.text));
+    const index = commandWordIndex(parts);
+    if (index < 0) return false;
+
+    if (index > 0 || COMMAND_CARRIERS.has(commandName(parts[0]))) {
+      // `xargs -I {} git …`, `find … -exec git …`: the carried command starts at a later word.
+      if (startsAnywhere(plain)) return true;
+    } else {
+      if (startsAt(plain, index)) return true;
+      // `aws-vault exec prod -- terraform …`
+      const separator = plain.indexOf("--");
+      if (separator > 0 && startsAt(plain, separator + 1)) return true;
+    }
+
+    const name = commandName(parts[index]).replace(/\.exe$/, "");
+    if (name === "eval") {
+      return nested(
+        parts
+          .slice(index + 1)
+          .map((word) => stripOuterQuotes(word.text))
+          .join(" "),
+      );
+    }
+    // `echo "…" | bash`
+    const next = segments[segmentIndex + 1];
+    if (
+      (name === "echo" || name === "printf") &&
+      next?.pipedInto &&
+      next.words.some((word) => READS_COMMANDS_FROM_STDIN.test(commandName(word))) &&
+      parts.slice(index + 1).some((word) => nested(stripOuterQuotes(word.text)))
+    ) {
+      return true;
+    }
+    return parts.some((token, position) => {
+      if (interpreterFamily(token) === "shell") {
+        const rest = parts.slice(position + 1);
+        const { inline } = locateInterpreterCode("shell", rest);
+        const code = inline && rest[rest.indexOf(inline) + 1];
+        return code !== undefined && nested(stripOuterQuotes(code.text));
+      }
+      if (!/^(?:cmd|powershell|pwsh|su|ssh|watch)(?:\.exe)?$/.test(commandName(token))) {
+        return false;
+      }
+      return parts
+        .slice(position + 1)
+        .some((argument) => /\s/.test(argument.text) && nested(stripOuterQuotes(argument.text)));
+    });
+  });
+}
+
+/**
+ * Whether a shell command starts one of the given programs in a way that `matches` accepts. It
+ * looks at each simple command, commands nested in `sh -c`, `eval`, `$(…)`, `xargs` and
+ * `find -exec`, text fed to a shell, and scripts the command writes and then runs. Quoted text,
+ * comments and heredocs that are only data don't count. Commands hidden in files, package
+ * scripts, aliases or variables can't be seen.
+ */
+export function someShellInvocation(
+  command: string,
+  programs: ReadonlySet<string>,
+  matches: (invocation: ShellInvocation) => boolean,
+): boolean {
+  // A backslash at the end of a line continues the command on the next one.
+  return matchesInvocation(command.replace(/\\\r?\n/g, " "), programs, matches, 0);
+}

@@ -27,6 +27,14 @@ export interface ToolAttemptPersistence {
     startedAt: number;
   }): Promise<ToolAttempt>;
   markDispatched?(id: string, taskId: string, runId: string): Promise<boolean>;
+  bindPilotCase?(
+    id: string,
+    taskId: string,
+    runId: string,
+    toolName: string,
+    key: string,
+    issueKey?: string,
+  ): Promise<boolean>;
   bindJob?(
     id: string,
     taskId: string,
@@ -203,6 +211,27 @@ export class ToolAttemptTracker {
     if (!ref) return false;
     const attempt = this.active.get(ref.attemptId);
     return attempt?.toolName === name && attempt.idempotencyKey === ref.idempotencyKey;
+  }
+
+  async bindPilotCase(
+    name: string,
+    ref: { attemptId: string; idempotencyKey: string },
+    key: string,
+    issueKey?: string,
+  ): Promise<void> {
+    if (!this.store?.bindPilotCase) return;
+    if (
+      !this.owns(name, ref) ||
+      !(await this.store.bindPilotCase(
+        ref.attemptId,
+        this.taskId,
+        this.runId ?? this.taskId,
+        name,
+        key,
+        issueKey,
+      ))
+    )
+      throw new IntentNotRecordedError(name);
   }
 
   /** Local approval may span a restart. No command starts until the owning run

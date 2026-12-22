@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
 /**
  * Canvas Manager
  *
@@ -619,7 +620,7 @@ export class CanvasManager {
     if (window && !window.isDestroyed()) {
       this.stopWatcher(sessionId);
       if (window.webContents.getURL() !== normalizedUrl) {
-        await window.loadURL(normalizedUrl);
+        await dispatchExternal(() => window.loadURL(normalizedUrl));
       }
     }
 
@@ -746,7 +747,8 @@ export class CanvasManager {
       }
 
       // Load the canvas URL (or remote URL for browser mode)
-      await window.loadURL(targetUrl);
+      const targetWindow = window;
+      await dispatchExternal(() => targetWindow.loadURL(targetUrl));
 
       // Start file watcher for auto-reload only in HTML mode
       if (mode === "html") {
@@ -881,7 +883,7 @@ export class CanvasManager {
       throw new Error("Canvas window could not be created");
     }
 
-    return window.webContents.executeJavaScript(script);
+    return dispatchExternal(() => window.webContents.executeJavaScript(script));
   }
 
   /**

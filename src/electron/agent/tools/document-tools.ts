@@ -21,6 +21,7 @@ import { generateEPUB } from "../../utils/document-generators/epub-generator";
 import { generateLandingPage } from "../../utils/document-generators/html-page-generator";
 import { compileLatex } from "../../utils/document-generators/latex-compiler";
 import { getVoiceService } from "../../voice";
+import { detectAudioFormat } from "../../voice/audio-format";
 import {
   preserveLexicalMacAlias,
   resolveWorkspaceFilesystemAccessWithApproval,
@@ -636,9 +637,10 @@ export class DocumentTools {
       {
         name: "generate_narration_audio",
         description:
-          "Generate narrated MP3 audio from text using the configured voice service. " +
+          "Generate narrated audio from text using the configured voice service. " +
           "Use this when the user asks for audiobook narration or spoken chapter output. " +
-          "Returns the file path of the generated audio file.",
+          "The voice provider decides the format: MP3 or WAV. A .mp3 name becomes .wav when the " +
+          "audio is WAV, so use the returned file path.",
         input_schema: {
           type: "object" as const,
           properties: {
@@ -891,7 +893,7 @@ export class DocumentTools {
 
   async generateNarrationAudio(input: Any): Promise<Any> {
     const MAX_NARRATION_TEXT_LENGTH = 25_000; // TTS providers typically limit input
-    const outputPath = await this.prepareOutputPath(input.filename, "narration.mp3");
+    let outputPath = await this.prepareOutputPath(input.filename, "narration.mp3");
     const text = String(input.text || "").trim();
 
     if (!text) {
@@ -917,11 +919,18 @@ export class DocumentTools {
       };
     }
 
+    // OpenAI and the system voice return WAV, ElevenLabs and Azure MP3: name the file for
+    // what it holds, so players and the artifact preview can open it.
+    const format = detectAudioFormat(audioBuffer);
+    if (format && path.extname(outputPath).toLowerCase() !== format.extension) {
+      outputPath = outputPath.replace(/\.(?:mp3|wav|m4a|ogg|flac)$/i, "") + format.extension;
+      await this.assertPathAllowed(outputPath, "write");
+    }
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     await fs.promises.writeFile(outputPath, audioBuffer);
     const stat = await fs.promises.stat(outputPath);
     if (this.registerArtifact) {
-      this.registerArtifact(this.taskId, outputPath, "audio/mpeg");
+      this.registerArtifact(this.taskId, outputPath, format?.mimeType ?? "audio/mpeg");
     }
 
     return {

@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import type Database from "better-sqlite3";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
@@ -221,7 +222,9 @@ export class MailboxTools {
           cc: normalizeRecipientInput(input.cc),
           bcc: normalizeRecipientInput(input.bcc),
         };
-        const draft = await this.mailboxService.createMailboxDraft(draftInput);
+        const draft = await dispatchExternal(() =>
+          this.mailboxService.createMailboxDraft(draftInput),
+        );
         const state = await this.mailboxService.getMailboxClientState();
         const provider = providerForAccount(draft.accountId, state.accounts);
         this.daemon.logEvent(this.taskId, "assistant_message", {
@@ -260,13 +263,15 @@ export class MailboxTools {
             throw new Error("User denied mailbox action");
           }
         }
-        data = await this.mailboxService.applyAction({
-          proposalId: input.proposal_id,
-          threadId: input.thread_id,
-          type: input.type as Any,
-          label: input.label,
-          draftId: input.draft_id,
-        });
+        data = await dispatchExternal(() =>
+          this.mailboxService.applyAction({
+            proposalId: input.proposal_id,
+            threadId: input.thread_id,
+            type: input.type as Any,
+            label: input.label,
+            draftId: input.draft_id,
+          }),
+        );
         break;
       default:
         throw new Error(`Unsupported action: ${action}`);

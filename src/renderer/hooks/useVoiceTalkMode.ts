@@ -364,7 +364,7 @@ export function useVoiceTalkMode(options: UseVoiceTalkModeOptions): UseVoiceTalk
 
 // ── Audio playback helper ───────────────────────────────────────────────────
 
-function playAudioData(audioData: number[], volume: number): Promise<void> {
+function playAudioData(audioData: Uint8Array, volume: number): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
       const audioContext = new AudioContext();

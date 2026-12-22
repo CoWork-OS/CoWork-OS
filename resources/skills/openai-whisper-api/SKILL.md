@@ -1,7 +1,7 @@
 ---
 name: openai-whisper-api
 description: "Transcribe audio via OpenAI Whisper, Atlas Cloud, or MuAPI speech-to-text APIs."
-version: "1.2.0"
+version: "1.2.1"
 metadata:
   author: CoWork OS Contributors <info@coworkosapp.com>
 ---

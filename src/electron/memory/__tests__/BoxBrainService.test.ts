@@ -222,9 +222,14 @@ describeWithSqlite("BoxBrainService", () => {
     });
     expect(captureMemory).toHaveBeenCalledTimes(1);
     expect(first.improvementRunId).toBeUndefined();
-    expect(callServerTool).toHaveBeenCalledWith("box-server", "get_file_content", {
-      file_id: "file-1",
-    });
+    expect(callServerTool).toHaveBeenCalledWith(
+      "box-server",
+      "get_file_content",
+      {
+        file_id: "file-1",
+      },
+      workspace.id,
+    );
     expect((await service.listItems(workspace.id))[0]).toMatchObject({
       boxId: "file-1",
       status: "indexed",

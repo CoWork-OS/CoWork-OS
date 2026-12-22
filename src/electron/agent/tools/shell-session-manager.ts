@@ -1,3 +1,8 @@
+import {
+  dispatchExternal,
+  withExternalAction,
+  auditShellEnvironment,
+} from "../runtime/external-action";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
@@ -593,23 +598,25 @@ export class ShellSessionManager {
     const isTerminalTab = runtime.info.scope === "tab";
     const shell = isTerminalTab ? resolveTerminalShellExecutable() : resolveShellExecutable();
     const args = isTerminalTab ? getTerminalShellArgs(shell) : getShellArgs(shell);
-    const child = spawn(shell, args, {
-      cwd: runtime.info.cwd || workspacePath,
-      detached: process.platform !== "win32",
-      env: applyNonInteractiveEnvDefaults({
-        ...process.env,
-        HOME: process.env.HOME || "",
-        SHELL: shell,
-        PS1: isTerminalTab ? "\\w % " : "",
-        PS2: isTerminalTab ? "> " : "",
-        PROMPT_COMMAND: "",
-        PROMPT: isTerminalTab ? "$P$G" : "",
-        PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        LANG: process.env.LANG || "en_US.UTF-8",
-        TERM: process.env.TERM || "xterm-256color",
+    const child = dispatchExternal(() =>
+      spawn(shell, args, {
+        cwd: runtime.info.cwd || workspacePath,
+        detached: process.platform !== "win32",
+        env: applyNonInteractiveEnvDefaults({
+          ...process.env,
+          HOME: process.env.HOME || "",
+          SHELL: shell,
+          PS1: isTerminalTab ? "\\w % " : "",
+          PS2: isTerminalTab ? "> " : "",
+          PROMPT_COMMAND: "",
+          PROMPT: isTerminalTab ? "$P$G" : "",
+          PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+          LANG: process.env.LANG || "en_US.UTF-8",
+          TERM: process.env.TERM || "xterm-256color",
+        }),
+        stdio: ["pipe", "pipe", "pipe"],
       }),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    );
 
     runtime.process = child;
     runtime.buffer = "";
@@ -754,7 +761,7 @@ export class ShellSessionManager {
 
     const rehydrateCommands = buildRehydrateCommands(runtime.snapshot);
     if (rehydrateCommands.length > 0) {
-      runtime.process.stdin.write(`${rehydrateCommands.join("\n")}\n`);
+      dispatchExternal(() => runtime.process!.stdin!.write(`${rehydrateCommands.join("\n")}\n`));
     }
   }
 
@@ -853,6 +860,19 @@ export class ShellSessionManager {
   }
 
   async runCommand(request: ShellRunRequest): Promise<ShellCommandResult> {
+    if (request.scope === "tab") return this.runAdmittedCommand(request);
+    return withExternalAction(
+      {
+        workspaceId: request.workspaceId,
+        taskId: request.taskId,
+        tool: "run_command",
+        route: "shell",
+      },
+      () => this.runAdmittedCommand(request),
+    );
+  }
+
+  private async runAdmittedCommand(request: ShellRunRequest): Promise<ShellCommandResult> {
     await this.ensureStateLoaded();
     await request.beforeExecute?.();
 
@@ -889,12 +909,17 @@ export class ShellSessionManager {
 
     const firstCommand = !session.process || session.process.killed;
     if (firstCommand) {
-      this.spawnProcess(session, request.workspacePath);
-      this.updateRuntimeInfo(session, {
-        status: "active",
-        cwd: session.snapshot.cwd || request.workspacePath,
-      });
-      await this.persistState();
+      try {
+        this.spawnProcess(session, request.workspacePath);
+        this.updateRuntimeInfo(session, {
+          status: "active",
+          cwd: session.snapshot.cwd || request.workspacePath,
+        });
+        await this.persistState();
+      } catch (error) {
+        this.activeSessionRuns.delete(runKey);
+        throw error;
+      }
     }
 
     if (request.signal?.aborted) {
@@ -937,6 +962,7 @@ export class ShellSessionManager {
         : path.resolve(session.snapshot.cwd || request.workspacePath, request.cwd)
       : session.snapshot.cwd || request.workspacePath;
     const heredocMarker = `__COWORK_CMD_${commandId.replace(/[^a-zA-Z0-9]/g, "_")}__`;
+    const actionId = auditShellEnvironment()?.COWORK_ACTION_ID;
     const wrapper = [
       "set +e",
       `cd ${quoteForPosixShell(normalizePathForShell(targetCwd))}`,
@@ -944,10 +970,13 @@ export class ShellSessionManager {
       request.command,
       heredocMarker,
       ")",
+      ...(actionId ? [`export COWORK_ACTION_ID=${quoteForPosixShell(actionId)}`] : []),
       // The shell's stdin carries this wrapper; an agent command reading stdin
       // would consume it and hang, so it gets an empty stdin instead.
       request.scope === "tab" ? 'eval "$__COWORK_COMMAND"' : 'eval "$__COWORK_COMMAND" </dev/null',
       "__cowork_exit_code=$?",
+      // Never retain an action id in the next command's environment snapshot.
+      ...(actionId ? ["unset COWORK_ACTION_ID"] : []),
       "printf '\\n__COWORK_STATE_START__\\n'",
       "printf '__COWORK_CWD__:%s\\n' \"$(pwd -P)\"",
       "printf '__COWORK_ALIASES_START__\\n'",
@@ -1003,7 +1032,15 @@ export class ShellSessionManager {
         }
       }
 
-      session.process!.stdin!.write(`${wrapper}\n`);
+      try {
+        dispatchExternal(() => session.process!.stdin!.write(`${wrapper}\n`));
+      } catch (error) {
+        clearTimeout(timeout);
+        session.busy = false;
+        session.pending = session.pending.filter((item) => item.commandId !== commandId);
+        reject(error);
+        return;
+      }
       session.process!.stdin!.once("error", (error) => {
         clearTimeout(timeout);
         session.busy = false;
@@ -1160,7 +1197,18 @@ export class ShellSessionManager {
       throw new Error("Terminal session is not running.");
     }
     if (input) {
-      session.process.stdin.write(input);
+      const write = () => dispatchExternal(() => session.process!.stdin!.write(input));
+      if (session.info.scope === "tab") write();
+      else
+        await withExternalAction(
+          {
+            workspaceId: session.info.workspaceId,
+            taskId: session.info.taskId,
+            tool: "run_command",
+            route: "shell",
+          },
+          async () => write(),
+        );
     }
     this.updateRuntimeInfo(session, {
       status: session.info.scope === "tab" ? "active" : input ? "running" : "active",

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { normalizeMcpWriteOutcome } from "../../../agent/runtime/mcp-tool-outcome";
 import { MCPServerConnection } from "../MCPServerConnection";
 
 function connected() {
@@ -56,5 +57,76 @@ describe("MCP tool call _meta", () => {
       arguments: { projectKey: "OPS" },
       _meta: { "cowork.preview": true },
     });
+  });
+});
+
+describe("required update receipts", () => {
+  function updateConnection() {
+    const { connection, transport } = connected();
+    Object.assign(connection, {
+      tools: [
+        {
+          name: "crm.update",
+          _meta: { "cowork.preview": true, "cowork.requireWriteReceipt": true },
+        },
+      ],
+    });
+    return { connection, transport };
+  }
+  it.each([
+    undefined,
+    { status: "created" },
+    { status: "already_exists", receipt: { status: "verified" } },
+  ])(
+    "reports unknown when a promised receipt is absent or invalid %#",
+    async (structuredContent) => {
+      const { connection, transport } = updateConnection();
+      const reply = { content: [{ type: "text", text: "success" }], structuredContent };
+      transport.sendRequest.mockResolvedValueOnce(reply);
+      const result = await connection.callTool("crm.update");
+      expect(result).toMatchObject({ isError: true, structuredContent: { status: "unknown" } });
+      expect(normalizeMcpWriteOutcome(result)).toMatchObject({
+        success: false,
+        status: "unknown",
+        retryable: false,
+      });
+      expect(transport.sendRequest).toHaveBeenCalledOnce();
+    },
+  );
+  it("preserves previews, errors and negative evidence for the caller", async () => {
+    const { connection, transport } = updateConnection();
+    for (const structuredContent of [
+      { status: "preview" },
+      {
+        status: "created",
+        receipt: {
+          status: "contradicted",
+          checkedAt: 1,
+          summary: "Changed",
+          evidence: [{ source: "crm", claim: "Mismatch" }],
+        },
+      },
+      { status: "unknown" },
+    ]) {
+      const reply = {
+        isError: structuredContent.status === "unknown",
+        structuredContent,
+        content: [{ type: "text", text: "test" }],
+      };
+      transport.sendRequest.mockResolvedValueOnce(reply);
+      expect(
+        await connection.callTool(
+          "crm.update",
+          {},
+          { preview: structuredContent.status === "preview" },
+        ),
+      ).toEqual(reply);
+    }
+  });
+  it("does not require receipts from legacy tools", async () => {
+    const { connection } = connected();
+    expect((await connection.callTool("jira.create_issue")).content).toEqual([
+      { type: "text", text: "ok" },
+    ]);
   });
 });

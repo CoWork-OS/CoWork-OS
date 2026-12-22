@@ -1,3 +1,4 @@
+import { externalFetch } from "../agent/runtime/external-action";
 /**
  * SharePoint API helpers (Microsoft Graph)
  */
@@ -77,7 +78,7 @@ export async function sharepointRequest(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await externalFetch(url, {
       method: options.method,
       headers,
       body: options.body ? (isBinaryBody ? options.body : JSON.stringify(options.body)) : undefined,

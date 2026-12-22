@@ -55,3 +55,11 @@ export function pickBookComparison(totalTokens: number): string | null {
   }
   return describeBookMultiple(best.multiple, best.name);
 }
+
+/** A missing verified denominator must leave a gap even when other units completed. */
+export function usageLineValue(
+  row: { tokensPerAwu: number | null; costPerVerifiedAwu?: number | null },
+  metric: "tokens" | "cost",
+): number | null {
+  return metric === "tokens" ? row.tokensPerAwu : (row.costPerVerifiedAwu ?? null);
+}

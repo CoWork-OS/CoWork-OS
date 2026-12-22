@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
 import * as fs from "fs/promises";
 import { PAGE_PUBLICATION_LABEL_EXPRESSION } from "./browser-publication-label";
 import { forgetFilledPasswords, passwordRecentlyFilled } from "./credentials/autofill";
@@ -863,7 +864,7 @@ export class BrowserWorkbenchService {
     let signed: Array<{ keyid: string; authority: string }> = [];
     try {
       try {
-        await contents.loadURL(url);
+        await dispatchExternal(() => contents.loadURL(url));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes("ERR_ABORTED")) {
@@ -1186,7 +1187,8 @@ export class BrowserWorkbenchService {
               : "Scroll",
       pulse: true,
     });
-    return await contents.executeJavaScript(`
+    return await dispatchExternal(() =>
+      contents.executeJavaScript(`
       (() => {
         const direction = ${JSON.stringify(direction)};
         const amount = ${Number.isFinite(amount) ? Number(amount) : 500};
@@ -1195,7 +1197,8 @@ export class BrowserWorkbenchService {
         else window.scrollBy({ top: direction === "up" ? -amount : amount, behavior: "smooth" });
         return { success: true, scrollY: window.scrollY, url: location.href };
       })()
-    `);
+    `),
+    );
   }
 
   async waitForSelector(
@@ -1207,7 +1210,8 @@ export class BrowserWorkbenchService {
     const session = this.getSession(taskId, sessionId);
     const contents = await this.getWebContents(session);
     if (!contents) return null;
-    const result = await contents.executeJavaScript(`
+    const result = await dispatchExternal(() =>
+      contents.executeJavaScript(`
       new Promise((resolve) => {
         const selector = ${JSON.stringify(selector)};
         const deadline = Date.now() + ${Math.max(1000, Number(timeoutMs) || 30000)};
@@ -1222,7 +1226,8 @@ export class BrowserWorkbenchService {
         };
         tick();
       })
-    `);
+    `),
+    );
     if (result?.success) {
       await this.moveCursorToElement(session, contents, selector, "wait", "Found");
     }
@@ -1239,7 +1244,9 @@ export class BrowserWorkbenchService {
     const contents = await this.getWebContents(session);
     if (!contents) return null;
     await this.moveCursorToElement(session, contents, selector, "select", "Select");
-    const result = await contents.executeJavaScript(buildSelectOptionExpression(selector, value));
+    const result = await dispatchExternal(() =>
+      contents.executeJavaScript(buildSelectOptionExpression(selector, value)),
+    );
     return result && typeof result === "object" ? { selector, ...result } : result;
   }
 
@@ -1248,10 +1255,12 @@ export class BrowserWorkbenchService {
     const contents = await this.getWebContents(session);
     if (!contents) return null;
     const point = await this.moveCursorToElement(session, contents, selector, "read", "Read");
-    const result = await contents.executeJavaScript(
-      withResolvedElementScript(
-        selector,
-        `return { success: true, text: (el.innerText || el.textContent || el.value || "").trim(), selector };`,
+    const result = await dispatchExternal(() =>
+      contents.executeJavaScript(
+        withResolvedElementScript(
+          selector,
+          `return { success: true, text: (el.innerText || el.textContent || el.value || "").trim(), selector };`,
+        ),
       ),
     );
     if (point && result?.success) {
@@ -1269,7 +1278,7 @@ export class BrowserWorkbenchService {
     const contents = await this.getWebContents(this.getSession(taskId, sessionId));
     if (!contents) return null;
     assertCaptureAllowed?.();
-    const result = await contents.executeJavaScript(String(script || ""));
+    const result = await dispatchExternal(() => contents.executeJavaScript(String(script || "")));
     assertCaptureAllowed?.();
     return { success: true, result };
   }

@@ -81,7 +81,7 @@ fi
 
 case "$PROVIDER" in
   openai)
-    MODEL="${MODEL:-whisper-1}"
+    MODEL="${MODEL:-gpt-transcribe}"
     ;;
   atlas)
     MODEL="${MODEL:-xai/stt-v1}"
@@ -129,6 +129,11 @@ tmp_req="$(mktemp)"
 trap 'rm -f "$tmp_resp" "$tmp_req"' EXIT
 
 if [[ "$PROVIDER" == "openai" ]]; then
+  if [[ "$AS_JSON" -eq 0 ]] && ! command -v node >/dev/null 2>&1; then
+    echo "node is required for a text transcript (or use --json)." >&2
+    exit 1
+  fi
+
   API_KEY="${OPENAI_API_KEY:-}"
   if [[ -z "$API_KEY" ]]; then
     API_KEY="$(read_config_key apiKey)"
@@ -147,23 +152,38 @@ if [[ "$PROVIDER" == "openai" ]]; then
     -F "model=${MODEL}"
   )
 
+  # whisper-1 and the gpt-4o models, which shut down on February 26, 2027, take one
+  # `language`; gpt-transcribe takes a list instead.
   if [[ -n "$LANG" ]]; then
-    curl_args+=( -F "language=${LANG}" )
+    case "$MODEL" in
+      whisper-1|gpt-4o-*) curl_args+=( -F "language=${LANG}" ) ;;
+      *) curl_args+=( -F "languages[]=${LANG}" ) ;;
+    esac
   fi
   if [[ -n "$PROMPT" ]]; then
     curl_args+=( -F "prompt=${PROMPT}" )
   fi
-  if [[ "$AS_JSON" -eq 1 ]]; then
-    curl_args+=( -F "response_format=json" )
-  else
-    curl_args+=( -F "response_format=text" )
-  fi
+  # JSON is the only format every model returns; the text is taken out of it below.
+  curl_args+=( -F "response_format=json" )
 
   http_code="$(curl "${curl_args[@]}" -o "$tmp_resp" -w '%{http_code}')"
   if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
     echo "OpenAI API request failed (HTTP $http_code):" >&2
     cat "$tmp_resp" >&2
     exit 1
+  fi
+
+  if [[ "$AS_JSON" -eq 0 ]]; then
+    node - "$tmp_resp" "$tmp_req" <<'NODE'
+const fs = require("fs");
+const text = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).text;
+if (typeof text !== "string") {
+  console.error("OpenAI response did not include transcript text.");
+  process.exit(1);
+}
+fs.writeFileSync(process.argv[3], `${text}\n`);
+NODE
+    cp "$tmp_req" "$tmp_resp"
   fi
 elif [[ "$PROVIDER" == "atlas" ]]; then
   if ! command -v node >/dev/null 2>&1; then

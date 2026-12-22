@@ -125,6 +125,7 @@ export const TaskSessionMetadataRepository = repositoryFacade<
 const TOOL_ATTEMPT_METHODS = [
   "begin",
   "markDispatched",
+  "bindPilotCase",
   "bindJob",
   "hasPendingJob",
   "settleJob",

@@ -7,6 +7,18 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as pause from "../../../mcp/connector-pause";
+
+// Each test removes its simulated profile. Give its SQLite journal the same lifetime.
+beforeEach(() => {
+  const store = new pause.ConnectorPauseStore(":memory:");
+  const spy = vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+  return () => {
+    spy.mockRestore();
+    store.close();
+  };
+});
+
 const { testUserDataDir, spawnCalls, execSyncOverride } = vi.hoisted(() => ({
   testUserDataDir: `/tmp/cowork-shell-tools-execution-test-${process.pid}-${Date.now()}`,
   spawnCalls: [] as Array<{ command: string; args: string[] }>,

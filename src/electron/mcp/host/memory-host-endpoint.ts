@@ -10,6 +10,15 @@ import type { MemoryHostEndpointControl } from "../../ipc/memory-host-handlers";
 import { memoryHostEndpointUrl } from "../../ipc/memory-host-handlers";
 import { MemoryHostHttpServer } from "./MemoryHostHttpServer";
 
+/** The running app's endpoint, for shutdownMemoryHostEndpoint. */
+let active: { shutdown(): Promise<void> } | null = null;
+
+/** Quit step: stop listening before the database closes. Nothing starts it again. */
+export async function shutdownMemoryHostEndpoint(): Promise<void> {
+  await active?.shutdown();
+  active = null;
+}
+
 export function createMemoryHostEndpoint(options: {
   db: () => Database.Database;
   store: () => MemoryHostTokenStore;
@@ -31,6 +40,14 @@ export function createMemoryHostEndpoint(options: {
       }),
   });
   let pending: Promise<void> = Promise.resolve();
+  let shutDown = false;
+  active = {
+    shutdown() {
+      shutDown = true;
+      pending = pending.then(() => server.stop());
+      return pending;
+    },
+  };
   return {
     server,
     status() {
@@ -43,6 +60,7 @@ export function createMemoryHostEndpoint(options: {
     },
     sync(wanted) {
       pending = pending.then(async () => {
+        if (shutDown) return;
         if (wanted && !server.isRunning()) await server.start(port);
         if (!wanted && server.isRunning()) await server.stop();
       });

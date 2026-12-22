@@ -142,8 +142,11 @@ export class MemoryHostHttpServer {
     this.port = null;
     this.recent.clear();
     if (!server) return;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    server.closeAllConnections?.();
+    // close() waits for open connections, so they are cut first: a stalled client must not
+    // hold up quitting.
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

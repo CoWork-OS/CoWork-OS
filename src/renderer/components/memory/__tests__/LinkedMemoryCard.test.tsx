@@ -9,6 +9,7 @@ import {
   addLinkedSource,
   anyLinkedSourceIndexing,
   isUnsupportedHostError,
+  linkedSourceBadge,
   linkedSourceStatusLine,
   linkedSourceSyncNote,
   linkedSourceTruncatedNote,
@@ -493,6 +494,12 @@ describe("Linked remote sources", () => {
     expect(
       linkedSourceStatusLine(notion({ state: "not_connected", problem: "Notion is off." }), NOW),
     ).toEqual({ tone: "warning", text: "Notion is off." });
+    expect(linkedSourceBadge(notion())).toEqual({ tone: "success", label: "Ready" });
+    expect(linkedSourceBadge(notion({ lastError: "timed out" }))).toEqual({
+      tone: "warning",
+      label: "Search failed",
+    });
+    expect(linkedSourceBadge(notion({ lastError: "timed out", enabled: false })).label).toBe("Off");
     const html = view({
       sources: [
         notion({ state: "not_connected", problem: "Notion is not connected." }),

@@ -82,14 +82,15 @@ function stopGroup(child, signal) {
   }
 }
 
-function run(entry, args, env, timeoutMs = 90000) {
+function run(entry, args, env, { timeoutMs = 90000, input } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(pkg, "bin", entry), ...args], {
       cwd: root,
       env,
       detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (input !== undefined) child.stdin.end(input);
     let output = "";
     let stdout = "";
     let timedOut = false;
@@ -121,6 +122,56 @@ function run(entry, args, env, timeoutMs = 90000) {
         );
     });
   });
+}
+
+/** Read-only memory for other agents: the search command and the MCP server over stdio. */
+async function checkMemoryCommands(baseEnv) {
+  // Its own profile: the task runs above make `root` a workspace, and CoWork refuses a memory
+  // folder inside one.
+  const env = { ...baseEnv, COWORK_USER_DATA_DIR: path.join(root, "memory-profile") };
+  const memory = path.join(env.COWORK_USER_DATA_DIR, "memory-repo");
+  fs.mkdirSync(memory, { recursive: true });
+  fs.writeFileSync(
+    path.join(memory, "MEMORY.md"),
+    "# Memory\n\n- Robin files zebra reports on Fridays.\n",
+  );
+  const search = await run("cowork-cli.js", ["memory", "search", "zebra reports", "--json"], env);
+  assert.match(JSON.stringify(JSON.parse(search.stdout).hits), /zebra reports/);
+  const messages = [
+    {
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "smoke", version: "1" },
+      },
+    },
+    { method: "notifications/initialized" },
+    { id: 2, method: "tools/list" },
+    {
+      id: 3,
+      method: "tools/call",
+      params: { name: "memory_search", arguments: { query: "zebra reports" } },
+    },
+  ];
+  const served = await run("cowork-cli.js", ["mcp", "serve", "--memory"], env, {
+    input: messages
+      .map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+      .join(""),
+  });
+  // Every stdout line must be a protocol message: a client drops the server otherwise.
+  const replies = served.stdout
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    replies.map((reply) => reply.id),
+    [1, 2, 3],
+  );
+  assert.ok(replies[1].result.tools.some((tool) => tool.name === "memory_search"));
+  assert.match(JSON.stringify(replies[2].result), /zebra reports/);
+  console.log("Installed CLI memory search and MCP memory server passed.");
 }
 
 async function checkLauncher(env) {
@@ -286,6 +337,7 @@ try {
     assert.equal(lines.at(-1), "Completed");
     console.log(`Installed CLI ${label} local run passed.`);
   }
+  await checkMemoryCommands(env);
   assert.ok(requests >= 3, "Expected the local provider to serve all three runs");
   if (process.platform !== "linux" || env.DISPLAY || env.WAYLAND_DISPLAY) {
     await checkLauncher(env);

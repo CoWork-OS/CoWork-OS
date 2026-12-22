@@ -3,6 +3,7 @@
  * check), loopback Host/Origin, per-token scope. The server binds only to 127.0.0.1 (port 0).
  */
 import * as http from "node:http";
+import { connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const timing = vi.hoisted(() => ({ calls: 0 }));
@@ -22,6 +23,7 @@ import {
   memoryHostTokenBackingInMemory,
 } from "../../../settings/memory-host-tokens";
 import { MEMORY_HOST_REQUEST_TIMEOUT_MS, MemoryHostHttpServer } from "../MemoryHostHttpServer";
+import { createMemoryHostEndpoint, shutdownMemoryHostEndpoint } from "../memory-host-endpoint";
 import type { MemoryHostRpcProvider } from "../memory-host-protocol";
 import type { MemoryHostTokenView } from "../../../../shared/memory-host-types";
 
@@ -192,6 +194,45 @@ describe("MemoryHostHttpServer", () => {
     store.revoke(token.id);
     expect((await call({ authorization: `Bearer ${secret}` })).status).toBe(401);
     expect(seen).toHaveLength(1);
+  });
+
+  it("stops at once while a client is stalled mid-request", async () => {
+    const { secret } = store.create({ name: "A", workspaceId: null, includeHistory: false });
+    const socket = connect(port, "127.0.0.1");
+    socket.on("error", () => {});
+    socket.resume();
+    await new Promise<void>((resolve) => socket.once("connect", resolve));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    // The body never arrives, so the request stays open.
+    socket.write(
+      "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+        `Authorization: Bearer ${secret}\r\nContent-Length: 10\r\n\r\n`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const started = Date.now();
+    await server.stop();
+    await closed;
+    // The request timeout (5 s) would otherwise be what ends the connection.
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(server.isRunning()).toBe(false);
+  });
+
+  it("shuts the app's endpoint down for good on quit", async () => {
+    store.create({ name: "A", workspaceId: null, includeHistory: false });
+    const endpoint = createMemoryHostEndpoint({
+      db: () => {
+        throw new Error("not used");
+      },
+      store: () => store,
+      port: 0,
+    });
+    await endpoint.sync(true);
+    expect(endpoint.status().running).toBe(true);
+    await shutdownMemoryHostEndpoint();
+    expect(endpoint.status().running).toBe(false);
+    // A settings change that arrives while quitting does not open it again.
+    await endpoint.sync(true);
+    expect(endpoint.status().running).toBe(false);
   });
 
   it("rejects non-loopback Host and Origin headers", async () => {

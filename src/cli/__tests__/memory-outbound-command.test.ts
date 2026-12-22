@@ -1,5 +1,5 @@
 import { PassThrough } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildMemoryDirectArgs, parseArgs } from "../main";
 import {
   formatMemorySearch,
@@ -12,6 +12,11 @@ import {
   isDirectMemoryMcpServe,
   reserveStdoutForProtocol,
 } from "../../electron/utils/direct-run-stdio";
+
+afterEach(() => {
+  // The reserved writer outlives a module copy; each test starts without one.
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("cowork.direct-run.protocol-stdout")];
+});
 
 describe("memory command arguments", () => {
   it("builds the stdio server arguments for mcp serve --memory", () => {
@@ -221,5 +226,28 @@ describe("cowork mcp serve --memory", () => {
     expect(stderrWrites).toEqual(["stray log\n"]);
     expect(stdoutWrites).toEqual([]);
     expect(target.log).toBe(target.error);
+  });
+
+  it("keeps one protocol writer across the two copies an installed CLI loads", async () => {
+    // dist/electron (main.ts) and dist/cli (direct-run) each hold a compiled copy.
+    const argv = ["electron", "app", "--cowork-cli-direct-run", "--memory-mcp-serve"];
+    const out: string[] = [];
+    const err: string[] = [];
+    const stdout = { write: (chunk: string) => out.push(chunk) > 0 };
+    const stderr = { write: (chunk: string) => err.push(chunk) > 0 };
+    const target = { log: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const load = async () => {
+      vi.resetModules();
+      return await import("../../electron/utils/direct-run-stdio");
+    };
+    const main = await load();
+    main.reserveStdoutForProtocol(argv, target, stdout as never, stderr as never);
+    const cli = await load();
+    expect(cli).not.toBe(main);
+    cli.reserveStdoutForProtocol(argv, target, stdout as never, stderr as never);
+    cli.protocolStdoutWriter()?.("reply\n");
+    stdout.write("stray\n");
+    expect(out).toEqual(["reply\n"]);
+    expect(err).toEqual(["stray\n"]);
   });
 });

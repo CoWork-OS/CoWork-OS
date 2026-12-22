@@ -1088,7 +1088,12 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
           if (message && mounted.current) setFeedback(message);
         })
       }
-      onTestSearch={(source, query) => testSearchLinkedSource(getApi(), source.id, query)}
+      onTestSearch={async (source, query) => {
+        const outcome = await testSearchLinkedSource(getApi(), source.id, query);
+        // The search decides whether the source shows as ready or failed.
+        void load();
+        return outcome;
+      }}
     />
   );
 }

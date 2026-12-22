@@ -320,8 +320,9 @@ jobs:
     # Decides whether Tests (macOS) runs, on a cheap Linux runner. Pushes to main and
     # manual runs always run it. Pull requests run it only when they touch what the
     # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
-    # dev servers, background shell processes, macOS app workers) or the test setup.
-    # #878 changed that code with the job skipped and broke six tests on main.
+    # dev servers, background shell processes, macOS app workers), the connector pause
+    # journal, whose lock waits depend on timers macOS can delay, or the test setup.
+    # #878 and #1153 changed such code with the job skipped and broke tests on main.
     name: Tests (macOS) scope
     runs-on: ubuntu-latest
     outputs:
@@ -345,6 +346,9 @@ jobs:
               - 'src/electron/admin/policies.ts'
               - 'src/shared/shell-network.ts'
               - 'src/electron/applications/**'
+              - 'src/electron/mcp/connector-pause*.ts'
+              - 'src/electron/mcp/__tests__/connector-pause*.test.ts'
+              - 'src/electron/mcp/__tests__/affected-records.test.ts'
               - 'src/electron/utils/document-generators/latex-compiler.ts'
               - 'tests/security/**'
               - 'vitest.config.mts'

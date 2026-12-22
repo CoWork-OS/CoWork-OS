@@ -10,6 +10,7 @@ import {
   LLMToolUse,
 } from "./types";
 import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
+import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import { throwIfProviderBlocked } from "./provider-error-classifier";
 import {
   applyTextToolCallFallback,
@@ -188,6 +189,15 @@ export class OllamaProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    // Some local models rewrite dotted MCP names during tool generation.
+    // Use the same aliases for declarations and history, then restore exact names
+    // before the executor checks availability and permissions.
+    return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.sendMessage(safeRequest),
+    );
+  }
+
+  private async sendMessage(request: LLMRequest): Promise<LLMResponse> {
     const offeredTools = request.tools && request.tools.length > 0 ? request.tools : undefined;
     const toolSupportKey = nativeToolSupportKey("ollama", this.baseUrl, request.model);
     // Models that rejected native tools get the tools described in the system

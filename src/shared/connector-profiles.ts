@@ -19,6 +19,43 @@ export interface ConnectorProfile {
 }
 
 export const CONNECTOR_PROFILES: Record<string, ConnectorProfile> = {
+  salesforce: {
+    tagline: "Prepare for customer meetings and review sales and support work.",
+    longDescription:
+      "CoWork reads live records with the connected Salesforce user's permissions. Start with guided reads and choose which objects to include. Enable custom queries or record changes separately in setup.",
+    keyFeatures: [
+      {
+        title: "Account briefs",
+        description:
+          "See contacts, open deals, support cases and follow-ups together, with links to the original records.",
+      },
+      {
+        title: "Work queues",
+        description:
+          "Review this quarter’s open pipeline, escalated cases, overdue tasks or recent unconverted leads.",
+      },
+      {
+        title: "Record changes",
+        description:
+          "When enabled, create or update records through CoWork’s existing approval and verification controls.",
+      },
+    ],
+    examples: [
+      {
+        prompt:
+          "Prepare a briefing for my meeting with Northwind. Include open cases and next steps.",
+        resultLabel: "Account brief",
+      },
+      {
+        prompt: "Which open deals close this quarter and have no next step?",
+        resultLabel: "Pipeline review",
+      },
+      {
+        prompt: "Look up case 00001234 and show me its owner and priority.",
+        resultLabel: "Case lookup",
+      },
+    ],
+  },
   figma: {
     tagline: "Generate diagrams and better code from Figma context",
     longDescription:

@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => {
     linear: {
       LINEAR_API_KEY: "",
     },
+    salesforce: { SALESFORCE_ACCESS_MODE: "guided" },
     hubspot: {
       HUBSPOT_ACCESS_TOKEN: "",
       HUBSPOT_CLIENT_ID: "",
@@ -184,6 +185,10 @@ vi.mock("../../../mcp/client/MCPClientManager", () => ({
       connectServer: mocks.connectServer,
       getServerStatus: mocks.getServerStatus,
       callTool: mocks.callTool,
+      callServerTool: mocks.callTool,
+      disconnectServer: async (id: string) => {
+        mocks.mcpState.statusByServerId[id] = "disconnected";
+      },
       getAllTools: vi.fn().mockReturnValue([]),
     }),
   },
@@ -394,6 +399,137 @@ describe("integration_setup tool", () => {
       );
 
     expect(JSON.stringify(outcome)).toContain("can only be set by the user in Settings");
+    expect(mocks.installServer).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit Salesforce connection for multi-org setup", async () => {
+    const registry = new ToolRegistry(createWorkspace(), { logEvent: vi.fn() } as Any, "task-1");
+    const primary = await mocks.installServer("salesforce");
+    const token = crypto.randomUUID();
+    mocks.mcpState.servers.push({
+      ...primary,
+      id: "second",
+      name: "Salesforce · QA",
+      env: {
+        SALESFORCE_ACCESS_TOKEN: token,
+        SALESFORCE_INSTANCE_URL: "https://example.my.salesforce.com",
+      },
+    });
+    mocks.mcpState.statusByServerId.second = "connected";
+    const list = await registry.executeTool("integration_setup", { action: "list" });
+    expect(list.providers).toContainEqual(
+      expect.objectContaining({
+        provider: "salesforce",
+        ready: true,
+        connections: [
+          expect.objectContaining({ server_id: primary.id, ready: false }),
+          expect.objectContaining({ server_id: "second", ready: true }),
+        ],
+      }),
+    );
+    expect(JSON.stringify(list)).not.toContain(token);
+    for (const server_id of [undefined, "missing"]) {
+      const result = await registry.executeTool("integration_setup", {
+        provider: "salesforce",
+        action: "configure",
+        server_id,
+      });
+      expect(result).toMatchObject({
+        success: false,
+        connections: [{ server_id: primary.id }, { server_id: "second" }],
+      });
+      expect(JSON.stringify(result)).not.toContain(token);
+    }
+    const selected = await registry.executeTool("integration_setup", {
+      provider: "salesforce",
+      action: "inspect",
+      server_id: "second",
+    });
+    expect(selected).toMatchObject({ success: true, server_id: "second" });
+    expect(mocks.connectServer).not.toHaveBeenCalled();
+  });
+
+  it("leaves a changed Salesforce setup alone when chat sign-in finishes", async () => {
+    const registry = new ToolRegistry(createWorkspace(), { logEvent: vi.fn() } as Any, "task-1");
+    const primary = await mocks.installServer("salesforce");
+    Object.assign(primary.env, {
+      SALESFORCE_CLIENT_ID: "client",
+      SALESFORCE_CLIENT_SECRET: crypto.randomUUID(),
+    });
+    mocks.startConnectorOAuth.mockImplementationOnce(async () => {
+      mocks.mcpState.servers[0] = {
+        ...primary,
+        env: { ...primary.env, SALESFORCE_GUIDED_OBJECTS: "Case" },
+      };
+      return {
+        provider: "salesforce",
+        accessToken: crypto.randomUUID(),
+        refreshToken: crypto.randomUUID(),
+        instanceUrl: "https://example.my.salesforce.com",
+      };
+    });
+    const result = await registry
+      .executeTool("integration_setup", {
+        provider: "salesforce",
+        action: "configure",
+        auth_method: "oauth",
+      })
+      .catch((error) => String(error));
+    expect(JSON.stringify(result)).toContain("Salesforce setup changed");
+    expect(mocks.mcpState.servers[0].env.SALESFORCE_GUIDED_OBJECTS).toBe("Case");
+    expect(mocks.connectServer).not.toHaveBeenCalled();
+  });
+
+  it("retains Salesforce scope, refresh credentials and sandbox login when reconnecting", async () => {
+    const registry = new ToolRegistry(createWorkspace(), { logEvent: vi.fn() } as Any, "task-1");
+    const server = await mocks.installServer("salesforce");
+    const loginUrl = "https://test.salesforce.com";
+    Object.assign(server.env, {
+      SALESFORCE_LOGIN_URL: loginUrl,
+      SALESFORCE_CLIENT_ID: "client",
+      SALESFORCE_CLIENT_SECRET: crypto.randomUUID(),
+    });
+    await mocks.connectServer(server.id);
+    const instanceUrl = "https://example.sandbox.my.salesforce.com";
+    const accessToken = crypto.randomUUID();
+    const refreshToken = crypto.randomUUID();
+    mocks.startConnectorOAuth.mockResolvedValueOnce({
+      provider: "salesforce",
+      accessToken,
+      refreshToken,
+      instanceUrl,
+    });
+    const result = await registry.executeTool("integration_setup", {
+      action: "configure",
+      provider: "salesforce",
+      auth_method: "oauth",
+    });
+    expect(result).toMatchObject({ success: true, connected: true, auth_method: "oauth" });
+    expect(mocks.startConnectorOAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ loginUrl, clientId: "client" }),
+    );
+    expect(mocks.connectServer).toHaveBeenCalledTimes(2);
+    expect(mocks.callTool).toHaveBeenCalledWith(server.id, "salesforce.health", {}, "ws-1");
+    expect(mocks.mcpState.servers[0].env).toMatchObject({
+      SALESFORCE_ACCESS_MODE: "guided",
+      SALESFORCE_INSTANCE_URL: instanceUrl,
+      SALESFORCE_ACCESS_TOKEN: accessToken,
+      SALESFORCE_REFRESH_TOKEN: refreshToken,
+    });
+    expect(JSON.stringify(result)).not.toContain(accessToken);
+    expect(JSON.stringify(result)).not.toContain(refreshToken);
+  });
+
+  it("does not let chat configuration enable Salesforce writes", async () => {
+    const registry = new ToolRegistry(createWorkspace(), { logEvent: vi.fn() } as Any, "task-1");
+    const outcome = await registry
+      .executeTool("integration_setup", {
+        action: "configure",
+        provider: "salesforce",
+        env: { SALESFORCE_ACCESS_MODE: "write" },
+      })
+      .catch((error: Error) => error.message);
+    expect(JSON.stringify(outcome)).toContain("Change Salesforce access");
     expect(mocks.installServer).not.toHaveBeenCalled();
   });
 

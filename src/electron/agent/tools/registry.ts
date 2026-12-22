@@ -196,6 +196,7 @@ import {
   getConnectorCapability,
   listTier1ConnectorCapabilities,
 } from "../../mcp/connectors/capabilities";
+import { salesforceOrigin } from "../../../shared/salesforce";
 import { startConnectorOAuth, type ConnectorOAuthRequest } from "../../mcp/oauth/connector-oauth";
 import { isToolAllowedQuick } from "../../security/policy-manager";
 import { evaluateMontyToolPolicy } from "../../security/monty-tool-policy";
@@ -281,6 +282,8 @@ import { rememberPreferredNameInFolder } from "../../memory/repo/memory-repo-pro
 import { createLogger } from "../../utils/logger";
 import { CitationTracker } from "../citation/CitationTracker";
 import { extractConnectorSources } from "../citation/connector-sources";
+import { salesforceSources } from "../citation/salesforce-sources";
+import { compactSalesforceMetadata } from "./salesforce-metadata";
 import {
   canonicalizeToolName as canonicalizeToolNameUtil,
   getToolSemantics as getToolSemanticsUtil,
@@ -7458,6 +7461,22 @@ ${skillDescriptions}`;
       if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
       // Format MCP result and process any generated files
       const formatted = await this.formatMCPResult(result, mcpToolName, input, tracker, signal);
+      if (
+        verdict.success &&
+        admittedConfiguration?.registryId === "salesforce" &&
+        this.citationTracker
+      ) {
+        const tool = mcpToolDefinition?.serverToolName ?? mcpToolName;
+        this.citationTracker.addFromConnector(
+          tool,
+          salesforceSources(
+            tool,
+            admittedConfiguration.env?.SALESFORCE_INSTANCE_URL,
+            result,
+            this.citationTracker.salesforceFacts,
+          ),
+        );
+      }
       if (routedServer && isMeshyServerConfig(routedServer) && result) {
         const meshyTool = mcpManager
           .getAllTools()
@@ -7479,6 +7498,16 @@ ${skillDescriptions}`;
             await this.daemon.registerArtifact(this.taskId, absolutePath, mimeType);
           },
         });
+      }
+      if (
+        verdict.success &&
+        admittedConfiguration?.registryId === "salesforce" &&
+        typeof formatted === "string"
+      ) {
+        return compactSalesforceMetadata(
+          mcpToolDefinition?.serverToolName ?? mcpToolName,
+          formatted,
+        );
       }
       return formatted;
     } catch (error: Any) {
@@ -11983,6 +12012,7 @@ ${skillDescriptions}`;
   private async integrationSetup(input: {
     action?: string;
     provider?: string;
+    server_id?: string;
     auth_method?: "auto" | IntegrationAuthMethod;
     env?: Record<string, unknown>;
     oauth?: {
@@ -12012,22 +12042,32 @@ ${skillDescriptions}`;
     if (action === "list") {
       const settings = MCPSettingsManager.loadSettings();
       const providers = listTier1ConnectorCapabilities().map((capability) => {
-        const server = this.findConnectorServer(settings, capability);
-        const readiness = evaluateConnectorReadiness({
-          capability,
-          env: server?.env,
-          authMethod: "auto",
-        });
+        const matches = this.findConnectorServers(settings, capability);
+        const connections = (capability.id === "salesforce" ? matches : matches.slice(0, 1)).map(
+          (server) => {
+            const { configured } = evaluateConnectorReadiness({
+              capability,
+              env: server.env,
+              authMethod: "auto",
+            });
+            const connected = this.isConnectorConnected(mcpClient, server.id);
+            return {
+              server_id: server.id,
+              name: server.name,
+              configured,
+              connected,
+              ready: configured && connected,
+            };
+          },
+        );
         return {
           provider: capability.id,
           name: capability.name,
-          installed: Boolean(server),
-          configured: readiness.configured,
-          connected: server ? this.isConnectorConnected(mcpClient, server.id) : false,
-          ready:
-            Boolean(server) &&
-            readiness.configured &&
-            (server ? this.isConnectorConnected(mcpClient, server.id) : false),
+          ...(capability.id === "salesforce" ? { connections } : {}),
+          installed: connections.length > 0,
+          configured: connections.some((entry) => entry.configured),
+          connected: connections.some((entry) => entry.connected),
+          ready: connections.some((entry) => entry.ready),
           auth_methods: capability.authMethods,
           links: capability.links,
         };
@@ -12068,7 +12108,23 @@ ${skillDescriptions}`;
     }
 
     let settings = MCPSettingsManager.loadSettings();
-    let server = this.findConnectorServer(settings, capability);
+    const matches = this.findConnectorServers(settings, capability);
+    let server =
+      provider === "salesforce" && input.server_id !== undefined
+        ? matches.find((entry) => entry.id === input.server_id)
+        : matches[0];
+    if (
+      provider === "salesforce" &&
+      ((input.server_id !== undefined && !server) || (matches.length > 1 && !input.server_id))
+    ) {
+      return {
+        success: false,
+        action,
+        provider,
+        message: "Choose a Salesforce connection by server_id before continuing.",
+        connections: matches.map(({ id, name }) => ({ server_id: id, name })),
+      };
+    }
     const inboundBefore = this.getResendInboundState();
 
     const normalizedInputEnv = this.normalizeIntegrationEnvInput(input?.env);
@@ -12088,6 +12144,15 @@ ${skillDescriptions}`;
       );
     }
 
+    if (provider === "salesforce") {
+      // Only a person in Settings can expand the object scope or enable raw SOQL and writes.
+      for (const key of Object.keys(normalizedInputEnv)) {
+        if (!capability.readinessAny.flat().includes(key) && key !== "SALESFORCE_LOGIN_URL")
+          throw new Error("Change Salesforce access and advanced options in Settings.");
+        if (key === "SALESFORCE_LOGIN_URL" || key === "SALESFORCE_INSTANCE_URL")
+          normalizedInputEnv[key] = salesforceOrigin(normalizedInputEnv[key]);
+      }
+    }
     const envForInspect = this.buildMergedIntegrationEnv(server?.env, normalizedInputEnv, provider);
     const inspectReadiness = evaluateConnectorReadiness({
       capability,
@@ -12205,7 +12270,15 @@ ${skillDescriptions}`;
         }
       }
       settings = MCPSettingsManager.loadSettings();
-      server = this.findConnectorServer(settings, capability);
+      const installed = this.findConnectorServers(settings, capability);
+      if (provider === "salesforce" && installed.length > 1)
+        return {
+          success: false,
+          action,
+          provider,
+          message: "Salesforce connections changed. Inspect again and select a server_id.",
+        };
+      server = installed[0];
     }
 
     if (!server && !dryRun) {
@@ -12279,6 +12352,22 @@ ${skillDescriptions}`;
 
     let updatedServer: MCPServerConfig | null = null;
     if (!dryRun && server) {
+      if (
+        provider === "salesforce" &&
+        !mcpConfigurationCurrent(
+          server,
+          MCPSettingsManager.loadSettings().servers.find((entry) => entry.id === server?.id),
+        )
+      )
+        throw new Error("Salesforce setup changed. Inspect the selected connection and try again.");
+      if (
+        provider === "salesforce" &&
+        connected &&
+        (oauthRequested || Object.keys(normalizedInputEnv).length)
+      ) {
+        // The running stdio process still has the previous org's credentials.
+        await mcpClient.disconnectServer(server.id);
+      }
       updatedServer = MCPSettingsManager.updateServer(server.id, {
         env: envToApply,
         enabled: readinessAfter.configured,
@@ -12305,11 +12394,19 @@ ${skillDescriptions}`;
     let healthText: string | undefined;
     if (!dryRun && server && connectedAfter && capability.healthTool) {
       try {
-        const health = await mcpClient.callTool(
-          capability.healthTool,
-          {},
-          { workspaceId: this.workspace.id, taskId: this.taskId },
-        );
+        const health =
+          provider === "salesforce"
+            ? await mcpClient.callServerTool(
+                server.id,
+                capability.healthTool,
+                {},
+                this.workspace.id,
+              )
+            : await mcpClient.callTool(
+                capability.healthTool,
+                {},
+                { workspaceId: this.workspace.id, taskId: this.taskId },
+              );
         healthText = this.extractMcpTextContent(health) || undefined;
         if (health?.isError) {
           healthError = healthText || "Connector health call returned an error";
@@ -12398,11 +12495,13 @@ ${skillDescriptions}`;
       : null;
   }
 
-  private findConnectorServer(
+  private findConnectorServers(
     settings: { servers: MCPServerConfig[] },
     capability: ConnectorCapability,
-  ): MCPServerConfig | undefined {
-    return settings.servers.find((server) => {
+  ): MCPServerConfig[] {
+    return settings.servers.filter((server) => {
+      if (capability.id === "salesforce" && server.registryId)
+        return server.registryId === capability.registryEntryId;
       const detected = detectConnectorCapabilityId(server);
       if (detected === capability.id) return true;
 
@@ -12449,6 +12548,14 @@ ${skillDescriptions}`;
       ...currentEnv,
       ...inputEnv,
     };
+    if (
+      provider === "salesforce" &&
+      inputEnv.SALESFORCE_ACCESS_TOKEN &&
+      !inputEnv.SALESFORCE_REFRESH_TOKEN
+    ) {
+      // A manual token must not silently fall back to an earlier OAuth identity.
+      delete merged.SALESFORCE_REFRESH_TOKEN;
+    }
     if (provider === "resend" && !merged.RESEND_BASE_URL?.trim()) {
       merged.RESEND_BASE_URL = "https://api.resend.com";
     }
@@ -12525,6 +12632,12 @@ ${skillDescriptions}`;
     for (const group of capability.readinessAny) {
       for (const key of group) relevantKeys.add(key);
     }
+    if (capability.id === "salesforce") {
+      relevantKeys.add("SALESFORCE_LOGIN_URL");
+      relevantKeys.add("SALESFORCE_ACCESS_MODE");
+      relevantKeys.add("SALESFORCE_GUIDED_OBJECTS");
+      relevantKeys.add("SALESFORCE_CUSTOM_OBJECTS");
+    }
     if (capability.id === "resend") relevantKeys.add("RESEND_BASE_URL");
     const fingerprint: Record<string, string> = {};
     for (const key of [...relevantKeys].sort()) {
@@ -12543,6 +12656,8 @@ ${skillDescriptions}`;
     clientSecretKey?: string;
   } {
     switch (provider) {
+      case "salesforce":
+        return { clientIdKey: "SALESFORCE_CLIENT_ID", clientSecretKey: "SALESFORCE_CLIENT_SECRET" };
       case "jira":
         return { clientIdKey: "JIRA_CLIENT_ID", clientSecretKey: "JIRA_CLIENT_SECRET" };
       case "hubspot":
@@ -12614,6 +12729,13 @@ ${skillDescriptions}`;
     };
 
     try {
+      if (params.provider === "salesforce") {
+        oauthRequest.loginUrl = salesforceOrigin(
+          oauthRequest.loginUrl ||
+            params.env.SALESFORCE_LOGIN_URL ||
+            "https://login.salesforce.com",
+        );
+      }
       const oauthResult = await startConnectorOAuth(oauthRequest);
       const nextEnv: Record<string, string> = { ...params.env };
 
@@ -12622,6 +12744,17 @@ ${skillDescriptions}`;
         nextEnv[clientEnvKeys.clientSecretKey] = clientSecret;
 
       switch (params.provider) {
+        case "salesforce": {
+          if (!oauthResult.refreshToken || !oauthResult.accessToken || !oauthResult.instanceUrl)
+            throw new Error(
+              "Salesforce authorization requires an instance and api and refresh_token access.",
+            );
+          nextEnv.SALESFORCE_LOGIN_URL = oauthRequest.loginUrl!;
+          nextEnv.SALESFORCE_INSTANCE_URL = salesforceOrigin(oauthResult.instanceUrl);
+          nextEnv.SALESFORCE_ACCESS_TOKEN = oauthResult.accessToken;
+          nextEnv.SALESFORCE_REFRESH_TOKEN = oauthResult.refreshToken;
+          break;
+        }
         case "jira": {
           nextEnv.JIRA_ACCESS_TOKEN = oauthResult.accessToken;
           if (oauthResult.refreshToken) nextEnv.JIRA_REFRESH_TOKEN = oauthResult.refreshToken;
@@ -16290,6 +16423,11 @@ ${skillDescriptions}`;
                 "servicenow",
               ],
               description: "Integration provider to inspect/configure",
+            },
+            server_id: {
+              type: "string",
+              description:
+                "Salesforce connection ID from list or inspect. Required when several orgs are installed.",
             },
             auth_method: {
               type: "string",

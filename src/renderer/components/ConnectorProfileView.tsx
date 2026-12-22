@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowLeft, Copy, ExternalLink } from "lucide-react";
 import { getConnectorProfile, type ConnectorProfile } from "../../shared/connector-profiles";
+import { SalesforceTaskActions } from "./SalesforceTaskActions";
 import { ConnectorBrandIcon } from "./ConnectorBrandIcon";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { MCPLaunchPlanReview } from "./MCPLaunchPlanReview";
@@ -16,6 +17,7 @@ type MCPServerConfig = {
   name: string;
   description?: string;
   enabled: boolean;
+  disabledTools?: string[];
   command?: string;
   args?: string[];
   env?: Record<string, string>;
@@ -106,7 +108,8 @@ export interface ConnectorProfileViewProps {
   connectingServer: string | null;
   connectionErrors: Record<string, string>;
   onClose: () => void;
-  onInstall: (c: ConnectorDefinition) => void;
+  onInstall: (c: ConnectorDefinition, orgLabel?: string) => void;
+  onStartTask?: (title: string, prompt: string) => void;
   onConnect: (id: string) => void;
   onDisconnect: (id: string) => void;
   onOpenSetup: (
@@ -133,6 +136,7 @@ export function ConnectorProfileView({
   connectionErrors,
   onClose,
   onInstall,
+  onStartTask,
   onConnect,
   onDisconnect,
   onOpenSetup,
@@ -196,7 +200,17 @@ export function ConnectorProfileView({
   const longDescription = profile?.longDescription ?? connector.description;
   const keyFeatures = profile?.keyFeatures ?? [];
   const examples = profile?.examples ?? [];
+  const needsSalesforceSetup =
+    connector.key === "salesforce" &&
+    config &&
+    !isConnected &&
+    (!config.enabled ||
+      !(config.env?.SALESFORCE_ACCESS_TOKEN || config.env?.SALESFORCE_REFRESH_TOKEN));
   const handleConnectClick = async () => {
+    if (needsSalesforceSetup) {
+      onOpenSetup("salesforce", config.id, config.name, config.env);
+      return;
+    }
     if (!isInstalled) {
       onInstall(connector);
       return;
@@ -209,6 +223,7 @@ export function ConnectorProfileView({
   };
 
   const getConnectButtonLabel = () => {
+    if (needsSalesforceSetup) return "Salesforce setup";
     if (!isInstalled) {
       return installingId === connector.registryId ? "Installing..." : "Install & Connect";
     }
@@ -313,17 +328,21 @@ export function ConnectorProfileView({
             >
               {getConnectButtonLabel()}
             </button>
-            {isInstalled && !isConnected && connector.supportsOAuth && connector.provider && (
-              <button
-                type="button"
-                className="button-secondary button-small"
-                onClick={() =>
-                  onOpenSetup(connector.provider!, config!.id, config!.name, config!.env)
-                }
-              >
-                OAuth Setup
-              </button>
-            )}
+            {isInstalled &&
+              !needsSalesforceSetup &&
+              (!isConnected || connector.key === "salesforce") &&
+              connector.supportsOAuth &&
+              connector.provider && (
+                <button
+                  type="button"
+                  className="button-secondary button-small"
+                  onClick={() =>
+                    onOpenSetup(connector.provider!, config!.id, config!.name, config!.env)
+                  }
+                >
+                  {connector.key === "salesforce" ? "Salesforce setup" : "OAuth Setup"}
+                </button>
+              )}
             {isInstalled &&
               !isConnected &&
               connector.envFields &&
@@ -351,28 +370,44 @@ export function ConnectorProfileView({
         )}
 
         <div className="cm-profile-body">
-          {/* Example cards */}
-          {examples.length > 0 && (
-            <div className="cm-profile-examples">
-              <h3 className="cm-profile-section-label">Examples</h3>
-              <div className="cm-profile-examples-grid">
-                {examples.map((ex, i) => (
-                  <div key={i} className="cm-example-card">
-                    <div className="cm-example-prompt">{ex.prompt}</div>
-                    <div className="cm-example-result">
-                      {ex.resultImageUrl ? (
-                        <img src={ex.resultImageUrl} alt={ex.resultLabel ?? "Example output"} />
-                      ) : (
-                        <div className="cm-example-placeholder">
-                          {ex.resultLabel ?? "Example output"}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+          {connector.key === "salesforce" && config && !isBlocked && (
+            <SalesforceTaskActions
+              key={config.id}
+              config={config}
+              tools={
+                isConnected && config.enabled
+                  ? (status?.tools ?? []).filter(
+                      (tool) => !config.disabledTools?.includes(tool.name),
+                    )
+                  : []
+              }
+              onStart={onStartTask}
+              busy={installingId === connector.registryId}
+              onAdd={window.coworkBrowserHost ? undefined : (label) => onInstall(connector, label)}
+            />
           )}
+          {examples.length > 0 &&
+            !(connector.key === "salesforce" && isConnected && onStartTask) && (
+              <div className="cm-profile-examples">
+                <h3 className="cm-profile-section-label">Examples</h3>
+                <div className="cm-profile-examples-grid">
+                  {examples.map((ex, i) => (
+                    <div key={i} className="cm-example-card">
+                      <div className="cm-example-prompt">{ex.prompt}</div>
+                      <div className="cm-example-result">
+                        {ex.resultImageUrl ? (
+                          <img src={ex.resultImageUrl} alt={ex.resultLabel ?? "Example output"} />
+                        ) : (
+                          <div className="cm-example-placeholder">
+                            {ex.resultLabel ?? "Example output"}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
           {/* Description */}
           <div className="cm-profile-description">

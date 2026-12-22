@@ -80,6 +80,52 @@ describe("TaskExecutor provider connection refresh", () => {
     expect(efforts).toEqual(["low", "high"]);
   });
 
+  it("keeps a task's own model options when the saved connection changes", async () => {
+    let settings = {
+      providerType: "openai-compatible",
+      modelKey: "global-model",
+      openaiCompatible: {
+        apiKey: "before",
+        baseUrl: "http://127.0.0.1:9/v1",
+        model: "global-model",
+      },
+    } as LLMSettings;
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockImplementation(() => settings);
+    const sent: Array<{ key: string | null; effort: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push({
+          key: new Headers(init.headers).get("authorization"),
+          effort: JSON.parse(String(init.body)).reasoning_effort,
+        });
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Ok" } }] });
+      }),
+    );
+    const executor = executorWith(undefined, "");
+    executor.task.agentConfig = {
+      providerType: "openai-compatible",
+      modelKey: "fixture-model",
+      modelPinned: true,
+      modelOptions: { reasoningEffort: "low", contextWindow: 65_536 },
+    };
+    executor.applyResolvedProviderSelection(
+      LLMProviderFactory.resolveTaskModelSelection(executor.task.agentConfig),
+    );
+    expect(executor.contextManager.getModelTokenLimit()).toBe(65_536);
+
+    await send(executor);
+    settings = {
+      ...settings,
+      openaiCompatible: { ...settings.openaiCompatible, apiKey: "after" },
+    };
+    await send(executor);
+    expect(sent).toEqual([
+      { key: "Bearer before", effort: "low" },
+      { key: "Bearer after", effort: "low" },
+    ]);
+  });
+
   it("rebuilds the client when the saved key or base URL of the same provider changes", async () => {
     const oldProvider = {
       type: "openai-compatible",

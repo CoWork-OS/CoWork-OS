@@ -84,6 +84,11 @@ import {
   resolveSupportedProviderType,
 } from "./run-model-pin";
 import {
+  assertEffortSupported,
+  resolveRunModelSettings,
+  type RunModelFlags,
+} from "./run-model-options";
+import {
   clientStopOutcome,
   describeUserActionStop,
   followedTaskOutcome,
@@ -114,6 +119,8 @@ interface DirectRunArgs extends PactDirectArgs {
   exitOnInput?: boolean;
   /** `cowork run`: cancel the task and exit 1 when it hasn't finished after this long. */
   timeoutMs?: number;
+  /** `cowork run`: request settings for the run's model, as typed. */
+  modelFlags?: RunModelFlags;
   command:
     | "run"
     | "doctor"
@@ -282,6 +289,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   try {
     if (args.command === "run") validateRunTimeoutMs(args.timeoutMs);
+    const modelSettings = resolveRunModelSettings(args.modelFlags ?? {});
     if (args.command === "providers-configure" && args.apiKeyFromStdin) {
       args.apiKey = await receiveApiKey(process.stdin);
     }
@@ -401,17 +409,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       lastSeenAt: Date.now(),
     };
     const modelPin = resolveRunModelPin(
-      { provider: args.providerType, model: args.model },
+      {
+        // Model settings belong to one model, so they pin the current one when none is named.
+        provider:
+          args.providerType ||
+          (modelSettings?.modelOptions && !args.model
+            ? LLMProviderFactory.getConfigStatus().currentProvider
+            : undefined),
+        model: args.model,
+      },
       {
         configStatus: () => LLMProviderFactory.getConfigStatus(),
         resolveSelection: (config, options) =>
           LLMProviderFactory.resolveTaskModelSelection(config, options),
       },
     );
+    if (modelPin) assertEffortSupported(modelSettings, modelPin.agentConfig.providerType);
     const agentConfig: AgentConfig = {
       ...(requestedAccessProfileId ? { accessProfileId: requestedAccessProfileId } : {}),
       ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       ...modelPin?.agentConfig,
+      ...modelSettings,
       cli: cliOwnership,
     };
 
@@ -450,7 +468,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { providerType, modelKey } = modelPin.agentConfig;
       writeEvent(
         args,
-        { type: "task_model", taskId: task.id, providerType, modelKey, modelId: modelPin.modelId },
+        {
+          type: "task_model",
+          taskId: task.id,
+          providerType,
+          modelKey,
+          modelId: modelPin.modelId,
+          ...modelSettings,
+        },
         `Model for this run: ${providerType}/${modelPin.modelId}`,
       );
     }
@@ -1173,6 +1198,21 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--exit-on-input":
         args.exitOnInput = true;
+        break;
+      case "--effort":
+        args.modelFlags = { ...args.modelFlags, effort: next ?? "" };
+        i++;
+        break;
+      case "--context-window":
+        args.modelFlags = { ...args.modelFlags, contextWindow: next ?? "" };
+        i++;
+        break;
+      case "--max-output-tokens":
+        args.modelFlags = { ...args.modelFlags, maxOutputTokens: next ?? "" };
+        i++;
+        break;
+      case "--replay-reasoning":
+        args.modelFlags = { ...args.modelFlags, replayReasoning: true };
         break;
       case "--timeout-ms":
         // Validated in main: an unreadable limit must not turn into no limit.

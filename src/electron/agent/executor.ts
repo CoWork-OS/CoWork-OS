@@ -8,6 +8,7 @@ import {
 import { belongsToTaskRun } from "../../shared/run-recovery";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
+import { taskModelOptionsFor } from "../../shared/task-model-options";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {
   isFreshAgentHandoff,
@@ -126,6 +127,7 @@ import {
   type QuotedAssistantMessage,
   type TaskFollowUpInput,
   type TaskStopReason,
+  type TaskModelOptions,
 } from "../../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS } from "../../shared/access-profiles";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
@@ -1334,7 +1336,12 @@ export class TaskExecutor {
   private _runtime?: SessionRuntime;
   private provider!: LLMProvider;
   /** The route and saved connection settings `provider` was built from. */
-  private providerConnection?: { type: LLMProviderType; model: string; key?: string };
+  private providerConnection?: {
+    type: LLMProviderType;
+    model: string;
+    modelOptions?: TaskModelOptions;
+    key?: string;
+  };
   private toolRegistry: ToolRegistry;
   private toolScheduler!: ToolScheduler;
   private toolBatchSummaryGenerator = createToolBatchSummaryGenerator();
@@ -10722,7 +10729,11 @@ ${transcript}
       // maxTokens is an upper bound, not a target — requesting more doesn't slow anything.
       // The timeout-based estimate is too conservative for tool calls whose JSON payloads
       // can easily exceed a few thousand tokens.
-      const toolMax = this.getToolResponseMaxTokens();
+      // A limit the task set itself is not cut to the default either.
+      const toolMax = Math.max(
+        this.getToolResponseMaxTokens(),
+        this.normalizePositiveTokenLimit(this.task?.agentConfig?.maxTokens) ?? 0,
+      );
       retryAwareCap = Math.max(retryAwareCap, toolMax);
       // Absolute floor as safety net for edge cases where toolMax is misconfigured low.
       retryAwareCap = Math.max(retryAwareCap, TaskExecutor.TOOL_OUTPUT_TOKEN_FLOOR);
@@ -43673,25 +43684,28 @@ Return ONLY a JSON object:
   private applyResolvedProviderSelection(
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
+    const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
     this.provider = LLMProviderFactory.createProvider({
       type: selection.providerType,
       model: selection.modelId,
+      ...(modelOptions ? { modelOptions } : {}),
     });
     this.providerConnection = {
       type: selection.providerType,
       model: selection.modelId,
+      ...(modelOptions ? { modelOptions } : {}),
       key: readProviderConnectionKey(selection.providerType, selection.modelId),
     };
     this.modelId = selection.modelId;
     this.modelKey = selection.modelKey;
     this.llmProfileUsed = selection.llmProfileUsed;
     this.resolvedModelKey = selection.resolvedModelKey;
-    this.contextManager = new ContextManager(
-      selection.contextModelKey || this.modelKey,
-      selection.providerType === "ollama"
+    this.contextManager = new ContextManager(selection.contextModelKey || this.modelKey, {
+      ...(selection.providerType === "ollama"
         ? { contextWindowLimit: () => getOllamaEffectiveContextWindow(selection.modelId) }
-        : undefined,
-    );
+        : {}),
+      ...(modelOptions?.contextWindow ? { contextWindow: modelOptions.contextWindow } : {}),
+    });
   }
 
   private rebuildProviderFailoverSelections(
@@ -44017,6 +44031,7 @@ Return ONLY a JSON object:
       this.provider = LLMProviderFactory.createProvider({
         type: connection.type,
         model: connection.model,
+        ...(connection.modelOptions ? { modelOptions: connection.modelOptions } : {}),
       });
       this.providerConnection = { ...connection, key };
       logger.info(

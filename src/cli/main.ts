@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline/promises";
+import { API_KEY_STDIN_FLAG, sendApiKey } from "./api-key-handoff";
 import { ControlPlaneClient, ControlPlaneRequestError } from "./control-plane-client";
 import {
   createDefaultConfig,
@@ -928,17 +929,27 @@ async function waitForDetachedReadyFile(
   return null;
 }
 
-function runDirectCommandProcess(ctx: CommandContext, directArgs: string[]): Promise<number> {
+/** `apiKey` goes to the runner on stdin: other local accounts can read its arguments. */
+function runDirectCommandProcess(
+  ctx: CommandContext,
+  directArgs: string[],
+  apiKey?: string,
+): Promise<number> {
   const runtime = resolveDirectRuntime();
-  const directRunArgs = [...directArgs, ...(ctx.json ? ["--json"] : [])];
+  const directRunArgs = [
+    ...directArgs,
+    ...(apiKey ? [API_KEY_STDIN_FLAG] : []),
+    ...(ctx.json ? ["--json"] : []),
+  ];
   const launch = buildDirectRuntimeLaunch(runtime, directRunArgs, process.env);
 
   return new Promise((resolve, reject) => {
     const child = spawn(launch.executable, launch.args, {
       cwd: launch.cwd,
-      stdio: "inherit",
+      stdio: apiKey ? ["pipe", "inherit", "inherit"] : "inherit",
       env: launch.env,
     });
+    if (apiKey) sendApiKey(child, apiKey);
     // A `kill <cli pid>` must stop the runner too, not leave it running without the CLI.
     const forwarding = forwardSignalsToChild(child);
     child.on("error", (error) => {
@@ -1307,18 +1318,20 @@ async function providers(ctx: CommandContext): Promise<number> {
       );
       return 1;
     }
-    return runDirectCommandProcess(ctx, [
-      "--providers-configure",
-      "--provider",
-      providerType,
-      ...(getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)
-        ? ["--api-key", getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)]
-        : []),
-      ...(getFlag(ctx.parsed, "--model") ? ["--model", getFlag(ctx.parsed, "--model")!] : []),
-      ...(getFlag(ctx.parsed, "--base-url")
-        ? ["--base-url", getFlag(ctx.parsed, "--base-url")!]
-        : []),
-    ]);
+    const apiKey = (getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)).trim();
+    return runDirectCommandProcess(
+      ctx,
+      [
+        "--providers-configure",
+        "--provider",
+        providerType,
+        ...(getFlag(ctx.parsed, "--model") ? ["--model", getFlag(ctx.parsed, "--model")!] : []),
+        ...(getFlag(ctx.parsed, "--base-url")
+          ? ["--base-url", getFlag(ctx.parsed, "--base-url")!]
+          : []),
+      ],
+      apiKey,
+    );
   }
 
   const client = await connectedClient(ctx);

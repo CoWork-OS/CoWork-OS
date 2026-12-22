@@ -27,7 +27,18 @@ const changed =
   "External writes paused or authorization changed. Check outstanding calls and request fresh approval after resume. Do not retry automatically.";
 
 type Snapshot = Pick<ConnectorPauseStatus, "pauses" | "calls">;
-type Reply = { value?: unknown; error?: string };
+// How long a caller waits for a reply. Waiting for another process to release the
+// journal may use half of it; the rest is for the transaction and the disk.
+const handoffTimeout = 500;
+const requestTimeout = 5000;
+// One worker serves both kinds of caller, so an asynchronous request gives up the
+// worker after each short attempt. A long wait there would make a handoff time out.
+const attemptWait = 100;
+const retryDelay = 50;
+
+const clock = () => Number(process.hrtime.bigint() / 1_000_000n);
+
+type Reply = { value?: unknown; error?: string; busy?: boolean };
 function unpack<T>(reply: Reply): T {
   if (reply.error !== undefined) throw new Error(reply.error);
   return reply.value as T;
@@ -52,7 +63,7 @@ export class ConnectorPauseStore {
     });
     this.worker.unref();
     try {
-      this.sync({ op: "open" }, 5000);
+      this.sync({ op: "open" }, requestTimeout);
     } catch (error) {
       this.stop();
       throw error;
@@ -68,12 +79,13 @@ export class ConnectorPauseStore {
   // Existing transport callbacks hand bytes to the OS synchronously. A separate
   // reply port per request prevents a stale response from authorizing another call.
   // Never run SQL locally or retry when the journal cannot confirm the handoff.
-  private sync<T = void>(request: JournalRequest, timeout = 500): T {
+  private sync<T = void>(request: JournalRequest, timeout = handoffTimeout): T {
     if (this.closed) throw new Error("Pause journal closed.");
     const { port1, port2 } = new MessageChannel();
     const signal = new Int32Array(new SharedArrayBuffer(4));
     try {
-      this.worker.postMessage({ request, reply: port2, signal }, [port2]);
+      const lockDeadline = clock() + timeout / 2;
+      this.worker.postMessage({ request, lockDeadline, reply: port2, signal }, [port2]);
       Atomics.wait(signal, 0, 0, timeout);
       const reply = receiveMessageOnPort(port1);
       if (!reply) {
@@ -89,13 +101,24 @@ export class ConnectorPauseStore {
   // Desktop polling and operator decisions yield to the event loop while the
   // journal is busy. A callback can never interleave with a synchronous handoff.
   private async request<T>(request: JournalRequest): Promise<T> {
+    const started = clock();
+    for (;;) {
+      const reply = await this.attempt(request, requestTimeout - (clock() - started));
+      // Safe to repeat: a busy journal rolled the attempt back, and recording a
+      // receipt that is already saved changes nothing. A missing reply is never retried.
+      if (!reply.busy || clock() - started >= requestTimeout / 2) return unpack<T>(reply);
+      await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    }
+  }
+
+  private async attempt(request: JournalRequest, timeout: number): Promise<Reply> {
     if (this.closed) throw new Error("Pause journal closed.");
     const { port1, port2 } = new MessageChannel();
-    const reply = await new Promise<Reply>((resolve, reject) => {
+    return new Promise<Reply>((resolve, reject) => {
       const timer = setTimeout(() => {
         port1.close();
         reject(new Error("Pause journal unavailable. Refresh before continuing."));
-      }, 5000);
+      }, timeout);
       port1.once("message", (value: Reply) => {
         clearTimeout(timer);
         resolve(value);
@@ -105,9 +128,9 @@ export class ConnectorPauseStore {
         clearTimeout(timer);
         reject(new Error("Pause journal disconnected."));
       });
-      this.worker.postMessage({ request, reply: port2 }, [port2]);
+      const lockDeadline = clock() + attemptWait;
+      this.worker.postMessage({ request, lockDeadline, reply: port2 }, [port2]);
     });
-    return unpack<T>(reply);
   }
 
   close() {

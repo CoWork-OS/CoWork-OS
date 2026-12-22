@@ -76,6 +76,63 @@ describe("connector pause", () => {
     }
   });
 
+  describe("while another connection holds the journal lock", () => {
+    let writer: DatabaseSync;
+    beforeEach(() => {
+      writer = new DatabaseSync(join(dir, "pause.db"));
+      writer.exec("BEGIN IMMEDIATE");
+    });
+    afterEach(() => writer.close());
+
+    // A writer blocks the start of the transaction. A reader blocks only its commit.
+    it.each([
+      ["writer", "BEGIN IMMEDIATE"],
+      ["reader", "BEGIN; SELECT count(*) FROM changes"],
+    ])("records a pause once after waiting for a %s, and keeps checks working", async (_, hold) => {
+      writer.exec("ROLLBACK; " + hold);
+      let settled = false;
+      const paused = store.pauseAsync(scope, "operator", []).finally(() => {
+        settled = true;
+      });
+      paused.catch(() => undefined);
+      for (let i = 0; i < 4; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        // Shares the worker with the waiting pause. A reply that comes too late closes the journal.
+        expect(store.revision()).toBe(0);
+      }
+      expect(settled).toBe(false);
+      writer.exec("ROLLBACK");
+      await paused;
+      expect(store.revision()).toBe(1);
+      expect(() => store.check(call, 0)).toThrow(/paused/);
+    });
+
+    it("gives up on a pause request that never gets the lock, and records nothing later", async () => {
+      await expect(store.pauseAsync(scope, "operator", [])).rejects.toThrow(/locked/);
+      writer.exec("ROLLBACK");
+      expect(store.revision()).toBe(0);
+      await store.pauseAsync(scope, "operator", []);
+      expect(store.revision()).toBe(1);
+    });
+
+    it.each([undefined, { actionId: "action", pin: "pin" }])(
+      "refuses a handoff without sending, and stays usable (audit: %o)",
+      (audit) => {
+        const guard = store.track({ ...call, audit }, 0, () => undefined);
+        const send = vi.fn();
+        const started = performance.now();
+        expect(() => guard.dispatch(send)).toThrow(/locked/);
+        // The writer cannot let go while this thread is blocked, so this is the whole wait.
+        expect(performance.now() - started).toBeGreaterThan(200);
+        expect(send).not.toHaveBeenCalled();
+        writer.exec("ROLLBACK");
+        expect(store.status("sales").calls).toEqual([]);
+        guard.dispatch(send);
+        expect(send).toHaveBeenCalledOnce();
+      },
+    );
+  });
+
   it("fails closed after the journal is closed without calling the transport", () => {
     const send = vi.fn();
     const guard = store.track(call, 0, () => undefined);

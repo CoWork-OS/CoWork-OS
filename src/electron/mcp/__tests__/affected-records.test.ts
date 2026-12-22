@@ -318,31 +318,43 @@ describe("destination-attested affected records", () => {
     },
   );
 
-  it("publishes one automatic pause when two workers import the same late comparison", async () => {
-    const { call, publish } = activeCall("api");
-    call.finish(false);
-    store.pause({ workspaceId, reason: "maintenance" }, "operator", []);
-    const id = (await store.incident({ workspaceId }))!.entries[0].id;
-    const other = open();
-    try {
-      publish();
-      const sets = await Promise.all([
-        store.affectedRecords(workspaceId, [id]),
-        other.affectedRecords(workspaceId, [id]),
-      ]);
-      for (const result of sets)
-        expect(result.get(id)?.findings?.[0]?.kind).toBe("record_mismatch");
-      const [pause] = store.status(workspaceId).pauses;
-      expect(pause.revision).toBe(2);
-      expect(pause.trigger?.kind).toBe("record_mismatch");
-      other.resume(pause, "operator");
-      store.startRecordMonitor(() => []);
-      expect(store.revision()).toBe(3);
-      expect(store.status(workspaceId).pauses).toEqual([]);
-    } finally {
-      other.close();
-    }
-  });
+  it.each([false, true])(
+    "publishes one automatic pause when two workers import the same late comparison (lock held: %s)",
+    async (held) => {
+      const { call, publish } = activeCall("api");
+      call.finish(false);
+      store.pause({ workspaceId, reason: "maintenance" }, "operator", []);
+      const id = (await store.incident({ workspaceId }))!.entries[0].id;
+      const other = open();
+      const writer = new DatabaseSync(join(directory, "journal.sqlite"));
+      try {
+        publish();
+        if (held) writer.exec("BEGIN IMMEDIATE");
+        const imports = Promise.all([
+          store.affectedRecords(workspaceId, [id]),
+          other.affectedRecords(workspaceId, [id]),
+        ]);
+        imports.catch(() => undefined);
+        if (held) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          writer.exec("ROLLBACK");
+        }
+        const sets = await imports;
+        for (const result of sets)
+          expect(result.get(id)?.findings?.[0]?.kind).toBe("record_mismatch");
+        const [pause] = store.status(workspaceId).pauses;
+        expect(pause.revision).toBe(2);
+        expect(pause.trigger?.kind).toBe("record_mismatch");
+        other.resume(pause, "operator");
+        store.startRecordMonitor(() => []);
+        expect(store.revision()).toBe(3);
+        expect(store.status(workspaceId).pauses).toEqual([]);
+      } finally {
+        writer.close();
+        other.close();
+      }
+    },
+  );
 
   it("detects a late closure failure before another agent's next handoff and blocks stale resume", async () => {
     const waiting = store.track(

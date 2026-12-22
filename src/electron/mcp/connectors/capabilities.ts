@@ -71,20 +71,15 @@ const CAPABILITIES: Record<ConnectorCapabilityId, ConnectorCapability> = {
     id: "salesforce",
     name: "Salesforce",
     registryEntryId: "salesforce",
-    authMethods: ["api_key", "oauth"],
+    authMethods: ["oauth", "api_key"],
     oauthProvider: "salesforce",
     readinessAny: [
       ["SALESFORCE_INSTANCE_URL", "SALESFORCE_ACCESS_TOKEN"],
-      [
-        "SALESFORCE_INSTANCE_URL",
-        "SALESFORCE_CLIENT_ID",
-        "SALESFORCE_CLIENT_SECRET",
-        "SALESFORCE_REFRESH_TOKEN",
-      ],
+      ["SALESFORCE_INSTANCE_URL", "SALESFORCE_CLIENT_ID", "SALESFORCE_REFRESH_TOKEN"],
     ],
     readinessByAuth: {
       api_key: [["SALESFORCE_INSTANCE_URL", "SALESFORCE_ACCESS_TOKEN"]],
-      oauth: [["SALESFORCE_INSTANCE_URL", "SALESFORCE_ACCESS_TOKEN", "SALESFORCE_REFRESH_TOKEN"]],
+      oauth: [["SALESFORCE_INSTANCE_URL", "SALESFORCE_CLIENT_ID", "SALESFORCE_REFRESH_TOKEN"]],
     },
     healthTool: "salesforce.health",
     links: {

@@ -21,6 +21,8 @@ export interface RoutineExecutionTarget {
 }
 
 export interface RoutineContextBindings {
+  /** MCP servers excluded by the source task when this routine was saved. */
+  connectorsOff?: string[];
   chatContext?: {
     channelType: ChannelType;
     channelId: string;

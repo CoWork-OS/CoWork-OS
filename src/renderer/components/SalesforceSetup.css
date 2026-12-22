@@ -1,0 +1,61 @@
+.mcp-modal-content .salesforce-access {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.salesforce-objects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.salesforce-setup .settings-field .salesforce-objects label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.mcp-modal.salesforce-setup {
+  background: var(--color-bg-primary);
+}
+
+.salesforce-actions,
+.salesforce-actions form {
+  display: flex;
+  gap: 10px;
+}
+.salesforce-actions {
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.salesforce-actions form {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.salesforce-actions input,
+.salesforce-actions select,
+.salesforce-access textarea {
+  flex: 1;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 8px;
+  color: var(--color-text-primary);
+  font: inherit;
+  min-width: 150px;
+  max-width: 100%;
+}
+.salesforce-access textarea {
+  width: 100%;
+  resize: vertical;
+}
+.salesforce-actions summary,
+.salesforce-access summary {
+  cursor: pointer;
+  font-size: 13px;
+}

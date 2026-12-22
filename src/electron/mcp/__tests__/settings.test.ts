@@ -22,6 +22,7 @@ vi.mock("../../database/SecureSettingsRepository", () => ({
       save: mockRepositorySave,
       load: mockRepositoryLoad,
       exists: mockRepositoryExists,
+      checkHealth: () => "ok",
     })),
   },
 }));
@@ -57,7 +58,7 @@ vi.mock("electron", () => ({
 }));
 
 // Import after mocking
-import { MCPSettingsManager } from "../settings";
+import { MASKED_VALUE, MCPSettingsManager } from "../settings";
 import { mcpReadReviewVersion } from "../configuration-authority";
 
 describe("MCPSettingsManager batch mode", () => {
@@ -67,6 +68,34 @@ describe("MCPSettingsManager batch mode", () => {
     mockStoredSettings = undefined;
     MCPSettingsManager.clearCache();
     (MCPSettingsManager as Any).migrationCompleted = false;
+  });
+
+  it("keeps Salesforce credentials when editing a masked scope and reloading settings", () => {
+    const token = crypto.randomUUID();
+    const server = MCPSettingsManager.addServer({
+      name: "Salesforce",
+      registryId: "salesforce",
+      transport: "stdio",
+      enabled: true,
+      command: "node",
+      env: {
+        SALESFORCE_INSTANCE_URL: "https://example.my.salesforce.com",
+        SALESFORCE_ACCESS_TOKEN: token,
+        SALESFORCE_ACCESS_MODE: "guided",
+      },
+    });
+    const display = MCPSettingsManager.getSettingsForDisplay().servers.find(
+      (item) => item.id === server.id,
+    );
+    expect(display?.env?.SALESFORCE_ACCESS_TOKEN).toBe(MASKED_VALUE);
+    MCPSettingsManager.updateServer(server.id, {
+      env: { ...display?.env, SALESFORCE_GUIDED_OBJECTS: "Case" },
+    });
+    MCPSettingsManager.clearCache();
+    expect(MCPSettingsManager.getServer(server.id)?.env).toMatchObject({
+      SALESFORCE_GUIDED_OBJECTS: "Case",
+      SALESFORCE_ACCESS_TOKEN: token,
+    });
   });
 
   it("binds saved read reviews to the reviewed server launch", () => {

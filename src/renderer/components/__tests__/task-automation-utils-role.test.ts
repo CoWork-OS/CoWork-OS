@@ -14,6 +14,23 @@ const task = {
 } as Task;
 
 describe("task automation role propagation", () => {
+  it("copies the source connector exclusions into the routine without embedding ids in prompts", () => {
+    const off = ["other-org"];
+    const routine = buildTaskRoutineCreate({
+      task: { ...task, agentConfig: { connectorsOff: off } },
+      workspace: null,
+      name: "CRM review",
+      prompt: "Review open cases",
+      runMode: "chat",
+      triggerPreset: "manual",
+      schedule: null,
+      deeplink: "",
+    });
+    off.length = 0;
+    expect(routine.contextBindings.connectorsOff).toEqual(["other-org"]);
+    expect(routine.instructions).not.toContain("other-org");
+  });
+
   it("keeps the source role in routine metadata and cron jobs", () => {
     const routine = buildTaskRoutineCreate({
       task,

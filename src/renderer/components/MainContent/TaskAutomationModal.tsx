@@ -259,7 +259,7 @@ export function TaskAutomationModal({
                   onClick={() => handleTemplateSelect(template)}
                 >
                   <Icon size={22} aria-hidden="true" />
-                  <span>{template.prompt}</span>
+                  <span>{template.summary ?? template.prompt}</span>
                 </button>
               );
             })}
@@ -267,6 +267,11 @@ export function TaskAutomationModal({
         ) : (
           <>
             <div className="task-automation-modal-body">
+              {Boolean(task.agentConfig?.connectorsOff?.length) && (
+                <p className="task-automation-bot-note">
+                  Connectors turned off in this task will stay off for this routine.
+                </p>
+              )}
               {task.agentConfig?.botConversation && (
                 <p className="task-automation-bot-note">
                   Runs as this bot in a separate task. Review the instructions for each run.

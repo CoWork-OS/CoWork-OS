@@ -1,3 +1,4 @@
+import { parseSalesforceMappings, SALESFORCE_OBJECTS } from "../../shared/salesforce";
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import {
@@ -2770,6 +2771,34 @@ export const MCPRegistrySearchSchema = z.object({
   limit: z.number().int().min(1).max(100).default(50),
   offset: z.number().int().min(0).default(0),
 });
+
+export const SalesforceSetupSchema = z
+  .object({
+    provider: z.literal("salesforce"),
+    serverId: UUIDSchema,
+    clientId: z.string().trim().min(1).max(500),
+    clientSecret: z.string().trim().max(500),
+    loginUrl: z.string().url().max(500),
+    scopes: z.array(z.string().max(200)).max(50),
+    accessMode: z.enum(["guided", "read", "write"]),
+    customObjects: z
+      .string()
+      .max(500)
+      .refine((value) => {
+        try {
+          parseSalesforceMappings(value);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid Salesforce custom objects.")
+      .optional(),
+    objects: z.array(z.enum(SALESFORCE_OBJECTS)).max(SALESFORCE_OBJECTS.length),
+  })
+  .refine(
+    (value) => value.accessMode !== "guided" || value.objects.length > 0,
+    "Select a Salesforce object.",
+  );
 
 export const MCPConnectorOAuthSchema = z.object({
   provider: z.enum([

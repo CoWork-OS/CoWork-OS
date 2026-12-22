@@ -53,6 +53,7 @@ describe("MCPRegistryManager install defaults", () => {
     vi.clearAllMocks();
     MCPRegistryManager.setInstallConfirmationHandler(null);
     mockState.mockInstalledServers = [];
+    mockState.addServerMock.mockImplementation((config) => ({ ...config, id: "stored-id" }));
     mockState.blockedConnectors = [];
     mockState.execFileMock.mockImplementation(
       (_file: string, _args: string[], _options: Any, callback: Any) =>
@@ -84,10 +85,41 @@ describe("MCPRegistryManager install defaults", () => {
     const config = await MCPRegistryManager.installServer("salesforce");
 
     expect(config.enabled).toBe(false);
+    expect(config.id).toBe("stored-id");
+    expect(config.env?.SALESFORCE_ACCESS_MODE).toBe("guided");
     expect(config.args).not.toContain("--runAsNode");
     expect(config.args?.[0]).toContain("/connectors/salesforce-mcp/dist/index.js");
     expect(mockState.addServerMock).toHaveBeenCalledTimes(1);
     expect(mockState.addServerMock.mock.calls[0][0].enabled).toBe(false);
+  });
+
+  it("installs a separately named Salesforce org without copying primary credentials", async () => {
+    const primary = await MCPRegistryManager.installServer("salesforce");
+    mockState.mockInstalledServers.push({
+      ...primary,
+      env: { SALESFORCE_ACCESS_TOKEN: crypto.randomUUID() },
+    });
+    await expect(MCPRegistryManager.installServer("salesforce")).rejects.toThrow(
+      "already installed",
+    );
+    const install = (name: string) =>
+      MCPRegistryManager.installServer("salesforce", undefined, undefined, name);
+    const sandbox = await install("QA");
+    expect(sandbox).toMatchObject({
+      name: "Salesforce · QA",
+      enabled: false,
+      env: {
+        SALESFORCE_ACCESS_MODE: "guided",
+        SALESFORCE_ACCESS_TOKEN: "",
+        SALESFORCE_ORG_LABEL: "QA",
+      },
+    });
+    mockState.mockInstalledServers.push(sandbox);
+    await expect(install("qa")).rejects.toThrow("already installed");
+    await expect(install("bad/name")).rejects.toThrow("org label");
+    await expect(
+      MCPRegistryManager.installServer("jira", undefined, undefined, "QA"),
+    ).rejects.toThrow("org label");
   });
 
   it("installs npm servers as enabled by default", async () => {

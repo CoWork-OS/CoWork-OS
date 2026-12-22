@@ -68,6 +68,7 @@ import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/acce
 import { secretReferenceSourceLabel } from "../shared/secret-references";
 import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
+import { API_KEY_STDIN_FLAG, receiveApiKey } from "./api-key-handoff";
 import { runMemoryOutboundCommand } from "./memory-outbound-command";
 import { NumbatService } from "../electron/security/numbat";
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
@@ -204,6 +205,8 @@ interface DirectRunArgs extends PactDirectArgs {
   days?: number;
   providerType?: string;
   apiKey?: string;
+  /** The key is read from stdin, never from an argument (see api-key-handoff.ts). */
+  apiKeyFromStdin?: boolean;
   model?: string;
   baseUrl?: string;
   output?: string;
@@ -295,6 +298,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (!args.trajectory.trim()) throw new Error("--trajectory needs a file path.");
       args.trajectory = path.resolve(args.trajectory);
       await assertTrajectoryWritable(args.trajectory);
+    }
+    if (args.command === "providers-configure" && args.apiKeyFromStdin) {
+      args.apiKey = await receiveApiKey(process.stdin);
     }
     // Schema initialization runs in a bootstrap worker (DB6).
     const dbManager = await DatabaseManager.open();
@@ -1047,9 +1053,8 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         args.ruleId = next || "";
         i++;
         break;
-      case "--api-key":
-        args.apiKey = next || "";
-        i++;
+      case API_KEY_STDIN_FLAG:
+        args.apiKeyFromStdin = true;
         break;
       case "--model":
         args.model = next || "";

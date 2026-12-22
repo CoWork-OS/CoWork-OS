@@ -372,7 +372,7 @@ describe("LLMProviderFactory custom provider config resolution", () => {
   });
 
   it.each([
-    ["", "deepseek-v4.1-flash-uncensored"],
+    ["", "deepseek-v4.1-flash-1214"],
     ["glm-5.3-uncensored", "glm-5.3-uncensored"],
   ])("routes Scrokroad chat through its preset with model %j", async (model, expected) => {
     const reply = Response.json({

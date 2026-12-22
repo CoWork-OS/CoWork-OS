@@ -7538,6 +7538,46 @@ describe("TaskExecutor step loop control", () => {
   });
 
   it.each([
+    ["reads the file", "cat notes.txt", "ok"],
+    ["does something else", "echo done", "ok"],
+    ["rewrites the file", "echo SET > notes.txt", "ok"],
+    ["removes the file", "rm notes.txt", "partial_success"],
+  ])("knows whether a saved file is there after a command that %s", async (_, command, status) => {
+    const request = "Create notes.txt containing READY.";
+    const executor: Any = createCodeStepExecutor(
+      [
+        toolUseResponse("write_file", { path: "notes.txt", content: "READY\n" }),
+        toolUseResponse("run_command", { command }),
+        textResponse("Created notes.txt."),
+      ],
+      {
+        write_file: async ({ content }) => {
+          fs.writeFileSync(path.join(executor.workspace.path, "notes.txt"), content);
+          // The command must start clearly later than the file's time stamp.
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return { success: true, path: "notes.txt" };
+        },
+        run_command: () => {
+          const saved = path.join(executor.workspace.path, "notes.txt");
+          if (command.startsWith("rm")) fs.rmSync(saved);
+          if (command.includes(">")) fs.writeFileSync(saved, "SET\n");
+          return { success: true, stdout: "", stderr: "", exitCode: 0 };
+        },
+      },
+    );
+    executor.task.prompt = request;
+    executor.toolRegistry.canReviewLocalArtifact = vi.fn(async () => true);
+    executor.beginNativeOutputCheck(request);
+    await executor.executeStep({ id: "notes", description: request, status: "pending" });
+    const result = executor.checkNativeOutput("Created notes.txt.", "ok");
+    expect(result.terminalStatus).toBe(status);
+    if (status !== "ok") return;
+    const reviews = await result.reviewMetadata.resolveArtifactReviews();
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0].limit).toBeUndefined();
+  });
+
+  it.each([
     "single use",
     "verbatim",
     "leave untouched",

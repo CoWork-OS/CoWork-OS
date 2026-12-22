@@ -90,9 +90,9 @@ npm run package:linux:cli
 npm run package:linux:cli:smoke
 ```
 
-The package script must run on Linux x64 with a Node.js from nodejs.org, which it copies into the package. It builds the CLI and connectors and installs only the packages that they import, with no install scripts: every native one ships its Linux build, so the package does not depend on the build machine's glibc. Electron and `node-pty` are left out. The result is `release/cowork-os-cli-linux-x64-v<version>.tar.gz` with a `.sha256` file.
+The package script must run on Linux x64 with a Node.js from nodejs.org, which it copies into the package. It builds the CLI and connectors and installs only the packages that they import, with no install scripts: every native one ships its Linux build, so the package does not depend on the build machine's glibc. The newest one needed is 2.34, for SQLite. Electron and `node-pty` are left out. The result is `release/cowork-os-cli-linux-x64-v<version>.tar.gz` with a `.sha256` file.
 
-The smoke test extracts the package and has it finish a small task against a scripted model server on `127.0.0.1`: it writes a file, runs a command and records a trajectory. `.github/workflows/linux-cli-package.yml` runs it for changes to the package, also on a system with glibc 2.28, no Node.js and no network. The release workflow attaches the package to the GitHub release.
+The smoke test extracts the package and has it finish a small task against a scripted model server on `127.0.0.1`: it writes a file, runs a command and records a trajectory. It also loads every native module. `.github/workflows/linux-cli-package.yml` runs it for changes to the package, also on a system with glibc 2.34, no Node.js and no network. The release workflow attaches the package to the GitHub release.
 
 ## Development Mode
 

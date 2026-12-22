@@ -24,6 +24,8 @@ const MODEL = "fixture-model";
 const API_KEY = "fixture-key";
 const FILE_CONTENT = "HELLO_FROM_FIXTURE";
 const COMMAND_OUTPUT = "COMMAND_FROM_FIXTURE";
+/** These load their native file on import. SQLite does so when the CLI opens its database. */
+const NATIVE_MODULES = ["@napi-rs/canvas", "@pydantic/monty"];
 const REQUIRED_FILES = [
   "INSTALL.md",
   "LICENSE",
@@ -234,6 +236,13 @@ async function main() {
     for (const relativePath of REQUIRED_FILES)
       await fs.access(path.join(packageRoot, relativePath));
     await assert.rejects(fs.access(path.join(packageRoot, "node_modules", "electron")));
+
+    // The task below does not use these, and each has its own glibc requirement.
+    await runCli(
+      path.join(packageRoot, "runtime/bin/node"),
+      ["--input-type=module", "--eval", NATIVE_MODULES.map((name) => `import "${name}";`).join("")],
+      { cwd: packageRoot },
+    );
 
     // People link the command from a folder on their PATH.
     const launcher = path.join(tempRoot, "cowork");

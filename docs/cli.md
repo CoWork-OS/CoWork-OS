@@ -53,7 +53,7 @@ npm install -g cowork-os
 cowork
 ```
 
-On Linux x64 without Node.js, npm or Electron, such as a container or a CI job, unpack the standalone package from the [GitHub release](https://github.com/CoWork-OS/CoWork-OS/releases). It has its own Node.js and needs only glibc 2.28 or later:
+On Linux x64 without Node.js, npm or Electron, such as a container or a CI job, unpack the standalone package from the [GitHub release](https://github.com/CoWork-OS/CoWork-OS/releases). It has its own Node.js and needs only glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9):
 
 ```bash
 tar -xzf cowork-os-cli-linux-x64-v<version>.tar.gz

@@ -48,14 +48,14 @@ jobs:
       - name: Smoke test Linux CLI tarball
         run: npm run package:linux:cli:smoke
 
-      # The oldest supported glibc (2.28), no Node.js and no network.
+      # The oldest supported glibc (2.34), no Node.js and no network.
       - name: Smoke test on an older system
         run: |
           set -euo pipefail
           tarball="$(basename release/cowork-os-cli-linux-x64-v*.tar.gz)"
           docker run --rm --network none \
             -v "$PWD/release:/release:ro" -v "$PWD/scripts:/scripts:ro" \
-            almalinux:8 sh -c "
+            almalinux:9 sh -c "
               set -eu
               mkdir /tmp/package
               tar -xzf /release/$tarball -C /tmp/package --strip-components=1

@@ -60,6 +60,7 @@ import {
   isToolBoundaryAllowedForContainedRun,
   toolBoundaryClass,
 } from "../../../../shared/tool-boundaries";
+import { SOURCE_SCAN_TIMEOUT_MS } from "../../../../../tests/helpers/source-scan";
 
 const ELECTRON_SRC = path.resolve(__dirname, "../../..");
 
@@ -107,7 +108,7 @@ function makeRegistry(task: Any, worksOn?: string) {
 const denied = (registry: ToolRegistry, name: string): boolean =>
   (registry as Any).isDeniedByTaskRestrictions(name);
 
-describe("tool boundary classes", () => {
+describe("tool boundary classes", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   it("classifies every tool the main process defines or the registry offers", () => {
     const registry = makeRegistry({ id: "test-task", agentConfig: {} });
     const names = new Set([

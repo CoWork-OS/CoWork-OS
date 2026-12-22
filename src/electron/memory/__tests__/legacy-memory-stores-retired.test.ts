@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
+import { SOURCE_SCAN_TIMEOUT_MS } from "../../../../tests/helpers/source-scan";
 
 /**
  * `memory_items` is the only store of facts about the user (docs/memory-engine.md §5).
@@ -53,7 +54,7 @@ function withoutComments(text: string): string {
     .join("\n");
 }
 
-describe("retired legacy memory stores", () => {
+describe("retired legacy memory stores", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   it("are named only by the migrations that copy and retire them", () => {
     const offenders: string[] = [];
     for (const file of sourceFiles(SRC_ROOT)) {

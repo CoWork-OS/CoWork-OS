@@ -325,13 +325,17 @@ function readCoverageFacts(db: JournalDatabase, workspaceId: string, since: numb
     .all(workspaceId, since, until) as CoverageFact[];
 }
 
+// Extra lock wait for removing the reservation of a handoff that was refused.
+const cleanupWait = 100;
+
 class Journal {
   private nextCleanup = 0;
+  private lockDeadline = 0;
   private db: JournalDatabase;
-  constructor(file: string) {
+  constructor(file: string, lockDeadline: number) {
     this.db = new DatabaseSync(file);
+    this.startRequest(lockDeadline);
     this.db.exec(`
-      PRAGMA busy_timeout=100;
       PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS changes (
         revision INTEGER PRIMARY KEY AUTOINCREMENT, workspaceId TEXT NOT NULL, serverId TEXT NOT NULL,
@@ -348,6 +352,17 @@ class Journal {
     initializeIncidents(this.db);
     initAffectedRecords(this.db);
     initializeCoverage(this.db);
+  }
+  // Every lock wait in a request shares the caller's deadline (process.hrtime, in ms).
+  // Separate limits would add up when a request takes the lock more than once, and a
+  // reply that comes too late makes the caller close the journal.
+  startRequest(lockDeadline: number) {
+    this.lockDeadline = lockDeadline;
+    this.limitWait();
+  }
+  private limitWait(extra = 0) {
+    const left = this.lockDeadline + extra - Number(process.hrtime.bigint() / 1_000_000n);
+    this.db.exec(`PRAGMA busy_timeout=${Math.max(0, left)}`);
   }
   coverage(workspaceId: string, since: number, until: number) {
     return readCoverageFacts(this.db, workspaceId, since, until);
@@ -409,10 +424,13 @@ class Journal {
   close() {
     this.db.close();
   }
-  private locked<T>(fn: () => T): T {
+  private locked<T>(fn: () => T, extraWait = 0): T {
+    this.limitWait(extraWait);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
+      // Committing waits again, for readers in other processes.
+      this.limitWait(extraWait);
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
@@ -552,6 +570,7 @@ class Journal {
       else reserve();
     }
     try {
+      this.limitWait();
       this.db.exec("BEGIN IMMEDIATE");
       try {
         this.check(call, revision, route);
@@ -564,7 +583,7 @@ class Journal {
         this.locked(() => {
           this.db.prepare("DELETE FROM incident_members WHERE callId=?").run(id);
           this.db.prepare("DELETE FROM calls WHERE id=?").run(id);
-        });
+        }, cleanupWait);
       throw error;
     }
   }
@@ -623,12 +642,13 @@ class Journal {
 }
 
 let journal: Journal | undefined;
-function execute(q: JournalRequest) {
+function execute(q: JournalRequest, lockDeadline: number) {
   if (q.op === "open") {
-    journal = new Journal(workerData.file);
+    journal = new Journal(workerData.file, lockDeadline);
     return;
   }
   if (!journal) throw new Error("Pause journal unavailable.");
+  journal.startRequest(lockDeadline);
   switch (q.op) {
     case "coverage":
       return journal.coverage(q.workspaceId, q.since, q.until);
@@ -672,22 +692,28 @@ function execute(q: JournalRequest) {
       return journal.close();
   }
 }
+// SQLITE_BUSY, including its extended codes. The transaction did not commit.
+const isBusy = (error: unknown) => (Number((error as { errcode?: number })?.errcode) & 0xff) === 5;
+
 parentPort.on(
   "message",
   ({
     request,
+    lockDeadline,
     reply,
     signal,
   }: {
     request: JournalRequest;
+    lockDeadline: number;
     reply: MessagePort;
     signal?: Int32Array;
   }) => {
     try {
-      reply.postMessage({ value: execute(request) });
+      reply.postMessage({ value: execute(request, lockDeadline) });
     } catch (error) {
       reply.postMessage({
         error: error instanceof Error ? error.message : "Pause journal failed.",
+        busy: isBusy(error),
       });
     } finally {
       reply.close();

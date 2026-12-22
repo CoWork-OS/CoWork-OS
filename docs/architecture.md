@@ -540,7 +540,7 @@ SQLite is owned by worker threads by default in the desktop app, the daemon and 
   - The reporting reader runs heavy reports and the mailbox reads.
   - The memory FTS worker runs lexical recall.
   - Neither falls back to host SQL or returns an empty success.
-- **Connector pause worker** owns the profile's separate `connector-pause.sqlite` journal. Desktop requests are asynchronous. Synchronous transport handoffs wait for a bounded worker acknowledgement and release the SQLite writer lock immediately after submission. A missing acknowledgement stops dispatch and requires reconciliation.
+- **Connector pause worker** owns the profile's separate `connector-pause.sqlite` journal. Desktop requests are asynchronous. Synchronous transport handoffs wait for a bounded worker acknowledgement and release the SQLite writer lock immediately after submission. A missing acknowledgement stops dispatch and requires reconciliation. Lock waits within one request share a deadline that ends before the caller stops waiting. Asynchronous requests retry in short attempts, so they do not hold up a handoff.
 - **Host thread:**
   - The host bootstraps and migrates the schema, then starts the workers.
   - It keeps only the reviewed exceptions listed in `scripts/qa/sqlite-audit-rules.json`, each with an owner: the daemon hot path, synchronous settings saves and the vault commit, service schema DDL, and one-time startup migrations.

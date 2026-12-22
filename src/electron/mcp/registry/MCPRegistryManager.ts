@@ -24,6 +24,7 @@ import { MCPSettingsManager } from "../settings";
 import { assertMcpServerNotBlocked } from "../connector-policy";
 import { HOSTED_MCP_SERVERS } from "./hosted-mcp-servers";
 import { getUserDataDir } from "../../utils/user-data-dir";
+import { getInstallRoot } from "../../utils/install-root";
 
 // Cache duration in milliseconds (15 minutes)
 const REGISTRY_CACHE_DURATION = 15 * 60 * 1000;
@@ -267,7 +268,7 @@ function isPackagedElectronApp(): boolean {
 function getConnectorScriptPath(connectorName: string): string {
   const baseDir = isPackagedElectronApp()
     ? path.join(process.resourcesPath, "connectors")
-    : path.join(process.cwd(), "connectors");
+    : path.join(getInstallRoot(), "connectors");
   return path.join(baseDir, connectorName, "dist", "index.js");
 }
 

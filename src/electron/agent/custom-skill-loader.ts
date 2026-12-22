@@ -32,6 +32,7 @@ import { SkillEligibilityChecker, getSkillEligibilityChecker } from "./skill-eli
 import { getSkillRegistry as _getSkillRegistry } from "./skill-registry";
 import { InputSanitizer } from "./security";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { getInstallRoot } from "../utils/install-root";
 import { isStaleBundledSnapshot } from "./skill-lineage";
 import { createLogger } from "../utils/logger";
 import {
@@ -196,7 +197,7 @@ export class CustomSkillLoader {
     } else {
       this.bundledSkillsDir = isPackagedElectronApp()
         ? path.join(process.resourcesPath || "", SKILLS_FOLDER_NAME)
-        : path.join(process.cwd(), "resources", SKILLS_FOLDER_NAME);
+        : path.join(getInstallRoot(), "resources", SKILLS_FOLDER_NAME);
     }
 
     // Managed skills directory (from registry)

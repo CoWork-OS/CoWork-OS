@@ -17,6 +17,7 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import { SecureSettingsRepository, type LoadStatus } from "../database/SecureSettingsRepository";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { getInstallRoot } from "../utils/install-root";
 import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
 import { mcpReadReviewRoute, mcpReadReviewVersion } from "./configuration-authority";
@@ -62,7 +63,7 @@ function getConnectorScriptPathForCurrentRuntime(connectorName: string): string 
     Boolean(electronApp?.isPackaged) && typeof (process as Any).resourcesPath === "string";
   const baseDir = isPackaged
     ? path.join((process as Any).resourcesPath, "connectors")
-    : path.join(process.cwd(), "connectors");
+    : path.join(getInstallRoot(), "connectors");
   return path.join(baseDir, connectorName, "dist", "index.js");
 }
 

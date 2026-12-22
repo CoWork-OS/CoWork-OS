@@ -32,7 +32,7 @@ See [Enterprise Connectors](enterprise-connectors.md).
 - **Command line.** A standalone Linux x64 build of `cowork` brings its own Node.js. `cowork run` can set the reasoning effort, context window and reply limit for one task, and record the run as a trajectory file. See the [CLI guide](cli.md).
 - **Design and bots.** Save your taste in **Settings > Personality > Taste**, and give a bot examples of finished work to match.
 - **Games.** An optional [game brief](game-brief.md) tells CoWork how to start and check the game in a workspace.
-- **Models.** GPT-6.3 Astra, and presets for Atlas Cloud, Atlara, Hopscotch, bf16.ai and Cheaper Inference. See [Models and Access](providers.md).
+- **Models.** GPT-6.3 Astra, and presets for Atlas Cloud, Atlara, Hopscotch, bf16.ai, Cheaper Inference and Scrokroad. See [Models and Access](providers.md).
 
 The [changelog](changelog.md) lists everything, including fixes.
 

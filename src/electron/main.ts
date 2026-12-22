@@ -238,6 +238,7 @@ import {
 import { PermissionSettingsManager } from "./security/permission-settings-manager";
 import { openExternalIfSafe } from "./security/safe-external-url";
 import { MCPRegistryManager } from "./mcp/registry/MCPRegistryManager";
+import { shutdownMemoryHostEndpoint } from "./mcp/host/memory-host-endpoint";
 import {
   ChronicleCaptureService,
   ChronicleMemoryService,
@@ -5317,6 +5318,7 @@ if (isMacSafeStorageMigrationWorker) {
           },
         },
         { name: "control plane", run: () => shutdownControlPlane() },
+        { name: "memory endpoint", run: () => shutdownMemoryHostEndpoint() },
         {
           name: "MCP Events",
           run: async () => {

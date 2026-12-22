@@ -123,6 +123,8 @@ export function linkedSourceBadge(source: LinkedMemorySourceStatus): {
   if (source.state === "indexing") return { tone: "neutral", label: "Indexing" };
   if (source.state === "cloning") return { tone: "neutral", label: "Cloning" };
   if (source.state === "error") return { tone: "warning", label: "Check" };
+  // Still searched, so it recovers by itself; the note below the name says what went wrong.
+  if (linkedSourceLastErrorNote(source)) return { tone: "warning", label: "Search failed" };
   return { tone: "success", label: "Ready" };
 }
 

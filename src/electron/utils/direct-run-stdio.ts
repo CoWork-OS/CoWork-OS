@@ -24,7 +24,14 @@ routeDirectJsonDiagnostics(process.argv, console);
 /** The direct runner flag of `cowork mcp serve --memory`: stdout carries MCP messages only. */
 export const MEMORY_MCP_SERVE_FLAG = "--memory-mcp-serve";
 
-let protocolStdout: ((line: string) => void) | null = null;
+/**
+ * The reserved writer is kept on globalThis, not in this module: an installed `cowork` loads two
+ * compiled copies of this file in one process (dist/electron from main.ts, then dist/cli from
+ * direct-run). The second copy must find the writer the first one reserved; reserving again
+ * would capture the already redirected stdout and send every reply to stderr.
+ */
+const PROTOCOL_STDOUT = Symbol.for("cowork.direct-run.protocol-stdout");
+const shared = globalThis as { [PROTOCOL_STDOUT]?: (line: string) => void };
 
 export function isDirectMemoryMcpServe(argv: readonly string[]): boolean {
   return (
@@ -44,9 +51,9 @@ export function reserveStdoutForProtocol(
   stdout: Pick<NodeJS.WriteStream, "write"> = process.stdout,
   stderr: Pick<NodeJS.WriteStream, "write"> = process.stderr,
 ): void {
-  if (!isDirectMemoryMcpServe(argv) || protocolStdout) return;
+  if (!isDirectMemoryMcpServe(argv) || shared[PROTOCOL_STDOUT]) return;
   const realWrite = stdout.write.bind(stdout) as (chunk: string) => boolean;
-  protocolStdout = (line) => {
+  shared[PROTOCOL_STDOUT] = (line) => {
     realWrite(line);
   };
   stdout.write = stderr.write.bind(stderr) as NodeJS.WriteStream["write"];
@@ -57,7 +64,7 @@ export function reserveStdoutForProtocol(
 
 /** The protocol writer reserved above, or null when stdout was not reserved. */
 export function protocolStdoutWriter(): ((line: string) => void) | null {
-  return protocolStdout;
+  return shared[PROTOCOL_STDOUT] ?? null;
 }
 
 reserveStdoutForProtocol(process.argv, console);

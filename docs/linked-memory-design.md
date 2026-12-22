@@ -270,6 +270,11 @@ round trip, stdout reserved for protocol lines) and
   used" entries; never the query or results. A workspace-scoped client logs to that workspace;
   a global one to the temporary workspace when it exists, otherwise to the app log. Clients are
   named by token, `stdio: cowork mcp serve` or `cli: cowork memory search`.
+- **Quitting.** The endpoint is a quit step: it stops listening and cuts open connections before
+  the database closes, so a stalled client cannot hold up the app.
+- **Installed check.** `scripts/qa/release-cli-surface-smoke.mjs` runs `cowork memory search` and
+  `cowork mcp serve --memory` from an installed package. An install loads two compiled copies of
+  `direct-run-stdio.ts`; the reserved stdout is shared between them.
 - **Not yet.** No sidebar notice, Hub row or per-token audit view; the stdio server has no
   token of its own (whoever can run `cowork` as this user already has the profile).
 

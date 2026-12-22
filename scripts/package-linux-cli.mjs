@@ -104,6 +104,7 @@ Version: ${version}
 Node.js: ${process.version} (included)
 
 Needs glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9). Nothing else has to be installed.
+The Monty script tools and policies need glibc 2.38 (Ubuntu 24.04, Debian 13).
 
 \`\`\`bash
 export OPENAI_COMPATIBLE_API_KEY=your_key_here

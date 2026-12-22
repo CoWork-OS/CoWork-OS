@@ -24,8 +24,11 @@ const MODEL = "fixture-model";
 const API_KEY = "fixture-key";
 const FILE_CONTENT = "HELLO_FROM_FIXTURE";
 const COMMAND_OUTPUT = "COMMAND_FROM_FIXTURE";
-/** These load their native file on import. SQLite does so when the CLI opens its database. */
-const NATIVE_MODULES = ["@napi-rs/canvas", "@pydantic/monty"];
+/**
+ * The oldest glibc 2.x that each native module needs, as documented in docs/cli.md. These load
+ * their native file on import. SQLite does so when the CLI opens its database.
+ */
+const NATIVE_MODULES = { "@napi-rs/canvas": 34, "@pydantic/monty": 38 };
 const REQUIRED_FILES = [
   "INSTALL.md",
   "LICENSE",
@@ -237,12 +240,15 @@ async function main() {
       await fs.access(path.join(packageRoot, relativePath));
     await assert.rejects(fs.access(path.join(packageRoot, "node_modules", "electron")));
 
-    // The task below does not use these, and each has its own glibc requirement.
+    // The task below does not use these.
+    const glibc = Number(process.report.getReport().header.glibcVersionRuntime.split(".")[1]);
+    const loadable = Object.keys(NATIVE_MODULES).filter((name) => NATIVE_MODULES[name] <= glibc);
     await runCli(
       path.join(packageRoot, "runtime/bin/node"),
-      ["--input-type=module", "--eval", NATIVE_MODULES.map((name) => `import "${name}";`).join("")],
+      ["--input-type=module", "--eval", loadable.map((name) => `import "${name}";`).join("")],
       { cwd: packageRoot },
     );
+    console.log(`[linux-cli-smoke] glibc 2.${glibc} loads ${loadable.join(" and ")}`);
 
     // People link the command from a folder on their PATH.
     const launcher = path.join(tempRoot, "cowork");

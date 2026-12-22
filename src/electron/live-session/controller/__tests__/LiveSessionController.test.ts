@@ -1062,7 +1062,11 @@ describe("readiness", () => {
   const jev = { decider: { id: "typesafe-jev" as const, jevRoute: "typesafe" as const } };
 
   it("reports what is missing without returning secrets", async () => {
-    const h = harness({ permissions: { screenRecording: false }, credentials: { openai: "" } });
+    const h = harness({
+      settings: { lifetimeCapUsd: 20 },
+      permissions: { screenRecording: false },
+      credentials: { openai: "" },
+    });
     const readiness = await h.controller.readiness();
     expect(readiness).toMatchObject({
       enabled: true,

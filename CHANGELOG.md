@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Standalone Linux command line](docs/cli.md#first-run): `cowork` for Linux x64 with its own Node.js, for containers and CI jobs that have neither Node.js nor npm.
 - `cowork run --trajectory <file>` [records what the agent did](docs/cli.md#recording-a-run-as-a-trajectory) as an ATIF document that evaluation tools can read.
 - `cowork run` can set the [reasoning effort, context window and reply limit](docs/cli.md#choosing-the-model-for-one-run) for one task, and send earlier reasoning back to custom endpoints that expect it.
 - [Live session](docs/live-session.md) (macOS): press Control+Shift+L in an app and say what you want. CoWork does it in that app while you watch, without talking, and then waits for your next request; your keyboard and mouse always come first. It replies only to answer a question, ask you back or say something failed, in the pill, or out loud with **Speak replies** on. Turn it on in **Settings > Voice Mode > Live session**, pick the voice model and quick checks, and set spending caps. Risky actions wait for a click. When a request needs your pointer, such as a click or a drag in a web page or drawing, CoWork asks once per session to use your mouse and keyboard, and pauses the moment you touch them. With the mouse allowed, a request can move the session to another app ("put these in Reminders"); a blue dot marks each pointer action's point, and an amber ring marks what a confirmation waits on. The [Live session guide](docs/live-session-guide.md) walks through a first session with examples of what to say.
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cowork run` finds its bundled skills, plugin packs and connectors when it is started in another folder.
 - A task that saved the requested file no longer ends as partly done when a command runs after the save.
 - Mentioning an external agent in a question or quoted text no longer triggers delegation. The first task can be retried after a lost response without creating a second task or team.
 - A long summary or a file from earlier work can no longer satisfy a failed write. A partial result, missing required verification or explicit provider refusal keeps dependent work blocked.

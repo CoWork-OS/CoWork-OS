@@ -131,6 +131,8 @@
     "package:win:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=win",
     "package:linux:server": "npm run numbat:build -- --target=linux-x64 && npm run build:web && npm run build:daemon && npm run build:connectors && node scripts/package-linux-server.mjs",
     "package:linux:server:smoke": "node scripts/smoke-linux-server-package.mjs",
+    "package:linux:cli": "npm run build:cli && npm run build:connectors && node scripts/package-linux-cli.mjs",
+    "package:linux:cli:smoke": "node scripts/smoke-linux-cli-package.mjs",
     "fmt": "oxfmt --write src",
     "fmt:check": "oxfmt --check src",
     "lint": "oxlint src -c .oxlintrc.json --tsconfig tsconfig.json --max-warnings 0 && npm run -s lint:async-sqlite && npm run -s lint:path-containment",

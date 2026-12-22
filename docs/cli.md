@@ -53,6 +53,15 @@ npm install -g cowork-os
 cowork
 ```
 
+On Linux x64 without Node.js, npm or Electron, such as a container or a CI job, unpack the standalone package from the [GitHub release](https://github.com/CoWork-OS/CoWork-OS/releases). It has its own Node.js and needs only glibc 2.28 or later:
+
+```bash
+tar -xzf cowork-os-cli-linux-x64-v<version>.tar.gz
+cowork-os-cli-linux-x64-v<version>/bin/cowork --version
+```
+
+`bin/cowork` can be linked from a folder on your PATH. The package holds the command line with its skills and connectors, not the desktop app, the daemon or a browser for browser automation. In a container that is itself the boundary, `cowork run` with `--access-profile full_access` runs commands directly; see [Access profiles](access-profiles.md).
+
 From a source checkout:
 
 ```bash

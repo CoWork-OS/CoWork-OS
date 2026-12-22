@@ -818,7 +818,7 @@ function buildStructuredInputSelectionMessage(
       selection = otherText;
     }
 
-    lines.push(`- ${label}: ${truncate(selection || "no selection recorded", 220)}`);
+    lines.push(`- ${label}: ${truncate(selection || "skipped", 220)}`);
   }
 
   return lines.join("\n");

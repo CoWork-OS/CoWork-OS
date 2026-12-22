@@ -97,6 +97,44 @@ describe("AgentDaemon structured input requests", () => {
     );
   });
 
+  it("records a question left without an answer as skipped", async () => {
+    const repo = createInMemoryInputRequestRepo("req-skip-1");
+    const daemonLike = {
+      inputRequestRepo: repo,
+      taskRepo: { findById: vi.fn().mockReturnValue({ id: "task-1", status: "paused" }) },
+      pendingInputRequests: new Map(),
+      updateTask: vi.fn(),
+      logEvent: vi.fn(),
+      sendMessage: vi.fn(),
+    } as Any;
+    const options = [
+      { label: "Now", description: "Ship today." },
+      { label: "Later", description: "Ship next week." },
+    ];
+    const requestPromise = AgentDaemon.prototype.requestUserInput.call(daemonLike, "task-1", {
+      questions: [
+        { header: "Mode", id: "mode", question: "How should this be delivered?", options },
+        { header: "Timing", id: "timing", question: "When should it ship?", options },
+      ],
+    });
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+
+    await AgentDaemon.prototype.respondToInputRequest.call(daemonLike, {
+      requestId: "req-skip-1",
+      status: "submitted",
+      answers: { timing: { optionLabel: "Later" } },
+    });
+
+    expect(daemonLike.logEvent).toHaveBeenCalledWith(
+      "task-1",
+      "assistant_message",
+      expect.objectContaining({ message: "You chose:\n- Mode: skipped\n- Timing: Later" }),
+    );
+    await expect(requestPromise).resolves.toEqual(
+      expect.objectContaining({ answers: { timing: { optionLabel: "Later" } } }),
+    );
+  });
+
   it("surfaces a required approval as an assistant message and inline input", async () => {
     const repo = createInMemoryInputRequestRepo("req-approval-1");
     const runtime = {

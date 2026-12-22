@@ -56,6 +56,28 @@ describe("TaskStatusStrip", () => {
     expect(recovered).not.toContain("Old failure");
   });
 
+  it("says only that it needs the person while a question or approval is open", () => {
+    const render = (overrides: Partial<TaskStatusStripViewModel>, asking = false) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model(overrides),
+          activityGroups: [],
+          outcomeMetrics: [],
+          asking,
+        }),
+      );
+    const question = render({ state: "waiting_for_input", primaryLabel: "Needs your input" });
+    expect(question).toContain('<span class="needs-input-status-label">Needs your input</span>');
+    expect(question).not.toContain("Reviewing findings");
+    expect(question).not.toContain("18 sources");
+    expect(
+      render({ state: "waiting_for_approval", primaryLabel: "Needs approval" }, true),
+    ).toContain('<span class="needs-input-status-label">Needs approval</span>');
+    // A teammate's question can be open while this run still works.
+    expect(render({}, true)).toContain("Needs your input");
+    expect(render({})).toContain("Step 2 / 5");
+  });
+
   it("renders an accessible compact control without a prose-derived metric", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {

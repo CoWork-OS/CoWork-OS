@@ -58,6 +58,8 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
     expect(mainContent).toMatch(
       /const showTaskStrip =\s*taskStatusStripEnabled && !isBotConversation && taskStatusStripModel\.visible;/,
     );
-    expect(mainContent).toMatch(/showTaskStrip && \(\s*<div className="composer-status-strip">/);
+    expect(mainContent).toMatch(
+      /showTaskStrip && \(\s*<div\s+className=\{`composer-status-strip\$\{/,
+    );
   });
 });

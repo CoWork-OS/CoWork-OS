@@ -167,6 +167,8 @@ export type SettingsCategory =
   | "bot-examples"
   // Linked memory sources: notes kept elsewhere that recall searches read-only.
   | "linked-memory"
+  // API keys (or vault references) of hosted linked memory sources, keyed by source id.
+  | "linked-memory-secrets"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"

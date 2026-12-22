@@ -16,6 +16,7 @@ import type { GitRunner } from "../../memory/repo/memory-repo-git";
 import { normalizeLinkedMemorySettings } from "../../settings/linked-memory-settings";
 import { createLinkedMemoryIpcHandlers } from "../linked-memory-handlers";
 import type { McpLinkedServerView } from "../../memory/linked/McpLinkedSource";
+import { MemoryLinkedMemorySecretStore } from "../../settings/linked-memory-secrets";
 
 const tempDirs: string[] = [];
 function tempDir(): string {
@@ -592,5 +593,282 @@ describe("linked memory IPC handlers: remote sources", () => {
     })) as { hits: Array<{ file: string; title: string }> };
     expect(search.hits[0]).toMatchObject({ file: "d1", title: "Falcon" });
     expect(calls).toEqual([{ tool: "search_docs", args: { query: "falcon" } }]);
+  });
+});
+
+describe("linked memory IPC handlers: hosted presets", () => {
+  const KEY = "sm_live_0123456789abcdefABCDEF";
+  const NEW_KEY = "sm_live_ZYXWVUTSRQPONMLKJIHGFEDCBA";
+  const AGENT = "agent-0b9f8a1c-2d3e-4f50-8a6b-7c8d9e0f1a2b";
+  let stored: LinkedMemorySettings;
+  let listeners: Array<(settings: LinkedMemorySettings) => void>;
+  let registry: LinkedMemoryRegistry | null;
+  let secrets: MemoryLinkedMemorySecretStore;
+  let servers: McpLinkedServerView[];
+  let handlers: ReturnType<typeof createLinkedMemoryIpcHandlers>;
+  let requests: Array<{ url: string; auth?: string }>;
+
+  beforeEach(() => {
+    stored = { sources: [] };
+    listeners = [];
+    registry = null;
+    secrets = new MemoryLinkedMemorySecretStore();
+    requests = [];
+    const queryTool = {
+      name: "query",
+      annotations: { readOnlyHint: true },
+      inputSchema: { properties: { query: { type: "string" } }, required: ["query"] },
+      disabled: false,
+      asksFirst: false,
+      readOnly: true,
+    };
+    servers = [
+      {
+        id: "gbrain",
+        name: "gbrain",
+        enabled: true,
+        connected: true,
+        tools: [queryTool, { ...queryTool, name: "put_page", annotations: undefined }],
+      },
+    ];
+    const makeRegistry = () =>
+      new LinkedMemoryRegistry({
+        loadSettings: () => stored,
+        onSettingsSaved: (fn) => {
+          listeners.push(fn);
+          return () => undefined;
+        },
+        watch: false,
+        secrets: () => secrets,
+        resolveKey: async (value) => value,
+        fetch: async (url, init) => {
+          const headers = (init.headers ?? {}) as Record<string, string>;
+          requests.push({ url, auth: headers.Authorization });
+          return new Response(
+            JSON.stringify({ results: [{ id: "mem_1", memory: "Falcon budget is 40k." }] }),
+            { status: 200 },
+          );
+        },
+        mcpBridge: () => ({
+          server: (id) => servers.find((entry) => entry.id === id) ?? null,
+          call: async () => ({ content: [] }),
+        }),
+      });
+    handlers = createLinkedMemoryIpcHandlers({
+      registry: () => (registry ??= makeRegistry()),
+      loadSettings: () => stored,
+      saveSettings: (settings) => {
+        stored = normalizeLinkedMemorySettings(settings);
+        for (const listener of listeners) listener(stored);
+        return stored;
+      },
+      pickPath: async () => {
+        throw new Error("no picker for hosted sources");
+      },
+      openPath: async () => "",
+      memoryFolderReady: () => true,
+      mcpServers: () => servers,
+      secrets: () => secrets,
+      checkRateLimit: () => undefined,
+      now: () => 42,
+    });
+  });
+
+  afterEach(async () => {
+    await registry?.dispose();
+  });
+
+  const call = (channel: string, payload?: unknown) => handlers[channel](payload);
+  const add = (payload: Record<string, unknown>) => call(IPC_CHANNELS.LINKED_MEMORY_ADD, payload);
+
+  it("rejects extra fields and bad keys before anything is stored, never echoing the key", async () => {
+    const base = { kind: "supermemory", namespace: "work_notes" };
+    for (const payload of [
+      { ...base, apiKey: KEY, path: "/etc" },
+      { ...base, apiKey: KEY, secretRef: "op://x/y/z" },
+      { ...base, apiKey: `${KEY} ` },
+      { ...base, apiKey: `${KEY}\n` },
+      { ...base, apiKey: "k".repeat(501) },
+      { ...base, apiKey: "short" },
+      { ...base },
+      { kind: "letta", agentId: AGENT, apiKey: KEY, baseUrl: "https://a.com", extra: 1 },
+      { kind: "folder", apiKey: KEY },
+      { kind: "mcp", mcpServerId: "gbrain", searchTool: "query", preset: "other" },
+    ]) {
+      const failure = await add(payload).catch((error: Error) => error);
+      expect(failure, JSON.stringify(Object.keys(payload))).toBeInstanceOf(Error);
+      expect((failure as Error).message).not.toContain(KEY);
+    }
+    expect(stored.sources).toHaveLength(0);
+    expect(secrets.has("anything")).toBe(false);
+  });
+
+  it("adds Supermemory with the key stored apart and returns only hasSecret", async () => {
+    expect(await add({ kind: "supermemory", namespace: "a b", apiKey: KEY })).toEqual({
+      error: expect.stringMatching(/namespace/),
+    });
+    const added = (await add({ kind: "supermemory", namespace: "work_notes", apiKey: KEY })) as {
+      source: Record<string, unknown> & { id: string };
+    };
+    expect(added.source).toMatchObject({
+      name: "Supermemory",
+      kind: "supermemory",
+      namespace: "work_notes",
+      state: "ready",
+      service: "Supermemory",
+      hasSecret: true,
+    });
+    expect(secrets.get(added.source.id)).toBe(KEY);
+    expect(JSON.stringify(added)).not.toContain(KEY);
+    expect(JSON.stringify(stored)).not.toContain(KEY);
+    expect(JSON.stringify(await call(IPC_CHANNELS.LINKED_MEMORY_LIST))).not.toContain(KEY);
+    expect(await add({ kind: "supermemory", namespace: "work_notes", apiKey: KEY })).toEqual({
+      error: 'That namespace is already linked as "Supermemory".',
+    });
+
+    const search = (await call(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, {
+      id: added.source.id,
+      query: "falcon",
+    })) as { hits: Array<{ file: string }> };
+    expect(search.hits[0].file).toBe("mem_1");
+    expect(requests).toEqual([
+      { url: "https://api.supermemory.ai/ns/work_notes/search", auth: `Bearer ${KEY}` },
+    ]);
+
+    // Replace key: stored, never returned, used for the next search.
+    await expect(
+      call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, { id: added.source.id, apiKey: "bad key x" }),
+    ).rejects.toThrow();
+    const replaced = await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, {
+      id: added.source.id,
+      apiKey: NEW_KEY,
+    });
+    expect(JSON.stringify(replaced)).not.toContain(NEW_KEY);
+    expect(replaced).toMatchObject({ source: { hasSecret: true } });
+    expect(secrets.get(added.source.id)).toBe(NEW_KEY);
+    await call(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, { id: added.source.id, query: "falcon" });
+    expect(requests[1].auth).toBe(`Bearer ${NEW_KEY}`);
+
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_OPEN, { id: added.source.id })).rejects.toThrow(
+      /nothing to open/,
+    );
+    await call(IPC_CHANNELS.LINKED_MEMORY_REMOVE, { id: added.source.id });
+    expect(stored.sources).toHaveLength(0);
+    expect(secrets.has(added.source.id)).toBe(false);
+  });
+
+  it("adds Letta with base URL rules, needing a key only for Letta Cloud", async () => {
+    expect(await add({ kind: "letta", agentId: AGENT })).toEqual({ error: "Enter the API key." });
+    expect(
+      await add({
+        kind: "letta",
+        agentId: AGENT,
+        apiKey: KEY,
+        baseUrl: "http://letta.example.com",
+      }),
+    ).toEqual({ error: expect.stringMatching(/https/) });
+    expect(
+      await add({ kind: "letta", agentId: "agent-1", apiKey: KEY, baseUrl: "https://a.com" }),
+    ).toEqual({ error: expect.stringMatching(/agent id/) });
+    const cloud = (await add({ kind: "letta", agentId: AGENT, apiKey: KEY })) as {
+      source: Record<string, unknown>;
+    };
+    expect(cloud.source).toMatchObject({
+      kind: "letta",
+      baseUrl: "https://api.letta.com",
+      agentId: AGENT,
+      hasSecret: true,
+      service: "Letta",
+    });
+    const local = (await add({
+      kind: "letta",
+      agentId: AGENT,
+      baseUrl: "http://localhost:8283/",
+    })) as { source: Record<string, unknown> & { id: string } };
+    expect(local.source).toMatchObject({
+      baseUrl: "http://localhost:8283",
+      hasSecret: false,
+      state: "ready",
+    });
+    expect(secrets.has(local.source.id)).toBe(false);
+    expect(JSON.stringify(stored)).not.toContain(KEY);
+  });
+
+  it("never stores a key for a Letta server on plain http", async () => {
+    expect(
+      await add({ kind: "letta", agentId: AGENT, apiKey: KEY, baseUrl: "http://localhost:8283" }),
+    ).toEqual({ error: expect.stringMatching(/Use https to send an API key/) });
+    const local = (await add({
+      kind: "letta",
+      agentId: AGENT,
+      baseUrl: "http://localhost:8283",
+    })) as { source: { id: string } };
+    expect(
+      await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, { id: local.source.id, apiKey: KEY }),
+    ).toEqual({ error: expect.stringMatching(/Use https to send an API key/) });
+    expect(secrets.has(local.source.id)).toBe(false);
+  });
+
+  it("validates an update before storing a replacement key", async () => {
+    const added = (await add({ kind: "supermemory", namespace: "work_notes", apiKey: KEY })) as {
+      source: { id: string };
+    };
+    expect(
+      await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, {
+        id: added.source.id,
+        name: "   ",
+        apiKey: NEW_KEY,
+      }),
+    ).toEqual({ error: "Give the source a name." });
+    expect(secrets.get(added.source.id)).toBe(KEY);
+  });
+
+  it("prunes keys of sources no longer in the saved settings", async () => {
+    const added = (await add({ kind: "supermemory", namespace: "work_notes", apiKey: KEY })) as {
+      source: { id: string };
+    };
+    // A key left behind (a failed delete) and a stored entry the normaliser drops on load.
+    secrets.set("orphan-1", KEY);
+    stored = {
+      sources: [
+        ...stored.sources,
+        { id: "bad-1", name: "Bad", kind: "letta", path: "", enabled: true, createdAt: 0 },
+      ],
+    };
+    secrets.set("bad-1", KEY);
+    stored = normalizeLinkedMemorySettings(stored);
+    await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, { id: added.source.id, enabled: false });
+    expect(secrets.has("orphan-1")).toBe(false);
+    expect(secrets.has("bad-1")).toBe(false);
+    expect(secrets.get(added.source.id)).toBe(KEY);
+
+    // A prune that fails on Remove is logged, not thrown, and the next save catches up.
+    const prune = vi.spyOn(secrets, "prune").mockImplementationOnce(() => {
+      throw new Error("keychain locked");
+    });
+    await expect(call(IPC_CHANNELS.LINKED_MEMORY_REMOVE, { id: added.source.id })).resolves.toEqual(
+      { success: true },
+    );
+    expect(secrets.has(added.source.id)).toBe(true);
+    await add({ kind: "supermemory", namespace: "other_ns", apiKey: NEW_KEY });
+    expect(secrets.has(added.source.id)).toBe(false);
+    prune.mockRestore();
+  });
+
+  it("refuses a key on kinds that do not use one", async () => {
+    const gbrain = (await add({
+      kind: "mcp",
+      mcpServerId: "gbrain",
+      searchTool: "query",
+      preset: "gbrain",
+    })) as { source: Record<string, unknown> & { id: string } };
+    expect(gbrain.source).toMatchObject({ name: "GBrain", preset: "gbrain", searchTool: "query" });
+    expect(
+      await call(IPC_CHANNELS.LINKED_MEMORY_UPDATE, { id: gbrain.source.id, apiKey: KEY }),
+    ).toEqual({ error: "This source does not use an API key." });
+    expect(secrets.has(gbrain.source.id)).toBe(false);
+    expect(
+      await add({ kind: "mcp", mcpServerId: "gbrain", searchTool: "put_page", preset: "gbrain" }),
+    ).toEqual({ error: expect.stringMatching(/changes data/) });
   });
 });

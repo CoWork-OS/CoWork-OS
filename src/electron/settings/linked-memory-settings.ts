@@ -8,11 +8,17 @@
  * names of its mapped search and read tools (write-like names refused), a `notion` source
  * keeps nothing beyond its name. Neither ever stores a key or token: Notion's key stays in
  * the Notion integration's own settings, an MCP server's auth in the MCP settings.
+ *
+ * Hosted presets (step 4): a `supermemory` source keeps its namespace, a `letta` source its
+ * server URL and agent id, an `mcp` source may carry `preset: "gbrain"`. Their API keys are
+ * never kept here: they live in the separate `linked-memory-secrets` row
+ * (linked-memory-secrets.ts), and any key-like field in this row is dropped on load.
  */
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import {
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
+  LINKED_MEMORY_MCP_PRESETS,
   LINKED_MEMORY_SOURCE_KINDS,
   isLinkedMemoryRemoteKind,
   type LinkedMemorySettings,
@@ -22,6 +28,12 @@ import {
 import { createLogger } from "../utils/logger";
 import { linkedGitBranchProblem, linkedGitRemoteProblem } from "../memory/linked/linked-git";
 import { linkedMcpServerIdProblem, linkedMcpToolNameProblem } from "../memory/linked/linked-remote";
+import {
+  lettaAgentIdProblem,
+  lettaBaseUrlProblem,
+  normalizeLettaBaseUrl,
+  supermemoryNamespaceProblem,
+} from "../memory/linked/linked-hosted";
 
 const logger = createLogger("LinkedMemorySettings");
 const CATEGORY = "linked-memory";
@@ -59,7 +71,12 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
     }
     git = { remoteUrl, ...(branch ? { branch } : {}) };
   }
-  let mcp: { mcpServerId: string; searchTool: string; readTool?: string } | null = null;
+  let mcp: {
+    mcpServerId: string;
+    searchTool: string;
+    readTool?: string;
+    preset?: (typeof LINKED_MEMORY_MCP_PRESETS)[number];
+  } | null = null;
   if (kind === "mcp") {
     const { mcpServerId, searchTool, readTool } = entry;
     if (linkedMcpServerIdProblem(mcpServerId) || linkedMcpToolNameProblem(searchTool)) {
@@ -70,6 +87,21 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
       mcpServerId: mcpServerId as string,
       searchTool: searchTool as string,
       ...(typeof readTool === "string" ? { readTool } : {}),
+      ...((LINKED_MEMORY_MCP_PRESETS as readonly unknown[]).includes(entry.preset)
+        ? { preset: entry.preset as (typeof LINKED_MEMORY_MCP_PRESETS)[number] }
+        : {}),
+    };
+  }
+  let hosted: { namespace: string } | { baseUrl: string; agentId: string } | null = null;
+  if (kind === "supermemory") {
+    if (supermemoryNamespaceProblem(entry.namespace)) return null;
+    hosted = { namespace: (entry.namespace as string).trim() };
+  }
+  if (kind === "letta") {
+    if (lettaBaseUrlProblem(entry.baseUrl) || lettaAgentIdProblem(entry.agentId)) return null;
+    hosted = {
+      baseUrl: normalizeLettaBaseUrl(entry.baseUrl as string),
+      agentId: (entry.agentId as string).trim(),
     };
   }
   const workspaceIds = Array.isArray(entry.workspaceIds)
@@ -86,6 +118,7 @@ function normalizeSource(raw: unknown): LinkedMemorySourceSetting | null {
     path: sourcePath,
     ...git,
     ...mcp,
+    ...hosted,
     ...(isRemote && entry.allowInChannels === true ? { allowInChannels: true } : {}),
     enabled: entry.enabled !== false,
     ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
@@ -101,6 +134,8 @@ function locationKey(source: LinkedMemorySourceSetting): string {
   // One Notion source per profile: it searches the whole connected workspace.
   if (source.kind === "notion") return "notion:";
   if (source.kind === "mcp") return `mcp:${source.mcpServerId ?? ""}#${source.searchTool ?? ""}`;
+  if (source.kind === "supermemory") return `supermemory:${source.namespace ?? ""}`;
+  if (source.kind === "letta") return `letta:${source.baseUrl ?? ""}#${source.agentId ?? ""}`;
   return `path:${source.path}`;
 }
 

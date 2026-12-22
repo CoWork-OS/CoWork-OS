@@ -21,6 +21,14 @@ import { NotionLinkedSource, type NotionLinkedSourceOptions } from "./NotionLink
 import { defaultMcpLinkedBridge } from "./linked-mcp-bridge";
 import { NotionSettingsManager } from "../../settings/notion-manager";
 import { notionRequest } from "../../utils/notion-api";
+import { isLinkedMemoryKeyKind } from "../../../shared/linked-memory-types";
+import {
+  getLinkedMemorySecretStore,
+  type LinkedMemorySecretStore,
+} from "../../settings/linked-memory-secrets";
+import type { LinkedFetch } from "./HostedLinkedSource";
+import { SupermemoryLinkedSource } from "./SupermemoryLinkedSource";
+import { LettaLinkedSource } from "./LettaLinkedSource";
 
 const logger = createLogger("LinkedMemoryRegistry");
 
@@ -40,6 +48,12 @@ export interface LinkedMemoryRegistryDeps {
   mcpBridge?: () => McpLinkedBridge;
   /** The Notion integration's settings and request function (default the integration's). */
   notion?: Pick<NotionLinkedSourceOptions, "loadSettings" | "request">;
+  /** Where hosted sources' API keys are kept (default the encrypted secret row). */
+  secrets?: () => LinkedMemorySecretStore;
+  /** Turns a vault reference into a key (default the secret reference resolver). */
+  resolveKey?: (value: string) => Promise<string | undefined>;
+  /** fetch for hosted sources (default the global fetch). */
+  fetch?: LinkedFetch;
 }
 
 function sourceKey(setting: LinkedMemorySourceSetting): string {
@@ -53,6 +67,9 @@ function sourceKey(setting: LinkedMemorySourceSetting): string {
     setting.mcpServerId ?? "",
     setting.searchTool ?? "",
     setting.readTool ?? "",
+    setting.namespace ?? "",
+    setting.baseUrl ?? "",
+    setting.agentId ?? "",
     setting.allowInChannels === true ? "channels" : "",
   ].join("|");
 }
@@ -147,7 +164,13 @@ export class LinkedMemoryRegistry {
       truncated: false,
       lastIndexedAt: null,
     };
-    return { ...setting, ...snapshot, ...(setting.enabled ? {} : { state: "off" as const }) };
+    return {
+      ...setting,
+      ...snapshot,
+      ...(setting.enabled ? {} : { state: "off" as const }),
+      // Whether a key is stored; the key itself is never part of a status.
+      ...(isLinkedMemoryKeyKind(setting.kind) ? { hasSecret: this.hasSecret(setting.id) } : {}),
+    };
   }
 
   statuses(): LinkedMemorySourceStatus[] {
@@ -173,7 +196,37 @@ export class LinkedMemoryRegistry {
     }
   }
 
+  private secretStore(): LinkedMemorySecretStore {
+    return (this.deps.secrets ?? getLinkedMemorySecretStore)();
+  }
+
+  private hasSecret(id: string): boolean {
+    try {
+      return this.secretStore().has(id);
+    } catch {
+      return false;
+    }
+  }
+
   private createSource(setting: LinkedMemorySourceSetting): LinkedNotesSource {
+    if (setting.kind === "supermemory" || setting.kind === "letta") {
+      const hosted = {
+        id: setting.id,
+        name: setting.name,
+        allowInChannels: setting.allowInChannels,
+        // Read at call time, so "Replace key" takes effect without rebuilding the source.
+        loadKey: () => this.secretStore().get(setting.id),
+        resolveKey: this.deps.resolveKey,
+        fetch: this.deps.fetch,
+      };
+      return setting.kind === "supermemory"
+        ? new SupermemoryLinkedSource({ ...hosted, namespace: setting.namespace ?? "" })
+        : new LettaLinkedSource({
+            ...hosted,
+            baseUrl: setting.baseUrl ?? "",
+            agentId: setting.agentId ?? "",
+          });
+    }
     if (setting.kind === "notion") {
       return new NotionLinkedSource({
         id: setting.id,

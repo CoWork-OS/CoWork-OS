@@ -702,6 +702,7 @@ import { AnswerImageService } from "../answer-surfaces/AnswerImageService";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
 import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
+import { getLinkedMemorySecretStore } from "../settings/linked-memory-secrets";
 import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
 import { linkedMemoryCheckoutRoot, removeLinkedGitCheckout } from "../memory/linked/linked-git";
 import { mcpLinkedServerViews } from "../memory/linked/linked-mcp-bridge";
@@ -12046,6 +12047,8 @@ export async function setupIpcHandlers(
     // Remote sources reuse the Notion integration and the configured MCP servers.
     notionConnected: () => notionConnected(NotionSettingsManager.loadSettings()),
     mcpServers: () => mcpLinkedServerViews(),
+    // Supermemory and Letta API keys: encrypted, apart from the settings, never returned.
+    secrets: () => getLinkedMemorySecretStore(),
   });
 
   // Import a Hermes or OpenClaw home (Settings > Import, onboarding). The home folder is

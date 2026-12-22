@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  LETTA_CLOUD_BASE_URL,
+  LINKED_MEMORY_API_KEY_MAX,
+  LINKED_MEMORY_BASE_URL_MAX,
   LINKED_MEMORY_GIT_BRANCH_MAX,
   LINKED_MEMORY_GIT_URL_MAX,
   LINKED_MEMORY_KIND_LABELS,
+  LINKED_MEMORY_MCP_PRESET_LABELS,
   LINKED_MEMORY_MAX_SOURCES,
   LINKED_MEMORY_NAME_MAX,
   LINKED_MEMORY_SOURCE_KINDS,
   isLinkedMemoryRemoteKind,
+  type LinkedMemoryMcpPreset,
   type LinkedMemorySourceKind,
   type LinkedMemorySourceStatus,
 } from "../../../shared/linked-memory-types";
@@ -14,8 +19,12 @@ import { hasHostMethods } from "../../host/browser-capabilities";
 import {
   addLinkedSource,
   anyLinkedSourceIndexing,
+  gbrainSearchTool,
+  gbrainServers,
   isLinkedMemoryFull,
   isUnsupportedHostError,
+  LETTA_HTTPS_FOR_KEY,
+  lettaUrlIsHttps,
   LINKED_MEMORY_METHODS,
   LINKED_MEMORY_POLL_MS,
   linkedMemoryErrorMessage,
@@ -27,15 +36,18 @@ import {
   linkedSourceStatusLine,
   linkedSourceSyncNote,
   linkedSourceTruncatedNote,
+  linkedSourceUsesKey,
   loadLinkedMcpServers,
   openLinkedSource,
   refreshLinkedSource,
   removeLinkedSource,
+  replaceLinkedSourceKey,
   testSearchLinkedSource,
   updateLinkedSource,
   upsertLinkedSource,
   type LinkedActionOutcome,
   type LinkedGitAddInput,
+  type LinkedHostedAddInput,
   type LinkedMcpAddInput,
   type LinkedMcpServersState,
   type LinkedMemoryApi,
@@ -52,7 +64,26 @@ import "./linked-memory.css";
  * into CoWork's own folder and pulled on Refresh. Notion links the Notion integration; an MCP
  * server is linked by picking one of its tools to search with (and optionally one to read a
  * result). Both say that searches send the query to that service.
+ *
+ * Hosted presets: Supermemory (API key and namespace) and Letta (server, agent id, API key)
+ * are searched with the user's own key, which is sent to main once and never shown again
+ * ("Replace key" sends a new one). GBrain is linked through its MCP server: the form explains
+ * how to add that server and then picks its search tool like any MCP server.
  */
+
+/** What the add menu offers: a kind of source, or a preset of the MCP kind. */
+export type LinkedAddOption = LinkedMemorySourceKind | LinkedMemoryMcpPreset;
+
+const ADD_OPTIONS: readonly LinkedAddOption[] = LINKED_MEMORY_SOURCE_KINDS.flatMap((kind) =>
+  // GBrain sits just before the generic MCP server entry.
+  kind === "mcp" ? (["gbrain", "mcp"] as const) : [kind],
+);
+
+function addOptionLabel(option: LinkedAddOption): string {
+  return option === "gbrain"
+    ? LINKED_MEMORY_MCP_PRESET_LABELS.gbrain
+    : LINKED_MEMORY_KIND_LABELS[option];
+}
 
 export interface LinkedMemoryViewProps {
   sources: readonly LinkedMemorySourceStatus[];
@@ -64,7 +95,14 @@ export interface LinkedMemoryViewProps {
   /** A source id with an action in flight, or "add". */
   busy: string | null;
   feedback: LinkedMemoryFeedback;
-  onAdd: (kind: LinkedMemorySourceKind, git?: LinkedGitAddInput, mcp?: LinkedMcpAddInput) => void;
+  onAdd: (
+    kind: LinkedMemorySourceKind,
+    git?: LinkedGitAddInput,
+    mcp?: LinkedMcpAddInput,
+    hosted?: LinkedHostedAddInput,
+  ) => void;
+  /** Replace the stored API key of a Supermemory or Letta source. */
+  onReplaceKey?: (source: LinkedMemorySourceStatus, apiKey: string) => void;
   /** The Notion integration is connected (Settings > Integrations). */
   notionConnected?: boolean;
   /** The MCP servers offered in the add form, loaded when "MCP server" is chosen. */
@@ -73,8 +111,8 @@ export interface LinkedMemoryViewProps {
   onAllowInChannels?: (source: LinkedMemorySourceStatus, allowInChannels: boolean) => void;
   /** The server and tools selected in the MCP form at first (tests). */
   initialMcp?: Partial<LinkedMcpAddInput>;
-  /** The kind selected in the add row at first (default a folder of notes). */
-  initialAddKind?: LinkedMemorySourceKind;
+  /** The option selected in the add row at first (default a folder of notes). */
+  initialAddKind?: LinkedAddOption;
   onToggle: (source: LinkedMemorySourceStatus, enabled: boolean) => void;
   onPinInPrompt: (source: LinkedMemorySourceStatus, pinInPrompt: boolean) => void;
   onRename: (source: LinkedMemorySourceStatus, name: string) => void;
@@ -99,8 +137,15 @@ function LinkedSourceRow(props: {
   onRemove: LinkedMemoryViewProps["onRemove"];
   onTestSearch?: LinkedMemoryViewProps["onTestSearch"];
   onAllowInChannels?: LinkedMemoryViewProps["onAllowInChannels"];
+  onReplaceKey?: LinkedMemoryViewProps["onReplaceKey"];
 }) {
   const { source } = props;
+  const [replacingKey, setReplacingKey] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
+  // A Letta server on plain http (this computer) runs without a key: none can be added.
+  const usesKey =
+    linkedSourceUsesKey(source) &&
+    !(source.kind === "letta" && !lettaUrlIsHttps(source.baseUrl ?? ""));
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(source.name);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
@@ -122,6 +167,14 @@ function LinkedSourceRow(props: {
     setRenaming(false);
     if (next && next !== source.name) props.onRename(source, next);
     else setNameDraft(source.name);
+  };
+
+  const saveKey = () => {
+    const next = keyDraft.trim();
+    if (!next || !props.onReplaceKey) return;
+    props.onReplaceKey(source, next);
+    setKeyDraft("");
+    setReplacingKey(false);
   };
 
   const runSearch = async () => {
@@ -167,6 +220,9 @@ function LinkedSourceRow(props: {
           {truncated && <div className="settings-form-hint">{truncated}</div>}
           {syncNote && <div className="settings-form-hint linked-memory-warning">{syncNote}</div>}
           {lastError && <div className="settings-form-hint linked-memory-warning">{lastError}</div>}
+          {usesKey && source.hasSecret === false && (
+            <div className="settings-form-hint linked-memory-warning">No API key is stored.</div>
+          )}
           {service && (
             <div className="settings-form-hint linked-memory-notice">
               {linkedRemoteNotice(service)}
@@ -235,6 +291,20 @@ function LinkedSourceRow(props: {
         >
           Rename
         </button>
+        {usesKey && props.onReplaceKey && (
+          <button
+            type="button"
+            className="settings-button small"
+            aria-expanded={replacingKey}
+            disabled={props.busy}
+            onClick={() => {
+              setKeyDraft("");
+              setReplacingKey((open) => !open);
+            }}
+          >
+            Replace key
+          </button>
+        )}
         {props.onTestSearch && (
           <button
             type="button"
@@ -257,12 +327,47 @@ function LinkedSourceRow(props: {
         </button>
       </div>
 
+      {replacingKey && (
+        <div className="linked-memory-search" data-testid="linked-memory-replace-key">
+          <div className="memory-hub-stack-gap">
+            <input
+              className="settings-input"
+              type="password"
+              aria-label={`New API key for ${source.name}`}
+              placeholder="New API key or vault reference (op://...)"
+              value={keyDraft}
+              maxLength={LINKED_MEMORY_API_KEY_MAX}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setKeyDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") saveKey();
+                if (event.key === "Escape") setReplacingKey(false);
+              }}
+            />
+            <button
+              type="button"
+              className="settings-button small"
+              disabled={!keyDraft.trim() || props.busy}
+              onClick={saveKey}
+            >
+              Save key
+            </button>
+          </div>
+          <p className="settings-form-hint">
+            The key is stored encrypted on this computer and is not shown again.
+          </p>
+        </div>
+      )}
+
       {confirmingRemove && (
         <div className="linked-memory-confirm" role="group" aria-label="Confirm unlink">
           <span className="settings-form-hint">
             {isGit
               ? `Unlink "${source.name}"? CoWork stops searching it and deletes its own copy. The repository is not changed.`
-              : `Unlink "${source.name}"? CoWork stops searching it. Your files are not deleted.`}
+              : usesKey
+                ? `Unlink "${source.name}"? CoWork stops searching it and deletes its stored key. Nothing in ${service ?? "the service"} is changed.`
+                : `Unlink "${source.name}"? CoWork stops searching it. Your files are not deleted.`}
           </span>
           <div className="memory-hub-stack-gap">
             <button
@@ -343,12 +448,27 @@ function McpAddForm(props: {
   onRetry?: () => void;
   onAdd: (mcp: LinkedMcpAddInput) => void;
   initial?: Partial<LinkedMcpAddInput>;
+  /** A known service (GBrain): only its servers are offered, its search tool pre-selected. */
+  preset?: LinkedMemoryMcpPreset;
 }) {
-  const servers = props.state.status === "done" ? props.state.servers : [];
-  const [serverId, setServerId] = useState(props.initial?.mcpServerId ?? "");
-  const [searchTool, setSearchTool] = useState(props.initial?.searchTool ?? "");
+  const allServers = props.state.status === "done" ? props.state.servers : [];
+  const servers = props.preset === "gbrain" ? gbrainServers(allServers) : allServers;
+  // A preset picks its server and search tool (when the list is already loaded, or once it
+  // arrives), unless something is chosen.
+  const firstPresetServer = props.preset ? (servers[0] ?? null) : null;
+  const [serverId, setServerId] = useState(
+    props.initial?.mcpServerId ?? firstPresetServer?.id ?? "",
+  );
+  const [searchTool, setSearchTool] = useState(
+    props.initial?.searchTool ?? gbrainSearchTool(firstPresetServer),
+  );
   const [readTool, setReadTool] = useState(props.initial?.readTool ?? "");
   const server = servers.find((entry) => entry.id === serverId) ?? null;
+  useEffect(() => {
+    if (!firstPresetServer || serverId) return;
+    setServerId(firstPresetServer.id);
+    setSearchTool(gbrainSearchTool(firstPresetServer));
+  }, [firstPresetServer, serverId]);
   const searchable = server?.tools.filter((tool) => tool.searchable) ?? [];
   const readable = server?.tools.filter((tool) => tool.readable && tool.name !== searchTool) ?? [];
   // Listed, not selectable, with the reason (not read-only, write-like name, ...).
@@ -373,7 +493,9 @@ function McpAddForm(props: {
         </div>
       ) : servers.length === 0 ? (
         <p className="settings-form-hint">
-          No MCP servers are set up. Add one in Settings &gt; MCP Servers first.
+          {props.preset === "gbrain"
+            ? "No GBrain server is set up yet. Add it in Settings > MCP Servers (see above), then come back here."
+            : "No MCP servers are set up. Add one in Settings > MCP Servers first."}
         </p>
       ) : (
         <>
@@ -468,10 +590,11 @@ function McpAddForm(props: {
                   mcpServerId: server.id,
                   searchTool,
                   ...(readTool ? { readTool } : {}),
+                  ...(props.preset ? { preset: props.preset } : {}),
                 })
               }
             >
-              {props.busy ? "Linking…" : "Link server"}
+              {props.busy ? "Linking…" : props.preset ? "Link GBrain" : "Link server"}
             </button>
           </div>
           <p className="settings-form-hint">
@@ -486,9 +609,14 @@ function McpAddForm(props: {
 
 /** The card without state: what tests render. */
 export function LinkedMemoryView(props: LinkedMemoryViewProps) {
-  const [kind, setKind] = useState<LinkedMemorySourceKind>(props.initialAddKind ?? "folder");
+  const [option, setOption] = useState<LinkedAddOption>(props.initialAddKind ?? "folder");
+  const kind: LinkedMemorySourceKind = option === "gbrain" ? "mcp" : option;
   const [remoteUrl, setRemoteUrl] = useState("");
   const [branch, setBranch] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [namespace, setNamespace] = useState("");
+  const [baseUrl, setBaseUrl] = useState(LETTA_CLOUD_BASE_URL);
+  const [agentId, setAgentId] = useState("");
   const full = isLinkedMemoryFull(props.sources);
   const addDisabled = full || props.busy === "add" || !props.loaded;
   const isGit = kind === "git";
@@ -498,6 +626,35 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
   useEffect(() => {
     if (kind === "mcp" && mcpStatus === "idle") onLoadMcpServers?.();
   }, [kind, mcpStatus, onLoadMcpServers]);
+  const submitHosted = () => {
+    if (addDisabled) return;
+    if (kind === "supermemory") {
+      if (!apiKey.trim() || !namespace.trim()) return;
+      props.onAdd("supermemory", undefined, undefined, { apiKey, namespace });
+    } else if (kind === "letta") {
+      if (!agentId.trim()) return;
+      props.onAdd("letta", undefined, undefined, { apiKey, baseUrl, agentId });
+    } else return;
+    // The key leaves the form once; it is not kept in the page.
+    setApiKey("");
+  };
+  const keyInput = (service: string) => (
+    <input
+      className="settings-input"
+      type="password"
+      aria-label={`${service} API key`}
+      placeholder="API key or vault reference (op://...)"
+      value={apiKey}
+      maxLength={LINKED_MEMORY_API_KEY_MAX}
+      spellCheck={false}
+      autoComplete="off"
+      disabled={addDisabled}
+      onChange={(event) => setApiKey(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") submitHosted();
+      }}
+    />
+  );
   const submitGit = () => {
     if (!remoteUrl.trim() || addDisabled) return;
     props.onAdd("git", {
@@ -553,6 +710,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                   onRemove={props.onRemove}
                   onTestSearch={props.onTestSearch}
                   onAllowInChannels={props.onAllowInChannels}
+                  onReplaceKey={props.onReplaceKey}
                 />
               ))}
             </ul>
@@ -562,13 +720,13 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
             <select
               className="settings-select"
               aria-label="Kind of notes to link"
-              value={kind}
+              value={option}
               disabled={addDisabled}
-              onChange={(event) => setKind(event.target.value as LinkedMemorySourceKind)}
+              onChange={(event) => setOption(event.target.value as LinkedAddOption)}
             >
-              {LINKED_MEMORY_SOURCE_KINDS.map((option) => (
-                <option key={option} value={option}>
-                  {LINKED_MEMORY_KIND_LABELS[option]}
+              {ADD_OPTIONS.map((entry) => (
+                <option key={entry} value={entry}>
+                  {addOptionLabel(entry)}
                 </option>
               ))}
             </select>
@@ -610,7 +768,127 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
               </div>
             </div>
           )}
-          {kind === "mcp" && (
+          {kind === "supermemory" && (
+            <div className="linked-memory-git-form" data-testid="linked-memory-supermemory-form">
+              <p className="settings-form-hint linked-memory-notice">
+                {linkedRemoteNotice("Supermemory")}
+              </p>
+              {keyInput("Supermemory")}
+              <div className="memory-hub-stack-gap">
+                <input
+                  className="settings-input"
+                  aria-label="Supermemory namespace"
+                  placeholder="Namespace, such as work_notes"
+                  value={namespace}
+                  maxLength={100}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={addDisabled}
+                  onChange={(event) => setNamespace(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") submitHosted();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="settings-button"
+                  disabled={addDisabled || !apiKey.trim() || !namespace.trim()}
+                  onClick={submitHosted}
+                >
+                  {props.busy === "add" ? "Linking…" : "Link Supermemory"}
+                </button>
+              </div>
+              <p className="settings-form-hint">
+                Only memory search is called, and only to read. Nothing is written to Supermemory.
+                The key is stored encrypted on this computer and is not shown again.
+              </p>
+            </div>
+          )}
+          {kind === "letta" && (
+            <div className="linked-memory-git-form" data-testid="linked-memory-letta-form">
+              <p className="settings-form-hint linked-memory-notice">
+                {linkedRemoteNotice("Letta")}
+              </p>
+              <input
+                className="settings-input"
+                aria-label="Letta server URL"
+                placeholder={LETTA_CLOUD_BASE_URL}
+                value={baseUrl}
+                maxLength={LINKED_MEMORY_BASE_URL_MAX}
+                spellCheck={false}
+                autoComplete="off"
+                disabled={addDisabled}
+                onChange={(event) => setBaseUrl(event.target.value)}
+              />
+              <input
+                className="settings-input"
+                aria-label="Letta agent id"
+                placeholder="agent-…"
+                value={agentId}
+                maxLength={64}
+                spellCheck={false}
+                autoComplete="off"
+                disabled={addDisabled}
+                onChange={(event) => setAgentId(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") submitHosted();
+                }}
+              />
+              <div className="memory-hub-stack-gap">
+                {keyInput("Letta")}
+                <button
+                  type="button"
+                  className="settings-button"
+                  disabled={
+                    addDisabled ||
+                    !agentId.trim() ||
+                    (Boolean(apiKey.trim()) && !lettaUrlIsHttps(baseUrl))
+                  }
+                  onClick={submitHosted}
+                >
+                  {props.busy === "add" ? "Linking…" : "Link Letta"}
+                </button>
+              </div>
+              {!lettaUrlIsHttps(baseUrl) && baseUrl.trim() && (
+                <p className="settings-form-hint linked-memory-warning" role="status">
+                  {LETTA_HTTPS_FOR_KEY}
+                </p>
+              )}
+              <p className="settings-form-hint">
+                Searches the agent&apos;s archival memory, read-only. Letta Cloud needs an API key;
+                a server on this computer may use http, without a key.
+              </p>
+            </div>
+          )}
+          {option === "gbrain" && (
+            <div className="linked-memory-git-form" data-testid="linked-memory-gbrain-form">
+              <p className="settings-form-hint">
+                GBrain is linked through its MCP server. Add it first in Settings &gt; MCP Servers,
+                named gbrain:
+              </p>
+              <ul className="linked-memory-unusable">
+                <li className="settings-form-hint">
+                  On this computer: a command server running{" "}
+                  <span className="linked-memory-tool-name">gbrain serve</span>.
+                </li>
+                <li className="settings-form-hint">
+                  Hosted: a remote server at{" "}
+                  <span className="linked-memory-tool-name">https://gbrain.io/mcp</span>, signed in
+                  with your GBrain account.
+                </li>
+              </ul>
+              <McpAddForm
+                state={props.mcpServers ?? { status: "idle" }}
+                disabled={addDisabled}
+                busy={props.busy === "add"}
+                onRetry={onLoadMcpServers}
+                onAdd={(mcp) => props.onAdd("mcp", undefined, mcp)}
+                initial={props.initialMcp}
+                preset="gbrain"
+              />
+            </div>
+          )}
+          {option === "mcp" && (
             <McpAddForm
               state={props.mcpServers ?? { status: "idle" }}
               disabled={addDisabled}
@@ -785,7 +1063,12 @@ export function LinkedMemoryCard(props: LinkedMemoryCardProps) {
       notionConnected={notionConnected}
       mcpServers={mcpServers}
       onLoadMcpServers={() => void loadMcpServers()}
-      onAdd={(kind, git, mcp) => void run("add", () => addLinkedSource(getApi(), kind, git, mcp))}
+      onAdd={(kind, git, mcp, hosted) =>
+        void run("add", () => addLinkedSource(getApi(), kind, git, mcp, hosted))
+      }
+      onReplaceKey={(source, apiKey) =>
+        void run(source.id, () => replaceLinkedSourceKey(getApi(), source, apiKey))
+      }
       onAllowInChannels={(source, allowInChannels) =>
         void run(source.id, () => updateLinkedSource(getApi(), { id: source.id, allowInChannels }))
       }

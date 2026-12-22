@@ -1,11 +1,14 @@
 import {
+  LETTA_CLOUD_BASE_URL,
   LINKED_MEMORY_KIND_LABELS,
+  LINKED_MEMORY_MCP_PRESET_LABELS,
   LINKED_MEMORY_MAX_FILES,
   LINKED_MEMORY_MAX_SOURCES,
   type LinkedMemoryActionResult,
   type LinkedMemoryAddRequest,
   type LinkedMemoryAddResult,
   type LinkedMemoryListResult,
+  type LinkedMemoryMcpPreset,
   type LinkedMemoryMcpServerChoice,
   type LinkedMemoryMcpServersResult,
   type LinkedMemorySourceKind,
@@ -14,6 +17,7 @@ import {
   type LinkedMemoryTestSearchRequest,
   type LinkedMemoryTestSearchResult,
   type LinkedMemoryUpdateRequest,
+  isLinkedMemoryKeyKind,
   isLinkedMemoryRemoteKind,
 } from "../../../shared/linked-memory-types";
 import { formatRelative } from "./memory-knowledge-model";
@@ -149,7 +153,18 @@ export function linkedRemoteNotice(service: string): string {
 export function linkedSourceService(source: LinkedMemorySourceStatus): string | null {
   if (!isLinkedMemoryRemoteKind(source.kind)) return null;
   if (source.service) return source.service;
-  return source.kind === "notion" ? "Notion" : "the MCP server";
+  if (source.kind === "mcp") return "the MCP server";
+  return LINKED_MEMORY_KIND_LABELS[source.kind];
+}
+
+/** The host of a stored server URL, for the kind line. */
+function hostOf(url: string | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
 }
 
 /** The second line under a source's name: its kind, and a Git source's remote and branch. */
@@ -157,7 +172,14 @@ export function linkedSourceKindLine(source: LinkedMemorySourceStatus): string {
   const label = LINKED_MEMORY_KIND_LABELS[source.kind];
   if (source.kind === "mcp") {
     const tools = [source.searchTool, source.readTool].filter(Boolean).join(", ");
-    return [label, source.service, tools].filter(Boolean).join(" · ");
+    const preset = source.preset ? LINKED_MEMORY_MCP_PRESET_LABELS[source.preset] : null;
+    return [preset ?? label, source.service, tools].filter(Boolean).join(" · ");
+  }
+  if (source.kind === "supermemory") {
+    return [label, source.namespace].filter(Boolean).join(" · ");
+  }
+  if (source.kind === "letta") {
+    return [label, hostOf(source.baseUrl), source.agentId].filter(Boolean).join(" · ");
   }
   if (source.kind !== "git" || !source.remoteUrl) return label;
   return `${label} · ${source.remoteUrl}${source.branch ? ` (${source.branch})` : ""}`;
@@ -201,6 +223,57 @@ export interface LinkedMcpAddInput {
   mcpServerId: string;
   searchTool: string;
   readTool?: string;
+  /** The known service behind the server (GBrain). */
+  preset?: LinkedMemoryMcpPreset;
+}
+
+/** What the add form sends for Supermemory or Letta. The key is sent once and never shown. */
+export interface LinkedHostedAddInput {
+  apiKey: string;
+  /** Supermemory: the namespace to search. */
+  namespace?: string;
+  /** Letta: the server (Letta Cloud when empty). */
+  baseUrl?: string;
+  /** Letta: the agent whose archival memory is searched. */
+  agentId?: string;
+}
+
+/** Shown when a key is entered for a Letta server on plain http. */
+export const LETTA_HTTPS_FOR_KEY =
+  "Use https to send an API key. A Letta server on this computer over http must run without one.";
+
+/** Whether a Letta server URL uses https (keys are sent only over https). */
+export function lettaUrlIsHttps(url: string): boolean {
+  return /^https:\/\//i.test(url.trim());
+}
+
+/** Whether a source keeps an API key (Supermemory, Letta) and so offers "Replace key". */
+export function linkedSourceUsesKey(source: Pick<LinkedMemorySourceStatus, "kind">): boolean {
+  return isLinkedMemoryKeyKind(source.kind);
+}
+
+/** A key as the user typed or pasted it: surrounding whitespace removed. */
+export function cleanLinkedKeyInput(value: string): string {
+  return value.trim();
+}
+
+/** The MCP servers that look like GBrain (by id or name). */
+export function gbrainServers(
+  servers: readonly LinkedMemoryMcpServerChoice[],
+): LinkedMemoryMcpServerChoice[] {
+  return servers.filter((server) => /gbrain/i.test(server.id) || /gbrain/i.test(server.name));
+}
+
+/**
+ * The search tool to pre-select for GBrain: `query` or `search` when the server offers it as
+ * usable (read-only, takes a text query), else none.
+ */
+export function gbrainSearchTool(server: LinkedMemoryMcpServerChoice | null): string {
+  if (!server) return "";
+  for (const name of ["query", "search"]) {
+    if (server.tools.some((tool) => tool.name === name && tool.searchable)) return name;
+  }
+  return "";
 }
 
 /**
@@ -214,6 +287,7 @@ export async function addLinkedSource(
   kind: LinkedMemorySourceKind,
   git?: LinkedGitAddInput,
   mcp?: LinkedMcpAddInput,
+  hosted?: LinkedHostedAddInput,
 ): Promise<LinkedActionOutcome> {
   let request: LinkedMemoryAddRequest = { kind };
   if (kind === "git") {
@@ -230,7 +304,25 @@ export async function addLinkedSource(
       mcpServerId: mcp.mcpServerId,
       searchTool: mcp.searchTool,
       ...(mcp.readTool ? { readTool: mcp.readTool } : {}),
+      ...(mcp.preset ? { preset: mcp.preset } : {}),
     };
+  }
+  if (kind === "supermemory") {
+    const apiKey = cleanLinkedKeyInput(hosted?.apiKey ?? "");
+    const namespace = hosted?.namespace?.trim() ?? "";
+    if (!apiKey) return { feedback: { tone: "error", text: "Enter the API key." } };
+    if (!namespace) return { feedback: { tone: "error", text: "Enter the namespace." } };
+    request = { kind, apiKey, namespace };
+  }
+  if (kind === "letta") {
+    const apiKey = cleanLinkedKeyInput(hosted?.apiKey ?? "");
+    const agentId = hosted?.agentId?.trim() ?? "";
+    const baseUrl = hosted?.baseUrl?.trim() || LETTA_CLOUD_BASE_URL;
+    if (!agentId) return { feedback: { tone: "error", text: "Enter the agent id." } };
+    if (apiKey && !lettaUrlIsHttps(baseUrl)) {
+      return { feedback: { tone: "error", text: LETTA_HTTPS_FOR_KEY } };
+    }
+    request = { kind, agentId, baseUrl, ...(apiKey ? { apiKey } : {}) };
   }
   try {
     const result = await api.addLinkedMemorySource(request);
@@ -272,6 +364,22 @@ export async function updateLinkedSource(
   }
 }
 
+/** Replace a Supermemory or Letta source's stored key. The key is never sent back. */
+export async function replaceLinkedSourceKey(
+  api: LinkedMemoryApi,
+  source: Pick<LinkedMemorySourceStatus, "id" | "name">,
+  apiKey: string,
+): Promise<LinkedActionOutcome> {
+  const key = cleanLinkedKeyInput(apiKey);
+  if (!key) return { feedback: { tone: "error", text: "Enter the API key." } };
+  const outcome = await updateLinkedSource(api, { id: source.id, apiKey: key });
+  if (!outcome.source) return outcome;
+  return {
+    source: outcome.source,
+    feedback: { tone: "success", text: `Replaced the key of "${source.name}".` },
+  };
+}
+
 export async function refreshLinkedSource(
   api: LinkedMemoryApi,
   id: string,
@@ -308,7 +416,9 @@ export async function removeLinkedSource(
         text:
           source.kind === "git"
             ? `Unlinked "${source.name}". CoWork's copy was deleted; the repository was not changed.`
-            : `Unlinked "${source.name}". Its files were not changed.`,
+            : source.kind && isLinkedMemoryKeyKind(source.kind)
+              ? `Unlinked "${source.name}". Its stored key was deleted; nothing in ${LINKED_MEMORY_KIND_LABELS[source.kind]} was changed.`
+              : `Unlinked "${source.name}". Its files were not changed.`,
       },
     };
   } catch (error) {

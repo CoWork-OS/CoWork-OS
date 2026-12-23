@@ -97,4 +97,3 @@ Sharing `node_modules` works only while both versions have the same `package-loc
 These failed on `main` on 2026-12-23 without any change in progress, so a failure here says nothing about your work. Whoever fixes one removes its line.
 
 - `scripts/qa/smoke-browser-preview.mjs` with `COWORK_WEB_UI_SMOKE=1`: finds app bugs. The browser version calls host methods it does not have, and it cannot save a scheduled task. Without that setting it passes.
-- `scripts/qa/bot-selected-write-approval-smoke.mjs`: finds an app bug. A bot's write that waits for approval loses its card when the app restarts.

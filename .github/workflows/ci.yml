@@ -18,9 +18,12 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
+# GitHub runs at most about 20 of our jobs at once, and macOS jobs waiting for a runner seem to
+# count. A pull request that needs every job below uses 18, so short checks share a job and the
+# shard counts stay low: past the limit, a job only waits for another one to finish.
 jobs:
   registry-publication-tests:
-    name: Registry publication recovery tests
+    name: Release & Documentation Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -28,15 +31,6 @@ jobs:
         with:
           node-version: "24"
       - run: node --test scripts/release/*.test.mjs
-
-  documentation-versions:
-    name: Documentation Version Policy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
       - run: node --test scripts/qa/validate-doc-versions.test.mjs
       - run: node scripts/qa/validate-doc-links.mjs
       - run: node --test scripts/qa/validate-doc-links.test.mjs
@@ -45,7 +39,7 @@ jobs:
       - run: npm run qa:positioning-copy
 
   secret-scan:
-    name: Secret Scan
+    name: Secret Scan & Regression Policy
     runs-on: ubuntu-latest
 
     steps:
@@ -98,26 +92,19 @@ jobs:
       - name: Run gitleaks on new commits
         run: gitleaks git --no-banner --redact --log-opts="${{ steps.range.outputs.log_opts }}"
 
-  regression-policy:
-    name: Regression Policy Gate
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
+      # These run after a failed scan too, so that one failure doesn't hide the other.
       - name: Setup Node.js
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/setup-node@v7
         with:
           node-version: "24"
 
       - name: Test regression policy classification
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: node --test scripts/qa/enforce_eval_regression_policy.test.cjs
 
       - name: Enforce production-failure eval regression policy
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: npm run qa:eval:enforce-regressions
 
   lint-and-typecheck:
@@ -178,12 +165,12 @@ jobs:
   test:
     # The vitest files are split across runners; one runner took ~9 minutes. With four or
     # five, the slowest shard plus its wait for a runner could still pass 5 minutes.
-    name: Tests (${{ matrix.shard }}/8)
+    name: Tests (${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04 # Playwright has no Chromium build for the ubuntu-latest 26.04 image yet
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout code
@@ -345,7 +332,7 @@ jobs:
         run: python -m pip install pillow==12.3.0
 
       - name: Run tests
-        run: npx vitest run --shard=${{ matrix.shard }}/8
+        run: npx vitest run --shard=${{ matrix.shard }}/6
 
       - name: Check renderer performance budgets
         if: matrix.shard == 1

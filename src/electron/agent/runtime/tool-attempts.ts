@@ -1,6 +1,7 @@
 import { withRunEvidence } from "./run-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolAttempt, ToolAttemptEffect } from "../../../shared/types";
+import { BACKGROUND_STARTED } from "../../database/tool-attempt-sql";
 import { createLogger } from "../../utils/logger";
 import { normalizeToolOutcome, projectToolResult, type CanonicalToolOutcome } from "./tool-outcome";
 import { resolveToolEffect, suggestedReadBackTool, toolCallTarget } from "./tool-effect";
@@ -402,7 +403,9 @@ export class ToolAttemptTracker {
         status,
         Date.now(),
         status === "completed"
-          ? undefined
+          ? outcome.startedProcessId
+            ? BACKGROUND_STARTED
+            : undefined
           : status === "unknown"
             ? outcome.pending
               ? "awaiting_receipt"
@@ -420,7 +423,7 @@ export class ToolAttemptTracker {
       }
       // The exit callback may have won the race with a startup acknowledgement.
       if (
-        outcome.pending &&
+        (outcome.pending || outcome.startedProcessId) &&
         (saved?.status === "completed" ||
           saved?.status === "failed" ||
           saved?.status === "cancelled")

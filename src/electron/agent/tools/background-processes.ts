@@ -15,6 +15,8 @@
  *   has polled or started anything for BACKGROUND_PROCESS_IDLE_TIMEOUT_MS
  *   (BACKGROUND_PROCESS_ARMED_IDLE_TIMEOUT_MS once completion delivery is armed),
  *   on daemon shutdown, and synchronously on process exit as a backstop;
+ * - `cowork run --keep-background` leaves unsandboxed ones running instead (`setKeepAfterExit`,
+ *   `letGo`). Sandboxed ones always stop: their network guard and cleanup run in this process;
  * - when the leading process exits, whatever is left of its process group is
  *   killed so no untracked server outlives its record.
  *
@@ -30,6 +32,7 @@
  */
 
 import type { ChildProcess } from "child_process";
+import type { Readable } from "stream";
 import { randomBytes } from "crypto";
 import { boundOutput } from "../sandbox/bounded-output";
 import { createLogger } from "../../utils/logger";
@@ -75,6 +78,12 @@ export type BackgroundProcessStatus = "running" | "exited" | "stopped";
 
 export interface BackgroundProcessLaunch {
   child: ChildProcess;
+  /** Where the output arrives when it does not come from the child's own pipes. */
+  output?: Readable;
+  /** The process and its output can outlive this one. */
+  canOutliveHost?: boolean;
+  /** Called when the process is left running and nothing here will see it end. */
+  onLetGo?: () => void;
   sandboxType: string;
   /** Signal the whole process tree. Must be safe to call after exit. */
   signalTree: (signal: NodeJS.Signals) => void;
@@ -184,8 +193,35 @@ export class BackgroundProcessManager {
   private readonly listeners = new Set<(change: BackgroundProcessChange) => void>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private exitHookInstalled = false;
+  private keepAfterExit = false;
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  /** Processes started from now on may outlive CoWork (see `letGo`) and never stop for being idle. */
+  setKeepAfterExit(keep: boolean): void {
+    this.keepAfterExit = keep;
+  }
+
+  keepsAfterExit(): boolean {
+    return this.keepAfterExit;
+  }
+
+  /**
+   * Stop tracking the running processes that can outlive this one, so that shutdown leaves
+   * them alone. Returns them; every other process still stops.
+   */
+  letGo(): BackgroundProcessSummary[] {
+    const kept: BackgroundProcessSummary[] = [];
+    for (const record of this.records.values()) {
+      if (record.status !== "running" || !record.launch.canOutliveHost) continue;
+      kept.push(this.summarize(record));
+      record.silenced = true;
+      record.launch.onLetGo?.();
+      this.forget(record);
+    }
+    this.stopSweepIfIdle();
+    return kept;
+  }
 
   /** Throws when the task may not start another background process. */
   assertCanStart(taskId: string): void {
@@ -245,6 +281,8 @@ export class BackgroundProcessManager {
     const onData = (data: Buffer | string) => {
       this.append(record, record.normalizeChunk(data.toString()));
     };
+    const { output } = options.launch;
+    output?.on("data", onData);
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
     // Nobody can answer prompts; a process that reads stdin gets EOF.
@@ -276,7 +314,7 @@ export class BackgroundProcessManager {
     };
     child.once("exit", (code, signal) => finish(code, signal));
     child.once("error", (error) => finish(null, null, error));
-    child.once("close", () => {
+    const closed = () => {
       this.release(record);
       const completion = record.completion;
       record.completion = undefined;
@@ -291,6 +329,10 @@ export class BackgroundProcessManager {
           log.warn("Background completion notification failed", error);
         }
       }
+    };
+    child.once("close", () => {
+      if (output && !output.closed) output.once("close", closed);
+      else closed();
     });
     if (record.pid === null) {
       // spawn() failed synchronously enough that no PID exists; "error" follows.
@@ -496,6 +538,7 @@ export class BackgroundProcessManager {
     const finishedByTask = new Map<string, ProcessRecord[]>();
     for (const record of this.records.values()) {
       if (record.status === "running") {
+        if (record.launch.canOutliveHost) continue;
         const idleLimit = record.completion
           ? BACKGROUND_PROCESS_ARMED_IDLE_TIMEOUT_MS
           : BACKGROUND_PROCESS_IDLE_TIMEOUT_MS;

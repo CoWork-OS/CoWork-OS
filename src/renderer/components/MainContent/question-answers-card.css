@@ -1,0 +1,38 @@
+/* Answered questions in the transcript: the question in grey, the answer under it. */
+.question-answers-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(480px, 100%);
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 16px;
+  /* The chat column can set a monospace face for system rows; the card is UI text. */
+  font-family: var(--font-ui);
+  text-align: left;
+}
+
+.question-answers-question {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+  text-wrap: pretty;
+}
+
+.question-answers-answer {
+  margin: 1px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.question-answers-answer[data-skipped="true"] {
+  color: var(--color-text-muted);
+}

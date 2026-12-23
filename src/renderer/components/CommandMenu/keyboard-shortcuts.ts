@@ -185,8 +185,8 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: "question-option",
-    title: "Pick an answer",
-    keys: same("1 … 4"),
+    title: "Highlight an answer (Enter picks it)",
+    keys: same("A … D / 1 … 4"),
     where: "Question card",
     keywords: ["option", "choice", "approval"],
   },

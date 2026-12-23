@@ -2,6 +2,7 @@ import {
   LLMContent,
   LLMImageContent,
   LLMMessage,
+  LLMProviderError,
   LLMResponse,
   LLMSystemBlock,
   LLMTool,
@@ -441,6 +442,7 @@ export function fromOpenAICompatibleResponse(
       usage,
     };
   }
+  if (isCapacityInterruption(choice?.finish_reason)) throw buildCapacityInterruptionError();
   if (!choice) return { content, stopReason: "empty", providerStopReason: "NO_CHOICES", usage };
   // Local servers can mix a reasoning model's thinking into content
   // (see reasoning-text.ts); only the answer belongs in the reply.
@@ -497,11 +499,31 @@ export function fromOpenAICompatibleResponse(
   });
 }
 
+/** DeepSeek sends this when its servers run out of capacity partway through a reply. */
+export function isCapacityInterruption(finishReason: unknown): boolean {
+  return finishReason === "insufficient_system_resource";
+}
+
+/**
+ * A capacity cut arrives as HTTP 200 but is an outage, not an output limit. Raising it
+ * as a 503 gives it the normal provider backoff and failover.
+ */
+export function buildCapacityInterruptionError(): LLMProviderError {
+  const error = new Error(
+    "The provider ran out of capacity before finishing its reply.",
+  ) as LLMProviderError;
+  error.status = 503;
+  error.code = "insufficient_system_resource";
+  return error;
+}
+
 export function mapStopReason(finishReason?: string): LLMResponse["stopReason"] {
   switch (finishReason) {
     case "stop":
       return "end_turn";
     case "length":
+    // DeepSeek ends an interrupted reply with this: recover like a truncation.
+    case "aborted":
       return "max_tokens";
     case "tool_calls":
       return "tool_use";

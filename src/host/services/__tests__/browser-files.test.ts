@@ -830,8 +830,8 @@ describe("BrowserWorkspaceFiles", () => {
       await opened;
       await waitForFileSize(openedHandle!, 1);
       request.destroy();
-      await waitForHandleToClose(openedHandle!);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The refund of the reserved quota is the last thing written, after the staging file is gone.
+      await server.idle();
       expect(await fs.readdir(workspaceRoot)).toEqual([]);
     } finally {
       request.destroy();
@@ -1131,9 +1131,12 @@ describe("BrowserWorkspaceFiles", () => {
 async function startDownloadServer(files: BrowserWorkspaceFiles): Promise<{
   server: http.Server;
   url: string;
+  /** Resolves once every request received so far is handled, including its cleanup on disk. */
+  idle: () => Promise<void>;
 }> {
+  const handling: Promise<void>[] = [];
   const server = http.createServer((req, res) => {
-    void files
+    const handled = files
       .handleUploadRequest(context, req, res)
       .then((uploadHandled) =>
         uploadHandled ? true : files.handleDownloadRequest(context, req, res),
@@ -1153,6 +1156,7 @@ async function startDownloadServer(files: BrowserWorkspaceFiles): Promise<{
           res.end();
         }
       });
+    handling.push(handled);
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -1160,7 +1164,13 @@ async function startDownloadServer(files: BrowserWorkspaceFiles): Promise<{
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Test server did not bind.");
-  return { server, url: `http://127.0.0.1:${address.port}` };
+  return {
+    server,
+    url: `http://127.0.0.1:${address.port}`,
+    idle: async () => {
+      await Promise.all(handling);
+    },
+  };
 }
 
 async function closeServer(server: http.Server): Promise<void> {

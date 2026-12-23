@@ -53,6 +53,15 @@ exports.commands = {
       return { slept: args.ms };
     },
   },
+  "test.waitForHost": {
+    kind: "read",
+    tables: [],
+    run(db, args) {
+      const gate = new Int32Array(args.gate);
+      Atomics.store(gate, 0, 1);
+      return { released: Atomics.wait(gate, 1, 0, 10_000) !== "timed-out" };
+    },
+  },
   "test.commitThenExit": {
     kind: "write",
     tables: [],
@@ -105,23 +114,6 @@ const expectDatabaseError = async (
   );
   expect(error).toBeInstanceOf(DatabaseRequestError);
   expect(error).toMatchObject(expected);
-};
-
-/** Measure the longest gap between host timer ticks while `work` runs. */
-const maxHostStall = async (work: () => Promise<unknown>) => {
-  let last = Date.now();
-  let maxGap = 0;
-  const ticker = setInterval(() => {
-    const now = Date.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-  }, 5);
-  try {
-    await work();
-  } finally {
-    clearInterval(ticker);
-  }
-  return maxGap;
 };
 
 describe("DatabaseClient with a real worker", () => {
@@ -204,8 +196,14 @@ describe("DatabaseClient with a real worker", () => {
 
   it("keeps the host responsive while the worker runs a long statement", async () => {
     const client = await start();
-    const stall = await maxHostStall(() => client.executeCommand("test.sleep", { ms: 300 }));
-    expect(stall).toBeLessThan(100);
+    const gate = new Int32Array(new SharedArrayBuffer(8));
+    const statement = client.executeCommand("test.waitForHost", { gate: gate.buffer });
+    // The statement ends only when a host timer releases it, so a host blocked on it would leave
+    // the statement to time out. Unlike a limit on timer gaps, this holds on a busy runner.
+    await waitFor(() => Atomics.load(gate, 0) === 1);
+    Atomics.store(gate, 1, 1);
+    Atomics.notify(gate, 1);
+    await expect(statement).resolves.toEqual({ released: true });
   });
 
   it("parks writes behind another process's write lock while reads keep running", async () => {
@@ -218,15 +216,11 @@ describe("DatabaseClient with a real worker", () => {
       return result;
     });
 
-    const stall = await maxHostStall(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const readStartedAt = Date.now();
-      await expect(client.executeCommand("test.listMarkers", undefined)).resolves.toEqual([]);
-      // The read is not stuck behind the parked write (that would last until the write's
-      // deadline, seconds away); the bound leaves room for slow CI runners.
-      expect(Date.now() - readStartedAt).toBeLessThan(1_000);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
+    // The lock is released only below, from the host, so a host blocked by the parked write
+    // would never get there, and a read stuck behind it could not resolve first.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect(client.executeCommand("test.listMarkers", undefined)).resolves.toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
     expect(writeSettledAt).toBe(0);
     const releasedAt = Date.now();
     holder.exec("COMMIT");
@@ -234,7 +228,6 @@ describe("DatabaseClient with a real worker", () => {
 
     await expect(write).resolves.toEqual({ inserted: "parked" });
     expect(writeSettledAt).toBeGreaterThanOrEqual(releasedAt);
-    expect(stall).toBeLessThan(100);
     expect(markers()).toEqual(["parked"]);
   });
 

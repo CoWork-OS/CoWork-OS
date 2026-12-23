@@ -122,6 +122,27 @@ describe("applyTurnDisclosures", () => {
     ]);
   });
 
+  it("keeps the person's answers to questions in view when the turn folds", () => {
+    const { rows } = applyTurnDisclosures(
+      [
+        blockRow("block-ask", [makeEvent("call-ask", 105, "tool_call", { tool: "read_file" })]),
+        eventRow("answers", 110, "assistant_message", {
+          message: "You chose:\n- Scope: Wide",
+          source: "structured_input_selection",
+        }),
+        blockRow("block-work", [makeEvent("call-work", 120, "tool_call", { tool: "edit_file" })]),
+        eventRow("done", 130, "assistant_message", { message: "Changed all four screens." }),
+      ],
+      {
+        isTaskWorking: false,
+        taskStartedAt: 100,
+        isTurnExpanded: () => false,
+        keptEventIds: new Set(["answers"]),
+      },
+    );
+    expect(keysOf(rows)).toEqual([`turn-header:${INITIAL_TURN_ID}`, "event:answers", "event:done"]);
+  });
+
   // Live 2026-11-09: a run stopped after an approval led with "You chose: Allow once" as its
   // answer and read "Worked for 0s" although the command ran for seconds.
   it("does not take the echo of a card answer as the turn's answer", () => {

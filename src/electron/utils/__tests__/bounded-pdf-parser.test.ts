@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as v8 from "node:v8";
 import { Worker, type ResourceLimits } from "node:worker_threads";
 import PDFDocument from "pdfkit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BoundedPdfParser,
   MAX_CONCURRENT_PDF_WORKERS,
@@ -202,6 +202,8 @@ class SlowWorkerParser extends BoundedPdfParser {
 
 describe("PDF worker concurrency", () => {
   it("never runs more than the app-wide number of PDF workers at once", async () => {
+    // A worker holds its slot until it has terminated, which can be after its parse settled.
+    await vi.waitFor(() => expect(getPdfWorkerStats()).toEqual({ active: 0, waiting: 0 }), 10_000);
     SlowWorkerParser.running = 0;
     SlowWorkerParser.peak = 0;
     let observedActive = 0;
@@ -233,8 +235,7 @@ describe("PDF worker concurrency", () => {
 
     for (const parse of stuck) await expect(parse).rejects.toBeInstanceOf(PdfParseLimitError);
     await expect(next).resolves.toMatchObject({ text: "done" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(getPdfWorkerStats()).toEqual({ active: 0, waiting: 0 });
+    await vi.waitFor(() => expect(getPdfWorkerStats()).toEqual({ active: 0, waiting: 0 }), 10_000);
   });
 });
 

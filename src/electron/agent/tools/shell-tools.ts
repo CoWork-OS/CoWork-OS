@@ -23,6 +23,7 @@ import {
   type LoopbackListenerViolation,
 } from "../sandbox/loopback-listener-guard";
 import { getBackgroundProcessManager, type BackgroundProcessLaunch } from "./background-processes";
+import { startOutputRelay } from "./output-relay";
 import { terminalTabMarkdownLink } from "../../../shared/terminal-tab-links";
 import { applyNonInteractiveEnvDefaults } from "../sandbox/non-interactive-env";
 import { OUTPUT_TRUNCATED_MARKER, boundOutput } from "../sandbox/bounded-output";
@@ -1557,7 +1558,7 @@ export class ShellTools {
         });
       },
     });
-    retainBackgroundAction(launch.child);
+    launch.onLetGo = retainBackgroundAction(launch.child);
     const processId = summary.process_id;
     started.processId = processId;
     this.daemon.logEvent(this.taskId, "log", {
@@ -1595,7 +1596,10 @@ export class ShellTools {
         link: terminalTabMarkdownLink(status.title, processId),
       },
       next_steps: status.running
-        ? "It keeps running. The user can watch it in the task's terminal panel, in a tab named " +
+        ? (manager.keepsAfterExit() && status.sandbox === "none"
+            ? "It keeps running, also after this run ends. "
+            : "It keeps running. ") +
+          "The user can watch it in the task's terminal panel, in a tab named " +
           `"${status.title}"; when you mention it, link that tab as ` +
           `${terminalTabMarkdownLink(status.title, processId)} so they can open it with a click. ` +
           "Read new output with process_output, and stop it with stop_process when you no longer need it."
@@ -1681,18 +1685,27 @@ export class ShellTools {
   ): BackgroundProcessLaunch {
     const { resolvedShell, safeEnv, effectiveCommand } = this.prepareDirectSpawn(command, env);
     const group = process.platform !== "win32";
-    const child = dispatchExternal(() =>
-      spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
-        cwd,
-        env: safeEnv,
-        // Lead a process group so stopping it reaches everything it started.
-        detached: group,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      }),
-    );
+    const relay =
+      group && getBackgroundProcessManager().keepsAfterExit() ? startOutputRelay() : null;
+    let child: ChildProcess;
+    try {
+      child = dispatchExternal(() =>
+        spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
+          cwd,
+          env: safeEnv,
+          // Lead a process group so stopping it reaches everything it started.
+          detached: group,
+          stdio: relay ? ["ignore", relay.input, relay.input] : ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        }),
+      );
+    } finally {
+      // The command holds its own copy; the relay ends when the last holder does.
+      relay?.input.destroy();
+    }
     return {
       child,
+      ...(relay ? { output: relay.output, canOutliveHost: true } : {}),
       sandboxType: "none",
       reachableFromHost: true,
       signalTree: (signal) => signalProcessTree(child.pid, signal, group),

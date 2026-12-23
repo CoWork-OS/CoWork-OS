@@ -3128,31 +3128,22 @@ html.visual-calm .task-automation-template-card:hover {
 html.visual-calm .input-request-card {
   background: var(--calm-surface);
   border-color: var(--calm-border);
-  box-shadow: var(--calm-shadow-pop);
+  box-shadow: var(--calm-shadow-soft);
 }
 
-html.visual-calm .input-request-option:hover:not(:disabled) {
-  background: var(--calm-surface-hover);
+/* Calm's own focus ring would be cut off by the next row; focus put on the rows' group by code
+   shows none. */
+html.visual-calm .input-request-option:focus-visible {
+  outline-offset: -2px;
 }
 
-html.visual-calm .input-request-option.selected,
-html.visual-calm .input-request-option.selected:hover:not(:disabled) {
-  background: var(--calm-surface-muted);
+html.visual-calm .input-request-options:focus-visible {
+  outline: none;
 }
 
-html.visual-calm .input-request-option-index,
-html.visual-calm .input-request-keys kbd {
-  border-color: var(--calm-border-strong);
-}
-
-html.visual-calm .input-request-option.selected .input-request-option-index {
-  background: var(--calm-ink);
-  border-color: var(--calm-ink);
-  color: var(--calm-ink-contrast);
-}
-
-html.visual-calm .input-request-actions {
-  border-top-color: var(--calm-border);
+/* Calm light has a dark info blue, readable with less ink than the base light theme needs. */
+html.visual-calm .input-request-option-recommended {
+  color: color-mix(in srgb, var(--color-info) 75%, var(--calm-text));
 }
 
 html.visual-calm .input-request-submit {

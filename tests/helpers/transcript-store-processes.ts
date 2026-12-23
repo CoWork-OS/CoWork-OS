@@ -251,13 +251,15 @@ export async function runConcurrentCheckpointWriters(
   );
   try {
     await Promise.all(writers.map(({ child, stderr }) => waitForMessage(child, "waiting", stderr)));
-    await fs.writeFile(barrierPath, "start", "utf8");
-    await Promise.all(
-      writers.map(async ({ child, stderr }) => {
+    // Listen before opening the barrier: a writer sees the file as soon as it exists, and can
+    // finish and exit before writeFile resolves here. A message nobody listens for is lost.
+    await Promise.all([
+      ...writers.map(async ({ child, stderr }) => {
         await waitForMessage(child, "done", stderr);
         await waitForExit(child, stderr);
       }),
-    );
+      fs.writeFile(barrierPath, "start", "utf8"),
+    ]);
   } finally {
     await Promise.all(
       writers.map(async ({ child }) => {
@@ -274,9 +276,13 @@ export async function runCheckpointWriter(params: WriterParams): Promise<void> {
   try {
     if (params.barrierPath) {
       await waitForMessage(writer.child, "waiting", writer.stderr);
-      await fs.writeFile(params.barrierPath, "start", "utf8");
     }
-    await waitForMessage(writer.child, "done", writer.stderr);
+    // As above, listen before opening the barrier.
+    const done = waitForMessage(writer.child, "done", writer.stderr);
+    await Promise.all([
+      done,
+      ...(params.barrierPath ? [fs.writeFile(params.barrierPath, "start", "utf8")] : []),
+    ]);
     await waitForExit(writer.child, writer.stderr);
   } finally {
     if (writer.child.exitCode === null && writer.child.signalCode === null) {

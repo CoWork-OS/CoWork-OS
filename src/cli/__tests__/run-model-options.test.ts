@@ -74,3 +74,12 @@ describe("cowork run --no-step-limit", () => {
     expect(AgentConfigSchema.parse({ noStepLimit: true })).toEqual({ noStepLimit: true });
   });
 });
+
+describe("cowork run --keep-background", () => {
+  it("reaches the direct runner only when asked for", () => {
+    expect(buildDirectTaskArgs(parseArgs(["run", "hi"]), "hi")).not.toContain("--keep-background");
+    expect(buildDirectTaskArgs(parseArgs(["run", "hi", "--keep-background"]), "hi")).toContain(
+      "--keep-background",
+    );
+  });
+});

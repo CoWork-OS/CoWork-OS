@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](docs/cli.md#task-results-and-exit-codes).
+
+### Fixed
+
+- A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
+- Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
+- On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
+
 ## [0.5.66]
 
 See [Release Notes 0.5.66](docs/release-notes-0.5.66.md) for highlights and upgrade notes.

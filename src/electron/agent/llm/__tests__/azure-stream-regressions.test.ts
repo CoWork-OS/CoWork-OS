@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AzureOpenAIProvider } from "../azure-openai-provider";
+import { classifyProviderError } from "../provider-error-classifier";
 
 function provider() {
   return Object.create(AzureOpenAIProvider.prototype) as Any;
@@ -69,6 +70,46 @@ describe("Azure stream failure boundaries", () => {
       ]);
     },
   );
+
+  const interruptedChat = (finish_reason: string) =>
+    provider().fromChatCompletionsStreamResponse(
+      events([
+        {
+          choices: [
+            {
+              delta: {
+                content: "Partial",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call",
+                    type: "function",
+                    function: { name: "write_file", arguments: "{}" },
+                  },
+                ],
+              },
+              finish_reason,
+            },
+          ],
+        },
+      ]),
+      {},
+      Date.now(),
+    );
+
+  it("does not dispatch a tool call from an aborted chat stream", async () => {
+    await expect(interruptedChat("aborted")).resolves.toMatchObject({
+      stopReason: "max_tokens",
+      content: [{ type: "text", text: "Partial" }],
+    });
+  });
+
+  it("raises a retryable overload when a chat stream runs out of capacity", async () => {
+    const error = await interruptedChat("insufficient_system_resource").catch(
+      (caught: unknown) => caught,
+    );
+    expect(classifyProviderError(error)).toMatchObject({ reason: "overloaded", retryable: true });
+  });
 
   it("does not revive an incomplete item when a completion event omits its envelope", async () => {
     const item = {

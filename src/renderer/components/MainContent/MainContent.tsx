@@ -290,6 +290,7 @@ import { BotGreetingTracker, toBotMessage, type BotMessage } from "../../../shar
 import { isPactAuthorizationInputRequest } from "../../../shared/pact";
 import { isConnectorConnectInputRequest } from "../../../shared/connector-connect";
 import { ConnectorConnectCard } from "./ConnectorConnectCard";
+import { NEEDS_INPUT_LABEL, NeedsInputStatus } from "../NeedsInputStatus";
 import { isProtectedCredentialInputRequest } from "../../../shared/protected-credential-card";
 import { ProtectedCredentialCard } from "./ProtectedCredentialCard";
 import { useHomeTodaySignals } from "../../hooks/useHomeTodaySignals";
@@ -10494,8 +10495,13 @@ function MainContentComponent({
             under the composer with a negative margin, so render it only when the strip
             shows; an empty wrapper lifts the composer under the footer fade. */}
         {showTaskStrip && (
-          <div className="composer-status-strip">
+          <div
+            className={`composer-status-strip${
+              hasActiveStructuredInputRequest ? " composer-status-strip-asking" : ""
+            }`}
+          >
             <TaskStatusStrip
+              asking={hasActiveStructuredInputRequest}
               failureDiagnosis={
                 task && task.status === "failed" ? (
                   <ErrorDiagnosisStrip
@@ -10553,6 +10559,58 @@ function MainContentComponent({
             />
           </div>
         )}
+        {hasActiveStructuredInputRequest &&
+          inputRequest &&
+          onSubmitInputRequest &&
+          onDismissInputRequest && (
+            <div className="input-request-stage">
+              {!showTaskStrip && <NeedsInputStatus label={NEEDS_INPUT_LABEL} />}
+              {isProtectedCredentialInputRequest(inputRequest) ? (
+                // A secret the task needs: saving it to the vault answers the card.
+                <ProtectedCredentialCard
+                  request={inputRequest}
+                  onDecline={() => onDismissInputRequest(inputRequest.id)}
+                />
+              ) : isConnectorConnectInputRequest(inputRequest) ? (
+                // An integration sign-in: the integration connecting answers it, so the card only
+                // starts the sign-in, opens Settings or declines.
+                <ConnectorConnectCard
+                  request={inputRequest}
+                  onDecline={() => onDismissInputRequest(inputRequest.id)}
+                  onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+                />
+              ) : isPactAuthorizationInputRequest(inputRequest) ? (
+                // A business sign-in is answered on the business's own page; the card can only
+                // open that page or cancel.
+                <Suspense
+                  fallback={
+                    <div className="input-request-card" role="status">
+                      Loading questions…
+                    </div>
+                  }
+                >
+                  <PactAuthorizationCard
+                    request={inputRequest}
+                    onCancel={() => onDismissInputRequest(inputRequest.id)}
+                  />
+                </Suspense>
+              ) : (
+                <Suspense
+                  fallback={
+                    <div className="input-request-card" role="status">
+                      Loading questions…
+                    </div>
+                  }
+                >
+                  <StructuredInputPromptCard
+                    request={inputRequest}
+                    onSubmit={(answers) => onSubmitInputRequest(inputRequest.id, answers)}
+                    onDismiss={() => onDismissInputRequest(inputRequest.id)}
+                  />
+                </Suspense>
+              )}
+            </div>
+          )}
         <div
           className={`input-container ${isDraggingFiles ? "drag-over" : ""}`}
           onDragOver={handleDragOver}
@@ -10581,54 +10639,6 @@ function MainContentComponent({
               </button>
             </div>
           )}
-          {hasActiveStructuredInputRequest &&
-            inputRequest &&
-            onSubmitInputRequest &&
-            onDismissInputRequest &&
-            (isProtectedCredentialInputRequest(inputRequest) ? (
-              // A secret the task needs: saving it to the vault answers the card.
-              <ProtectedCredentialCard
-                request={inputRequest}
-                onDecline={() => onDismissInputRequest(inputRequest.id)}
-              />
-            ) : isConnectorConnectInputRequest(inputRequest) ? (
-              // An integration sign-in: the integration connecting answers it, so the card only
-              // starts the sign-in, opens Settings or declines.
-              <ConnectorConnectCard
-                request={inputRequest}
-                onDecline={() => onDismissInputRequest(inputRequest.id)}
-                onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
-              />
-            ) : isPactAuthorizationInputRequest(inputRequest) ? (
-              // A business sign-in is answered on the business's own page; the card can only
-              // open that page or cancel.
-              <Suspense
-                fallback={
-                  <div className="input-request-card" role="status">
-                    Loading questions…
-                  </div>
-                }
-              >
-                <PactAuthorizationCard
-                  request={inputRequest}
-                  onCancel={() => onDismissInputRequest(inputRequest.id)}
-                />
-              </Suspense>
-            ) : (
-              <Suspense
-                fallback={
-                  <div className="input-request-card" role="status">
-                    Loading questions…
-                  </div>
-                }
-              >
-                <StructuredInputPromptCard
-                  request={inputRequest}
-                  onSubmit={(answers) => onSubmitInputRequest(inputRequest.id, answers)}
-                  onDismiss={() => onDismissInputRequest(inputRequest.id)}
-                />
-              </Suspense>
-            ))}
           {showVoiceNotConfigured && (
             <div className="voice-not-configured-banner">
               <svg
